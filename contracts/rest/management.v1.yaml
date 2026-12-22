@@ -1,0 +1,381 @@
+openapi: 3.1.0
+info:
+  title: Aegis management API
+  version: "1"
+  description: |
+    The browser and operators use this API. It can never reach a tool connector.
+
+    Rules for every endpoint:
+    - Every response has an Aegis-Request-ID header and Cache-Control no-store.
+    - Errors are {"reason": "<code>"}. 401 means no valid session, 403 means the
+      role does not permit it, 404 also covers records the caller may not see.
+    - Every POST, PATCH and DELETE except sign-in needs the X-CSRF-Token header
+      from GET /api/v1/me and a same-origin Origin header.
+    - Endpoints marked "needs If-Match" return 428 when it is missing and 412
+      when it is stale. The value is the etag field of the resource, in quotes.
+    - Sequences are decimal strings. Times are UTC RFC 3339 with microseconds.
+    - Absent values are null, never missing.
+servers:
+  - url: http://127.0.0.1:8081
+paths:
+  /auth/login:
+    get:
+      description: Starts OIDC sign-in. Redirects to the provider. Present when features contains "oidc".
+      responses: { "302": { description: Redirect } }
+  /auth/callback:
+    get:
+      description: Finishes OIDC sign-in and redirects to /. On failure redirects to /?signin_error=<code>.
+      responses: { "302": { description: Redirect } }
+  /api/v1/session:
+    get:
+      description: Public. Tells the sign-in screen which methods exist. Reveals nothing else.
+      responses:
+        "200":
+          content: { application/json: { schema: { type: object, required: [methods, demo], properties: { methods: { type: array, items: { enum: [reader_token, oidc] } }, demo: { type: boolean } } } } }
+    post:
+      description: Demo mode only. Exchanges the local reader token for a session cookie.
+      requestBody: { content: { application/json: { schema: { type: object, additionalProperties: false, required: [reader_token], properties: { reader_token: { type: string } } } } } }
+      responses:
+        "200": { description: Signed in, content: { application/json: { schema: { $ref: "#/components/schemas/Me" } } } }
+        "401": { description: "reason unauthenticated" }
+        "429": { description: "reason rate_limited" }
+    delete: { responses: { "204": { description: Session revoked } } }
+  /api/v1/me:
+    get: { responses: { "200": { content: { application/json: { schema: { $ref: "#/components/schemas/Me" } } } } } }
+  /api/v1/events:
+    get:
+      description: >
+        Omit both cursors for the newest page, newest first. before_seq pages
+        backward, newest first. after_seq pages forward, oldest first. Poll with
+        after_seq set to the last next_after_seq. Roles analyst and operator see
+        the tenant. A developer sees calls of owned agents.
+      parameters:
+        - { name: after_seq, in: query, schema: { type: string } }
+        - { name: before_seq, in: query, schema: { type: string } }
+        - { name: limit, in: query, schema: { type: integer, default: 50, maximum: 100 } }
+        - { name: from, in: query, schema: { type: string, format: date-time } }
+        - { name: to, in: query, schema: { type: string, format: date-time } }
+        - { name: agent, in: query, description: Agent slug, schema: { type: string } }
+        - { name: tool, in: query, schema: { type: string } }
+        - { name: call_id, in: query, schema: { type: string, format: uuid } }
+        - { name: decision, in: query, schema: { enum: [deny, allow, require_approval] } }
+      responses: { "200": { content: { application/json: { schema: { $ref: "#/components/schemas/EventPage" } } } } }
+  /api/v1/calls/{call_id}:
+    get: { responses: { "200": { content: { application/json: { schema: { $ref: "#/components/schemas/CallDetail" } } } } } }
+  /api/v1/calls/{call_id}/reconcile:
+    post:
+      description: Operator only. The call must be unknown. Never resends anything.
+      requestBody: { content: { application/json: { schema: { type: object, additionalProperties: false, required: [effect, receipt_ref], properties: { effect: { enum: [effect_confirmed, no_effect] }, receipt_ref: { type: string, pattern: "^[A-Za-z0-9][A-Za-z0-9._:-]{2,127}$" } } } } } }
+      responses:
+        "200": { content: { application/json: { schema: { $ref: "#/components/schemas/CallDetail" } } } }
+        "409": { description: "reason not_unknown" }
+  /api/v1/agents:
+    get:
+      description: Analyst and operator see all agents, a developer sees owned agents.
+      responses: { "200": { content: { application/json: { schema: { type: object, properties: { items: { type: array, items: { $ref: "#/components/schemas/Agent" } } } } } } } }
+    post:
+      description: Operator only. The credential appears once, in this response.
+      requestBody: { content: { application/json: { schema: { type: object, additionalProperties: false, required: [name, owner_id], properties: { name: { type: string, pattern: "^[a-z][a-z0-9-]{1,62}$" }, owner_id: { type: string, format: uuid }, ttl_hours: { type: integer, minimum: 1, maximum: 24, default: 24 } } } } } }
+      responses:
+        "201": { content: { application/json: { schema: { $ref: "#/components/schemas/IssuedCredential" } } } }
+        "409": { description: "reason name_taken" }
+  /api/v1/agents/{agent_id}:
+    get: { responses: { "200": { content: { application/json: { schema: { $ref: "#/components/schemas/Agent" } } } } } }
+    patch:
+      description: Operator only. Needs If-Match. Send status, owner_id or both.
+      requestBody: { content: { application/json: { schema: { type: object, additionalProperties: false, properties: { status: { enum: [active, disabled] }, owner_id: { type: string, format: uuid } } } } } }
+      responses: { "200": { content: { application/json: { schema: { $ref: "#/components/schemas/Agent" } } } } }
+  /api/v1/agents/{agent_id}/rotate:
+    post:
+      description: Operator only. Needs If-Match. Invalidates every earlier credential and MCP token.
+      requestBody: { content: { application/json: { schema: { type: object, additionalProperties: false, properties: { ttl_hours: { type: integer, minimum: 1, maximum: 24, default: 24 } } } } } }
+      responses: { "200": { content: { application/json: { schema: { $ref: "#/components/schemas/IssuedCredential" } } } } }
+  /api/v1/people:
+    get:
+      description: Operator only. Possible agent owners.
+      responses: { "200": { content: { application/json: { schema: { type: object, properties: { items: { type: array, items: { $ref: "#/components/schemas/Person" } } } } } } } }
+  /api/v1/integrations:
+    get:
+      description: Read-only. Never returns a secret, an address or a secret file path.
+      responses: { "200": { content: { application/json: { schema: { type: object, properties: { items: { type: array, items: { $ref: "#/components/schemas/Integration" } } } } } } } }
+  /api/v1/policies:
+    get:
+      description: Newest first, without documents.
+      responses: { "200": { content: { application/json: { schema: { type: object, properties: { active_revision: { type: string }, items: { type: array, items: { $ref: "#/components/schemas/PolicySummary" } } } } } } } }
+    post:
+      description: Operator only. Needs If-Match with the active policy etag. Publishes a new revision.
+      requestBody: { content: { application/json: { schema: { type: object, additionalProperties: false, required: [document], properties: { document: { $ref: "#/components/schemas/PolicyDocument" } } } } } }
+      responses:
+        "201": { content: { application/json: { schema: { $ref: "#/components/schemas/Policy" } } } }
+        "422": { content: { application/json: { schema: { $ref: "#/components/schemas/PolicyProblems" } } } }
+  /api/v1/policies/active:
+    get: { responses: { "200": { content: { application/json: { schema: { $ref: "#/components/schemas/Policy" } } } } } }
+  /api/v1/policies/{revision}:
+    get: { responses: { "200": { content: { application/json: { schema: { $ref: "#/components/schemas/Policy" } } } } } }
+  /api/v1/policies/preview:
+    post:
+      description: Operator only. Validates a candidate and compares decisions with the active policy. Changes nothing.
+      requestBody: { content: { application/json: { schema: { type: object, additionalProperties: false, required: [document], properties: { document: { $ref: "#/components/schemas/PolicyDocument" } } } } } }
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  valid: { type: boolean }
+                  problems: { type: array, items: { $ref: "#/components/schemas/Problem" } }
+                  changes:
+                    type: array
+                    description: Only agent and tool pairs whose decision changes. New grants come first.
+                    items:
+                      type: object
+                      properties:
+                        agent: { type: string }
+                        integration: { type: string }
+                        tool: { type: string }
+                        before: { $ref: "#/components/schemas/Verdict" }
+                        after: { $ref: "#/components/schemas/Verdict" }
+                        widens: { type: boolean }
+  /api/v1/approvals:
+    get:
+      description: Reviewer, analyst and operator. Open reviews first, soonest expiry first, then recent decided ones.
+      parameters: [{ name: state, in: query, schema: { enum: [open, decided] } }]
+      responses: { "200": { content: { application/json: { schema: { type: object, properties: { items: { type: array, items: { $ref: "#/components/schemas/Approval" } } } } } } } }
+  /api/v1/approvals/{approval_id}:
+    get: { responses: { "200": { content: { application/json: { schema: { $ref: "#/components/schemas/Approval" } } } } } }
+  /api/v1/approvals/{approval_id}/vote:
+    post:
+      description: Reviewer only. Needs If-Match. A vote sends nothing to the target.
+      requestBody: { content: { application/json: { schema: { type: object, additionalProperties: false, required: [vote, reason], properties: { vote: { enum: [approve, reject] }, reason: { $ref: "#/components/schemas/VoteReason" } } } } } }
+      responses:
+        "200": { content: { application/json: { schema: { $ref: "#/components/schemas/Approval" } } } }
+        "403": { description: "reason owner_cannot_review, publisher_cannot_review, operator_cannot_review or forbidden" }
+        "409": { description: "reason already_decided or invalidated" }
+        "410": { description: "reason approval_expired" }
+        "412": { description: "reason stale" }
+  /api/v1/health:
+    get:
+      description: Analyst and operator.
+      responses: { "200": { content: { application/json: { schema: { $ref: "#/components/schemas/Health" } } } } }
+components:
+  schemas:
+    Me:
+      type: object
+      properties:
+        person_id: { type: string }
+        display_name: { type: string }
+        tenant: { type: string }
+        roles: { type: array, items: { enum: [analyst, developer, reviewer, operator] } }
+        demo: { type: boolean }
+        features:
+          type: array
+          description: Screens the server supports. Hide the others.
+          items: { enum: [events, agents, integrations, policies, health, approvals, reconcile, mcp] }
+        csrf_token: { type: string }
+        session_expires_at: { type: string }
+    EventPage:
+      type: object
+      properties:
+        items: { type: array, items: { $ref: "#/components/schemas/EventRow" } }
+        next_after_seq: { type: string, description: Highest sequence examined. Use it for polling. }
+        next_before_seq: { type: [string, "null"] }
+        has_more: { type: boolean }
+    EventRow:
+      type: object
+      properties:
+        seq: { type: string }
+        event_id: { type: string }
+        at: { type: string }
+        kind: { type: string, examples: [call.denied] }
+        actor: { type: [string, "null"] }
+        actor_type: { enum: [agent, person, offline_operator, system, verifier] }
+        agent: { type: [string, "null"] }
+        tool: { type: [string, "null"] }
+        call_id: { type: [string, "null"] }
+        decision: { type: [string, "null"] }
+        state: { type: [string, "null"] }
+        reason: { type: [string, "null"] }
+        policy_revision: { type: [string, "null"] }
+        resource: { type: [string, "null"], examples: [INC-1042] }
+    TimelineEvent:
+      allOf:
+        - { $ref: "#/components/schemas/EventRow" }
+        - type: object
+          properties:
+            request_id: { type: [string, "null"] }
+            credential_id: { type: [string, "null"] }
+            safe_summary: { type: object, additionalProperties: true }
+            verified: { type: boolean, description: Covered by a verified independent checkpoint. }
+    CallDetail:
+      type: object
+      properties:
+        call_id: { type: string }
+        request_id: { type: string }
+        credential_id: { type: string }
+        created_at: { type: string }
+        completed_at: { type: [string, "null"] }
+        state: { type: string }
+        decision: { type: string }
+        reason: { type: string }
+        agent: { type: string }
+        agent_id: { type: string }
+        owner: { type: string }
+        tool: { type: string }
+        effect: { enum: [read, write] }
+        resource: { type: string }
+        integration_id: { type: string }
+        integration_revision: { type: integer }
+        policy_revision: { type: string }
+        matched_rules: { type: array, items: { type: string } }
+        safe_summary: { type: object, additionalProperties: true, examples: [{ incident_id: INC-1042, expected_version: 7, resolution: resolved }] }
+        dispatch_reserved: { type: boolean }
+        target_receipt_ref: { type: [string, "null"] }
+        approval_id: { type: [string, "null"] }
+        reconciliation:
+          type: [object, "null"]
+          properties: { effect: { type: string }, receipt_ref: { type: string }, by: { type: string }, at: { type: string } }
+        can_reconcile: { type: boolean }
+        verification: { $ref: "#/components/schemas/Verification" }
+        events: { type: array, items: { $ref: "#/components/schemas/TimelineEvent" } }
+    Verification:
+      type: object
+      properties:
+        status:
+          description: >
+            none means no independent checkpoint exists. verified means the
+            newest event shown is covered. partial means newer events are not
+            covered yet. stale means the last report is over ten minutes old.
+          enum: [none, verified, partial, stale, mismatch]
+        verified_seq: { type: [string, "null"] }
+        reported_at: { type: [string, "null"] }
+    Agent:
+      type: object
+      properties:
+        id: { type: string }
+        name: { type: string }
+        status: { enum: [active, disabled] }
+        owner_id: { type: string }
+        owner: { type: string }
+        epoch: { type: integer }
+        etag: { type: string }
+        created_at: { type: string }
+        last_call_at: { type: [string, "null"] }
+        credentials:
+          type: array
+          items:
+            type: object
+            properties:
+              id: { type: string }
+              kind: { enum: [rest_token, mcp_client] }
+              hint: { type: string, description: Public key ID or OAuth client ID }
+              expires_at: { type: [string, "null"] }
+              state: { enum: [active, expired, revoked] }
+        access:
+          type: array
+          description: The active policy's decision for each registered tool.
+          items: { type: object, properties: { integration: { type: string }, tool: { type: string }, verdict: { $ref: "#/components/schemas/Verdict" } } }
+    IssuedCredential:
+      type: object
+      properties:
+        agent: { $ref: "#/components/schemas/Agent" }
+        token: { type: string, description: Shown once. Never logged. }
+        expires_at: { type: string }
+    Person: { type: object, properties: { id: { type: string }, display_name: { type: string }, roles: { type: array, items: { type: string } }, status: { type: string } } }
+    Integration:
+      type: object
+      properties:
+        id: { type: string, description: Slug used by agents }
+        revision: { type: integer }
+        connector: { type: string, examples: [tickets@1, disabled@1] }
+        dispatch_enabled: { type: boolean }
+        target_label: { type: string }
+        read_credential: { enum: [configured, missing, not_required] }
+        write_credential: { enum: [configured, missing, not_required] }
+        tools: { type: array, items: { type: object, properties: { name: { type: string }, effect: { enum: [read, write] }, minimum_decision: { enum: [allow, require_approval] } } } }
+        mcp:
+          type: [object, "null"]
+          properties: { url: { type: string }, issuer: { type: string }, scope: { type: string }, protocol_version: { type: string }, tools: { type: array, items: { type: string } } }
+    Verdict: { type: object, properties: { decision: { enum: [deny, allow, require_approval] }, reason: { type: string }, rule: { type: [string, "null"] } } }
+    PolicyDocument:
+      type: object
+      additionalProperties: false
+      required: [schema, id, rules]
+      properties:
+        schema: { const: policy/v1 }
+        id: { type: string, pattern: "^[a-z][a-z0-9-]{1,62}$" }
+        rules:
+          type: array
+          maxItems: 100
+          items:
+            type: object
+            additionalProperties: false
+            required: [id, kind, agent_id, integration_id, tool, effect, reason]
+            properties:
+              id: { type: string, pattern: "^[a-z][a-z0-9-]{1,62}$" }
+              kind: { enum: [exact] }
+              agent_id: { type: string, format: uuid }
+              integration_id: { type: string, format: uuid }
+              tool: { type: string }
+              effect: { enum: [deny, allow, require_approval] }
+              reason: { type: string, pattern: "^[a-z][a-z0-9_]{2,62}$" }
+    PolicySummary: { type: object, properties: { revision: { type: string }, digest: { type: string }, publisher: { type: string }, published_at: { type: string }, rule_count: { type: integer }, active: { type: boolean } } }
+    Policy:
+      allOf:
+        - { $ref: "#/components/schemas/PolicySummary" }
+        - type: object
+          properties:
+            etag: { type: string }
+            document: { $ref: "#/components/schemas/PolicyDocument" }
+            labels:
+              type: object
+              description: Display names for the IDs used in the document.
+              properties: { agents: { type: object, additionalProperties: { type: string } }, integrations: { type: object, additionalProperties: { type: string } } }
+    Problem: { type: object, properties: { path: { type: string, examples: ["rules[2].effect"] }, code: { type: string, examples: [below_minimum_decision, unknown_agent, unknown_integration, unknown_tool, duplicate_rule_id, invalid_value, reserved_reason] } } }
+    PolicyProblems: { type: object, properties: { reason: { const: policy_invalid }, problems: { type: array, items: { $ref: "#/components/schemas/Problem" } } } }
+    VoteReason: { enum: [verified_with_requester, matches_ticket, wrong_target, not_needed, insufficient_context, suspicious_request] }
+    Approval:
+      type: object
+      properties:
+        id: { type: string }
+        call_id: { type: string }
+        etag: { type: string }
+        state: { enum: [pending, approved, rejected, consumed, expired, invalidated] }
+        call_state: { type: string }
+        created_at: { type: string }
+        expires_at: { type: string }
+        agent: { type: string }
+        owner: { type: string }
+        tool: { type: string }
+        integration_id: { type: string }
+        integration_revision: { type: integer }
+        target_label: { type: string }
+        ticket_url: { type: [string, "null"], description: Operator-configured link to the ticket at its source }
+        policy_revision: { type: string }
+        matched_rule: { type: string }
+        facts: { type: object, description: Validated arguments, additionalProperties: true }
+        reviewer: { type: [string, "null"] }
+        vote_reason: { type: [string, "null"] }
+        voted_at: { type: [string, "null"] }
+        can_vote: { type: boolean }
+        cannot_vote_reason: { type: [string, "null"] }
+    Health:
+      type: object
+      properties:
+        ready: { type: boolean }
+        started_at: { type: string }
+        dispatch:
+          type: object
+          properties: { status: { enum: [open, awaiting_checkpoint, frozen, disabled] }, since: { type: [string, "null"] }, reason: { type: [string, "null"] } }
+        evidence:
+          type: object
+          properties: { last_seq: { type: string }, last_event_at: { type: [string, "null"] }, verification: { $ref: "#/components/schemas/Verification" } }
+        calls: { type: object, properties: { unknown: { type: integer }, dispatching: { type: integer }, pending_review: { type: integer } } }
+        latency_ms:
+          type: object
+          description: Since process start. gateway excludes target time.
+          properties:
+            samples: { type: integer }
+            gateway: { type: object, properties: { p50: { type: number }, p95: { type: number }, p99: { type: number } } }
+            target: { type: object, properties: { p50: { type: number }, p95: { type: number }, p99: { type: number } } }
+        counters: { type: object, additionalProperties: { type: integer }, examples: [{ unauthenticated: 0, rate_limited: 0 }] }

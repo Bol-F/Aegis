@@ -1,0 +1,116 @@
+openapi: 3.1.0
+info:
+  title: Aegis agent API
+  version: "1"
+  description: >
+    Agents request typed operations here. Every response carries Aegis-Request-ID.
+    Requests are strict. Clients must tolerate new response fields and treat an
+    unknown state as unavailable.
+servers:
+  - url: http://127.0.0.1:8080
+security:
+  - agentToken: []
+paths:
+  /v1/calls:
+    post:
+      operationId: requestCall
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          description: A fresh UUID for each intent. Repeat it only with the same body.
+          schema: { type: string, format: uuid }
+        - name: Aegis-Approval-ID
+          in: header
+          required: false
+          description: Resumes an approved call. Send the original key and body with it.
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CallRequest" }
+      responses:
+        "200": { description: The operation completed, content: { application/json: { schema: { $ref: "#/components/schemas/CallResult" } } } }
+        "202": { description: Held for review or still in progress, content: { application/json: { schema: { $ref: "#/components/schemas/CallResult" } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { description: Denied, content: { application/json: { schema: { $ref: "#/components/schemas/CallResult" } } } }
+        "409": { $ref: "#/components/responses/Error" }
+        "410": { $ref: "#/components/responses/Error" }
+        "413": { $ref: "#/components/responses/Error" }
+        "415": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+        "502": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+        "504": { $ref: "#/components/responses/Error" }
+  /v1/calls/{call_id}:
+    get:
+      operationId: getCall
+      description: Safe status for the calling agent only. Other IDs return 404.
+      parameters:
+        - { name: call_id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200": { description: Current status, content: { application/json: { schema: { $ref: "#/components/schemas/CallResult" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+components:
+  securitySchemes:
+    agentToken: { type: http, scheme: bearer }
+  responses:
+    Error:
+      description: Refused or unavailable. A 503 or 504 is never a policy verdict.
+      content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+  schemas:
+    CallRequest:
+      type: object
+      additionalProperties: false
+      required: [integration_id, tool, arguments]
+      properties:
+        integration_id: { type: string, pattern: "^[a-z][a-z0-9-]{1,62}$" }
+        tool: { type: string, enum: [incident.get, incident.close] }
+        arguments:
+          oneOf:
+            - { $ref: "#/components/schemas/IncidentGet" }
+            - { $ref: "#/components/schemas/IncidentClose" }
+    IncidentGet:
+      type: object
+      additionalProperties: false
+      required: [incident_id]
+      properties:
+        incident_id: { type: string, pattern: "^INC-[0-9]{1,10}$" }
+    IncidentClose:
+      type: object
+      additionalProperties: false
+      required: [incident_id, expected_version, resolution]
+      properties:
+        incident_id: { type: string, pattern: "^INC-[0-9]{1,10}$" }
+        expected_version: { type: integer, minimum: 1, maximum: 2147483647 }
+        resolution: { type: string, enum: [resolved, duplicate] }
+    CallResult:
+      type: object
+      required: [call_id, decision, state, reason, policy_revision]
+      properties:
+        call_id: { type: string, format: uuid }
+        decision: { type: string, enum: [deny, allow, require_approval] }
+        state:
+          type: string
+          enum: [denied, dispatching, succeeded, failed, abandoned, unknown, pending, approved, rejected, expired, invalidated, reconciled]
+        reason: { type: string }
+        policy_revision: { type: string, examples: [p1] }
+        replayed: { type: boolean }
+        result:
+          type: object
+          description: Validated target fields. Present only on the first successful response.
+        approval_id: { type: string, format: uuid }
+        expires_at: { type: string, format: date-time }
+        status_url: { type: string }
+    Error:
+      type: object
+      required: [reason]
+      properties:
+        reason: { type: string }
+        call_id: { type: string, format: uuid }
+        state: { type: string }
+        decision: { type: string }
