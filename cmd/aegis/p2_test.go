@@ -33,6 +33,7 @@ type connected struct {
 	tickets *tickets.Server
 	issuer  *issuer.Issuer
 	server  *httptest.Server
+	login   *httptest.Server
 }
 
 const people = `[
@@ -77,7 +78,7 @@ func newConnected(t *testing.T, change ...func(*Config)) *connected {
 			t.Fatal(err)
 		}
 	}}, change...)...)
-	c := &connected{lab: l, tickets: service, issuer: provider, server: server}
+	c := &connected{lab: l, tickets: service, issuer: provider, server: server, login: login}
 	c.apply(fmt.Sprintf(`{"people":`+people+`,"integrations":`+ticketsIntegration+`}`, issuerURL))
 	return c
 }
@@ -476,9 +477,8 @@ func TestConfigurationChanges(t *testing.T) {
 		}
 	}
 	want(t, otto.do("POST", "/api/v1/policies", `{"document":{"schema":"policy/v1","id":"lab-policy","rules":[],"extra":1}}`, header("If-Match", `"p2"`)), 400, "invalid_request")
-	for _, rules := range []string{``, `,"rules":null`} {
-		want(t, otto.do("POST", "/api/v1/policies", `{"document":{"schema":"policy/v1","id":"lab-policy"`+rules+`}}`, header("If-Match", `"p2"`)), 400, "invalid_request")
-	}
+	want(t, otto.do("POST", "/api/v1/policies", `{"document":{"schema":"policy/v1","id":"lab-policy","rules":null}}`, header("If-Match", `"p2"`)), 400, "invalid_request")
+	want(t, otto.do("POST", "/api/v1/policies", `{"document":{"schema":"policy/v1","id":"lab-policy"}}`, header("If-Match", `"p2"`)), 422, "policy_invalid")
 	preview := otto.do("POST", "/api/v1/policies/preview", c.document())
 	changes := preview.json["changes"].([]any)
 	if preview.json["valid"] != true || len(changes) != 1 || changes[0].(map[string]any)["widens"] != false {

@@ -161,16 +161,10 @@ func build(ctx context.Context, c Config, log *slog.Logger) (*app, error) {
 			return nil, err
 		}
 		if tools, err = mcp.New(mcp.Config{Resource: c.MCP.Resource, Issuer: c.MCP.Issuer, Integration: c.MCP.Integration, Origins: c.MCP.Origins,
-			AuthDeadline: max(c.deadline(), time.Second), Server: version}, auth, core, gw, catalog, metrics); err != nil {
+			AuthDeadline: max(c.deadline(), time.Second), Checks: c.Limits.Concurrent, Server: version}, auth, core, gw, catalog, metrics); err != nil {
 			return nil, err
 		}
-		// Token checks can wait for the issuer. A separate limit keeps them
-		// from using up the capacity of the local tokens.
-		own := http.NewServeMux()
-		tools.Register(own)
-		limited := wire.Limit(own, c.Limits.Concurrent, metrics)
-		agentMux.Handle(mcp.Path, limited)
-		agentMux.Handle(mcp.MetadataPath, limited)
+		tools.Register(agentMux)
 	}
 	a.agent = wire.Guard(wire.Limit(agentMux, outerLimit, metrics), c.Agent.Hosts, metrics, log)
 

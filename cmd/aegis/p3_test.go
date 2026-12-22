@@ -202,6 +202,24 @@ func (l *lab) publicKey() string { return filepath.Join(l.config.SecretsDir, fil
 // checkLedger verifies the whole ledger with the offline check.
 func (l *lab) checkLedger() {
 	l.t.Helper()
+	// Every call record says what its signed events say.
+	reader, before := l.signIn(), ""
+	for {
+		page := reader.do("GET", "/api/v1/events?limit=100"+before, "")
+		seen := map[string]bool{}
+		for _, item := range page.json["items"].([]any) {
+			if call, ok := item.(map[string]any)["call_id"].(string); ok && !seen[call] {
+				seen[call] = true
+				if r := reader.do("GET", "/api/v1/calls/"+call, ""); r.status != 200 || r.json["verification"].(map[string]any)["status"] == "mismatch" {
+					l.t.Errorf("call %s: %d %s", call, r.status, r.body)
+				}
+			}
+		}
+		if page.json["has_more"] != true {
+			break
+		}
+		before = "&before_seq=" + page.json["next_before_seq"].(string)
+	}
 	var out bytes.Buffer
 	if err := export(l.t.Context(), l.config, 0, &out); err != nil {
 		l.t.Fatal(err)

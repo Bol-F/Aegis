@@ -95,10 +95,15 @@ func runVerify(args []string) error {
 	}); err != nil {
 		return err
 	}
-	if save != "" && headPath == "" {
+	if save != "" {
 		// An existing head is evidence. Check against it instead of replacing it.
-		if _, err := os.Stat(save); !errors.Is(err, os.ErrNotExist) {
-			headPath = save
+		if existing, err := os.Stat(save); !errors.Is(err, os.ErrNotExist) {
+			if headPath == "" {
+				headPath = save
+			}
+			if used, usedErr := os.Stat(headPath); err != nil || usedErr != nil || !os.SameFile(existing, used) {
+				return errors.New("--save-head names an existing head that this run would not check, use the same file for --head")
+			}
 		}
 	}
 	report, err := verify(in, headPath, keys)

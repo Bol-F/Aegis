@@ -64,6 +64,9 @@ type Config struct {
 	Origins []string
 	// AuthDeadline bounds token verification.
 	AuthDeadline time.Duration
+	// Checks bounds how many tokens are verified at once. A check can wait for
+	// the issuer and must not use up the capacity of the local tokens.
+	Checks int
 	// Server is the version shown to clients.
 	Server string
 }
@@ -82,7 +85,8 @@ type Enforcer interface {
 
 // Limiter shares the quota and the concurrency limit of the agent listener.
 type Limiter interface {
-	Take(agent uuid.UUID) (release func(), refused model.Reason)
+	Allow(agent uuid.UUID) bool
+	Slot() (release func(), ok bool)
 }
 
 // Server is the MCP endpoint.
@@ -95,6 +99,7 @@ type Server struct {
 	tools     []ports.Tool
 	metadata  []byte
 	challenge string
+	checks    chan struct{}
 }
 
 var _ Limiter = (*gateway.Gateway)(nil)
@@ -106,7 +111,7 @@ func New(cfg Config, auth Authenticator, enforcer Enforcer, limits Limiter, cata
 	if err != nil || u.Host == "" || u.Path != Path || u.RawQuery != "" || u.Fragment != "" {
 		return nil, fmt.Errorf("the MCP resource must be an absolute URL that ends with %s", Path)
 	}
-	s := &Server{cfg: cfg, auth: auth, enforce: enforcer, limits: limits, metrics: metrics}
+	s := &Server{cfg: cfg, auth: auth, enforce: enforcer, limits: limits, metrics: metrics, checks: make(chan struct{}, cfg.Checks)}
 	for _, t := range catalog.Tools() {
 		if t.Effect == model.Read && t.MinimumDecision == model.Allow {
 			s.tools = append(s.tools, t)
@@ -214,23 +219,23 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	release, refused := s.limits.Take(caller.AgentID)
-	if refused != "" {
-		message := "Too many concurrent requests"
-		if refused == model.ReasonRateLimited {
-			w.Header().Set("Retry-After", "1")
-			message = "Too many requests"
-		}
-		fail(w, nil, &failure{status: gateway.RefusalStatus(refused), code: codeUnavailable, message: message})
+	if !s.limits.Allow(caller.AgentID) {
+		w.Header().Set("Retry-After", "1")
+		fail(w, nil, &failure{status: http.StatusTooManyRequests, code: codeUnavailable, message: "Too many requests"})
 		return
 	}
-	defer release()
 	// Only a known client within its quota may make the server wait for a body.
 	body, err := wire.ReadJSON(w, r, gateway.BodyLimit)
 	if err != nil {
 		s.refuseBody(w, err)
 		return
 	}
+	release, ok := s.limits.Slot()
+	if !ok {
+		fail(w, nil, &failure{status: http.StatusServiceUnavailable, code: codeUnavailable, message: "Too many concurrent requests"})
+		return
+	}
+	defer release()
 	if !accepts(r) {
 		fail(w, nil, &failure{status: http.StatusNotAcceptable, code: codeInvalid, message: "Accept must list application/json and text/event-stream"})
 		return
@@ -309,6 +314,14 @@ func (s *Server) authenticate(w http.ResponseWriter, r *http.Request) (model.Cal
 			return refuse(http.StatusUnauthorized, "invalid_token")
 		}
 		return refuse(http.StatusUnauthorized, "")
+	}
+	select {
+	case s.checks <- struct{}{}:
+		defer func() { <-s.checks }()
+	default:
+		s.metrics.Count(telemetry.Overloaded)
+		unavailable(w, nil)
+		return model.Caller{}, false
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), s.cfg.AuthDeadline)
 	defer cancel()

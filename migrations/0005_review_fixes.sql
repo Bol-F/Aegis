@@ -57,9 +57,11 @@ BEGIN
     RETURN FOUND;
 END $$;
 
--- A confirmed position must name an event that is really stored. The database
--- checks this and sets the time, so the management role alone cannot stand in
--- for the verifier. It returns false if the stored event differs.
+-- A confirmed position must name an event that is really stored, and the
+-- database sets the time. One forged row could otherwise satisfy every later
+-- start and block the verifier. The role can still confirm what is stored now,
+-- because the same process serves the verifier and the browser. It returns
+-- false if the stored event differs.
 CREATE FUNCTION aegis.record_checkpoint(p_id uuid, p_seq bigint, p_tag bytea, p_status text, p_verifier text) RETURNS boolean
 LANGUAGE plpgsql SECURITY DEFINER
 SET search_path = pg_catalog, pg_temp

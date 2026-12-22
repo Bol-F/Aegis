@@ -267,6 +267,21 @@ func (s *Server) call(w http.ResponseWriter, r *http.Request, p identity.Princip
 	wire.JSON(w, http.StatusOK, detail)
 }
 
+// matches reports whether the record of a call says what its newest signed
+// event says. The record itself carries no signature.
+func matches(c ports.CallRecord, events []ports.StoredEvent) bool {
+	for _, e := range slices.Backward(events) {
+		_, rec, err := project(e)
+		if err != nil {
+			return false
+		}
+		if rec.State != nil {
+			return *rec.State == c.State && text(rec.Decision) == c.Decision && text(rec.Reason) == c.Reason
+		}
+	}
+	return false
+}
+
 func (s *Server) callDetail(r *http.Request, p identity.Principal, id uuid.UUID) (callDetail, error) {
 	c, err := s.evidence.Call(r.Context(), id)
 	if err != nil {
@@ -283,6 +298,15 @@ func (s *Server) callDetail(r *http.Request, p identity.Principal, id uuid.UUID)
 	assurance, err := s.store.Assurance(r.Context())
 	if err != nil {
 		return callDetail{}, err
+	}
+	consistent := matches(c, page.Items)
+	if !consistent {
+		// The call may have moved between the two reads.
+		now, err := s.evidence.Call(r.Context(), id)
+		if err != nil {
+			return callDetail{}, err
+		}
+		consistent, c = matches(now, page.Items) || now.State != c.State, now
 	}
 	if c.Overdue {
 		c.State, c.Reason = string(model.StateExpired), string(model.ReasonApprovalExpired)
@@ -313,7 +337,7 @@ func (s *Server) callDetail(r *http.Request, p identity.Principal, id uuid.UUID)
 	}
 	out.Verification = verification(assurance, last)
 	switch {
-	case proven == evidence.Forged:
+	case proven == evidence.Forged, !consistent:
 		out.Verification.Status = "mismatch"
 	case proven == evidence.Foreign && out.Verification.Status == "verified":
 		out.Verification.Status = "partial"

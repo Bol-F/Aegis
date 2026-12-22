@@ -82,7 +82,7 @@ func (g *Gateway) Register(mux *http.ServeMux) {
 
 // authenticate applies the credential, quota and concurrency checks in the
 // documented order. It answers the request itself when it returns false.
-func (g *Gateway) authenticate(w http.ResponseWriter, r *http.Request) (caller model.Caller, release func(), ok bool) {
+func (g *Gateway) authenticate(w http.ResponseWriter, r *http.Request) (caller model.Caller, ok bool) {
 	ctx, cancel := context.WithTimeout(r.Context(), g.limits.AuthDeadline)
 	defer cancel()
 	caller, err := g.auth.Authenticate(ctx, wire.Bearer(r))
@@ -91,46 +91,60 @@ func (g *Gateway) authenticate(w http.ResponseWriter, r *http.Request) (caller m
 		g.metrics.Count(telemetry.Unauthenticated)
 		w.Header().Set("WWW-Authenticate", `Bearer realm="aegis"`)
 		wire.Fail(w, http.StatusUnauthorized, model.ReasonUnauthenticated)
-		return caller, nil, false
+		return caller, false
 	case errors.Is(err, ports.ErrBusy):
 		g.metrics.Count(telemetry.Overloaded)
 		wire.Fail(w, http.StatusServiceUnavailable, model.ReasonOverloaded)
-		return caller, nil, false
+		return caller, false
 	case err != nil:
 		g.metrics.Count(telemetry.StorageUnavailable)
 		wire.Fail(w, http.StatusServiceUnavailable, model.ReasonStorageUnavailable)
-		return caller, nil, false
+		return caller, false
 	}
-	release, reason := g.Take(caller.AgentID)
-	if reason != "" {
-		if reason == model.ReasonRateLimited {
-			w.Header().Set("Retry-After", "1")
-		}
-		wire.Fail(w, RefusalStatus(reason), reason)
-		return caller, nil, false
+	if !g.Allow(caller.AgentID) {
+		w.Header().Set("Retry-After", "1")
+		wire.Fail(w, http.StatusTooManyRequests, model.ReasonRateLimited)
+		return caller, false
 	}
-	return caller, release, true
+	return caller, true
 }
 
-// Take applies the agent's quota and takes a concurrency slot. Every transport
-// shares both, so an agent gains nothing by switching between them.
-func (g *Gateway) Take(agent uuid.UUID) (release func(), refused model.Reason) {
-	if !g.quota.Allow(agent) {
+// Allow applies the agent's quota. Every transport shares it, so an agent
+// gains nothing by switching between them.
+func (g *Gateway) Allow(agent uuid.UUID) bool {
+	ok := g.quota.Allow(agent)
+	if !ok {
 		g.metrics.Count(telemetry.RateLimited)
-		return nil, model.ReasonRateLimited
 	}
+	return ok
+}
+
+// Slot takes one of the shared concurrency slots. A request takes it only once
+// its body has arrived, so a slow sender holds nothing that others need.
+func (g *Gateway) Slot() (release func(), ok bool) {
 	select {
 	case g.slots <- struct{}{}:
-		return func() { <-g.slots }, ""
+		return func() { <-g.slots }, true
 	default:
 		g.metrics.Count(telemetry.Overloaded)
-		return nil, model.ReasonOverloaded
+		return nil, false
 	}
+}
+
+func (g *Gateway) slot(w http.ResponseWriter) (release func(), ok bool) {
+	if release, ok = g.Slot(); !ok {
+		wire.Fail(w, http.StatusServiceUnavailable, model.ReasonOverloaded)
+	}
+	return release, ok
 }
 
 // getCall returns the safe status of the caller's own call.
 func (g *Gateway) getCall(w http.ResponseWriter, r *http.Request) {
-	caller, release, ok := g.authenticate(w, r)
+	caller, ok := g.authenticate(w, r)
+	if !ok {
+		return
+	}
+	release, ok := g.slot(w)
 	if !ok {
 		return
 	}
@@ -166,16 +180,20 @@ func (g *Gateway) postCall(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Only a known agent within its quota may make the gateway wait for a body.
-	caller, release, ok := g.authenticate(w, r)
+	caller, ok := g.authenticate(w, r)
 	if !ok {
 		return
 	}
-	defer release()
 	body, err := wire.ReadJSON(w, r, BodyLimit)
 	if err != nil {
 		g.refuseBody(w, err)
 		return
 	}
+	release, ok := g.slot(w)
+	if !ok {
+		return
+	}
+	defer release()
 	req, err := g.decode(r, body)
 	if err != nil {
 		g.enforce.Reject(r.Context(), caller, wire.RequestID(r.Context()), strict.Code(err))

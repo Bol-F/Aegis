@@ -94,7 +94,8 @@ func TestCheckReportsEveryProblem(t *testing.T) {
 		{"unknown effect", bad(func(r *rules.Rule) { r.Effect = "log_only" }), Problem{"rules[0].effect", InvalidValue}},
 		{"reserved reason", bad(func(r *rules.Rule) { r.Reason = "no_grant" }), Problem{"rules[0].reason", ReservedReason}},
 		{"params on exact", bad(func(r *rules.Rule) { r.Params = []byte(`{}`) }), Problem{"rules[0].params", InvalidValue}},
-		{"schema", Document{Schema: "policy/v2", ID: "lab-policy"}, Problem{"schema", InvalidValue}},
+		{"schema", Document{Schema: "policy/v2", ID: "lab-policy", Rules: []rules.Rule{}}, Problem{"schema", InvalidValue}},
+		{"no list", Document{Schema: Schema, ID: "lab-policy"}, Problem{"rules", InvalidValue}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

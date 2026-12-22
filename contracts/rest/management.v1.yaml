@@ -48,7 +48,7 @@ paths:
       description: >
         Omit both cursors for the newest page, newest first. before_seq pages
         backward, newest first. after_seq pages forward, oldest first. Poll with
-        after_seq set to the last next_after_seq. One page examines a bounded
+        after_seq set to the highest next_after_seq received so far. One page examines a bounded
         number of events, so with a filter it can be short or empty and still
         have more. Continue while has_more is true. Roles analyst and operator
         see the tenant. A developer sees calls of owned agents.
@@ -192,7 +192,7 @@ components:
       type: object
       properties:
         items: { type: array, items: { $ref: "#/components/schemas/EventRow" } }
-        next_after_seq: { type: string, description: Highest sequence examined. Nothing above it was skipped. Use it for polling. }
+        next_after_seq: { type: string, description: Highest sequence examined. Nothing above it was skipped. Poll with the highest value received so far. }
         next_before_seq: { type: [string, "null"], description: Continues toward older events. Null at the start of the ledger. }
         has_more: { type: boolean }
     EventRow:

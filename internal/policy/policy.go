@@ -68,10 +68,6 @@ func Parse(data []byte) (Document, error) {
 	if err := strict.Decode(data, &doc); err != nil {
 		return Document{}, err
 	}
-	// A forgotten list must not publish a policy that denies everything.
-	if doc.Rules == nil {
-		return Document{}, strict.Fail(strict.InvalidValue)
-	}
 	return doc, nil
 }
 
@@ -103,7 +99,9 @@ func Check(doc Document, registry *rules.Registry, refs References) []Problem {
 	if !idPattern.MatchString(doc.ID) {
 		add("id", InvalidValue)
 	}
-	if len(doc.Rules) > MaxRules {
+	// A forgotten list must not publish a policy that denies everything. An
+	// empty list says so.
+	if doc.Rules == nil || len(doc.Rules) > MaxRules {
 		add("rules", InvalidValue)
 		return out
 	}

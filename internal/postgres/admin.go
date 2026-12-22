@@ -2,8 +2,6 @@ package postgres
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"slices"
@@ -21,6 +19,9 @@ type Changes struct {
 	People       []PersonState
 	Integrations []IntegrationState
 	Workloads    []WorkloadState
+	// Identify turns a sign-in identity into a value that proves a change but
+	// does not reveal the identity.
+	Identify func(issuer, subject string) string
 }
 
 // WorkloadState is the desired state of one OAuth client.
@@ -54,7 +55,7 @@ func (s OwnerStore) Apply(ctx context.Context, in Changes, record Append) ([]str
 		if err := lockConfiguration(ctx, tx); err != nil {
 			return err
 		}
-		a := applier{tx: tx, record: func(e model.Event) error {
+		a := applier{tx: tx, identify: in.Identify, record: func(e model.Event) error {
 			e.ActorType = model.ActorOffline
 			return record(ctx, ledger{tx}, e)
 		}}
@@ -98,20 +99,12 @@ type applier struct {
 	tx     pgx.Tx
 	record func(model.Event) error
 	done   []string
+
+	identify func(issuer, subject string) string
 }
 
 func (a *applier) note(format string, args ...any) {
 	a.done = append(a.done, fmt.Sprintf(format, args...))
-}
-
-// identityDigest lets the ledger prove a changed sign-in identity without
-// storing it. It is empty for a person who cannot sign in.
-func identityDigest(issuer, subject string) string {
-	if subject == "" {
-		return ""
-	}
-	sum := sha256.Sum256([]byte(issuer + "\x00" + subject))
-	return hex.EncodeToString(sum[:])
 }
 
 func (a *applier) person(ctx context.Context, p PersonState) error {
@@ -131,7 +124,7 @@ func (a *applier) person(ctx context.Context, p PersonState) error {
 		}
 		a.note("added person %s", p.Slug)
 		if err := a.record(model.Event{Kind: model.KindMembershipChanged, SafeSummary: summary(map[string]any{
-			"change": "created", "status": status, "identity": identityDigest(p.Issuer, p.Subject)})}); err != nil {
+			"change": "created", "status": status, "identity": a.identify(p.Issuer, p.Subject)})}); err != nil {
 			return err
 		}
 	case err != nil:
@@ -157,7 +150,7 @@ func (a *applier) person(ctx context.Context, p PersonState) error {
 		if issuer != p.Issuer || subject != p.Subject {
 			// Whoever signs in as this person is now someone else.
 			changes = append(changes, "identity")
-			fields["identity_before"], fields["identity"] = identityDigest(issuer, subject), identityDigest(p.Issuer, p.Subject)
+			fields["identity_before"], fields["identity"] = a.identify(issuer, subject), a.identify(p.Issuer, p.Subject)
 		}
 		fields["change"] = strings.Join(changes, ",")
 		if err := a.record(model.Event{Kind: model.KindMembershipChanged, SafeSummary: summary(fields)}); err != nil {

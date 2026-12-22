@@ -39,6 +39,7 @@ func TestStalledBodies(t *testing.T) {
 		}
 		return conn
 	}
+	token := p.token()
 	var wait sync.WaitGroup
 	for i := range 2 * outerLimit {
 		conn := open([]string{"/v1/calls", "/mcp"}[i%2], "")
@@ -55,8 +56,22 @@ func TestStalledBodies(t *testing.T) {
 		t.Fatalf("another agent: %d %s", r.status, r.body)
 	}
 
-	// An agent that stalls loses its slot after a second.
+	// An agent that stalls holds none of the shared slots.
 	conn := open("/v1/calls", "Authorization: Bearer "+p.secret(fileAgentToken)+"\r\n")
+	for i := range 2 * p.config.Limits.Concurrent {
+		if i%2 == 0 {
+			open("/v1/calls", "Authorization: Bearer "+p.secret(fileAgentToken)+"\r\n")
+		} else {
+			open("/mcp", "Authorization: Bearer "+token+"\r\n")
+		}
+	}
+	time.Sleep(200 * time.Millisecond)
+	if r := p.call(closeBody); r.status != 403 || r.json["state"] != "denied" {
+		t.Errorf("while an agent stalls: %d %s", r.status, r.body)
+	}
+	if r := p.read(p.token()); r.status != 200 {
+		t.Errorf("MCP while an agent stalls: %d %s", r.status, r.body)
+	}
 	started := time.Now()
 	_ = conn.SetReadDeadline(started.Add(8 * time.Second))
 	res, err := http.ReadResponse(bufio.NewReader(conn), nil)
@@ -141,6 +156,54 @@ func TestHangingProvider(t *testing.T) {
 		}
 		if live, ready := c.manage("GET", "/livez", ""), c.manage("GET", "/readyz", ""); live.status != 200 || ready.status != 200 {
 			t.Fatalf("probes: %d %d", live.status, ready.status)
+		}
+	}
+	close(release)
+	wait.Wait()
+}
+
+// A provider that stalls while it exchanges the code affects sign-in only.
+func TestHangingExchange(t *testing.T) {
+	c := newConnected(t)
+	reader := c.signIn()
+	provider, release := c.login.Config.Handler, make(chan struct{})
+	var waiting atomic.Int32
+	c.login.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/token" {
+			waiting.Add(1)
+			select {
+			case <-release:
+			case <-r.Context().Done():
+			}
+			return
+		}
+		provider.ServeHTTP(w, r)
+	})
+	var wait sync.WaitGroup
+	type attempt struct {
+		callback string
+		cookie   *http.Cookie
+	}
+	var attempts []attempt
+	for range 2 * outerLimit {
+		location, cookie := c.begin()
+		callback, err := c.issuer.SignIn(location, "lab-operator")
+		if err != nil {
+			t.Fatal(err)
+		}
+		attempts = append(attempts, attempt{callback, cookie})
+	}
+	for _, a := range attempts {
+		wait.Go(func() { c.finish(a.callback, a.cookie) })
+	}
+	for deadline := time.Now().Add(3 * time.Second); waiting.Load() < signInLimit; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("%d exchanges are open", waiting.Load())
+		}
+	}
+	for range 20 {
+		if me, ready := reader.do("GET", "/api/v1/me", ""), c.manage("GET", "/readyz", ""); me.status != 200 || ready.status != 200 {
+			t.Fatalf("me %d, ready %d", me.status, ready.status)
 		}
 	}
 	close(release)

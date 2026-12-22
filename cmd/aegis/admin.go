@@ -2,6 +2,9 @@ package main
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"flag"
 	"fmt"
@@ -148,6 +151,11 @@ func apply(ctx context.Context, c Config, path string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
+	key, err := c.key(fileBindingKey)
+	if err != nil {
+		return nil, err
+	}
+	changes.Identify = func(issuer, subject string) string { return identityDigest(key, issuer, subject) }
 	store, writer, closeDB, err := c.owner(ctx)
 	if err != nil {
 		return nil, err
@@ -156,6 +164,18 @@ func apply(ctx context.Context, c Config, path string) ([]string, error) {
 	ctx, cancel := context.WithTimeout(ctx, maintenanceTimeout)
 	defer cancel()
 	return store.Apply(ctx, changes, writer.Append)
+}
+
+// identityDigest is keyed, because an exported ledger would otherwise let
+// anyone test a guessed address or name. It is empty for a person who cannot
+// sign in.
+func identityDigest(key []byte, issuer, subject string) string {
+	if subject == "" {
+		return ""
+	}
+	mac := hmac.New(sha256.New, key)
+	mac.Write([]byte("aegis.identity.v1\x00" + issuer + "\x00" + subject))
+	return hex.EncodeToString(mac.Sum(nil))
 }
 
 // owner opens the owner role together with the signing key.

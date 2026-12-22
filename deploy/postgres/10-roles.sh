@@ -30,5 +30,17 @@ REVOKE ALL ON DATABASE aegis FROM PUBLIC;
 GRANT CONNECT ON DATABASE aegis TO aegis_owner, aegis_enforce, aegis_manage, aegis_export;
 REVOKE ALL ON DATABASE postgres FROM PUBLIC;
 SQL
-psql -v ON_ERROR_STOP=1 --no-psqlrc --quiet --username "$POSTGRES_USER" --dbname aegis \
-    -c 'REVOKE ALL ON SCHEMA public FROM PUBLIC'
+psql -v ON_ERROR_STOP=1 --no-psqlrc --quiet --username "$POSTGRES_USER" --dbname aegis <<'SQL'
+REVOKE ALL ON SCHEMA public FROM PUBLIC;
+-- Aegis orders configuration changes with advisory locks. Any role could
+-- otherwise hold one and stop every decision, even the export role.
+DO $$
+DECLARE f regprocedure;
+BEGIN
+    FOR f IN SELECT p.oid FROM pg_proc p WHERE p.pronamespace = 'pg_catalog'::regnamespace AND p.proname ~ '^pg_(try_)?advisory_' LOOP
+        EXECUTE format('REVOKE EXECUTE ON FUNCTION %s FROM PUBLIC', f);
+        EXECUTE format('GRANT EXECUTE ON FUNCTION %s TO aegis_owner', f);
+    END LOOP;
+END $$;
+GRANT EXECUTE ON FUNCTION pg_advisory_xact_lock(bigint) TO aegis_enforce;
+SQL

@@ -67,6 +67,28 @@ func TestConfirmedHistory(t *testing.T) {
 	}
 }
 
+// The record of a call carries no signature, so it is compared with its events.
+func TestChangedRecord(t *testing.T) {
+	c := newReviewed(t)
+	id := c.call(getBody).json["call_id"].(string)
+	status := func() any {
+		return c.otto.do("GET", "/api/v1/calls/"+id, "").json["verification"].(map[string]any)["status"]
+	}
+	if got := status(); got != "none" {
+		t.Fatalf("before: %v", got)
+	}
+	for _, change := range []string{`reason = 'no_grant'`, `state = 'failed'`, `state = 'denied', decision = 'deny', dispatched_at = NULL`} {
+		c.rewrite(`UPDATE aegis.calls SET `+change+` WHERE id = $1`, id)
+		if got := status(); got != "mismatch" {
+			t.Errorf("%s: %v", change, got)
+		}
+		c.rewrite(`UPDATE aegis.calls SET state = 'succeeded', decision = 'allow', reason = 'completed', dispatched_at = created_at WHERE id = $1`, id)
+	}
+	if got := status(); got != "none" {
+		t.Errorf("after the repair: %v", got)
+	}
+}
+
 // A long ledger is confirmed in several ranges and reported once.
 func TestLongLedger(t *testing.T) {
 	w := newWatched(t)
@@ -149,6 +171,11 @@ func TestSavedHead(t *testing.T) {
 	}
 	if now, _ := os.ReadFile(head); !bytes.Equal(saved, now) {
 		t.Error("the saved head was replaced")
+	}
+	other := filepath.Join(dir, "other.json")
+	write(t, other, string(saved))
+	if err := runVerify([]string{"--in", file, "--head", other, "--save-head", head, "--key", l.publicKey()}); err == nil || !strings.Contains(err.Error(), "--save-head") {
+		t.Errorf("a second head that nobody checks: %v", err)
 	}
 	old, err := loadHead(head)
 	if err != nil {
