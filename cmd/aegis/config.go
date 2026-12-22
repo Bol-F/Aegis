@@ -35,6 +35,23 @@ type Config struct {
 	// Targets are the approved destinations by name.
 	Targets map[string]TargetConfig `json:"targets"`
 	OIDC    *OIDCConfig             `json:"oidc"`
+	// Verifier serves the independent evidence job.
+	Verifier *VerifierConfig `json:"verifier_listener"`
+	// CheckpointsRequired keeps dispatch closed after each start until the
+	// verifier has confirmed the ledger.
+	CheckpointsRequired bool `json:"checkpoints_required"`
+}
+
+// VerifierConfig describes the evidence listener. It always uses mutual TLS.
+type VerifierConfig struct {
+	Address string   `json:"address"`
+	Hosts   []string `json:"hosts"`
+	TLSCert string   `json:"tls_cert"`
+	TLSKey  string   `json:"tls_key"`
+	// ClientCA issues the verifier's certificate and ClientName is its common
+	// name.
+	ClientCA   string `json:"client_ca"`
+	ClientName string `json:"client_name"`
 }
 
 // DatabaseConfig locates PostgreSQL. Role names are fixed.
@@ -127,22 +144,52 @@ func (c *Config) validate() error {
 		if _, err := c.networks(name, t); err != nil {
 			return err
 		}
+		if err := c.validateTicketURL(name, t.TicketURL); err != nil {
+			return err
+		}
+	}
+	if err := c.validateVerifier(); err != nil {
+		return err
 	}
 	return c.validateOIDC()
 }
 
-func (c *Config) validateListener(name string, l ListenerConfig) error {
-	host, _, err := net.SplitHostPort(l.Address)
-	if err != nil || len(l.Hosts) == 0 {
+func (c *Config) validateVerifier() error {
+	v := c.Verifier
+	if v == nil {
+		if c.CheckpointsRequired {
+			return errors.New("checkpoints_required needs verifier_listener")
+		}
+	} else if v.TLSCert == "" || v.TLSKey == "" || v.ClientCA == "" || v.ClientName == "" {
+		return errors.New("verifier_listener needs tls_cert, tls_key, client_ca and client_name")
+	} else if err := exactHosts("verifier_listener", v.Address, v.Hosts); err != nil {
+		return err
+	}
+	if c.Mode == modePilot && !c.CheckpointsRequired {
+		return errors.New("pilot mode needs checkpoints_required")
+	}
+	return nil
+}
+
+func exactHosts(name, address string, hosts []string) error {
+	if _, _, err := net.SplitHostPort(address); err != nil || len(hosts) == 0 {
 		return fmt.Errorf("%s needs an address and at least one accepted host", name)
 	}
-	if name == "management_listener" && len(l.Origins) == 0 {
-		return fmt.Errorf("%s needs at least one accepted origin", name)
-	}
-	for _, h := range l.Hosts {
+	for _, h := range hosts {
 		if h != strings.ToLower(h) || strings.ContainsAny(h, "*/ ") {
 			return fmt.Errorf("%s hosts must be exact lower-case names", name)
 		}
+	}
+	return nil
+}
+
+func (c *Config) validateListener(name string, l ListenerConfig) error {
+	if err := exactHosts(name, l.Address, l.Hosts); err != nil {
+		return err
+	}
+	host, _, _ := net.SplitHostPort(l.Address)
+	if name == "management_listener" && len(l.Origins) == 0 {
+		return fmt.Errorf("%s needs at least one accepted origin", name)
 	}
 	secure := l.TLSCert != "" && l.TLSKey != ""
 	if (l.TLSCert != "") != (l.TLSKey != "") {

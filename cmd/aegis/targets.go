@@ -26,6 +26,34 @@ type TargetConfig struct {
 	Networks []string `json:"networks"`
 	// Credentials maps names to files in secrets_dir.
 	Credentials map[string]string `json:"credentials"`
+	// TicketURL is an optional link for reviewers. It must contain one
+	// "{resource}". It lives here and not in the database, so a changed row
+	// cannot send a reviewer to another site.
+	TicketURL string `json:"ticket_url"`
+}
+
+const resourcePlaceholder = "{resource}"
+
+func (c *Config) validateTicketURL(name, link string) error {
+	if link == "" {
+		return nil
+	}
+	u, err := url.Parse(strings.Replace(link, resourcePlaceholder, "x", 1))
+	if err != nil || u.Host == "" || u.User != nil || strings.Count(link, resourcePlaceholder) != 1 ||
+		(u.Scheme != "https" && (c.Mode != modeDemo || u.Scheme != "http" || !loopbackHost(u.Hostname()))) {
+		return fmt.Errorf("target %s needs an HTTPS ticket_url with one %s, or HTTP on a loopback name in demo mode", name, resourcePlaceholder)
+	}
+	return nil
+}
+
+// ticketLink builds the reviewer's link for one resource.
+func (c *Config) ticketLink(in ports.Integration, resource string) *string {
+	link := c.Targets[in.TargetRef].TicketURL
+	if link == "" {
+		return nil
+	}
+	link = strings.Replace(link, resourcePlaceholder, url.PathEscape(resource), 1)
+	return &link
 }
 
 // OIDCConfig is the pre-registered browser client.

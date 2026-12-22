@@ -148,8 +148,11 @@ func Verify(r io.Reader, trusted Trusted, head *SavedHead) Report {
 	first, errFirst := parseSeq(m.FirstSeq)
 	last, errLast := parseSeq(m.LastSeq)
 	prev, errPrev := hex.DecodeString(m.PreviousTag)
-	if errFirst != nil || errLast != nil || errPrev != nil || len(prev) != TagSize || first < 1 || last < first-1 {
+	if errFirst != nil || errLast != nil || errPrev != nil || len(prev) != TagSize || first < 1 {
 		return Report{Status: Mismatch, Detail: "the manifest is not valid"}
+	}
+	if last < first-1 {
+		return Report{Status: Mismatch, BadSeq: last + 1, Detail: fmt.Sprintf("the ledger ends at %d, before the requested range", last)}
 	}
 
 	var headSeq int64

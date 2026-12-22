@@ -31,6 +31,8 @@ type Config struct {
 	Deadline time.Duration
 	// Dispatches bounds how many target requests may be active at once.
 	Dispatches int
+	// Gate is nil if independent checkpoints are not required.
+	Gate *model.Gate
 }
 
 // Service is the enforcement core.
@@ -62,6 +64,8 @@ type Request struct {
 	IntegrationSlug string
 	Tool            ports.Tool
 	Args            model.Arguments
+	// ApprovalID resumes a reviewed call. It is nil for an ordinary request.
+	ApprovalID uuid.UUID
 }
 
 // Result is what a caller may learn about its request.
@@ -84,6 +88,14 @@ type refusal struct {
 }
 
 func (r *refusal) Error() string { return "refused: " + r.code }
+
+func refuse(reason model.Reason) error { return &refusal{reason, string(reason)} }
+
+// closedError means that nothing may be dispatched at the moment. It is not a
+// decision about the request.
+type closedError struct{ reason model.Reason }
+
+func (c *closedError) Error() string { return "dispatch closed: " + string(c.reason) }
 
 // errPermit means that policy allowed something that cannot be dispatched.
 var errPermit = errors.New("permit without a dispatch path")
@@ -157,37 +169,29 @@ func (s *Service) admit(ctx context.Context, tx ports.EnforceTx, caller model.Ca
 
 	stored, err := tx.CallByRetryKey(ctx, caller.AgentID, retry)
 	if err == nil {
-		out.Result, err = s.replay(stored, agent, fingerprint, cfg.DatabaseTime)
-		return out, err
+		if out.Result, err = s.replay(stored, agent, fingerprint, cfg.DatabaseTime); err != nil || req.ApprovalID == uuid.Nil() {
+			return out, err
+		}
+		return s.resume(ctx, tx, admitted{cfg, caller, agent, integration, req}, stored.ID)
 	}
 	if !errors.Is(err, ports.ErrNotFound) {
 		return out, err
 	}
+	if req.ApprovalID != uuid.Nil() {
+		// A grant belongs to the call that asked for it, never to a new one.
+		return out, refuse(model.ReasonApprovalMismatch)
+	}
 
-	if cfg.ActiveRevision == 0 {
-		return out, errPolicy
-	}
-	revision, err := tx.Policy(ctx, cfg.ActiveRevision)
-	if errors.Is(err, ports.ErrNotFound) {
-		return out, errPolicy
-	}
+	revision, verdict, err := s.evaluate(ctx, tx, cfg, agent, integration, req)
 	if err != nil {
 		return out, err
-	}
-	compiled, err := policy.Compile(revision.Content, revision.Digest, s.registry)
-	if err != nil {
-		return out, errPolicy
-	}
-	verdict := policy.Verdict{Decision: model.Deny, Reason: model.ReasonAgentInactive}
-	if agent.Active {
-		verdict = compiled.Evaluate(rules.Input{AgentID: agent.ID, IntegrationID: integration.ID, Tool: req.Tool.Name, Resource: req.Args.Resource()}, req.Tool.MinimumDecision)
 	}
 	state, kind := model.StateDenied, model.KindCallDenied
 	var ready *permit
 	switch verdict.Decision {
 	case model.Deny:
 	case model.Allow:
-		if ready, err = s.prepare(integration, req.Tool); err != nil {
+		if ready, err = s.prepare(cfg, integration, req.Tool); err != nil {
 			return out, err
 		}
 		defer func() {
@@ -197,7 +201,13 @@ func (s *Service) admit(ctx context.Context, tx ports.EnforceTx, caller model.Ca
 		}()
 		state, kind = model.StateDispatching, model.KindCallPermitted
 	default:
-		return out, errPermit
+		if err := s.dispatchable(cfg, integration, req.Tool); err != nil {
+			return out, err
+		}
+		if err := s.room(ctx, tx, integration.ID, req.Args.Resource(), agent.ID); err != nil {
+			return out, err
+		}
+		state, kind, verdict.Reason = model.StatePending, model.KindApprovalRequested, model.ReasonApprovalRequired
 	}
 	call := model.Call{
 		ID: uuid.New(), AgentID: agent.ID, CredentialID: caller.CredentialID, CredentialEpoch: caller.Epoch,
@@ -209,6 +219,9 @@ func (s *Service) admit(ctx context.Context, tx ports.EnforceTx, caller model.Ca
 		RequestID: req.RequestID,
 	}
 	inserted, err := tx.InsertCall(ctx, call)
+	if errors.Is(err, ports.ErrReviewOpen) {
+		return out, refuse(model.ReasonReviewPending)
+	}
 	if err != nil {
 		return out, err
 	}
@@ -221,6 +234,11 @@ func (s *Service) admit(ctx context.Context, tx ports.EnforceTx, caller model.Ca
 		out.Result, err = s.replay(stored, agent, fingerprint, cfg.DatabaseTime)
 		return out, err
 	}
+	if state == model.StatePending {
+		if call, err = s.request(ctx, tx, call, agent, integration, req.Args); err != nil {
+			return out, err
+		}
+	}
 	if err := s.ledger.Append(ctx, tx, callEvent(call, kind, req.RequestID)); err != nil {
 		return out, err
 	}
@@ -230,6 +248,29 @@ func (s *Service) admit(ctx context.Context, tx ports.EnforceTx, caller model.Ca
 		out.permit = ready
 	}
 	return out, nil
+}
+
+// evaluate applies the active policy to one request.
+func (s *Service) evaluate(ctx context.Context, tx ports.EnforceTx, cfg model.Config, agent ports.Agent, integration ports.Integration, req Request) (model.PolicyRevision, policy.Verdict, error) {
+	none := policy.Verdict{Decision: model.Deny, Reason: model.ReasonAgentInactive}
+	if cfg.ActiveRevision == 0 {
+		return model.PolicyRevision{}, none, errPolicy
+	}
+	revision, err := tx.Policy(ctx, cfg.ActiveRevision)
+	if errors.Is(err, ports.ErrNotFound) {
+		return revision, none, errPolicy
+	}
+	if err != nil {
+		return revision, none, err
+	}
+	compiled, err := policy.Compile(revision.Content, revision.Digest, s.registry)
+	if err != nil {
+		return revision, none, errPolicy
+	}
+	if !agent.Active {
+		return revision, none, nil
+	}
+	return revision, compiled.Evaluate(rules.Input{AgentID: agent.ID, IntegrationID: integration.ID, Tool: req.Tool.Name, Resource: req.Args.Resource()}, req.Tool.MinimumDecision), nil
 }
 
 // replay answers a repeated retry key from the stored call.
@@ -242,6 +283,7 @@ func (s *Service) replay(stored model.Call, agent ports.Agent, fingerprint []byt
 	case now.Sub(stored.CreatedAt) > RetryWindow:
 		return Result{}, &refusal{model.ReasonRetryWindowElapsed, string(model.ReasonRetryWindowElapsed)}
 	}
+	stored = stored.Effective()
 	return Result{Call: &stored, Replayed: true}, nil
 }
 
@@ -251,6 +293,10 @@ func (s *Service) fail(ctx context.Context, caller model.Caller, req Request, er
 	if r, ok := errors.AsType[*refusal](err); ok {
 		s.Reject(ctx, caller, req.RequestID, r.code)
 		return Result{Reason: r.reason}
+	}
+	if c, ok := errors.AsType[*closedError](err); ok {
+		s.metrics.Count(telemetry.DispatchRefused)
+		return Result{Reason: c.reason}
 	}
 	switch {
 	case errors.Is(err, errUnauthenticated):
@@ -307,13 +353,10 @@ func (s *Service) Reject(ctx context.Context, caller model.Caller, request uuid.
 	}
 }
 
+// callEvent records what an agent's request led to.
 func callEvent(c model.Call, kind string, request uuid.UUID) model.Event {
-	e := model.Event{
-		ActorType: model.ActorAgent, ActorID: model.Ptr(c.AgentID.String()), Kind: kind, CallID: &c.ID, AgentID: &c.AgentID,
-		Tool: &c.Tool, IntegrationID: &c.IntegrationID, IntegrationRevision: &c.IntegrationRevision,
-		PolicyRevision: &c.PolicyRevision, PolicyDigest: &c.PolicyDigest, MatchedRules: c.MatchedRules,
-		Decision: &c.Decision, State: &c.State, Reason: &c.Reason, SafeSummary: c.Summary,
-	}
+	e := c.Event(kind)
+	e.ActorType, e.ActorID = model.ActorAgent, model.Ptr(c.AgentID.String())
 	if request != uuid.Nil() {
 		e.RequestID = &request
 	}

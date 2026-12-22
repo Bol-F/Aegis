@@ -179,3 +179,30 @@ func (a *applier) integration(ctx context.Context, i IntegrationState) error {
 	return a.record(model.Event{Kind: model.KindIntegrationChanged, IntegrationID: &id, IntegrationRevision: &revision,
 		SafeSummary: map[string]any{"connector": i.Connector, "target_ref": i.TargetRef, "read_credential": i.ReadCredential, "write_credential": i.WriteCredential}})
 }
+
+// Unfreeze reopens dispatch if the newest report confirmed the ledger after
+// the freeze.
+func (s OwnerStore) Unfreeze(ctx context.Context, record Append) error {
+	return s.tx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		if err := lockConfiguration(ctx, tx); err != nil {
+			return err
+		}
+		var frozen, confirmed bool
+		var seq int64
+		err := tx.QueryRow(ctx, `SELECT t.frozen_at IS NOT NULL, coalesce(n.status = 'verified' AND n.reported_at > t.frozen_at, false), coalesce(n.seq, 0)
+			FROM aegis.tenants t LEFT JOIN LATERAL (SELECT status, reported_at, seq FROM aegis.checkpoints ORDER BY reported_at DESC LIMIT 1) n ON true`).
+			Scan(&frozen, &confirmed, &seq)
+		switch {
+		case err != nil:
+			return err
+		case !frozen:
+			return errors.New("dispatch is not frozen")
+		case !confirmed:
+			return errors.New("the verifier has not confirmed the ledger since the freeze")
+		}
+		if _, err := tx.Exec(ctx, `UPDATE aegis.tenants SET frozen_at = NULL, frozen_reason = NULL`); err != nil {
+			return err
+		}
+		return record(ctx, ledger{tx}, model.Event{ActorType: model.ActorOffline, Kind: model.KindDispatchUnfrozen, SafeSummary: map[string]any{"confirmed_seq": fmt.Sprint(seq)}})
+	})
+}

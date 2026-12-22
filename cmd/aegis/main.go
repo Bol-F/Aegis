@@ -16,10 +16,11 @@ const usage = `usage: aegis <mode> [flags]
   init         create the secret files for a new installation
   migrate      apply database migrations (owner role)
   seed         create or check the lab configuration (owner role)
-  admin        change people, roles and integrations offline (owner role)
+  admin        change people, roles and integrations or end a freeze offline (owner role)
   serve        run the agent and management listeners
   export       write the evidence ledger as JSON Lines (export role)
   verify       check an export offline
+  checkpoint   verify a running installation and report the result
   healthcheck  query the local readiness probe
 `
 
@@ -65,6 +66,8 @@ func run(ctx context.Context, args []string) error {
 		return runExport(ctx, args)
 	case "verify":
 		return runVerify(args)
+	case "checkpoint":
+		return runCheckpoint(ctx, args)
 	case "healthcheck":
 		return runHealthcheck(ctx, args)
 	default:

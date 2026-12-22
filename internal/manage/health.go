@@ -7,6 +7,7 @@ import (
 
 	"github.com/Bol-F/Aegis/internal/identity"
 	"github.com/Bol-F/Aegis/internal/model"
+	"github.com/Bol-F/Aegis/internal/ports"
 	"github.com/Bol-F/Aegis/internal/telemetry"
 	"github.com/Bol-F/Aegis/internal/wire"
 )
@@ -101,19 +102,30 @@ func (s *Server) health(w http.ResponseWriter, r *http.Request, _ identity.Princ
 		s.fail(w, r, err)
 		return
 	}
-	if out.Dispatch, err = s.dispatchStatus(r.Context()); err != nil {
+	assurance, err := s.store.Assurance(r.Context())
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	if out.Dispatch, err = s.dispatchStatus(r.Context(), assurance); err != nil {
 		s.fail(w, r, err)
 		return
 	}
 	out.Evidence.LastSeq, out.Evidence.LastEventAt = strconv.FormatInt(seq, 10), at
-	out.Evidence.Verification = verificationBody{Status: "none"}
+	out.Evidence.Verification = verification(assurance, seq)
 	out.Calls.Unknown, out.Calls.Dispatching, out.Calls.PendingReview = counts[model.StateUnknown], counts[model.StateDispatching], counts[model.StatePending]
 	m := s.metrics.Snapshot()
 	out.Latency.Samples, out.Latency.Gateway, out.Latency.Target, out.Counters = m.Samples, m.Gateway, m.Target, m.Counters
 	wire.JSON(w, http.StatusOK, out)
 }
 
-func (s *Server) dispatchStatus(ctx context.Context) (dispatchBody, error) {
+func (s *Server) dispatchStatus(ctx context.Context, a ports.LedgerAssurance) (dispatchBody, error) {
+	switch s.cfg.Gate.Closed(a.Assurance) {
+	case model.ReasonDispatchFrozen:
+		return dispatchBody{Status: "frozen", Since: stampPtr(a.FrozenAt), Reason: a.FrozenReason}, nil
+	case model.ReasonAwaitingCheckpoint:
+		return dispatchBody{Status: "awaiting_checkpoint", Since: model.Ptr(stamp(s.cfg.Gate.Since))}, nil
+	}
 	found, err := s.store.Integrations(ctx)
 	if err != nil {
 		return dispatchBody{}, err

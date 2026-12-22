@@ -654,6 +654,8 @@ func TestPilotConfig(t *testing.T) {
 	valid.Targets = map[string]TargetConfig{"lab": {Origin: "https://tickets.example", Networks: []string{"10.1.0.0/16"}}}
 	oidc := OIDCConfig{Issuer: "https://login.example", ClientID: "aegis", ClientSecretFile: "oidc_secret", RedirectURL: "https://console.example/auth/callback", Algorithms: []string{"RS256"}}
 	valid.OIDC = &oidc
+	valid.CheckpointsRequired = true
+	valid.Verifier = &VerifierConfig{Address: "0.0.0.0:8443", Hosts: []string{"aegis.example"}, TLSCert: "e.pem", TLSKey: "e.key", ClientCA: "ca.pem", ClientName: "verifier"}
 	if err := valid.validate(); err != nil {
 		t.Fatalf("the pilot configuration is refused: %v", err)
 	}
@@ -669,7 +671,17 @@ func TestPilotConfig(t *testing.T) {
 		"any target": func(c *Config, _ *OIDCConfig) {
 			c.Targets = map[string]TargetConfig{"lab": {Origin: "https://x.example", Networks: []string{"0.0.0.0/0"}}}
 		},
-		"no provider": func(c *Config, _ *OIDCConfig) { c.OIDC = nil },
+		"no provider":    func(c *Config, _ *OIDCConfig) { c.OIDC = nil },
+		"no checkpoints": func(c *Config, _ *OIDCConfig) { c.CheckpointsRequired = false },
+		"no verifier":    func(c *Config, _ *OIDCConfig) { c.Verifier = nil },
+		"any client": func(c *Config, _ *OIDCConfig) {
+			v := *c.Verifier
+			v.ClientName = ""
+			c.Verifier = &v
+		},
+		"plain ticket link": func(c *Config, _ *OIDCConfig) {
+			c.Targets = map[string]TargetConfig{"lab": {Origin: "https://x.example", Networks: []string{"10.1.0.0/16"}, TicketURL: "http://x.example/{resource}"}}
+		},
 	} {
 		cfg, o := valid, oidc
 		cfg.OIDC = &o

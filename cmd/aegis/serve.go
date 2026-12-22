@@ -18,6 +18,7 @@ import (
 	"github.com/Bol-F/Aegis/internal/gateway"
 	"github.com/Bol-F/Aegis/internal/identity"
 	"github.com/Bol-F/Aegis/internal/manage"
+	"github.com/Bol-F/Aegis/internal/model"
 	"github.com/Bol-F/Aegis/internal/policy"
 	"github.com/Bol-F/Aegis/internal/policy/rules"
 	"github.com/Bol-F/Aegis/internal/postgres"
@@ -58,6 +59,7 @@ type app struct {
 	log        *slog.Logger
 	agent      http.Handler
 	management http.Handler
+	evidence   http.Handler // nil without a verifier listener
 	core       *enforce.Service
 	closers    []func()
 }
@@ -125,10 +127,19 @@ func build(ctx context.Context, c Config, log *slog.Logger) (*app, error) {
 		return nil, errors.New("refusing to start: the audit signing key does not match the ledger")
 	}
 
+	var gate *model.Gate
+	if c.CheckpointsRequired {
+		seq, now, err := store.LedgerPosition(startCtx)
+		if err != nil {
+			return nil, fmt.Errorf("refusing to start: %w", err)
+		}
+		gate = &model.Gate{Since: now, Seq: seq}
+	}
+
 	metrics := telemetry.New()
 	writer := evidence.NewWriter(c.TenantID, signer)
 	enforceStore := postgres.EnforceStore{DB: enforceDB}
-	core, err := enforce.New(enforce.Config{Tenant: c.TenantID, BindingKey: binding, Deadline: c.deadline(), Dispatches: dispatches}, enforceStore, targets, registry, writer, metrics, log)
+	core, err := enforce.New(enforce.Config{Tenant: c.TenantID, BindingKey: binding, Deadline: c.deadline(), Dispatches: dispatches, Gate: gate}, enforceStore, targets, registry, writer, metrics, log)
 	if err != nil {
 		return nil, err
 	}
@@ -144,15 +155,23 @@ func build(ctx context.Context, c Config, log *slog.Logger) (*app, error) {
 		return nil, err
 	}
 	deps := manage.Deps{Sessions: identity.NewSessions(store, writer), Store: store, Ledger: writer, Catalog: catalog, Registry: registry,
-		Status: connectorStatus(catalog, targets), Ready: ready, Assets: assets, Metrics: metrics, Log: log}
+		Status: connectorStatus(catalog, targets), TicketURL: c.ticketLink, Ready: ready, Assets: assets, Metrics: metrics, Log: log}
 	if provider, err := c.provider(); err != nil {
 		return nil, err
 	} else if provider != nil {
 		deps.Provider = provider
 	}
-	server := manage.New(manage.Config{Demo: c.Mode == modeDemo, Secure: c.Management.TLSCert != "", Origins: c.Management.Origins,
-		Deadline: 3 * time.Second, Tenant: c.TenantSlug}, deps)
+	settings := manage.Config{Demo: c.Mode == modeDemo, Secure: c.Management.TLSCert != "", Origins: c.Management.Origins,
+		Deadline: 3 * time.Second, Tenant: c.TenantSlug, TenantID: c.TenantID, Gate: gate}
+	if c.Verifier != nil {
+		settings.Verifier = c.Verifier.ClientName
+	}
+	server := manage.New(settings, deps)
 	a.management = wire.Guard(wire.Limit(server.Routes(), outerLimit, metrics), c.Management.Hosts, metrics, log)
+	if c.Verifier != nil {
+		// One job uses this listener, so it needs little capacity.
+		a.evidence = wire.Guard(wire.Limit(server.EvidenceRoutes(), 2, metrics), c.Verifier.Hosts, metrics, log)
+	}
 	ok = true
 	return a, nil
 }
@@ -181,13 +200,21 @@ func checkState(ctx context.Context, c Config, store postgres.ManageStore, enfor
 }
 
 func (a *app) serve(ctx context.Context) error {
+	listeners := []ListenerConfig{a.config.Agent, a.config.Management}
 	servers := []*http.Server{
 		a.server(a.config.Agent, a.agent),
 		a.server(a.config.Management, a.management),
 	}
+	if a.evidence != nil {
+		l, s, err := a.evidenceServer()
+		if err != nil {
+			return err
+		}
+		listeners, servers = append(listeners, l), append(servers, s)
+	}
 	failed := make(chan error, len(servers))
 	for i, s := range servers {
-		l := []ListenerConfig{a.config.Agent, a.config.Management}[i]
+		l := listeners[i]
 		go func() {
 			var err error
 			if l.TLSCert != "" {
@@ -221,6 +248,20 @@ func (a *app) server(l ListenerConfig, h http.Handler) *http.Server {
 		TLSConfig: &tls.Config{MinVersion: tls.VersionTLS12},
 		ErrorLog:  slog.NewLogLogger(a.log.Handler(), slog.LevelWarn),
 	}
+}
+
+// evidenceServer requires a certificate from the configured authority on every
+// connection.
+func (a *app) evidenceServer() (ListenerConfig, *http.Server, error) {
+	v := a.config.Verifier
+	clients, err := pool(v.ClientCA)
+	if err != nil {
+		return ListenerConfig{}, nil, err
+	}
+	l := ListenerConfig{Address: v.Address, Hosts: v.Hosts, TLSCert: v.TLSCert, TLSKey: v.TLSKey}
+	s := a.server(l, a.evidence)
+	s.TLSConfig = &tls.Config{MinVersion: tls.VersionTLS13, ClientAuth: tls.RequireAndVerifyClientCert, ClientCAs: clients}
+	return l, s, nil
 }
 
 // runHealthcheck lets an image without a shell query its own probe.

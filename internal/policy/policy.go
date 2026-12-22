@@ -189,7 +189,7 @@ type Verdict struct {
 	Reason   model.Reason
 	// Rule is the displayed rule. It is empty for a default denial.
 	Rule string
-	// Matched holds every matching rule ID, sorted.
+	// Matched holds every matching rule ID. The deciding rule comes first.
 	Matched []string
 }
 
@@ -214,10 +214,15 @@ func (c *Compiled) Evaluate(in rules.Input, floor model.Decision) Verdict {
 				continue
 			}
 			if want.Strictness() < floor.Strictness() {
-				return Verdict{Decision: model.Deny, Reason: model.ReasonBelowMinimum, Rule: r.ID, Matched: ids}
+				return Verdict{Decision: model.Deny, Reason: model.ReasonBelowMinimum, Rule: r.ID, Matched: decidingFirst(r.ID, ids)}
 			}
-			return Verdict{Decision: want, Reason: model.Reason(r.Reason), Rule: r.ID, Matched: ids}
+			return Verdict{Decision: want, Reason: model.Reason(r.Reason), Rule: r.ID, Matched: decidingFirst(r.ID, ids)}
 		}
 	}
 	return Verdict{Decision: model.Deny, Reason: model.ReasonNoGrant, Matched: ids}
+}
+
+func decidingFirst(id string, ids []string) []string {
+	at := slices.Index(ids, id)
+	return append([]string{id}, slices.Delete(slices.Clone(ids), at, at+1)...)
 }

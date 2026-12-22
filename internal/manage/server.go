@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"slices"
 	"time"
+	"uuid"
 
 	"golang.org/x/time/rate"
 
@@ -41,11 +42,16 @@ type Config struct {
 	Origins []string
 	// Deadline bounds each storage operation.
 	Deadline time.Duration
-	// Tenant is the display label.
-	Tenant string
+	// Tenant is the display label and TenantID the ledger identity.
+	Tenant   string
+	TenantID uuid.UUID
 	// MCP describes the MCP endpoint of MCPIntegration if it is enabled.
 	MCP            *MCPInfo
 	MCPIntegration string
+	// Gate is nil if independent checkpoints are not required.
+	Gate *model.Gate
+	// Verifier is the certificate name that may use the evidence listener.
+	Verifier string
 }
 
 // Store is the storage behind the management API.
@@ -53,6 +59,7 @@ type Store interface {
 	ports.Investigation
 	ports.Inventory
 	ports.ConfigStore
+	ports.ReviewStore
 }
 
 // Deps are the collaborators of a Server. None of them can reach a connector.
@@ -65,11 +72,13 @@ type Deps struct {
 	Catalog  ports.Catalog
 	Registry *rules.Registry
 	// Status reports connector configuration without exposing the connector.
-	Status  func(ports.Integration) ports.ConnectorStatus
-	Ready   func(context.Context) error
-	Assets  fs.FS
-	Metrics *telemetry.Metrics
-	Log     *slog.Logger
+	Status func(ports.Integration) ports.ConnectorStatus
+	// TicketURL returns the operator-configured link to a resource, or nil.
+	TicketURL func(in ports.Integration, resource string) *string
+	Ready     func(context.Context) error
+	Assets    fs.FS
+	Metrics   *telemetry.Metrics
+	Log       *slog.Logger
 }
 
 // Server is the management API.
@@ -84,6 +93,7 @@ type Server struct {
 	catalog  ports.Catalog
 	registry *rules.Registry
 	status   func(ports.Integration) ports.ConnectorStatus
+	ticket   func(ports.Integration, string) *string
 	ready    func(context.Context) error
 	assets   fs.FS
 	metrics  *telemetry.Metrics
@@ -95,7 +105,7 @@ type Server struct {
 // New returns a Server.
 func New(cfg Config, d Deps) *Server {
 	return &Server{cfg: cfg, sessions: d.Sessions, provider: d.Provider, store: d.Store, config: d.Store, evidence: d.Store, ledger: d.Ledger,
-		catalog: d.Catalog, registry: d.Registry, status: d.Status, ready: d.Ready, assets: d.Assets, metrics: d.Metrics, log: d.Log,
+		catalog: d.Catalog, registry: d.Registry, status: d.Status, ticket: d.TicketURL, ready: d.Ready, assets: d.Assets, metrics: d.Metrics, log: d.Log,
 		signIns: rate.NewLimiter(1, 10), started: time.Now().UTC()}
 }
 
@@ -110,6 +120,10 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("GET /api/v1/me", s.signedIn(s.me))
 	mux.HandleFunc("GET /api/v1/events", s.signedIn(s.events, Analyst, Operator, Developer))
 	mux.HandleFunc("GET /api/v1/calls/{call_id}", s.signedIn(s.call, Analyst, Operator, Developer))
+	mux.HandleFunc("POST /api/v1/calls/{call_id}/reconcile", s.signedIn(s.reconcile, Operator))
+	mux.HandleFunc("GET /api/v1/approvals", s.signedIn(s.approvals, Reviewer, Analyst, Operator))
+	mux.HandleFunc("GET /api/v1/approvals/{approval_id}", s.signedIn(s.approval, Reviewer, Analyst, Operator))
+	mux.HandleFunc("POST /api/v1/approvals/{approval_id}/vote", s.signedIn(s.vote))
 	mux.HandleFunc("GET /api/v1/agents", s.signedIn(s.agents, Analyst, Operator, Developer))
 	mux.HandleFunc("POST /api/v1/agents", s.signedIn(s.createAgent, Operator))
 	mux.HandleFunc("GET /api/v1/agents/{agent_id}", s.signedIn(s.agent, Analyst, Operator, Developer))
@@ -134,7 +148,7 @@ func (s *Server) Routes() http.Handler {
 }
 
 func (s *Server) features() []string {
-	return []string{"events", "agents", "integrations", "policies", "health"}
+	return []string{"events", "agents", "integrations", "policies", "health", "approvals", "reconcile"}
 }
 
 // origin refuses requests that a foreign page could have started.

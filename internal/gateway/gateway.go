@@ -26,6 +26,9 @@ import (
 // BodyLimit is the largest accepted request body.
 const BodyLimit = 16 << 10
 
+// ApprovalHeader resumes a reviewed call.
+const ApprovalHeader = "Aegis-Approval-ID"
+
 // Enforcer decides requests.
 type Enforcer interface {
 	Submit(ctx context.Context, caller model.Caller, req enforce.Request) enforce.Result
@@ -210,7 +213,13 @@ func (g *Gateway) decode(r *http.Request, body []byte) (enforce.Request, error) 
 	if err != nil {
 		return enforce.Request{}, err
 	}
-	return enforce.Request{RequestID: wire.RequestID(r.Context()), RetryKey: retry, IntegrationSlug: *in.IntegrationID, Tool: tool, Args: args}, nil
+	approval := uuid.Nil()
+	if value, ok := wire.Single(r, ApprovalHeader); !ok || value != "" {
+		if approval, err = parseUUID(value); !ok || err != nil {
+			return enforce.Request{}, strict.Fail(strict.BadApprovalID)
+		}
+	}
+	return enforce.Request{RequestID: wire.RequestID(r.Context()), RetryKey: retry, IntegrationSlug: *in.IntegrationID, Tool: tool, Args: args, ApprovalID: approval}, nil
 }
 
 // parseUUID accepts only the canonical text form of a non-nil UUID.
@@ -234,10 +243,18 @@ type callBody struct {
 	PolicyRevision string          `json:"policy_revision"`
 	Replayed       bool            `json:"replayed,omitzero"`
 	Result         map[string]any  `json:"result,omitempty"`
+	ApprovalID     *uuid.UUID      `json:"approval_id,omitempty"`
+	ExpiresAt      string          `json:"expires_at,omitempty"`
+	StatusURL      string          `json:"status_url,omitempty"`
 }
 
+// describe never says who reviewed a call or why.
 func describe(c model.Call) callBody {
-	return callBody{CallID: c.ID, Decision: c.Decision, State: c.State, Reason: c.Reason, PolicyRevision: model.RevisionLabel(c.PolicyRevision)}
+	out := callBody{CallID: c.ID, Decision: c.Decision, State: c.State, Reason: c.Reason, PolicyRevision: model.RevisionLabel(c.PolicyRevision), ApprovalID: c.ApprovalID}
+	if c.State == model.StatePending || c.State == model.StateApproved {
+		out.ExpiresAt, out.StatusURL = c.ApprovalExpiresAt.UTC().Format(model.TimeFormat), "/v1/calls/"+c.ID.String()
+	}
+	return out
 }
 
 func (g *Gateway) answer(w http.ResponseWriter, res enforce.Result) {
@@ -264,8 +281,10 @@ func RefusalStatus(reason model.Reason) int {
 		return http.StatusUnauthorized
 	case model.ReasonAgentInactive:
 		return http.StatusForbidden
-	case model.ReasonIdempotencyMismatch, model.ReasonRetryWindowElapsed:
+	case model.ReasonIdempotencyMismatch, model.ReasonRetryWindowElapsed, model.ReasonApprovalMismatch, model.ReasonReviewPending, model.ReasonWriteUnresolved:
 		return http.StatusConflict
+	case model.ReasonTooManyPending:
+		return http.StatusTooManyRequests
 	default:
 		return http.StatusServiceUnavailable
 	}
@@ -274,10 +293,16 @@ func RefusalStatus(reason model.Reason) int {
 // CallStatus maps a stored call to the documented HTTP status.
 func CallStatus(c model.Call) int {
 	switch c.State {
-	case model.StateDenied:
+	case model.StateDenied, model.StateRejected:
 		return http.StatusForbidden
-	case model.StateSucceeded:
+	case model.StateSucceeded, model.StateReconciled:
 		return http.StatusOK
+	case model.StatePending, model.StateApproved:
+		return http.StatusAccepted
+	case model.StateExpired:
+		return http.StatusGone
+	case model.StateInvalidated:
+		return http.StatusConflict
 	case model.StateDispatching:
 		switch c.Reason {
 		case model.ReasonOutcomeUnknown:

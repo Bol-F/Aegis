@@ -82,6 +82,8 @@ type CallRecord struct {
 	CompletedAt         *time.Time
 	DispatchedAt        *time.Time
 	ReceiptRef          *string
+	ApprovalID          *uuid.UUID
+	Overdue             bool
 }
 
 // SessionTx changes sessions together with their evidence.

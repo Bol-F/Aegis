@@ -187,6 +187,12 @@ func classify(err error) error {
 	}
 	if pg, ok := errors.AsType[*pgconn.PgError](err); ok {
 		if pg.Code == "23505" {
+			switch pg.ConstraintName {
+			case "calls_one_open_review":
+				return fmt.Errorf("%w: %w", ports.ErrReviewOpen, err)
+			case "calls_one_open_write":
+				return fmt.Errorf("%w: %w", ports.ErrWriteOpen, err)
+			}
 			return fmt.Errorf("%w: %w", ports.ErrConflict, err)
 		}
 		return unavailable(err)

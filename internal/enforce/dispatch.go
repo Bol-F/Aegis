@@ -39,11 +39,23 @@ type permit struct {
 	release    func()
 }
 
+// dispatchable refuses a request that could not be sent at the moment. It runs
+// before anything is stored, also before a review that could not be used.
+func (s *Service) dispatchable(cfg model.Config, integration ports.Integration, tool ports.Tool) error {
+	if reason := s.cfg.Gate.Closed(cfg.Assurance); reason != "" {
+		return &closedError{reason}
+	}
+	if !s.connectors.Enabled(integration, tool.Name) {
+		return errPermit
+	}
+	return nil
+}
+
 // prepare finds the connector and takes a dispatch slot before anything is
 // stored, so an unusable permit leaves no trace of a dispatch.
-func (s *Service) prepare(integration ports.Integration, tool ports.Tool) (*permit, error) {
-	if !s.connectors.Enabled(integration, tool.Name) {
-		return nil, errPermit
+func (s *Service) prepare(cfg model.Config, integration ports.Integration, tool ports.Tool) (*permit, error) {
+	if err := s.dispatchable(cfg, integration, tool); err != nil {
+		return nil, err
 	}
 	connector, err := s.connectors.For(integration)
 	if err != nil {
@@ -167,7 +179,7 @@ func (s *Service) Run(ctx context.Context) {
 	tick := time.NewTicker(SweepInterval)
 	defer tick.Stop()
 	for {
-		if err := s.Sweep(ctx, staleAfter); err != nil && ctx.Err() == nil {
+		if err := errors.Join(s.Sweep(ctx, staleAfter), s.SweepReviews(ctx)); err != nil && ctx.Err() == nil {
 			s.metrics.Count(telemetry.SweepFailed)
 			s.log.Warn("recovery pass failed")
 		}
@@ -209,5 +221,6 @@ func (s *Service) Sweep(ctx context.Context, age time.Duration) error {
 func (s *Service) Status(ctx context.Context, caller model.Caller, id uuid.UUID) (model.Call, error) {
 	ctx, cancel := context.WithTimeout(ctx, s.cfg.Deadline)
 	defer cancel()
-	return s.store.CallForAgent(ctx, caller.AgentID, id)
+	call, err := s.store.CallForAgent(ctx, caller.AgentID, id)
+	return call.Effective(), err
 }

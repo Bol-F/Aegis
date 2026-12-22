@@ -17,8 +17,10 @@ import (
 )
 
 const adminUsage = `usage: aegis admin apply --file <changes.json> [--config <aegis.json>]
+       aegis admin unfreeze [--config <aegis.json>]
 
-  apply  bring people, roles and integrations to the state in the file
+  apply     bring people, roles and integrations to the state in the file
+  unfreeze  reopen dispatch after the verifier has confirmed the ledger again
 
 These changes need the database owner and the signing key. Run them offline.`
 
@@ -29,6 +31,8 @@ func runAdmin(ctx context.Context, args []string) error {
 	switch args[0] {
 	case "apply":
 		return runApply(ctx, args[1:])
+	case "unfreeze":
+		return runUnfreeze(ctx, args[1:])
 	default:
 		return &exitError{2, errors.New(adminUsage)}
 	}
@@ -150,4 +154,29 @@ func (c *Config) owner(ctx context.Context) (postgres.OwnerStore, *evidence.Writ
 		return postgres.OwnerStore{}, nil, nil, err
 	}
 	return postgres.OwnerStore{DB: db}, evidence.NewWriter(c.TenantID, signer), db.Close, nil
+}
+
+// runUnfreeze ends a freeze. It works only after a newer confirmed checkpoint,
+// so the decision rests on the verifier and not on the operator's word.
+func runUnfreeze(ctx context.Context, args []string) error {
+	c, err := configFlag("admin unfreeze", args)
+	if err != nil {
+		return err
+	}
+	if err := unfreeze(ctx, c); err != nil {
+		return err
+	}
+	fmt.Println("dispatch is open again")
+	return nil
+}
+
+func unfreeze(ctx context.Context, c Config) error {
+	store, writer, closeDB, err := c.owner(ctx)
+	if err != nil {
+		return err
+	}
+	defer closeDB()
+	ctx, cancel := context.WithTimeout(ctx, maintenanceTimeout)
+	defer cancel()
+	return store.Unfreeze(ctx, writer.Append)
 }

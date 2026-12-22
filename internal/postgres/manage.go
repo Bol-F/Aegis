@@ -187,11 +187,13 @@ func (s ManageStore) Call(ctx context.Context, id uuid.UUID) (ports.CallRecord, 
 	c := ports.CallRecord{ID: id}
 	err := s.query(ctx, one(&c.RequestID, &c.CredentialID, &c.AgentID, &c.OwnerID, &c.Agent, &c.Owner, &c.Tool, &c.Effect,
 		&c.Resource, &c.Integration, &c.IntegrationID, &c.IntegrationRevision, &c.PolicyRevision, &c.State, &c.Decision,
-		&c.Reason, &c.MatchedRules, &c.SafeSummary, &c.CreatedAt, &c.CompletedAt, &c.DispatchedAt, &c.ReceiptRef), `
+		&c.Reason, &c.MatchedRules, &c.SafeSummary, &c.CreatedAt, &c.CompletedAt, &c.DispatchedAt, &c.ReceiptRef, &c.ApprovalID, &c.Overdue), `
 		SELECT c.request_id, c.credential_id, c.agent_id, a.owner_id, a.slug, p.display_name, c.tool, c.effect, c.resource,
 			i.slug, c.integration_id, c.integration_revision, c.policy_revision, c.state, c.decision, c.reason, c.matched_rules,
-			c.safe_summary, c.created_at, c.completed_at, c.dispatched_at, c.receipt_ref
+			c.safe_summary, c.created_at, c.completed_at, c.dispatched_at, c.receipt_ref, ap.id,
+			coalesce(c.state IN ('pending', 'approved') AND ap.expires_at <= clock_timestamp(), false)
 		FROM aegis.calls c
+		LEFT JOIN aegis.approvals ap ON ap.tenant_id = c.tenant_id AND ap.call_id = c.id
 		JOIN aegis.agents a ON a.tenant_id = c.tenant_id AND a.id = c.agent_id
 		JOIN aegis.people p ON p.tenant_id = a.tenant_id AND p.id = a.owner_id
 		JOIN aegis.integrations i ON i.tenant_id = c.tenant_id AND i.id = c.integration_id

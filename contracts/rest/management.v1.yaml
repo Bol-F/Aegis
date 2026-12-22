@@ -227,7 +227,7 @@ components:
         integration_id: { type: string }
         integration_revision: { type: integer }
         policy_revision: { type: string }
-        matched_rules: { type: array, items: { type: string } }
+        matched_rules: { type: array, description: The deciding rule comes first., items: { type: string } }
         safe_summary: { type: object, additionalProperties: true, examples: [{ incident_id: INC-1042, expected_version: 7, resolution: resolved }] }
         dispatch_reserved: { type: boolean }
         target_receipt_ref: { type: [string, "null"] }

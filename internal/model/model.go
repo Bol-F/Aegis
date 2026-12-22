@@ -62,6 +62,18 @@ const (
 	StateReconciled  CallState = "reconciled"
 )
 
+// ApprovalState is the lifecycle position of a review.
+type ApprovalState string
+
+const (
+	ApprovalPending     ApprovalState = "pending"
+	ApprovalApproved    ApprovalState = "approved"
+	ApprovalRejected    ApprovalState = "rejected"
+	ApprovalConsumed    ApprovalState = "consumed"
+	ApprovalExpired     ApprovalState = "expired"
+	ApprovalInvalidated ApprovalState = "invalidated"
+)
+
 // Reason is a fixed code. It never contains caller input.
 type Reason string
 
@@ -99,7 +111,6 @@ const (
 	ReasonOutcomeUnknown      Reason = "outcome_unknown"
 	ReasonInterrupted         Reason = "interrupted"
 	ReasonApprovalRequired    Reason = "approval_required"
-	ReasonApprovalNotGranted  Reason = "approval_not_granted"
 	ReasonApprovalRejected    Reason = "approval_rejected"
 	ReasonApprovalExpired     Reason = "approval_expired"
 	ReasonApprovalInvalidated Reason = "approval_invalidated"
@@ -125,7 +136,7 @@ func ReservedReasons() map[Reason]bool {
 		ReasonDispatchFrozen, ReasonAwaitingCheckpoint, ReasonDispatchExpired, ReasonCompleted,
 		ReasonInProgress, ReasonTargetTimeout, ReasonTargetUnavailable, ReasonTargetRejected,
 		ReasonTargetNotFound, ReasonTargetConflict, ReasonTargetInvalid, ReasonOutcomeUnknown,
-		ReasonInterrupted, ReasonApprovalRequired, ReasonApprovalNotGranted, ReasonApprovalRejected,
+		ReasonInterrupted, ReasonApprovalRequired, ReasonApprovalRejected,
 		ReasonApprovalExpired, ReasonApprovalInvalidated, ReasonApprovalMismatch, ReasonReviewPending,
 		ReasonTooManyPending, ReasonWriteUnresolved, ReasonEffectConfirmed, ReasonNoEffect, ReasonInternal,
 	} {
@@ -174,10 +185,37 @@ type Caller struct {
 type Config struct {
 	Generation     int64
 	ActiveRevision int
-	Frozen         bool
-	CheckpointedAt *time.Time
 	BindingKeyID   string
 	DatabaseTime   time.Time
+	Assurance
+}
+
+// Assurance is what the independent verifier has established about the ledger.
+type Assurance struct {
+	// FrozenAt is set while a reported mismatch keeps dispatch closed.
+	FrozenAt *time.Time
+	// CheckpointSeq and CheckpointAt describe the newest confirmed position.
+	CheckpointSeq int64
+	CheckpointAt  *time.Time
+}
+
+// Gate keeps dispatch closed after a start until the verifier has confirmed
+// the ledger as it was then. A restored backup therefore cannot revive grants
+// that were already used. A nil Gate means that checkpoints are not required.
+type Gate struct {
+	Since time.Time
+	Seq   int64
+}
+
+// Closed returns why nothing may be dispatched, or an empty reason.
+func (g *Gate) Closed(a Assurance) Reason {
+	switch {
+	case a.FrozenAt != nil:
+		return ReasonDispatchFrozen
+	case g != nil && (a.CheckpointAt == nil || !a.CheckpointAt.After(g.Since) || a.CheckpointSeq < g.Seq):
+		return ReasonAwaitingCheckpoint
+	}
+	return ""
 }
 
 // PolicyRevision is one immutable publication.
@@ -222,6 +260,28 @@ type Call struct {
 	ReceiptRef          *string
 	ApprovalID          *uuid.UUID
 	ApprovalExpiresAt   *time.Time
+	// Overdue means that an open review has passed its deadline. The database
+	// computed it when the row was read. The stored state may follow later.
+	Overdue bool
+}
+
+// Effective is the state that counts now. A slow sweep cannot make an overdue
+// review look open.
+func (c Call) Effective() Call {
+	if c.Overdue && (c.State == StatePending || c.State == StateApproved) {
+		c.State, c.Reason = StateExpired, ReasonApprovalExpired
+	}
+	return c
+}
+
+// Event describes the call as it is now. The caller adds the actor.
+func (c Call) Event(kind string) Event {
+	return Event{
+		Kind: kind, CallID: &c.ID, AgentID: &c.AgentID, Tool: &c.Tool,
+		IntegrationID: &c.IntegrationID, IntegrationRevision: &c.IntegrationRevision,
+		PolicyRevision: &c.PolicyRevision, PolicyDigest: &c.PolicyDigest, MatchedRules: c.MatchedRules,
+		Decision: &c.Decision, State: &c.State, Reason: &c.Reason, SafeSummary: c.Summary, ApprovalID: c.ApprovalID,
+	}
 }
 
 // Actor types recorded in evidence.

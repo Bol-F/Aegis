@@ -25,6 +25,11 @@ var (
 	ErrStale = errors.New("stale record")
 	// ErrConflict means that a uniqueness or state rule refused the change.
 	ErrConflict = errors.New("conflict")
+	// ErrReviewOpen means that the resource already has an open review.
+	ErrReviewOpen = errors.New("review already open")
+	// ErrWriteOpen means that an earlier write to the resource has no known
+	// outcome.
+	ErrWriteOpen = errors.New("earlier write unresolved")
 )
 
 // Tool is the immutable, reviewed description of one operation. It carries no
@@ -150,6 +155,16 @@ type EnforceTx interface {
 	CallByRetryKey(ctx context.Context, agentID uuid.UUID, digest []byte) (model.Call, error)
 	// InsertCall claims the retry key. It returns false if the key exists.
 	InsertCall(ctx context.Context, call model.Call) (bool, error)
+	// OpenWork reports what already occupies a resource and an agent.
+	OpenWork(ctx context.Context, integration uuid.UUID, resource string, agent uuid.UUID) (OpenWork, error)
+	InsertReview(ctx context.Context, id, call, owner uuid.UUID, binding []byte, lifetime time.Duration) (expiresAt time.Time, err error)
+	// LockReview locks a call and its review and then reads both.
+	LockReview(ctx context.Context, call uuid.UUID) (model.Call, Review, error)
+	// EndReview consumes, expires or invalidates a review. It must run before
+	// the matching call transition.
+	EndReview(ctx context.Context, r Review, to model.ApprovalState) (bool, error)
+	// Standing returns whether a person is active and which roles they hold.
+	Standing(ctx context.Context, person uuid.UUID) (active bool, roles []string, err error)
 	// Transition moves a call from one state to another and returns false if
 	// the call was not in the expected state.
 	Transition(ctx context.Context, id uuid.UUID, from, to model.CallState, reason model.Reason, receipt *string) (bool, error)
@@ -161,5 +176,7 @@ type EnforceStore interface {
 	CallForAgent(ctx context.Context, agentID, callID uuid.UUID) (model.Call, error)
 	// StaleDispatches lists calls reserved longer ago than age.
 	StaleDispatches(ctx context.Context, age time.Duration, limit int) ([]model.Call, error)
+	// OpenReviews lists open reviews, soonest deadline first.
+	OpenReviews(ctx context.Context, limit int) ([]Review, error)
 	InTx(ctx context.Context, fn func(context.Context, EnforceTx) error) error
 }

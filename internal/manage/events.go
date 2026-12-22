@@ -32,6 +32,7 @@ type recorded struct {
 	RequestID      *string        `json:"request_id"`
 	CredentialID   *string        `json:"credential_id"`
 	SafeSummary    map[string]any `json:"safe_summary"`
+	ReceiptRef     *string        `json:"target_receipt_ref"`
 }
 
 type eventRow struct {
@@ -204,6 +205,39 @@ type verificationBody struct {
 	ReportedAt  *string `json:"reported_at"`
 }
 
+// covered reports whether the verifier has confirmed an event. After a
+// mismatch nothing counts as confirmed.
+func covered(a ports.LedgerAssurance, seq int64) bool {
+	return !a.Mismatch && a.CheckpointAt != nil && seq <= a.CheckpointSeq
+}
+
+// verification describes independent verification up to one event.
+func verification(a ports.LedgerAssurance, last int64) verificationBody {
+	out := verificationBody{Status: "none", ReportedAt: stampPtr(a.ReportedAt)}
+	if a.CheckpointAt != nil {
+		out.VerifiedSeq = model.Ptr(strconv.FormatInt(a.CheckpointSeq, 10))
+	}
+	switch {
+	case a.ReportedAt == nil:
+	case a.Mismatch:
+		out.Status = "mismatch"
+	case a.Stale:
+		out.Status = "stale"
+	case last <= a.CheckpointSeq:
+		out.Status = "verified"
+	default:
+		out.Status = "partial"
+	}
+	return out
+}
+
+func text(v *string) string {
+	if v == nil {
+		return ""
+	}
+	return *v
+}
+
 func stamp(t time.Time) string { return t.UTC().Format(model.TimeFormat) }
 
 func stampPtr(t *time.Time) *string {
@@ -239,17 +273,32 @@ func (s *Server) callDetail(r *http.Request, p identity.Principal, id uuid.UUID)
 	if err != nil {
 		return callDetail{}, err
 	}
+	assurance, err := s.store.Assurance(r.Context())
+	if err != nil {
+		return callDetail{}, err
+	}
+	if c.Overdue {
+		c.State, c.Reason = string(model.StateExpired), string(model.ReasonApprovalExpired)
+	}
+	var last int64
 	out := callDetail{CallID: c.ID, RequestID: c.RequestID, CredentialID: c.CredentialID, CreatedAt: stamp(c.CreatedAt),
 		CompletedAt: stampPtr(c.CompletedAt), State: c.State, Decision: c.Decision, Reason: c.Reason, Agent: c.Agent, AgentID: c.AgentID,
 		Owner: c.Owner, Tool: c.Tool, Effect: c.Effect, Resource: c.Resource, IntegrationID: c.Integration,
 		IntegrationRevision: c.IntegrationRevision, PolicyRevision: model.RevisionLabel(c.PolicyRevision), MatchedRules: c.MatchedRules,
-		SafeSummary: c.SafeSummary, DispatchReserved: c.DispatchedAt != nil, TargetReceiptRef: c.ReceiptRef, Verification: verificationBody{Status: "none"}, Events: []timelineEvent{}}
+		SafeSummary: c.SafeSummary, DispatchReserved: c.DispatchedAt != nil, TargetReceiptRef: c.ReceiptRef,
+		ApprovalID: c.ApprovalID, CanReconcile: p.Has(Operator) && c.State == string(model.StateUnknown), Events: []timelineEvent{}}
 	for _, e := range page.Items {
+		last = max(last, e.Seq)
 		row, rec, err := project(e)
 		if err != nil {
 			return callDetail{}, err
 		}
-		out.Events = append(out.Events, timelineEvent{eventRow: row, RequestID: rec.RequestID, CredentialID: rec.CredentialID, SafeSummary: rec.SafeSummary})
+		if rec.Kind == model.KindCallReconciled {
+			out.Reconciliation = &reconciliation{Effect: text(rec.Reason), ReceiptRef: text(rec.ReceiptRef), By: text(row.Actor), At: rec.At}
+		}
+		out.Events = append(out.Events, timelineEvent{eventRow: row, RequestID: rec.RequestID, CredentialID: rec.CredentialID, SafeSummary: rec.SafeSummary,
+			Verified: covered(assurance, e.Seq)})
 	}
+	out.Verification = verification(assurance, last)
 	return out, nil
 }

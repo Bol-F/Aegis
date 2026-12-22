@@ -58,8 +58,8 @@ func TestEvaluatePrecedence(t *testing.T) {
 			if got.Decision != c.want || got.Rule != c.rule || got.Reason != c.why {
 				t.Fatalf("got %+v", got)
 			}
-			if len(got.Matched) > 0 && !slices.IsSorted(got.Matched) {
-				t.Fatalf("matched rules not sorted: %v", got.Matched)
+			if len(got.Matched) > 0 && (got.Matched[0] != c.rule || !slices.IsSorted(got.Matched[1:])) {
+				t.Fatalf("the deciding rule is not first: %v", got.Matched)
 			}
 		})
 	}
