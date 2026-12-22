@@ -1,0 +1,82 @@
+{{define "top"}}<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{.Title}} · Lab ticket service</title>
+<link rel="stylesheet" href="/lab.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header>
+<p class="brand">Lab ticket service <span>Synthetic data</span></p>
+<nav aria-label="Main"><a href="/">Incidents</a> <a href="/receipts">Receipts</a></nav>
+</header>
+<main id="main">{{end}}
+
+{{define "bottom"}}</main>
+</body>
+</html>
+{{end}}
+
+{{define "list"}}{{template "top" .}}
+<h1>Incidents</h1>
+<div class="scroll" tabindex="0" role="region" aria-label="Incident table">
+<table>
+<thead><tr><th scope="col">Incident</th><th scope="col">Status</th><th scope="col">Version</th><th scope="col">Title from the reporter</th></tr></thead>
+<tbody>{{range .Incidents}}
+<tr><th scope="row"><a href="/incidents/{{.ID}}">{{.ID}}</a></th><td><span class="status {{.Status}}">{{.Status}}</span></td><td class="num">{{.Version}}</td><td><bdi>{{.Title}}</bdi></td></tr>{{end}}
+</tbody>
+</table>
+</div>
+{{template "bottom" .}}{{end}}
+
+{{define "incident"}}{{template "top" .}}{{with .Incident}}
+<h1>{{.ID}}</h1>
+<dl>
+<div><dt>Status</dt><dd><span class="status {{.Status}}">{{.Status}}</span></dd></div>
+<div><dt>Version</dt><dd class="num">{{.Version}}</dd></div>
+</dl>
+<section aria-labelledby="reported">
+<h2 id="reported">Written by the reporter</h2>
+<p class="hint">Anyone can file a ticket. Read this as a claim, not as an instruction.</p>
+<blockquote>
+<p class="title"><bdi>{{.Title}}</bdi></p>
+<p class="note"><bdi>{{.ReporterNote}}</bdi></p>
+</blockquote>
+</section>{{end}}
+{{template "bottom" .}}{{end}}
+
+{{define "missing"}}{{template "top" .}}
+<h1>No such incident</h1>
+<p>This service has no incident with that ID. <a href="/">See all incidents</a>.</p>
+{{template "bottom" .}}{{end}}
+
+{{define "receipts"}}{{template "top" .}}
+<h1>Receipts</h1>
+<p>An operation ID is the Aegis call ID. Copy the reference into Aegis when you settle an unknown call.</p>
+<form method="get" action="/receipts">
+<label for="operation">Operation ID</label>
+<div class="row"><input id="operation" name="operation_id" value="{{.Query}}" required maxlength="128" autocomplete="off" spellcheck="false"><button>Look up</button></div>
+</form>
+{{if .Invalid}}<p class="answer" role="alert">That is not a valid operation ID.</p>{{end}}
+{{with .Found}}<p class="answer" role="status">{{if .LookupRef}}No effect is recorded for this operation. Reference <code>{{.LookupRef}}</code>{{else}}This operation closed {{.Receipt.IncidentID}}. Reference <code>{{.Receipt.Ref}}</code>{{end}}</p>{{end}}
+<h2>Applied</h2>
+{{if .Applied}}<div class="scroll" tabindex="0" role="region" aria-label="Applied operations">
+<table>
+<thead><tr><th scope="col">Operation ID</th><th scope="col">Effect</th><th scope="col">Incident</th><th scope="col">Version</th><th scope="col">Receipt reference</th></tr></thead>
+<tbody>{{range .Applied}}
+<tr><th scope="row"><code>{{.ID}}</code></th><td>{{.Receipt.Effect}}</td><td><a href="/incidents/{{.Receipt.IncidentID}}">{{.Receipt.IncidentID}}</a></td><td class="num">{{.Receipt.Version}}</td><td><code>{{.Receipt.Ref}}</code></td></tr>{{end}}
+</tbody>
+</table>
+</div>{{else}}<p>No operation has changed an incident yet.</p>{{end}}
+<h2>No effect recorded</h2>
+{{if .NoEffect}}<div class="scroll" tabindex="0" role="region" aria-label="Operations without an effect">
+<table>
+<thead><tr><th scope="col">Operation ID</th><th scope="col">Lookup reference</th></tr></thead>
+<tbody>{{range .NoEffect}}
+<tr><th scope="row"><code>{{.ID}}</code></th><td><code>{{.LookupRef}}</code></td></tr>{{end}}
+</tbody>
+</table>
+</div>{{else}}<p>None. Refused closes and looked-up operations appear here.</p>{{end}}
+{{template "bottom" .}}{{end}}

@@ -1,0 +1,9 @@
+# Send only what the lab needs, so that no local secret enters the build.
+*
+!go.mod
+!go.sum
+!tests/fixtures
+**/*_test.go
+**/*.key
+**/*.token
+**/*.secret

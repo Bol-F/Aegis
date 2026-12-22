@@ -1,0 +1,20 @@
+:root {
+  color-scheme: light dark;
+  --paper: light-dark(#f6f7f4, #15191a);
+  --surface: light-dark(#ffffff, #1d2324);
+  --ink: light-dark(#1c2324, #e6eae8);
+  --quiet: light-dark(#526062, #a3b0af);
+  --line: light-dark(#899694, #6b7977);
+  --accent: light-dark(#0b5d63, #7fcdd1);
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--paper); color: var(--ink); font: 1rem/1.55 "Segoe UI", system-ui, sans-serif; }
+header, main { max-width: 30rem; margin: 0 auto; padding: 1rem 1.25rem; }
+header p { margin: 0; color: var(--quiet); }
+h1 { margin: 1rem 0 1.25rem; font-size: 1.5rem; line-height: 1.25; overflow-wrap: anywhere; }
+ul { margin: 0; padding: 0; list-style: none; display: grid; gap: .5rem; }
+button { display: block; width: 100%; min-height: 3.5rem; padding: .6rem 1rem; border: 1px solid var(--line); border-radius: 3px; background: var(--surface); color: inherit; font: inherit; text-align: left; cursor: pointer; }
+button:hover { border-color: var(--accent); }
+button strong, button span { display: block; }
+button span, .hint { color: var(--quiet); }
+:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }

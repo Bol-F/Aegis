@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{if .Problem}}Sign-in refused{{else}}Sign in{{end}} · Lab identity provider</title>
+<link rel="stylesheet" href="/lab.css">
+</head>
+<body>
+<header><p>Lab identity provider · synthetic people</p></header>
+<main>{{if .Problem}}
+<h1>Sign-in refused</h1>
+<p role="alert">{{.Problem}}</p>{{else}}
+<h1>Continue to {{.Client}} as</h1>
+<form method="post" action="/authorize">{{range .Hidden}}
+<input type="hidden" name="{{.Name}}" value="{{.Value}}">{{end}}
+<ul>{{range .People}}
+<li><button name="subject" value="{{.Subject}}"><strong>{{.Name}}</strong><span>{{.Note}}</span></button></li>{{end}}
+</ul>
+</form>
+<p class="hint">No password. These accounts exist only on this machine.</p>{{end}}
+</main>
+</body>
+</html>
