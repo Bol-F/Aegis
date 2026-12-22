@@ -1,0 +1,439 @@
+import type { Page, Request, Route } from '@playwright/test';
+import type { Health, PolicyDocument, PolicyPreview } from '../src/api/types.ts';
+import { agent, comeBack, expect, open, test, world } from './support.ts';
+
+test('registers an agent and shows its token once', async ({ page, expected }) => {
+  expected.refusals(409);
+  await open(page, 'demo-operator', '/agents');
+  await page.getByRole('button', { name: 'Register agent' }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByLabel('Name').fill('Triage Bot');
+  await dialog.getByRole('button', { name: 'Register agent' }).click();
+  await expect(dialog.getByLabel('Name')).toHaveAttribute('aria-invalid', 'true');
+  await expect(dialog.getByText('Choose an owner.')).toBeVisible();
+
+  await dialog.getByLabel('Name').fill('triage-bot');
+  await dialog.getByLabel('Owner').selectOption({ label: 'ticket-team' });
+  await dialog.getByRole('button', { name: 'Register agent' }).click();
+  await expect(dialog.getByText('That name is in use. Choose another.')).toBeVisible();
+  await expect(dialog.getByLabel('Owner').locator('option:checked')).toHaveText('ticket-team');
+
+  await dialog.getByLabel('Name').fill('intake-bot');
+  await dialog.getByRole('button', { name: 'Register agent' }).click();
+  await expect(dialog.getByRole('heading', { name: 'Copy this token now' })).toBeVisible();
+  const token = await page.getByTestId('agent-token').innerText();
+  expect(token).toMatch(/^aegis_agt_/);
+
+  await dialog.getByRole('button', { name: 'I stored it, close' }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByRole('link', { name: 'intake-bot' })).toBeVisible();
+  expect(await page.content()).not.toContain(token);
+  await page.goBack();
+  await page.goForward();
+  await expect(page.getByTestId('agent-token')).toHaveCount(0);
+  expect(page.url()).not.toContain(token);
+});
+
+test('tells assistive technology inside the dialog that the token was copied', async ({
+  page,
+  context,
+}) => {
+  // The real clipboard belongs to the person at this computer.
+  await page.addInitScript(() => {
+    navigator.clipboard.writeText = () => Promise.resolve();
+  });
+  await open(page, 'demo-operator', agent('triage-bot'));
+  await page.getByRole('button', { name: 'Rotate credential' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Rotate credential' }).click();
+  await page.getByRole('button', { name: 'Copy token' }).click();
+  await expect(page.getByRole('dialog').getByRole('status')).toHaveText('Copied');
+
+  // A modal hides everything outside it. The browser's own tree shows the rest.
+  const session = await context.newCDPSession(page);
+  const { nodes } = await session.send('Accessibility.getFullAXTree');
+  const exposed = nodes.filter((node) => !node.ignored);
+  expect(exposed.some((node) => node.name?.value === 'Copied')).toBe(true);
+  expect(exposed.some((node) => node.role?.value === 'status')).toBe(true);
+});
+
+test('does not close the token dialog by accident', async ({ page }) => {
+  await open(page, 'demo-operator', agent('triage-bot'));
+  await page.getByRole('button', { name: 'Rotate credential' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Rotate credential' }).click();
+  await expect(page.getByTestId('agent-token')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('agent-token')).toBeVisible();
+});
+
+test('reads the agent again after someone else changed it', async ({ page, expected }) => {
+  expected.refusals(412);
+  await open(page, 'demo-operator', agent('report-bot'));
+  await page.getByRole('button', { name: 'Disable agent' }).click();
+  await world(page, '/agent/change', { name: 'report-bot' });
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('button', { name: 'Disable agent' }).click();
+  await expect(dialog.getByText('This agent changed')).toBeVisible();
+  await dialog.getByRole('button', { name: 'Disable agent' }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Enable agent' })).toBeVisible();
+});
+
+test('shows an integration, its tools and how to connect a client', async ({ page }) => {
+  await open(page, 'demo-developer', '/integrations');
+  await expect(page.getByRole('heading', { name: 'Lab ticket service' })).toBeVisible();
+  await expect(page.getByText('A person must review')).toBeVisible();
+  await expect(page.getByText('Missing', { exact: true })).toBeVisible();
+  await page.getByText('Connect an MCP client').click();
+  await expect(page.getByText('https://aegis.example.test/mcp')).toBeVisible();
+});
+
+test('previews a change that gives more access before it can be published', async ({ page }) => {
+  await open(page, 'demo-operator', '/policies');
+  await page.getByRole('link', { name: 'Draft a new revision' }).click();
+  const publish = page.getByRole('button', { name: 'Publish' });
+  await expect(publish).toBeDisabled();
+
+  await page
+    .getByRole('group', { name: /report-read/ })
+    .getByLabel('Agent')
+    .selectOption({ label: 'resolver-bot' });
+  await page.getByRole('button', { name: 'Preview changes' }).click();
+  const changes = page.locator('.editor-summary .decision-changes li');
+  await expect(changes).toHaveCount(2);
+  await expect(changes.first()).toContainText('More access: resolver-bot using incident.get');
+  await expect(changes.last()).toContainText('Less access: report-bot');
+  await expect(publish).toBeEnabled();
+
+  // Any edit makes the preview useless.
+  await page
+    .getByRole('group', { name: /review-close/ })
+    .getByLabel('Reason')
+    .fill('needs_review');
+  await expect(publish).toBeDisabled();
+  await page.getByRole('button', { name: 'Preview changes' }).click();
+  await publish.click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toContainText('Publish and give more access?');
+  await dialog.getByRole('button', { name: 'Publish' }).click();
+  await expect(page).toHaveURL('/policies/p5');
+  await expect(page.getByText('Active now.')).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Changes from p4' })).toBeVisible();
+});
+
+test('points at the field of a rejected document and keeps the draft', async ({ page }) => {
+  await open(page, 'demo-operator', '/policies/p4?mode=edit');
+  const rule = page.getByRole('group', { name: /review-close/ });
+  await rule.getByLabel('Decision').selectOption('allow');
+  await page.getByRole('button', { name: 'Preview changes' }).click();
+  await expect(page.getByRole('alert')).toContainText('This policy cannot be published yet');
+  await expect(rule.getByLabel('Decision')).toHaveAttribute('aria-invalid', 'true');
+  await expect(rule).toContainText('This tool needs a review. A rule may not allow it directly.');
+  await expect(rule.getByLabel('Decision')).toHaveValue('allow');
+  await expect(page.getByRole('button', { name: 'Publish' })).toBeDisabled();
+});
+
+test('does not publish over a policy that someone else published', async ({ page, expected }) => {
+  expected.refusals(412);
+  await open(page, 'demo-operator', '/policies/p4?mode=edit');
+  await page
+    .getByRole('group', { name: /triage-read/ })
+    .getByRole('button')
+    .click();
+  await expect(page.getByRole('group', { name: /triage-read/ })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Preview changes' }).click();
+  await page.getByRole('button', { name: 'Publish' }).click();
+  await world(page, '/policy/publish');
+  await page.getByRole('dialog').getByRole('button', { name: 'Publish' }).click();
+  await expect(page.getByText('Another policy was published first')).toBeVisible();
+  await expect(page.getByRole('group')).toHaveCount(3);
+});
+
+test('compares and publishes against the policy that the preview names', async ({
+  page,
+  expected,
+}) => {
+  expected.refusals(412);
+  await open(page, 'demo-operator', '/policies/p4?mode=edit');
+  await page
+    .getByRole('group', { name: /triage-read/ })
+    .getByRole('button')
+    .click();
+  // Someone publishes right after the server compared the draft with p4.
+  let baseline = '';
+  await page.route('**/api/v1/policies/preview', async (route) => {
+    const response = await route.fetch();
+    baseline = ((await response.json()) as PolicyPreview).compared_with.etag;
+    await world(page, '/policy/publish');
+    await route.fulfill({ response });
+  });
+  const reads: string[] = [];
+  page.on('request', (request) => reads.push(`${request.method()} ${request.url()}`));
+  await page.getByRole('button', { name: 'Preview changes' }).click();
+  await expect(page.getByRole('heading', { name: 'What changes from p4' })).toBeVisible();
+  await page.getByRole('button', { name: 'Publish' }).click();
+  await expect(page.getByRole('dialog')).toContainText('It replaces p4');
+
+  const publishing = page.waitForRequest(
+    (request) => request.method() === 'POST' && request.url().endsWith('/policies'),
+  );
+  await page.getByRole('dialog').getByRole('button', { name: 'Publish' }).click();
+  expect(await (await publishing).headerValue('If-Match')).toBe(`"${baseline}"`);
+  await expect(page.getByText('Another policy was published first')).toBeVisible();
+  expect(reads.filter((read) => read.endsWith('/policies/active'))).toEqual([]);
+
+  await page.getByRole('link', { name: 'Policies', exact: true }).click();
+  await expect(page.getByRole('link', { name: 'p5' })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'p6' })).toHaveCount(0);
+});
+
+for (const [name, status, answer, message] of [
+  [
+    'a rejected policy',
+    422,
+    {
+      reason: 'policy_invalid',
+      problems: [{ path: 'rules[0].reason', code: 'reserved_reason' }],
+    },
+    'This policy cannot be published yet',
+  ],
+  ['another active policy', 412, { reason: 'stale' }, 'Another policy was published first'],
+] as const) {
+  test(`moves to the message after ${name} refused the publication`, async ({ page, expected }) => {
+    expected.refusals(status);
+    await open(page, 'demo-operator', '/policies/p4?mode=edit');
+    await page.getByLabel('Reason code').first().fill('not_this_agent');
+    await page.getByRole('button', { name: 'Preview changes' }).click();
+    const summary = page.locator('.editor-summary');
+    await expect(summary).toContainText('What changes from p4');
+    await expect(summary).toBeFocused();
+    // A frame can come before React has drawn the answer. Make it always do so.
+    await page.evaluate(() => {
+      window.requestAnimationFrame = (callback) => {
+        queueMicrotask(() => {
+          callback(performance.now());
+        });
+        return 0;
+      };
+    });
+    await page.route('**/api/v1/policies', (route) => route.fulfill({ status, json: answer }));
+    await page.getByRole('button', { name: 'Publish' }).click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Publish' }).click();
+    await expect(summary).toContainText(message);
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await expect(summary).toBeFocused();
+    await expect(page.getByLabel('Reason code').first()).toHaveValue('not_this_agent');
+  });
+}
+
+test('names a problem that belongs to no rule', async ({ page, expected }) => {
+  expected.refusals(422);
+  await open(page, 'demo-operator', '/policies/p4?mode=edit');
+  await page.getByLabel('Reason code').first().fill('not_this_agent');
+  const summary = page.locator('.editor-summary');
+  const dropRules = async (route: Route) => {
+    const { document } = route.request().postDataJSON() as { document: PolicyDocument };
+    const { rules: _rules, ...rest } = document;
+    await route.continue({ postData: JSON.stringify({ document: rest }) });
+  };
+
+  await page.route('**/api/v1/policies/preview', dropRules);
+  await page.getByRole('button', { name: 'Preview changes' }).click();
+  await expect(summary.getByRole('alert')).toContainText('This policy cannot be published yet');
+  await expect(summary.getByRole('alert')).toContainText('List of rules');
+  await expect(page.getByRole('button', { name: 'Publish' })).toBeDisabled();
+  await page.unroute('**/api/v1/policies/preview');
+
+  await page.route('**/api/v1/policies', dropRules);
+  await page.getByRole('button', { name: 'Preview changes' }).click();
+  await expect(summary).toContainText('What changes from p4');
+  await page.getByRole('button', { name: 'Publish' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Publish' }).click();
+  await expect(summary.getByRole('alert')).toContainText('List of rules');
+  await expect(summary).toBeFocused();
+  await expect(page.getByLabel('Reason code').first()).toHaveValue('not_this_agent');
+});
+
+test('moves the keyboard to the title when the editor opens and closes', async ({ page }) => {
+  await open(page, 'demo-operator', '/policies/p4');
+  const title = page.getByRole('heading', { level: 1 });
+  await page.getByRole('link', { name: 'Draft a new revision' }).focus();
+  await page.keyboard.press('Enter');
+  await expect(title).toHaveText('Draft from p4');
+  await expect(title).toBeFocused();
+
+  await page.getByRole('link', { name: 'Back to p4' }).focus();
+  await page.keyboard.press('Enter');
+  await expect(page).toHaveURL('/policies/p4');
+  await expect(title).toHaveText(/p4/);
+  await expect(title).not.toHaveText(/Draft/);
+  await expect(title).toBeFocused();
+
+  await page.goForward();
+  await expect(title).toHaveText('Draft from p4');
+  await expect(title).toBeFocused();
+});
+
+test('keeps the draft when the same person signs in again in another tab', async ({
+  page,
+  context,
+}) => {
+  await open(page, 'demo-operator', '/policies/p4?mode=edit');
+  const reason = page.getByLabel('Reason code').first();
+  await reason.fill('not_this_agent');
+  const token = (sent: Request) => sent.headerValue('X-CSRF-Token');
+  const previewed = () => page.waitForRequest('**/api/v1/policies/preview');
+  let request = previewed();
+  await page.getByRole('button', { name: 'Preview changes' }).click();
+  const first = await token(await request);
+
+  const other = await context.newPage();
+  const seen = page.waitForResponse('**/api/v1/me');
+  await other.goto('/auth/login');
+  await expect(other.getByRole('banner')).toContainText('demo-operator');
+  await seen;
+  await expect(reason).toHaveValue('not_this_agent');
+  await expect(page.getByText('policy draft was cleared')).toHaveCount(0);
+
+  // The old token is worth nothing now, so this shows that the new one is used.
+  request = previewed();
+  await page.getByRole('button', { name: 'Preview changes' }).click();
+  expect(await token(await request)).not.toBe(first);
+  await page.getByRole('button', { name: 'Publish' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Publish' }).click();
+  await expect(page).toHaveURL('/policies/p5');
+});
+
+test('says that a draft was cleared because the session changed', async ({ page, context }) => {
+  await open(page, 'demo-operator', '/policies/p4?mode=edit');
+  await page.getByLabel('Reason code').first().fill('not_this_agent');
+  // Someone else signs in, in a tab that tells this one nothing.
+  const origin = new URL(page.url()).origin;
+  await context.request.post('/api/v1/session', {
+    headers: { Origin: origin },
+    data: { reader_token: 'demo-lead' },
+  });
+  await comeBack(page);
+  await expect(page.getByRole('banner')).toContainText('demo-lead');
+  const notice = page
+    .locator('.notice')
+    .filter({ hasText: 'An unpublished policy draft was cleared' });
+  await expect(notice).toContainText('The session in this tab changed');
+  await expect(page.getByText('not_this_agent')).toHaveCount(0);
+  await page.getByRole('link', { name: 'Health' }).click();
+  await expect(page.getByRole('heading', { level: 1, name: 'Health' })).toBeVisible();
+  await expect(notice).toBeVisible();
+  await notice.getByRole('button', { name: 'Dismiss' }).click();
+  await expect(notice).toHaveCount(0);
+  await expect(page.getByRole('heading', { level: 1 })).toBeFocused();
+});
+
+test('keeps an unpublished draft, says so, and discards it on request', async ({ page }) => {
+  await open(page, 'demo-operator', '/policies/p4?mode=edit');
+  const reason = page.getByRole('group', { name: /block-close/ }).getByLabel('Reason code');
+  await reason.fill('not_this_agent');
+  await page.getByRole('link', { name: 'Health' }).click();
+  await expect(page.getByRole('heading', { level: 1, name: 'Health' })).toBeVisible();
+  // A reload is still guarded, also away from the editor.
+  const guarded = () =>
+    page.evaluate(() => !window.dispatchEvent(new Event('beforeunload', { cancelable: true })));
+  expect(await guarded()).toBe(true);
+
+  await page.getByRole('link', { name: 'Policies', exact: true }).click();
+  await expect(page.getByText('You have an unpublished draft')).toBeVisible();
+  await page.getByRole('link', { name: 'Continue the draft' }).click();
+  await expect(page.getByText('This is your unpublished draft')).toBeVisible();
+  await expect(reason).toHaveValue('not_this_agent');
+
+  await page.getByRole('button', { name: 'Discard the draft' }).click();
+  await expect(reason).toHaveValue('close_forbidden');
+  await expect(page.getByRole('heading', { name: 'Rules' })).toBeFocused();
+  expect(await guarded()).toBe(false);
+  await page.getByRole('link', { name: 'Policies', exact: true }).click();
+  await expect(page.getByRole('link', { name: 'p4' })).toBeVisible();
+  await expect(page.getByText('You have an unpublished draft')).toHaveCount(0);
+});
+
+test('forgets the draft with the session and after publishing', async ({ page }) => {
+  await open(page, 'demo-operator', '/policies/p4?mode=edit');
+  const change = async () => {
+    await page.getByLabel('Reason code').first().fill('not_this_agent');
+  };
+  await change();
+  await page.getByRole('button', { name: 'Sign out' }).click();
+  await open(page, 'demo-operator', '/policies/p4?mode=edit');
+  await expect(page.getByLabel('Reason code').first()).toHaveValue('close_forbidden');
+
+  await change();
+  await page.getByRole('button', { name: 'Preview changes' }).click();
+  await page.getByRole('button', { name: 'Publish' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Publish' }).click();
+  await expect(page).toHaveURL('/policies/p5');
+  await page.getByRole('link', { name: 'Policies', exact: true }).click();
+  await expect(page.getByRole('link', { name: 'p5' })).toBeVisible();
+  await expect(page.getByText('You have an unpublished draft')).toHaveCount(0);
+});
+
+test('publishes an old revision again as a new one', async ({ page }) => {
+  await open(page, 'demo-operator', '/policies/p2');
+  await page.getByRole('link', { name: 'Publish these rules again' }).click();
+  await page.getByRole('button', { name: 'Preview changes' }).click();
+  await page.getByRole('button', { name: 'Publish' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Publish' }).click();
+  await expect(page).toHaveURL('/policies/p5');
+  await page.getByLabel('Compare with').selectOption('p2');
+  await expect(page.getByRole('heading', { name: 'Changes from p2' })).toBeVisible();
+  await expect(page.getByText(/same rules/i)).toBeVisible();
+});
+
+test('tells reachable, stale and verified apart', async ({ page, expected }) => {
+  expected.lostRequests();
+  await open(page, 'demo-operator', '/health');
+  await expect(page.getByText('This page reaches Aegis')).toBeVisible();
+  await expect(page.getByText('Verified through sequence')).toBeVisible();
+  // Only counters above zero count as faults, so a row there always means something.
+  await expect(page.getByText('Call ended with an unknown effect')).toBeVisible();
+  await expect(page.getByText('Database not reached')).toBeHidden();
+  await world(page, '/verification', { status: 'mismatch' });
+  await expect(page.getByText(/mismatch/i).first()).toBeVisible({ timeout: 8000 });
+  await page.route('**/api/v1/health', (route) => route.abort());
+  await expect(page.getByText('Unreachable')).toBeVisible({ timeout: 8000 });
+});
+
+/** Answers a health request with what a newer server might send. */
+async function changeHealth(page: Page, change: (health: Health) => void) {
+  await page.route('**/api/v1/health', async (route) => {
+    const response = await route.fetch();
+    const health = (await response.json()) as Health;
+    change(health);
+    await route.fulfill({ response, json: health });
+  });
+}
+
+test('shows a dispatch status that it does not know', async ({ page }) => {
+  await changeHealth(page, (health) => {
+    health.dispatch.status = 'draining';
+  });
+  await open(page, 'demo-operator', '/health');
+  await expect(page.getByText('draining')).toBeVisible();
+  await expect(page.getByText('This page does not know this status.')).toBeVisible();
+  await expect(page.getByText('This page reaches Aegis')).toBeVisible();
+});
+
+test('keeps the header when a page cannot be drawn', async ({ page, expected }) => {
+  expected.renderErrors();
+  await changeHealth(page, (health) => {
+    Object.assign(health, { latency_ms: null });
+  });
+  await open(page, 'demo-operator', '/health');
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('This page cannot be shown');
+  await expect(page.getByRole('button', { name: 'Reload the page' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Sign out' })).toBeVisible();
+
+  await page.getByRole('link', { name: 'Agents' }).click();
+  await expect(page.getByRole('link', { name: 'triage-bot' })).toBeVisible();
+  await page.getByRole('link', { name: 'Health' }).click();
+  await page.unroute('**/api/v1/health');
+  await page.getByRole('button', { name: 'Reload the page' }).click();
+  await expect(page.getByRole('heading', { level: 1, name: 'Health' })).toBeVisible();
+});

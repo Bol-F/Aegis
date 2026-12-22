@@ -1,0 +1,126 @@
+import { useState } from 'react';
+import type { CallDetail, TimelineEvent } from '../../api/types.ts';
+import { Button } from '../../components/Button.tsx';
+import { Section } from '../../components/Page.tsx';
+import { Code, Text } from '../../components/Text.tsx';
+import { ClockTime } from '../../components/Time.tsx';
+import { Verification } from '../../components/Verification.tsx';
+import { byActorText, eventText, fieldLabel, fieldValue, reasonText } from '../../labels.ts';
+import { gap } from '../../time.ts';
+
+export function EvidenceLedger({ call }: { call: CallDetail }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <Section
+      title="Evidence"
+      actions={
+        <Button
+          aria-expanded={open}
+          onClick={() => {
+            setOpen(!open);
+          }}
+        >
+          {open ? 'Hide safe event fields' : 'Show safe event fields'}
+        </Button>
+      }
+    >
+      <Verification value={call.verification} />
+      <ol className="ledger">
+        {call.events.map((event, index) => (
+          <LedgerEntry
+            key={event.event_id}
+            event={event}
+            previous={call.events[index - 1]}
+            open={open}
+          />
+        ))}
+      </ol>
+    </Section>
+  );
+}
+
+/** The sentence for these events already contains what the reason would add. */
+const saysItAlready = new Set([
+  'call.succeeded',
+  'call.unknown',
+  'approval.requested',
+  'approval.rejected',
+  'approval.expired',
+]);
+
+function LedgerEntry({
+  event,
+  previous,
+  open,
+}: {
+  event: TimelineEvent;
+  previous: TimelineEvent | undefined;
+  open: boolean;
+}) {
+  const text = eventText(event.kind);
+  const reason = event.reason === null ? null : reasonText(event.reason);
+  return (
+    <li className="ledger-entry" data-verified={event.verified}>
+      <span className="ledger-seq">
+        <span className="visually-hidden">Sequence </span>
+        {event.seq}
+      </span>
+      <div className="ledger-time">
+        <ClockTime value={event.at} precise />
+        {previous ? <span className="muted">{gap(previous.at, event.at)}</span> : null}
+      </div>
+      <div className="ledger-body">
+        <p className="ledger-text">{text ?? 'This page does not know this kind of event.'}</p>
+        <p className="muted">
+          <Code>{event.kind}</Code> {byActorText(event.actor_type)}
+          {event.actor === null ? null : (
+            <>
+              {' '}
+              <Text>{event.actor}</Text>
+            </>
+          )}
+          {event.reason === null ? null : (
+            <>
+              , reason <Code>{event.reason}</Code>
+            </>
+          )}
+        </p>
+        {reason !== null && !saysItAlready.has(event.kind) ? (
+          <p className="muted">{reason}</p>
+        ) : null}
+        {open ? <EventFields event={event} /> : null}
+      </div>
+      <span className="ledger-check">
+        <span className="visually-hidden">Independent check: </span>
+        {event.verified ? 'Verified' : 'Not verified'}
+      </span>
+    </li>
+  );
+}
+
+function EventFields({ event }: { event: TimelineEvent }) {
+  const fields: [string, string][] = [
+    ['Event ID', event.event_id],
+    ['Request ID', event.request_id ?? 'None'],
+    ['Credential ID', event.credential_id ?? 'None'],
+    ['Policy', event.policy_revision ?? 'None'],
+    ...Object.entries(event.safe_summary).map(([name, value]): [string, string] => [
+      fieldLabel(name),
+      fieldValue(value),
+    ]),
+  ];
+  return (
+    <dl className="event-fields">
+      {fields.map(([name, value]) => (
+        <div key={name}>
+          <dt>
+            <Text>{name}</Text>
+          </dt>
+          <dd>
+            <Code>{value}</Code>
+          </dd>
+        </div>
+      ))}
+    </dl>
+  );
+}

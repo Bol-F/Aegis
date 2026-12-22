@@ -1,0 +1,531 @@
+import { useEffect, useEffectEvent, useId, useReducer, useRef, useState, type Ref } from 'react';
+import { describeError, isUncertain } from '../../api/errors.ts';
+import type { Approval, Vote, VoteReason } from '../../api/types.ts';
+import { useAnnounceChange } from '../../components/Announcer.tsx';
+import { Button } from '../../components/Button.tsx';
+import { Decision } from '../../components/Decision.tsx';
+import { Fact, Facts } from '../../components/Facts.tsx';
+import { SelectField } from '../../components/Field.tsx';
+import { useFocusRescue } from '../../components/focus.ts';
+import { ActionError, LoadError, Loading, Notice, StaleNotice } from '../../components/Notice.tsx';
+import { Outcome } from '../../components/Outcome.tsx';
+import { Page, Section } from '../../components/Page.tsx';
+import { Code, Text } from '../../components/Text.tsx';
+import { ClockTime, DateTime } from '../../components/Time.tsx';
+import { visible } from '../../components/visible.ts';
+import { useServerNow } from '../../connection.ts';
+import {
+  approvalStateText,
+  cannotVoteText,
+  changeText,
+  fieldLabel,
+  fieldValue,
+  outcomeLabel,
+  reviewEndText,
+  shortId,
+  toolWords,
+  voteReasonText,
+} from '../../labels.ts';
+import { useResource } from '../../resource.ts';
+import { BackLink, Link } from '../../router.tsx';
+import { canOpen, paths } from '../../routes.ts';
+import { useApi, useMe } from '../../session.tsx';
+import { toMillis } from '../../time.ts';
+import { ChangeList } from './ChangeList.tsx';
+import { TimeLeft } from './TimeLeft.tsx';
+import {
+  describeChanges,
+  fittingReason,
+  idle,
+  isOpen,
+  mayOffer,
+  reasonsFor,
+  resourceOf,
+  stillTrue,
+  ticketLink,
+  voteReducer,
+  type VoteNote,
+} from './vote.ts';
+import { VoteDialog } from './VoteDialog.tsx';
+
+const POLL_MS = 2000;
+
+export function ApprovalScreen({ id }: { id: string }) {
+  const api = useApi();
+  const approval = useResource(
+    `approval:${id}`,
+    (read) => api.approval(id, read),
+    (data) =>
+      data &&
+      data.state !== 'pending' &&
+      data.state !== 'approved' &&
+      outcomeLabel(data.call_state).final
+        ? null
+        : POLL_MS,
+  );
+  const back = <BackLink fallback={paths.approvals()} label={backLabel} />;
+  const documentTitle = `Review ${shortId(id)}`;
+
+  if (!approval.data) {
+    return (
+      <Page
+        documentTitle={documentTitle}
+        section="Review / Pending"
+        back={back}
+        heading={
+          <>
+            Review <Code>{shortId(id)}</Code>
+          </>
+        }
+      >
+        {approval.error ? (
+          <LoadError error={approval.error} onRetry={() => void approval.refresh()} />
+        ) : (
+          <Loading what="this review" />
+        )}
+      </Page>
+    );
+  }
+
+  const data = approval.data;
+  const words = toolWords(data.tool);
+  return (
+    <Page
+      documentTitle={documentTitle}
+      section="Review / Pending"
+      back={back}
+      heading={
+        <>
+          <Text>{data.agent}</Text> {isOpen(data) ? 'asks' : 'asked'} to{' '}
+          {words ? words.verb : 'run'}{' '}
+          {words ? null : (
+            <>
+              <Text>{data.tool}</Text> on{' '}
+            </>
+          )}
+          <Text>{resourceOf(data)}</Text>
+        </>
+      }
+      lead={<ReviewStatus approval={data} />}
+    >
+      <StaleNotice error={approval.error} loadedAt={approval.loadedAt} />
+      <div className="review-columns">
+        <ReviewFacts approval={data} />
+        <VotePanel
+          approval={data}
+          onRecord={approval.replace}
+          onExpire={() => void approval.refresh({ background: true })}
+        />
+      </div>
+    </Page>
+  );
+}
+
+function backLabel(to: string): string {
+  if (to.startsWith('/calls/')) return 'Back to the call';
+  return 'Back to pending reviews';
+}
+
+function ReviewStatus({ approval }: { approval: Approval }) {
+  // Whoever changed the state, it is said once and focus stays where it is.
+  useAnnounceChange(visible(reviewEndText(approval)));
+  if (approval.state !== 'pending') {
+    return (
+      <p className="review-status">
+        <strong>{approvalStateText(approval)}</strong>
+        {approval.state === 'approved' ? (
+          <span>
+            Can be used until <ClockTime value={approval.expires_at} /> UTC,{' '}
+            <TimeLeft expiresAt={approval.expires_at} spelled />
+          </span>
+        ) : null}
+      </p>
+    );
+  }
+  return (
+    <p className="review-status">
+      <Decision value="require_approval" long />
+      <strong>No action sent</strong>
+      <span>
+        Expires <ClockTime value={approval.expires_at} /> UTC,{' '}
+        <TimeLeft expiresAt={approval.expires_at} spelled />
+      </span>
+    </p>
+  );
+}
+
+function ReviewFacts({ approval }: { approval: Approval }) {
+  const me = useMe();
+  const ticket = ticketLink(approval.ticket_url);
+  const words = toolWords(approval.tool);
+  return (
+    <div>
+      <Section title={isOpen(approval) ? 'What you are deciding' : 'The request'}>
+        <Facts columns={2}>
+          <Fact label="Requester">
+            <Text>{approval.agent}</Text>
+          </Fact>
+          <Fact label="Owner">
+            <Text>{approval.owner}</Text>
+          </Fact>
+          <Fact label="Operation">
+            {words ? words.operation : 'Run a tool'} (<Code>{approval.tool}</Code>)
+          </Fact>
+          <Fact label="Destination">
+            <Text>{approval.target_label}</Text>, <Code>{approval.integration_id}</Code> revision{' '}
+            {approval.integration_revision}
+          </Fact>
+          {Object.entries(approval.facts).map(([name, value]) => (
+            <Fact key={name} label={fieldLabel(name)}>
+              <Text>{fieldValue(value)}</Text>
+            </Fact>
+          ))}
+          <Fact label="Change">
+            <Text>{changeText(approval)}</Text>
+          </Fact>
+          <Fact label="Policy">
+            {canOpen('policies', me) ? (
+              <Link to={paths.policy(approval.policy_revision)}>
+                <Code>{approval.policy_revision}</Code>
+              </Link>
+            ) : (
+              <Code>{approval.policy_revision}</Code>
+            )}
+            , rule <Code>{approval.matched_rule}</Code>
+          </Fact>
+          <Fact label="Valid for">This call once</Fact>
+          <Fact label="Requested">
+            <DateTime value={approval.created_at} />
+          </Fact>
+        </Facts>
+      </Section>
+      <p className="review-links">
+        {canOpen('call', me) ? (
+          <Link to={paths.call(approval.call_id)}>View safe evidence</Link>
+        ) : null}
+        {ticket === null ? null : (
+          <a href={ticket} target="_blank" rel="noopener noreferrer">
+            Open the ticket at its source (new tab)
+          </a>
+        )}
+      </p>
+      <p className="muted">
+        Aegis checked these values itself. It does not show ticket text or anything the agent wrote.
+      </p>
+    </div>
+  );
+}
+
+interface VotePanelProps {
+  approval: Approval;
+  onRecord: (approval: Approval) => void;
+  onExpire: () => void;
+}
+
+function VotePanel({ approval, onRecord, onExpire }: VotePanelProps) {
+  const api = useApi();
+  const me = useMe();
+  const now = useServerNow();
+  const [state, dispatch] = useReducer(voteReducer, idle);
+  const [vote, setVote] = useState<Vote | null>(null);
+  const [reason, setReason] = useState<VoteReason | ''>('');
+  const [missing, setMissing] = useState<'vote' | 'reason' | null>(null);
+  const opener = useRef<HTMLElement | null>(null);
+  const result = useRef<HTMLDivElement>(null);
+  const firstChoice = useRef<HTMLInputElement>(null);
+  const reasonField = useRef<HTMLSelectElement>(null);
+  const ending = useRef<HTMLHeadingElement>(null);
+  const missingVoteId = useId();
+
+  const latest = state.step === 'idle' ? state.note : null;
+  const note = latest !== null && stillTrue(latest, approval, now) ? latest : null;
+  const expiredHere = approval.state === 'pending' && toMillis(approval.expires_at) <= now;
+  const busy = state.step === 'checking' || state.step === 'sending';
+
+  const expire = useEffectEvent(onExpire);
+  useEffect(() => {
+    if (expiredHere) expire();
+  }, [expiredHere]);
+
+  // Someone else can end the review while this person fills in the form, and the
+  // agent can use an approval while they read the result of their vote.
+  const region = useFocusRescue(
+    approval.state !== 'pending' && state.step === 'idle' && note === null,
+    () => ending.current,
+  );
+
+  // The controls that had focus are gone after a vote, so show its result.
+  useEffect(() => {
+    if (note) result.current?.focus();
+  }, [note]);
+
+  function choose(next: Vote) {
+    setVote(next);
+    setReason(fittingReason(next, reason));
+    setMissing(null);
+  }
+
+  async function ask(button: HTMLElement) {
+    if (vote === null) {
+      setMissing('vote');
+      firstChoice.current?.focus();
+      return;
+    }
+    if (reason === '') {
+      setMissing('reason');
+      reasonField.current?.focus();
+      return;
+    }
+    opener.current = button;
+    dispatch({ type: 'ask', vote });
+    try {
+      const record = await api.approval(approval.id);
+      const changes = describeChanges(approval, record);
+      onRecord(record);
+      dispatch({ type: 'checked', reason, record, changes });
+    } catch (error) {
+      dispatch({ type: 'check-failed', error });
+    }
+  }
+
+  async function send() {
+    if (state.step !== 'confirming') return;
+    const { record } = state;
+    dispatch({ type: 'send' });
+    try {
+      onRecord(await api.vote(record.id, record.etag, state.vote, state.reason));
+      dispatch({ type: 'accepted' });
+    } catch (error) {
+      if (isUncertain(error)) {
+        dispatch({ type: 'lost' });
+        await resolve();
+        return;
+      }
+      let changes: ReturnType<typeof describeChanges> = [];
+      try {
+        const observed = await api.approval(record.id);
+        changes = describeChanges(record, observed);
+        onRecord(observed);
+      } catch {
+        // The refusal itself is certain. The regular refresh will catch up.
+      }
+      dispatch({ type: 'refused', error, changes });
+    }
+  }
+
+  /** Asks the server what it has. Never repeats the vote. */
+  async function resolve() {
+    try {
+      const record = await api.approval(approval.id);
+      onRecord(record);
+      dispatch({ type: 'resolved', record, reviewer: me.display_name });
+    } catch {
+      dispatch({ type: 'still-lost' });
+    }
+  }
+
+  return (
+    <div className="vote-panel" {...region}>
+      {note ? (
+        <div ref={result} tabIndex={-1} className="vote-result">
+          <VoteResult note={note} approval={approval} />
+        </div>
+      ) : null}
+      {state.step === 'resolving' ? (
+        <Notice tone="warn" title="The answer to your vote was lost" role="alert">
+          <p>
+            Your vote may have been recorded. You cannot vote again until Aegis says what it has.
+          </p>
+          {state.failed ? (
+            <Button onClick={() => void resolve()}>Check the review again</Button>
+          ) : (
+            <p>Checking the review now.</p>
+          )}
+        </Notice>
+      ) : null}
+      {approval.state === 'pending' ? null : <Decided approval={approval} headingRef={ending} />}
+      {expiredHere && state.step !== 'resolving' ? (
+        <Notice tone="warn" title="The time to decide is over" role="status">
+          <p>Aegis is confirming that this review expired. The agent must ask again.</p>
+        </Notice>
+      ) : null}
+      {approval.state === 'pending' && !approval.can_vote ? (
+        <Notice title="You cannot decide this review">
+          <p>{cannotVoteText(approval.cannot_vote_reason)}</p>
+        </Notice>
+      ) : null}
+      {mayOffer(approval, state, now) ? (
+        <Section title="Your decision">
+          <fieldset
+            className="vote-choices"
+            disabled={busy}
+            aria-describedby={missing === 'vote' ? missingVoteId : undefined}
+          >
+            <legend>What do you decide?</legend>
+            <label className="choice">
+              <input
+                ref={firstChoice}
+                type="radio"
+                name="vote"
+                checked={vote === 'reject'}
+                onChange={() => {
+                  choose('reject');
+                }}
+              />
+              Reject request
+            </label>
+            <label className="choice">
+              <input
+                type="radio"
+                name="vote"
+                checked={vote === 'approve'}
+                onChange={() => {
+                  choose('approve');
+                }}
+              />
+              Approve this exact change
+            </label>
+            {missing === 'vote' ? (
+              <p className="field-error" id={missingVoteId}>
+                Choose a decision first.
+              </p>
+            ) : null}
+          </fieldset>
+          <SelectField
+            ref={reasonField}
+            label="Review reason"
+            hint="Aegis records it with your name."
+            required
+            disabled={busy || vote === null}
+            value={reason}
+            error={missing === 'reason' ? 'Select a reason first.' : null}
+            onChange={(event) => {
+              setReason(event.target.value as VoteReason | '');
+              setMissing(null);
+            }}
+          >
+            <option value="">
+              {vote === null ? 'Choose a decision first' : 'Select review reason'}
+            </option>
+            {vote === null
+              ? null
+              : reasonsFor(vote).map(([code, text]) => (
+                  <option key={code} value={code}>
+                    {text}
+                  </option>
+                ))}
+          </SelectField>
+          <Button tone="primary" disabled={busy} onClick={(event) => void ask(event.currentTarget)}>
+            Continue
+          </Button>
+          <p className="muted">
+            {state.step === 'checking'
+              ? 'Reading the current record first.'
+              : 'You confirm on the next step. Approval permits one resubmission by the original agent before expiry.'}
+          </p>
+        </Section>
+      ) : null}
+      {state.step === 'confirming' || state.step === 'sending' ? (
+        <VoteDialog
+          vote={state.vote}
+          reason={state.reason}
+          record={state.record}
+          latest={approval}
+          changes={state.changes}
+          sending={state.step === 'sending'}
+          returnFocus={opener}
+          onCancel={() => {
+            dispatch({ type: 'cancel' });
+          }}
+          onConfirm={() => void send()}
+        />
+      ) : null}
+    </div>
+  );
+}
+
+function VoteResult({ note, approval }: { note: VoteNote; approval: Approval }) {
+  switch (note.kind) {
+    case 'recorded':
+      return (
+        <Notice tone="good" title="Your vote is recorded">
+          <p>
+            {approval.state === 'rejected'
+              ? 'The request ended. Nothing was sent.'
+              : 'Nothing was sent yet. The original agent must come back before the review expires.'}
+          </p>
+        </Notice>
+      );
+    case 'lost-recorded':
+      return (
+        <Notice tone="good" title="The answer was lost, but your vote is recorded">
+          <p>Aegis shows your vote below.</p>
+        </Notice>
+      );
+    case 'lost-open':
+      return (
+        <Notice tone="warn" title="The answer was lost, and Aegis has no vote">
+          <p>This review is still open. You can decide it again.</p>
+        </Notice>
+      );
+    case 'lost-other':
+      return (
+        <Notice tone="warn" title="The answer was lost, and the review ended another way">
+          <p>Your vote does not count. See what Aegis shows below.</p>
+        </Notice>
+      );
+    case 'closed-first':
+      return (
+        <Notice tone="warn" title="This review changed before you could decide it">
+          <ChangeList changes={note.changes} />
+        </Notice>
+      );
+    case 'check-failed':
+      return <ActionError error={note.error} />;
+    case 'refused': {
+      const text = describeError(note.error);
+      return (
+        <Notice tone="warn" title={`${text.title}. Your vote was not recorded.`}>
+          {note.changes.length > 0 ? <ChangeList changes={note.changes} /> : <p>{text.detail}</p>}
+          {approval.state === 'pending' && approval.can_vote ? (
+            <p>Read the current values, then decide again.</p>
+          ) : null}
+        </Notice>
+      );
+    }
+  }
+}
+
+function Decided({
+  approval,
+  headingRef,
+}: {
+  approval: Approval;
+  headingRef: Ref<HTMLHeadingElement>;
+}) {
+  return (
+    <Section title="What happened to this review" headingRef={headingRef}>
+      <Facts>
+        <Fact label="Review">
+          {approval.state === 'consumed' ? 'Approval used' : approvalStateText(approval)}
+        </Fact>
+        <Fact label="Decided by">
+          {approval.reviewer === null ? 'No one' : <Text>{approval.reviewer}</Text>}
+        </Fact>
+        {approval.vote_reason === null ? null : (
+          <Fact label="Reason">
+            <Text>{voteReasonText(approval.vote_reason)}</Text>
+          </Fact>
+        )}
+        {approval.voted_at === null ? null : (
+          <Fact label="Decided at">
+            <DateTime value={approval.voted_at} />
+          </Fact>
+        )}
+        <Fact label="Call">
+          <Outcome state={approval.call_state} full />
+        </Fact>
+      </Facts>
+    </Section>
+  );
+}

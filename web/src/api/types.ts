@@ -1,0 +1,321 @@
+// These types follow contracts/rest/management.v1.yaml. Fields that the server
+// may extend later stay `string`, and the screens show unknown values as text.
+
+export type Role = 'analyst' | 'developer' | 'reviewer' | 'operator';
+
+export type Feature =
+  'events' | 'agents' | 'integrations' | 'policies' | 'health' | 'approvals' | 'reconcile' | 'mcp';
+
+export type Decision = 'deny' | 'allow' | 'require_approval';
+
+export type SignInMethod = 'reader_token' | 'oidc';
+
+export interface SessionInfo {
+  methods: SignInMethod[];
+  demo: boolean;
+}
+
+export interface Me {
+  person_id: string;
+  display_name: string;
+  tenant: string;
+  roles: Role[];
+  demo: boolean;
+  features: Feature[];
+  csrf_token: string;
+  session_expires_at: string;
+}
+
+export interface EventRow {
+  seq: string;
+  event_id: string;
+  at: string;
+  kind: string;
+  actor: string | null;
+  actor_type: 'agent' | 'person' | 'offline_operator' | 'system' | 'verifier';
+  agent: string | null;
+  tool: string | null;
+  call_id: string | null;
+  decision: string | null;
+  state: string | null;
+  reason: string | null;
+  policy_revision: string | null;
+  resource: string | null;
+}
+
+export interface EventPage {
+  items: EventRow[];
+  next_after_seq: string;
+  next_before_seq: string | null;
+  has_more: boolean;
+}
+
+export interface EventQuery {
+  after_seq?: string;
+  before_seq?: string;
+  limit?: number;
+  from?: string;
+  to?: string;
+  agent?: string;
+  tool?: string;
+  call_id?: string;
+  decision?: string;
+}
+
+export type SafeFields = Record<string, unknown>;
+
+export interface TimelineEvent extends EventRow {
+  request_id: string | null;
+  credential_id: string | null;
+  safe_summary: SafeFields;
+  verified: boolean;
+}
+
+export interface Verification {
+  status: 'none' | 'verified' | 'partial' | 'stale' | 'mismatch';
+  verified_seq: string | null;
+  reported_at: string | null;
+}
+
+export type ReconcileEffect = 'effect_confirmed' | 'no_effect';
+
+export interface Reconciliation {
+  effect: string;
+  receipt_ref: string;
+  by: string;
+  at: string;
+}
+
+export interface CallDetail {
+  call_id: string;
+  request_id: string;
+  /** The agent token, or the binding of the MCP client, that made the call. */
+  credential_id: string;
+  created_at: string;
+  completed_at: string | null;
+  state: string;
+  decision: string;
+  reason: string;
+  agent: string;
+  agent_id: string;
+  owner: string;
+  tool: string;
+  effect: 'read' | 'write';
+  resource: string;
+  integration_id: string;
+  integration_revision: number;
+  policy_revision: string;
+  matched_rules: string[];
+  safe_summary: SafeFields;
+  dispatch_reserved: boolean;
+  target_receipt_ref: string | null;
+  approval_id: string | null;
+  reconciliation: Reconciliation | null;
+  can_reconcile: boolean;
+  verification: Verification;
+  events: TimelineEvent[];
+}
+
+export interface Verdict {
+  decision: Decision;
+  reason: string;
+  rule: string | null;
+}
+
+export interface Credential {
+  id: string;
+  kind: 'rest_token' | 'mcp_client';
+  hint: string;
+  expires_at: string | null;
+  state: 'active' | 'expired' | 'revoked';
+}
+
+export interface AgentAccess {
+  integration: string;
+  tool: string;
+  verdict: Verdict;
+}
+
+export type AgentStatus = 'active' | 'disabled';
+
+export interface Agent {
+  id: string;
+  name: string;
+  status: AgentStatus;
+  owner_id: string;
+  owner: string;
+  epoch: number;
+  etag: string;
+  created_at: string;
+  last_call_at: string | null;
+  credentials: Credential[];
+  access: AgentAccess[];
+}
+
+export interface IssuedCredential {
+  agent: Agent;
+  token: string;
+  expires_at: string;
+}
+
+export interface Person {
+  id: string;
+  display_name: string;
+  roles: string[];
+  status: string;
+}
+
+export type CredentialReference = 'configured' | 'missing' | 'not_required';
+
+export interface IntegrationTool {
+  name: string;
+  effect: 'read' | 'write';
+  minimum_decision: 'allow' | 'require_approval';
+}
+
+export interface McpProfile {
+  url: string;
+  issuer: string;
+  scope: string;
+  protocol_version: string;
+  tools: string[];
+}
+
+export interface Integration {
+  id: string;
+  uuid: string;
+  revision: number;
+  connector: string;
+  dispatch_enabled: boolean;
+  target_label: string;
+  read_credential: CredentialReference;
+  write_credential: CredentialReference;
+  tools: IntegrationTool[];
+  mcp: McpProfile | null;
+}
+
+export interface PolicyRule {
+  id: string;
+  kind: 'exact';
+  agent_id: string;
+  integration_id: string;
+  tool: string;
+  effect: Decision;
+  reason: string;
+}
+
+export interface PolicyDocument {
+  schema: 'policy/v1';
+  id: string;
+  rules: PolicyRule[];
+}
+
+export interface PolicySummary {
+  revision: string;
+  digest: string;
+  publisher: string;
+  published_at: string;
+  rule_count: number;
+  active: boolean;
+}
+
+export interface PolicyLabels {
+  agents: Record<string, string>;
+  integrations: Record<string, string>;
+}
+
+export interface Policy extends PolicySummary {
+  etag: string;
+  document: PolicyDocument;
+  labels: PolicyLabels;
+}
+
+export interface PolicyList {
+  active_revision: string;
+  items: PolicySummary[];
+}
+
+export interface Problem {
+  path: string;
+  code: string;
+}
+
+export interface PolicyChange {
+  agent: string;
+  integration: string;
+  tool: string;
+  before: Verdict;
+  after: Verdict;
+  widens: boolean;
+}
+
+export interface PolicyPreview {
+  valid: boolean;
+  problems: Problem[];
+  changes: PolicyChange[];
+  /** The active policy that the comparison used. Publish with this etag. */
+  compared_with: { revision: string; etag: string };
+}
+
+export type Vote = 'approve' | 'reject';
+
+export type VoteReason =
+  | 'verified_with_requester'
+  | 'matches_ticket'
+  | 'wrong_target'
+  | 'not_needed'
+  | 'insufficient_context'
+  | 'suspicious_request';
+
+export type ApprovalState =
+  'pending' | 'approved' | 'rejected' | 'consumed' | 'expired' | 'invalidated';
+
+export interface Approval {
+  id: string;
+  call_id: string;
+  etag: string;
+  state: ApprovalState;
+  call_state: string;
+  created_at: string;
+  expires_at: string;
+  agent: string;
+  owner: string;
+  tool: string;
+  integration_id: string;
+  integration_revision: number;
+  target_label: string;
+  ticket_url: string | null;
+  policy_revision: string;
+  matched_rule: string;
+  facts: SafeFields;
+  reviewer: string | null;
+  vote_reason: string | null;
+  voted_at: string | null;
+  can_vote: boolean;
+  cannot_vote_reason: string | null;
+}
+
+export interface Percentiles {
+  p50: number;
+  p95: number;
+  p99: number;
+}
+
+export interface Health {
+  ready: boolean;
+  started_at: string;
+  dispatch: {
+    /** open, awaiting_checkpoint, frozen, disabled, or a value added later. */
+    status: string;
+    since: string | null;
+    reason: string | null;
+  };
+  evidence: {
+    last_seq: string;
+    last_event_at: string | null;
+    verification: Verification;
+  };
+  calls: { unknown: number; dispatching: number; pending_review: number };
+  latency_ms: { samples: number; gateway: Percentiles; target: Percentiles };
+  counters: Record<string, number>;
+}

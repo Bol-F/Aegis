@@ -1,0 +1,107 @@
+import { LoadError, Loading, StaleNotice } from '../../components/Notice.tsx';
+import { Page } from '../../components/Page.tsx';
+import { Code, Text } from '../../components/Text.tsx';
+import { DateTime } from '../../components/Time.tsx';
+import type { PolicyList } from '../../api/types.ts';
+import { useResource } from '../../resource.ts';
+import { Link } from '../../router.tsx';
+import { paths } from '../../routes.ts';
+import { useApi, useMe } from '../../session.tsx';
+import { DraftNotice } from './DraftNotice.tsx';
+
+export function PoliciesScreen() {
+  const api = useApi();
+  const me = useMe();
+  const policies = useResource('policies', (read) => api.policies(read));
+  return (
+    <Page
+      documentTitle="Policies"
+      section="Configure / Policies"
+      heading="Policies"
+      lead={<p>Every published revision, newest first. A revision never changes.</p>}
+      actions={
+        me.roles.includes('operator') && policies.data ? (
+          <Link
+            className="button"
+            data-tone="primary"
+            to={`${paths.policy(policies.data.active_revision)}?mode=edit`}
+          >
+            Draft a new revision
+          </Link>
+        ) : null
+      }
+    >
+      <StaleNotice error={policies.data ? policies.error : null} loadedAt={policies.loadedAt} />
+      <DraftNotice />
+      {policies.data ? (
+        <PolicyTable list={policies.data} />
+      ) : policies.error ? (
+        <LoadError error={policies.error} onRetry={() => void policies.refresh()} />
+      ) : (
+        <Loading what="policies" />
+      )}
+    </Page>
+  );
+}
+
+function PolicyTable({ list }: { list: PolicyList }) {
+  return (
+    <table className="grid policies" role="table">
+      <caption className="visually-hidden">Policy revisions, newest first</caption>
+      <thead role="rowgroup">
+        <tr role="row">
+          <th role="columnheader" scope="col">
+            Revision
+          </th>
+          <th role="columnheader" scope="col">
+            Status
+          </th>
+          <th role="columnheader" scope="col">
+            Published
+          </th>
+          <th role="columnheader" scope="col">
+            Publisher
+          </th>
+          <th role="columnheader" scope="col" className="num">
+            Rules
+          </th>
+          <th role="columnheader" scope="col">
+            Digest
+          </th>
+        </tr>
+      </thead>
+      <tbody role="rowgroup">
+        {list.items.map((policy) => (
+          <tr key={policy.revision} role="row" data-active={policy.active}>
+            <td role="cell" className="cell-name">
+              <Link
+                className="row-link"
+                to={paths.policy(policy.revision)}
+                focusKey={policy.revision}
+              >
+                <Text>{policy.revision}</Text>
+              </Link>
+            </td>
+            <td role="cell" className="cell-status">
+              {policy.active ? <strong>Active</strong> : 'Replaced'}
+            </td>
+            <td role="cell" className="cell-target">
+              <span className="narrow-only">Published </span>
+              <DateTime value={policy.published_at} />
+            </td>
+            <td role="cell" className="cell-owner">
+              <Text>{policy.publisher}</Text>
+            </td>
+            <td role="cell" className="num cell-count">
+              {policy.rule_count}
+              <span className="narrow-only"> {policy.rule_count === 1 ? 'rule' : 'rules'}</span>
+            </td>
+            <td role="cell" className="cell-id">
+              <Code>{policy.digest.slice(0, 16)}</Code>
+            </td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}

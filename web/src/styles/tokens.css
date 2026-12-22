@@ -1,0 +1,94 @@
+/*
+ * The subject is a register: what was asked, what was ruled, what followed.
+ * Paper has the pale green bands of audit printouts, and the frame is ledger
+ * cloth. What Aegis itself records is set in ink. Color belongs to what
+ * happened outside, and to what a person can act on.
+ */
+:root {
+  color-scheme: light dark;
+
+  --font-text: 'Atkinson Hyperlegible Next Variable', 'Segoe UI', system-ui, sans-serif;
+  --font-code: 'Atkinson Hyperlegible Mono Variable', ui-monospace, 'Cascadia Mono', monospace;
+
+  --size-small: 0.8125rem;
+  --size-dense: 0.875rem;
+  --size-body: 1rem;
+  --size-section: 1.1875rem;
+  --size-title: clamp(1.5rem, 1.25rem + 1.1vw, 2.125rem);
+  --size-answer: clamp(1.0625rem, 1rem + 0.4vw, 1.25rem);
+
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-5: 1.5rem;
+  --space-6: 2rem;
+  --space-7: 3rem;
+
+  --measure: 68ch;
+  --gutter: clamp(1rem, 0.4rem + 2.2vw, 2.5rem);
+  --target: 2.5rem;
+  --radius-control: 3px;
+
+  --paper: #f8fbf7;
+  --band: #e6f1e7;
+  --band-strong: #d5e6d8;
+  --ink: #13211a;
+  --ink-soft: #46574e;
+  --rule: #b9c9be;
+  --edge: #64786d;
+
+  --cover: #17392c;
+  --cover-ink: #ecf6ee;
+  --cover-soft: #b8d0c1;
+  --cover-edge: #7fa18f;
+
+  --action: #1a4f91;
+  --action-strong: #123a6d;
+  --on-action: #ffffff;
+  --focus: #1a4f91;
+
+  --done: #14623a;
+  --failed: #a32619;
+  --unknown: #785000;
+  --alarm: #ffd645;
+  --on-alarm: #1d1802;
+  --scrim: rgb(12 28 21 / 55%);
+
+  --quick: 120ms;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --paper: #17201c;
+    --band: #1f2c26;
+    --band-strong: #2b3c34;
+    --ink: #e6efe8;
+    --ink-soft: #acbdb3;
+    --rule: #3a4c43;
+    --edge: #84988d;
+
+    --cover: #0d2a1f;
+    --cover-ink: #e6f2e9;
+    --cover-soft: #a9c4b4;
+    --cover-edge: #6f9480;
+
+    --action: #9fc7f8;
+    --action-strong: #c3ddfc;
+    --on-action: #0c1a2b;
+    --focus: #9fc7f8;
+
+    --done: #86d1a2;
+    --failed: #ffa08d;
+    --unknown: #f0c94f;
+    --alarm: #f2c531;
+    --on-alarm: #1d1802;
+    --scrim: rgb(0 0 0 / 62%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --quick: 0ms;
+  }
+}

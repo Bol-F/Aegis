@@ -1,0 +1,43 @@
+import { describe, expect, it } from 'vitest';
+import {
+  hasFilters,
+  mayHideLaterEvents,
+  noFilters,
+  readFilters,
+  toQuery,
+  writeFilters,
+} from './filters.ts';
+
+const callId = '0dc15ed8-9653-4c71-a221-42e895ae76c9';
+
+describe('filters', () => {
+  it('survives a round trip through the address', () => {
+    const search = `?call_id=${callId}&agent=triage-bot&tool=incident.close&decision=deny&range=1h`;
+    expect(writeFilters(readFilters(search))).toBe(search);
+  });
+
+  it('keeps a hostile value as text', () => {
+    const filters = { ...noFilters, agent: '<img src=x onerror=alert(1)>&decision=allow' };
+    expect(readFilters(writeFilters(filters))).toEqual(filters);
+  });
+
+  it('ignores values that make no sense', () => {
+    expect(readFilters('?call_id=1&decision=maybe&range=year&from=yesterday')).toEqual(noFilters);
+    expect(readFilters('?range=custom&from=yesterday')).toEqual({ ...noFilters, range: 'custom' });
+    expect(hasFilters(readFilters('?unknown=1'))).toBe(false);
+  });
+
+  it('turns a relative range into a start time', () => {
+    const now = Date.parse('2026-12-22T12:00:00Z');
+    expect(toQuery({ ...noFilters, range: '15m' }, now)).toEqual({
+      from: '2026-12-22T11:45:00.000Z',
+    });
+    expect(toQuery(noFilters, now)).toEqual({});
+  });
+
+  it('knows which filters can hide a later event of the same call', () => {
+    expect(mayHideLaterEvents({ ...noFilters, decision: 'allow' })).toBe(true);
+    expect(mayHideLaterEvents({ ...noFilters, to: '2026-12-22T12:00:00Z' })).toBe(true);
+    expect(mayHideLaterEvents({ ...noFilters, agent: 'triage-bot' })).toBe(false);
+  });
+});

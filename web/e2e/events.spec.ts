@@ -1,0 +1,281 @@
+import type { Page } from '@playwright/test';
+import { call, expect, idOf, listen, open, record, test, world } from './support.ts';
+
+test('answers who asked, for what, what was decided and what happened', async ({ page }) => {
+  await open(page, 'demo-operator', '/events');
+  const row = page.getByRole('row').filter({ hasText: 'INC-1987' });
+  await expect(row).toContainText('resolver-bot');
+  await expect(row).toContainText('Effect unknown');
+  await expect(row).toHaveCount(1);
+  const denied = page.getByRole('row').filter({ hasText: idOf('call:denied').slice(-4) });
+  await expect(denied).toContainText('DENY');
+  await expect(denied).toContainText('close_forbidden');
+});
+
+test('keeps filters in the address and restores them with the scroll position', async ({
+  page,
+}) => {
+  await open(page, 'demo-operator', '/events');
+  await page.getByLabel('Agent', { exact: true }).selectOption('triage-bot');
+  await page.getByLabel('Decision').focus();
+  await page.getByLabel('Decision').selectOption('deny');
+  await expect(page).toHaveURL('/events?agent=triage-bot&decision=deny');
+  await expect(page.getByLabel('Decision')).toBeFocused();
+
+  const links = page.getByRole('table').getByRole('link');
+  await expect(links.first()).toBeVisible();
+  const decisions = await page.locator('.feed tbody .cell-decision').allTextContents();
+  expect(decisions.every((text) => text.startsWith('DENY'))).toBe(true);
+
+  const target = links.nth(14);
+  await target.scrollIntoViewIfNeeded();
+  await page.mouse.wheel(0, 300);
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(100);
+  const scroll = await page.evaluate(() => window.scrollY);
+  const name = await target.textContent();
+  await target.click();
+  await expect(page.getByRole('heading', { level: 1 })).toBeFocused();
+  expect(await page.evaluate(() => window.scrollY)).toBe(0);
+
+  await page.getByRole('link', { name: 'Back to filtered events' }).click();
+  await expect(page).toHaveURL('/events?agent=triage-bot&decision=deny');
+  await expect(page.getByLabel('Agent', { exact: true })).toHaveValue('triage-bot');
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(scroll);
+  await expect(page.locator(':focus')).toHaveText(name ?? '');
+
+  await page.reload();
+  await expect(page.getByLabel('Decision')).toHaveValue('deny');
+});
+
+test('finds one call by its full ID', async ({ page }) => {
+  await open(page, 'demo-operator', '/events');
+  const field = page.getByLabel('Call ID');
+  await field.fill('1042');
+  await field.press('Enter');
+  await expect(field).toHaveAttribute('aria-invalid', 'true');
+  await expect(field).toHaveValue('1042');
+  await field.fill(idOf('call:unknown'));
+  await field.press('Enter');
+  await expect(page.locator('.feed tbody tr')).toHaveCount(1);
+});
+
+test('separates no match from no events', async ({ page }) => {
+  await open(page, 'demo-operator', '/events?agent=nobody');
+  await expect(page.getByText('No events match these filters')).toBeVisible();
+  await page.getByRole('button', { name: 'Reset filters' }).last().click();
+  await expect(page.getByRole('table')).toBeVisible();
+  await expect(page).toHaveURL('/events');
+});
+
+test('explains an empty installation', async ({ page }) => {
+  await open(page, 'demo-empty', '/events');
+  await expect(page.getByText('No agent has asked for anything yet')).toBeVisible();
+});
+
+test('adds new calls by itself, and holds them while paused', async ({ page }) => {
+  await open(page, 'demo-operator', '/events');
+  const first = page.locator('.feed tbody tr').first();
+  await world(page, '/events', { count: 1 });
+  await expect(first).toContainText('INC-5001');
+
+  await page.getByRole('button', { name: 'Pause updates' }).click();
+  await world(page, '/events', { count: 3 });
+  const show = page.getByRole('button', { name: 'Show 3 new events' });
+  await expect(show).toBeVisible();
+  await expect(first).toContainText('INC-5001');
+  await show.click();
+  await expect(first).toContainText('INC-5004');
+
+  await world(page, '/events', { count: 1 });
+  await expect(page.getByRole('button', { name: 'Show 1 new event' })).toBeVisible();
+  await page.getByRole('button', { name: 'Resume updates' }).click();
+  await expect(first).toContainText('INC-5005');
+});
+
+test('does not move rows while someone reads further down', async ({ page }) => {
+  await open(page, 'demo-operator', '/events');
+  await page.mouse.move(600, 600);
+  await page.mouse.wheel(0, 700);
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(300);
+  const row = page.locator('.feed tbody tr').nth(12);
+  const before = await row.textContent();
+  await world(page, '/events', { count: 2 });
+  await expect(page.getByRole('button', { name: 'Show 2 new events' })).toBeVisible();
+  expect(await row.textContent()).toBe(before);
+});
+
+test('catches up with more events than one page holds', async ({ page }) => {
+  await open(page, 'demo-operator', '/events');
+  await world(page, '/events', { count: 120 });
+  await expect(page.locator('.feed tbody tr').first()).toContainText('INC-5120');
+  await expect(page.getByRole('row').filter({ hasText: /INC-5\d\d\d/ })).toHaveCount(120);
+});
+
+test('freezes the rows with their age when the connection is lost', async ({ page, expected }) => {
+  expected.lostRequests();
+  await open(page, 'demo-operator', '/events');
+  await page.route('**/api/v1/events*', (route) => route.abort());
+  await expect(page.getByText('Connection lost. These rows are frozen.')).toBeVisible();
+  await expect(page.getByText(/The last update came at \d\d:\d\d:\d\d UTC/)).toBeVisible();
+  await expect(page.getByRole('row').filter({ hasText: 'INC-1987' })).toHaveCount(1);
+  await expect(page.getByRole('banner')).toContainText('No connection');
+  await page.unroute('**/api/v1/events*');
+  await expect(page.getByText('Connection lost.')).toHaveCount(0);
+});
+
+for (const [status, reason, title, header] of [
+  [400, 'invalid_request', 'Updates stopped', 'Connected'],
+  [403, 'forbidden', 'Updates stopped', 'Connected'],
+  [429, 'rate_limited', 'Updates stopped', 'Connected'],
+  [503, 'storage_unavailable', 'Connection lost', 'No connection'],
+] as const) {
+  test(`says "${title}" when an update is answered with ${String(status)}`, async ({
+    page,
+    expected,
+  }) => {
+    expected.refusals(status);
+    await open(page, 'demo-operator', '/events');
+    await page.route('**/api/v1/events*', (route) => route.fulfill({ status, json: { reason } }));
+    await expect(page.getByText(`${title}. These rows are frozen.`)).toBeVisible();
+    await expect(page.getByRole('status')).toContainText([`${title}. The rows are frozen.`]);
+    await expect(page.getByRole('banner')).toContainText(header);
+    await page.unroute('**/api/v1/events*');
+    await expect(page.getByText('These rows are frozen.')).toHaveCount(0);
+  });
+}
+
+test('does not call a request malformed only because Aegis refused it', async ({ page }) => {
+  await open(page, 'demo-operator', '/events');
+  await world(page, '/rejection', { code: 'agent_inactive' });
+  await world(page, '/rejection', { code: 'added_later' });
+  const row = page.getByRole('row').filter({ hasText: 'agent_inactive' });
+  await expect(row).toContainText('Request refused before a decision. The agent is disabled.');
+  // A code without words still shows.
+  await expect(page.getByRole('row').filter({ hasText: 'added_later' })).toContainText(
+    'Request refused before a decision',
+  );
+  await expect(page.getByRole('table')).not.toContainText(/malformed/i);
+});
+
+test('reports no failure to someone who left while older events were loading', async ({ page }) => {
+  await open(page, 'demo-operator', '/events');
+  await page.route('**/api/v1/events?*before_seq=*', async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    await route.continue().catch(() => undefined);
+  });
+  await page.getByRole('button', { name: 'Older events' }).click();
+  await expect(page.getByRole('button', { name: 'Loading older events' })).toBeVisible();
+  await page.getByRole('link', { name: 'Health' }).click();
+  await expect(page.getByRole('heading', { level: 1, name: 'Health' })).toBeVisible();
+  await page.getByRole('link', { name: 'Events', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Older events' })).toBeEnabled();
+  await expect(page.getByText('Older events could not be loaded')).toHaveCount(0);
+});
+
+test('never shows a failed read as zero events', async ({ page, expected }) => {
+  expected.lostRequests();
+  await page.route('**/api/v1/events*', (route) => route.abort());
+  await open(page, 'demo-operator', '/events');
+  await expect(page.getByText('Aegis did not answer')).toBeVisible();
+  await expect(page.getByText(/0 calls|No agent has asked|No events match/)).toHaveCount(0);
+  await page.unroute('**/api/v1/events*');
+  await page.getByRole('button', { name: 'Try again' }).click();
+  await expect(page.getByRole('table')).toBeVisible();
+});
+
+test('loads older events down to the first one', async ({ page }) => {
+  await open(page, 'demo-operator', '/events');
+  const older = page.getByRole('button', { name: 'Older events' });
+  for (let count = 0; count < 5 && (await older.isVisible()); count += 1) {
+    const rows = await page.locator('.feed tbody tr').count();
+    await older.click();
+    await expect.poll(() => page.locator('.feed tbody tr').count()).toBeGreaterThan(rows);
+  }
+  await expect(page.getByText('These are the oldest events that match.')).toBeVisible();
+  const sequences = await page.locator('.feed tbody .cell-seq').allTextContents();
+  const numbers = sequences.map(Number);
+  expect(numbers).toEqual([...numbers].sort((a, b) => b - a));
+  expect(new Set(numbers).size).toBe(numbers.length);
+});
+
+test('says that a filtered outcome may be old', async ({ page }) => {
+  await open(page, 'demo-operator', '/events?decision=require_approval');
+  await expect(page.getByText('an outcome may have changed since')).toBeVisible();
+  await expect(page.getByText(/^as of seq \d+$/).first()).toBeVisible();
+  await page.goto(call('unknown'));
+  await expect(page.getByText('Effect unknown · do not retry').first()).toBeVisible();
+});
+
+/** Makes the newest pages of the feed hold nothing that a filter could match. */
+async function openQuietFeed(page: Page, filter: string) {
+  await open(page, 'demo-operator', '/events');
+  await world(page, '/events', { count: 60 });
+  await world(page, '/feed/window', { size: 25 });
+  await page.goto(`/events?${filter}`);
+  await expect(page.getByText('Nothing matched so far in the newest events')).toBeVisible();
+}
+
+test('offers older events when the newest ones hold no match', async ({ page }) => {
+  await openQuietFeed(page, 'decision=require_approval');
+  await expect(page.getByText(/No events match|No agent has asked|oldest events/)).toHaveCount(0);
+  const said = await listen(page);
+  const asked = record(page);
+  const search = page.getByRole('button', { name: 'Search older events' });
+  await search.focus();
+  await page.keyboard.press('Enter');
+  await expect
+    .poll(said)
+    .toEqual([expect.stringMatching(/^Nothing matched down to sequence \d+\.$/)]);
+  // The button keeps the focus, so the search goes on with the same key.
+  await expect(search).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(page.locator('.feed tbody tr').first()).toBeVisible();
+
+  const more = page.getByRole('button', { name: 'Older events' });
+  await expect(more).toBeFocused();
+  for (let count = 0; count < 12 && (await more.isVisible()); count += 1) {
+    const before = asked.filter((each) => each.path.includes('before_seq=')).length;
+    await page.keyboard.press('Enter');
+    await expect
+      .poll(() => asked.filter((each) => each.path.includes('before_seq=')).length)
+      .toBeGreaterThan(before);
+    await expect(page.getByRole('button', { name: 'Loading older events' })).toHaveCount(0);
+  }
+  await expect(page.getByText('These are the oldest events that match.')).toBeVisible();
+  await expect(page.locator('.feed-end')).toBeFocused();
+
+  // Each page starts right before the last one, and none is a poll.
+  const older = asked.filter((each) => each.path.includes('before_seq='));
+  const cursors = older.map((each) => Number(/before_seq=(\d+)/.exec(each.path)?.[1]));
+  expect(cursors).toEqual([...new Set(cursors)].sort((a, b) => b - a));
+  expect(older.some((each) => each.background)).toBe(false);
+  // Polling goes on from the newest event, not from an older page.
+  const start = asked.filter((each) => each.path.includes('after_seq=')).length;
+  await expect
+    .poll(() => asked.filter((each) => each.path.includes('after_seq=')).length)
+    .toBeGreaterThan(start);
+  const polls = asked.filter((each) => each.path.includes('after_seq='));
+  expect(new Set(polls.map((each) => each.path)).size).toBe(1);
+});
+
+test('says "no match" only after everything was searched', async ({ page }) => {
+  await openQuietFeed(page, 'tool=nothing.here');
+  const search = page.getByRole('button', { name: 'Search older events' });
+  const progress = page.getByText(/^Aegis looked at every event from sequence \d+ on\./);
+  for (let count = 0; count < 20 && (await search.isVisible()); count += 1) {
+    await expect(page.getByText('No events match these filters')).toHaveCount(0);
+    const before = (await progress.textContent()) ?? '';
+    await search.click();
+    await expect(page.getByText(before, { exact: true })).toHaveCount(0);
+  }
+  const none = page.locator('.notice').filter({ hasText: 'No events match these filters' });
+  await expect(none).toBeVisible();
+  await expect(none).toBeFocused();
+});
+
+test('catches up through many events that do not match', async ({ page }) => {
+  await openQuietFeed(page, 'decision=require_approval');
+  await world(page, '/events', { count: 120 });
+  await world(page, '/approval/decide', { name: 'pending', vote: 'approve' });
+  await expect(page.locator('.feed tbody tr').first()).toContainText('INC-2048');
+});
