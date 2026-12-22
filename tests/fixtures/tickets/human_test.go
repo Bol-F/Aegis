@@ -3,6 +3,7 @@ package tickets
 import (
 	"encoding/json/v2"
 	"io"
+	"net"
 	"net/http"
 	"strings"
 	"testing"
@@ -78,6 +79,117 @@ func TestHumanPagesShowHostileTextLiterally(t *testing.T) {
 	}
 }
 
+// ask sends a request to the pages with a chosen Host and optional headers.
+func (l *lab) ask(t *testing.T, method, path, host, body string, headers http.Header) int {
+	t.Helper()
+	req, err := http.NewRequest(method, l.human.URL+path, strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Host = host
+	req.Header.Set("Content-Type", "application/json")
+	for name, values := range headers {
+		req.Header[name] = values
+	}
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	return res.StatusCode
+}
+
+// TestHumanHosts covers DNS rebinding: a website points its own name at the
+// loopback address and so becomes the same origin as the pages.
+func TestHumanHosts(t *testing.T) {
+	for name, tc := range map[string]struct {
+		hosts []string
+		host  string // PORT stands for the listen port.
+		page  int
+		probe int
+	}{
+		"address":                    {nil, "127.0.0.1:PORT", 200, 200},
+		"local name":                 {nil, "localhost:PORT", 200, 200},
+		"upper case":                 {nil, "LOCALHOST:PORT", 200, 200},
+		"foreign name":               {nil, "attacker.example:PORT", 400, 400},
+		"foreign suffix":             {nil, "localhost.attacker.example:PORT", 400, 400},
+		"other port":                 {nil, "127.0.0.1:1", 400, 400},
+		"no port":                    {nil, "localhost", 400, 400},
+		"listed host":                {[]string{"tickets.test:9443", "localhost:9443"}, "localhost:9443", 200, 200},
+		"unlisted, foreign name":     {[]string{"localhost:9443"}, "attacker.example:9443", 400, 400},
+		"unlisted, own health check": {[]string{"localhost:9443"}, "127.0.0.1:PORT", 400, 200},
+	} {
+		t.Run(name, func(t *testing.T) {
+			l := start(t, func(o *Options) { o.HumanHosts = tc.hosts })
+			_, port, err := net.SplitHostPort(l.human.Listener.Addr().String())
+			if err != nil {
+				t.Fatal(err)
+			}
+			host := strings.Replace(tc.host, "PORT", port, 1)
+			for path, want := range map[string]int{"/": tc.page, "/receipts": tc.page, "/_lab/stats": tc.page, "/healthz": tc.probe} {
+				if got := l.ask(t, "GET", path, host, "", nil); got != want {
+					t.Errorf("GET %s returned %d, want %d", path, got, want)
+				}
+			}
+			wantReset, wantFault := 204, Fault{}
+			if tc.page != 200 {
+				wantReset, wantFault = tc.page, Fault{Mode: FaultHTTP500, Count: 1}
+			}
+			if err := l.SetFault(FaultHTTP500, 1); err != nil {
+				t.Fatal(err)
+			}
+			if got := l.ask(t, "POST", "/_lab/reset", host, `{}`, nil); got != wantReset || l.Stats().Fault != wantFault {
+				t.Errorf("reset returned %d, fault %+v", got, l.Stats().Fault)
+			}
+		})
+	}
+}
+
+func TestLabControlsRefuseForeignOrigins(t *testing.T) {
+	l := start(t, nil)
+	host := l.human.Listener.Addr().String()
+	_, port, err := net.SplitHostPort(host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, tc := range map[string]struct {
+		origins []string
+		status  int
+	}{
+		"no origin":           {nil, 204},
+		"own origin":          {[]string{"http://" + host}, 204},
+		"foreign origin":      {[]string{"http://attacker.example"}, 403},
+		"foreign, same port":  {[]string{"http://attacker.example:" + port}, 403},
+		"opaque origin":       {[]string{"null"}, 403},
+		"other scheme":        {[]string{"https://" + host}, 403},
+		"other service":       {[]string{"http://127.0.0.1:1"}, 403},
+		"other loopback name": {[]string{"http://localhost:" + port}, 403},
+		"two origins":         {[]string{"http://" + host, "http://attacker.example"}, 403},
+		"empty origin":        {[]string{""}, 403},
+	} {
+		for path, body := range map[string]string{"/_lab/reset": `{}`, "/_lab/fault": `{"mode":"","count":0}`} {
+			t.Run(name+" "+path, func(t *testing.T) {
+				if err := l.SetFault(FaultHTTP500, 3); err != nil {
+					t.Fatal(err)
+				}
+				var headers http.Header
+				if tc.origins != nil {
+					headers = http.Header{"Origin": tc.origins}
+				}
+				if got := l.ask(t, "POST", path, host, body, headers); got != tc.status {
+					t.Fatalf("status %d, want %d", got, tc.status)
+				}
+				if kept := l.Stats().Fault.Count == 3; kept != (tc.status != 204) {
+					t.Fatalf("fault %+v", l.Stats().Fault)
+				}
+			})
+		}
+	}
+	if got := l.ask(t, "GET", "/_lab/stats", host, "", http.Header{"Origin": {"http://attacker.example"}}); got != 200 {
+		t.Errorf("a read returned %d", got)
+	}
+}
+
 func TestReceiptPageSettlesAnUnknownCall(t *testing.T) {
 	l := start(t, nil)
 	if err := l.SetFault(FaultDropAfter, 1); err != nil {
@@ -91,6 +203,9 @@ func TestReceiptPageSettlesAnUnknownCall(t *testing.T) {
 		t.Fatal("the lost close left no receipt")
 	}
 	_, listing := l.page(t, "/receipts")
+	if applied, _, _ := strings.Cut(listing, "No effect recorded"); strings.Contains(applied, operation2) {
+		t.Error("a refused close is listed as applied")
+	}
 	for _, want := range []string{operation1, receipt.Ref, operation2, lookupRef(operation2)} {
 		if !strings.Contains(listing, want) {
 			t.Errorf("the listing lacks %q", want)

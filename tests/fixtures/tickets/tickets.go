@@ -3,6 +3,12 @@
 // read, one conditional and idempotent close, and receipts that outlive a lost
 // response. Production packages must never import it.
 //
+// The first well-formed close under an idempotency key binds the key to its
+// incident, If-Match and resolution, whether the close was applied or refused
+// with 404 or 412. An identical request repeats that outcome, even if the
+// incident has changed since. A different request gets 409. A request that a
+// fault stops before it is processed binds nothing.
+//
 // All state is in memory. Restarting the service loses its receipts.
 package tickets
 
@@ -78,19 +84,20 @@ type FaultMode string
 // first, so a close has really happened when its response is unusable.
 // FaultHTTP500 and FaultRedirect have no effect.
 const (
-	FaultNone       FaultMode = ""
-	FaultDropBefore FaultMode = "drop_before" // Close the connection before any effect.
-	FaultDropAfter  FaultMode = "drop_after"  // Apply the effect, then close the connection.
-	FaultTimeout    FaultMode = "timeout"     // Hold, then continue only if the client is still there.
-	FaultHTTP500    FaultMode = "http_500"
-	FaultMalformed  FaultMode = "malformed" // Cut the JSON body short.
-	FaultWrongID    FaultMode = "wrong_id"  // Describe another incident.
-	FaultOversize   FaultMode = "oversize"  // Send valid JSON over 64 KiB.
-	FaultRedirect   FaultMode = "redirect"  // 302 to Options.RedirectURL.
+	FaultNone         FaultMode = ""
+	FaultDropBefore   FaultMode = "drop_before" // Close the connection before any effect.
+	FaultDropAfter    FaultMode = "drop_after"  // Apply the effect, then close the connection.
+	FaultTimeout      FaultMode = "timeout"     // Hold, then continue only if the client is still there.
+	FaultHTTP500      FaultMode = "http_500"
+	FaultHTTP500After FaultMode = "http_500_after" // Apply the effect, then report a server error.
+	FaultMalformed    FaultMode = "malformed"      // Cut the JSON body short.
+	FaultWrongID      FaultMode = "wrong_id"       // Describe another incident.
+	FaultOversize     FaultMode = "oversize"       // Send valid JSON over 64 KiB.
+	FaultRedirect     FaultMode = "redirect"       // 302 to Options.RedirectURL.
 )
 
 var faultModes = []FaultMode{
-	FaultDropBefore, FaultDropAfter, FaultTimeout, FaultHTTP500,
+	FaultDropBefore, FaultDropAfter, FaultTimeout, FaultHTTP500, FaultHTTP500After,
 	FaultMalformed, FaultWrongID, FaultOversize, FaultRedirect,
 }
 
@@ -101,6 +108,7 @@ type Options struct {
 	Incidents   []Incident    // Nil selects DefaultIncidents.
 	FaultHold   time.Duration // How long FaultTimeout holds. Zero selects ten seconds.
 	RedirectURL string        // FaultRedirect target. Empty selects an unresolvable name.
+	HumanHosts  []string      // Host values that Human accepts. Empty selects localhost and 127.0.0.1 with the listen port.
 	Logger      *slog.Logger  // Nil discards request logs.
 }
 
@@ -111,6 +119,7 @@ type Server struct {
 	seed        []Incident
 	hold        time.Duration
 	redirectURL string
+	humanHosts  []string
 	log         *slog.Logger
 
 	mu         sync.Mutex
@@ -134,6 +143,7 @@ type operation struct {
 	ifMatch    string
 	resolution string
 	receipt    Receipt
+	refusal    *apiError // The stored outcome of a close without an effect.
 }
 
 // New returns a seeded service.
@@ -153,6 +163,7 @@ func New(opts Options) (*Server, error) {
 		seed:        slices.Clone(opts.Incidents),
 		hold:        opts.FaultHold,
 		redirectURL: opts.RedirectURL,
+		humanHosts:  slices.Clone(opts.HumanHosts),
 		log:         opts.Logger,
 	}
 	if opts.Incidents == nil {
@@ -166,6 +177,11 @@ func New(opts Options) (*Server, error) {
 	}
 	if u, err := url.Parse(s.redirectURL); err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
 		return nil, errors.New("tickets: the redirect URL must be an absolute HTTP URL")
+	}
+	for _, host := range s.humanHosts {
+		if u, err := url.Parse("http://" + host); err != nil || host == "" || u.Host != host {
+			return nil, errors.New("tickets: every human host must be a host name with an optional port")
+		}
 	}
 	if s.log == nil {
 		s.log = slog.New(slog.DiscardHandler)
@@ -252,8 +268,14 @@ func (s *Server) Incident(id string) (Incident, bool) {
 func (s *Server) Receipt(operationID string) (Receipt, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	op, ok := s.operations[operationID]
-	return op.receipt, ok
+	return s.applied(operationID)
+}
+
+// applied returns the receipt of an operation that had an effect. The caller
+// holds the lock.
+func (s *Server) applied(key string) (Receipt, bool) {
+	op, ok := s.operations[key]
+	return op.receipt, ok && op.refusal == nil
 }
 
 func validate(incidents []Incident) error {
@@ -283,8 +305,8 @@ func etag(version int64) string {
 	return `"` + strconv.FormatInt(version, 10) + `"`
 }
 
-// closeIncident applies one close or repeats the receipt of an identical one.
-// The lock covers the comparison, the change and the receipt together.
+// closeIncident decides one close or repeats the outcome of an identical one.
+// The lock covers the comparison, the change and the stored outcome together.
 func (s *Server) closeIncident(key, id, ifMatch, resolution string) (Receipt, bool, *apiError) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -292,29 +314,30 @@ func (s *Server) closeIncident(key, id, ifMatch, resolution string) (Receipt, bo
 		if op.incidentID != id || op.ifMatch != ifMatch || op.resolution != resolution {
 			return Receipt{}, false, &apiError{http.StatusConflict, "idempotency_mismatch"}
 		}
-		return op.receipt, false, nil
-	}
-	in, ok := s.incidents[id]
-	if !ok {
-		s.noteNoEffect(key)
-		return Receipt{}, false, &apiError{http.StatusNotFound, "not_found"}
-	}
-	if in.Status != StatusOpen || ifMatch != etag(in.Version) {
-		s.noteNoEffect(key)
-		return Receipt{}, false, &apiError{http.StatusPreconditionFailed, "version_conflict"}
+		return op.receipt, false, op.refusal
 	}
 	if len(s.operations) >= maxOperations {
 		return Receipt{}, false, &apiError{http.StatusInsufficientStorage, "receipts_full"}
 	}
-	in.Version++
-	in.Status = StatusClosed
-	s.incidents[id] = in
-	receipt := Receipt{Ref: "rcpt-" + randomHex(), IncidentID: id, Version: in.Version, Effect: StatusClosed}
-	s.operations[key] = operation{
-		key: key, order: len(s.operations), incidentID: id, ifMatch: ifMatch, resolution: resolution, receipt: receipt,
+	op := operation{key: key, order: len(s.operations), incidentID: id, ifMatch: ifMatch, resolution: resolution}
+	in, ok := s.incidents[id]
+	switch {
+	case !ok:
+		op.refusal = &apiError{http.StatusNotFound, "not_found"}
+	case in.Status != StatusOpen || ifMatch != etag(in.Version):
+		op.refusal = &apiError{http.StatusPreconditionFailed, "version_conflict"}
+	default:
+		in.Version++
+		in.Status = StatusClosed
+		s.incidents[id] = in
+		op.receipt = Receipt{Ref: "rcpt-" + randomHex(), IncidentID: id, Version: in.Version, Effect: StatusClosed}
+		s.stats.effect(id)
 	}
-	s.stats.effect(id)
-	return receipt, true, nil
+	if op.refusal != nil {
+		s.noteNoEffect(key)
+	}
+	s.operations[key] = op
+	return op.receipt, op.refusal == nil, op.refusal
 }
 
 // noteNoEffect remembers an operation so that a person can look it up later.
@@ -330,8 +353,8 @@ func (s *Server) noteNoEffect(key string) {
 func (s *Server) lookup(key string) (Receipt, string, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if op, ok := s.operations[key]; ok {
-		return op.receipt, "", true
+	if receipt, ok := s.applied(key); ok {
+		return receipt, "", true
 	}
 	s.noteNoEffect(key)
 	return Receipt{}, lookupRef(key), false

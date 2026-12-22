@@ -254,6 +254,9 @@ func TestMetadata(t *testing.T) {
 		"code_challenge_methods_supported":      []any{"S256"},
 		"response_types_supported":              []any{"code"},
 		"token_endpoint_auth_methods_supported": []any{"client_secret_basic"},
+		"response_modes_supported":              []any{"query"},
+		"request_parameter_supported":           false,
+		"request_uri_parameter_supported":       false,
 	} {
 		if !reflect.DeepEqual(m[name], want) {
 			t.Errorf("%s = %v, want %v", name, m[name], want)
@@ -311,6 +314,106 @@ func TestCodeFlow(t *testing.T) {
 	}
 }
 
+// TestScope checks that a client gets a name only if it asked for one.
+func TestScope(t *testing.T) {
+	l := start(t, false)
+	for requested, granted := range map[string]string{
+		"openid":                    "openid",
+		"openid profile":            "openid profile",
+		"profile openid":            "openid profile",
+		"openid email profiles":     "openid",
+		"openid " + ScopeToolsRead:  "openid",
+		"openid email profile more": "openid profile",
+	} {
+		t.Run(requested, func(t *testing.T) {
+			callback, err := l.SignIn(l.srv.URL+"/authorize?"+changed(authorizeParams(), "scope", requested).Encode(), "lab-operator")
+			if err != nil {
+				t.Fatal(err)
+			}
+			u, err := url.Parse(callback)
+			if err != nil {
+				t.Fatal(err)
+			}
+			res, body := l.post(t, "/token", codeForm(u.Query().Get("code")), ConsoleClientID, consoleSecret)
+			if res.StatusCode != 200 {
+				t.Fatal(res.Status)
+			}
+			out := decode(t, body)
+			if out["scope"] != granted {
+				t.Errorf("scope %v, want %q", out["scope"], granted)
+			}
+			_, claims, err := l.verify(t, out["id_token"].(string))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if name, present := claims["name"]; present != strings.Contains(granted, "profile") || (present && name != "Lab Operator") {
+				t.Errorf("name %v for scope %q", name, granted)
+			}
+			if claims["sub"] != "lab-operator" || claims["amr"] == nil {
+				t.Errorf("claims %v", claims)
+			}
+		})
+	}
+}
+
+// TestSignInChecksTheAddress keeps a test from passing when the client under
+// test would send a browser to another place.
+func TestSignInChecksTheAddress(t *testing.T) {
+	l := start(t, false)
+	host, query := l.srv.Listener.Addr().String(), "?"+authorizeParams().Encode()
+	for name, address := range map[string]string{
+		"other host":       "http://elsewhere.invalid/authorize",
+		"other port":       "http://127.0.0.1:1/authorize",
+		"host as a prefix": "http://" + host + ".elsewhere.invalid/authorize",
+		"user information": "http://" + host + "@elsewhere.invalid/authorize",
+		"other path":       "http://" + host + "/token",
+		"longer path":      "http://" + host + "/authorize/more",
+		"trailing slash":   "http://" + host + "/authorize/",
+		"doubled slash":    "http://" + host + "//authorize",
+		"no path":          "http://" + host,
+		"other scheme":     "https://" + host + "/authorize",
+		"no scheme":        "//" + host + "/authorize",
+		"path only":        "/authorize",
+		"fragment":         "http://" + host + "/authorize#x",
+	} {
+		if callback, err := l.SignIn(address+query, "lab-analyst"); err == nil || callback != "" {
+			t.Errorf("%s: SignIn accepted the URL", name)
+		}
+	}
+	if len(l.codes) != 0 {
+		t.Fatal("a refused URL left a code behind")
+	}
+
+	// SignIn meets the same simulated outage as a browser. A URL that leads
+	// elsewhere does not use it up.
+	if err := l.SetFailure(EndpointAuthorize, 503, 1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.SignIn("http://elsewhere.invalid/authorize"+query, "lab-analyst"); err == nil {
+		t.Fatal("SignIn accepted another host")
+	}
+	if _, err := l.SignIn(l.srv.URL+"/authorize"+query, "lab-analyst"); err == nil || !strings.Contains(err.Error(), "503") || len(l.codes) != 0 {
+		t.Fatalf("during the outage: %v", err)
+	}
+	if _, err := l.SignIn(l.srv.URL+"/authorize"+query, "lab-analyst"); err != nil {
+		t.Fatalf("after the outage: %v", err)
+	}
+}
+
+// TestAuthorizeFormKeepsOptionalParameters covers values that ask for what the
+// page does anyway.
+func TestAuthorizeFormKeepsOptionalParameters(t *testing.T) {
+	l := start(t, false)
+	params := changed(changed(authorizeParams(), "response_mode", "query"), "prompt", "login")
+	res, body := l.get(t, "/authorize?"+params.Encode())
+	if res.StatusCode != 200 || !strings.Contains(body, `name="response_mode" value="query"`) || !strings.Contains(body, `name="prompt" value="login"`) {
+		t.Fatalf("%d without the parameters", res.StatusCode)
+	}
+	if res, _ := l.post(t, "/authorize", changed(params, "subject", "lab-analyst"), "", ""); !strings.Contains(res.Header.Get("Location"), "code=") {
+		t.Fatalf("%d without a code", res.StatusCode)
+	}
+}
+
 func TestAuthorizePageEscapesParameters(t *testing.T) {
 	l := start(t, false)
 	params := changed(authorizeParams(), "state", `"><script>alert(1)</script>`)
@@ -360,6 +463,15 @@ func TestAuthorizeRefusals(t *testing.T) {
 		"short PKCE challenge":        {changed(base, "code_challenge", "abc"), "invalid_request"},
 		"repeated state":              {changed(base, "state", "a", "b"), "invalid_request"},
 		"nonce over the size allowed": {changed(base, "nonce", strings.Repeat("n", maxOpaque+1)), "invalid_request"},
+		"request object":              {changed(base, "request", "e30.e30."), "request_not_supported"},
+		"empty request object":        {changed(base, "request", ""), "request_not_supported"},
+		"request object by reference": {changed(base, "request_uri", "https://elsewhere.invalid/request"), "request_uri_not_supported"},
+		"fragment response mode":      {changed(base, "response_mode", "fragment"), "invalid_request"},
+		"form response mode":          {changed(base, "response_mode", "form_post"), "invalid_request"},
+		"repeated response mode":      {changed(base, "response_mode", "query", "fragment"), "invalid_request"},
+		"no prompt":                   {changed(base, "prompt", "none"), "login_required"},
+		"no prompt among others":      {changed(base, "prompt", "login none"), "login_required"},
+		"no prompt, invalid request":  {changed(changed(base, "prompt", "none"), "code_challenge"), "invalid_request"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			l := start(t, false)

@@ -354,6 +354,34 @@ func TestTicketsMode(t *testing.T) {
 	}
 }
 
+func TestTicketsModeHosts(t *testing.T) {
+	dir := material(t)
+	at := func(name string) string { return filepath.Join(dir, name) }
+	addresses, _, _ := background(t, 2, "tickets", "--listen", "127.0.0.1:0", "--human-listen", "127.0.0.1:0",
+		"--tls-cert", at("tickets_tls.crt"), "--tls-key", at("tickets_tls.key"),
+		"--read-token-file", at("tickets_read.token"), "--write-token-file", at("tickets_write.token"),
+		"--human-host", "localhost:9443", "--human-host", "tickets.test")
+	for host, want := range map[string]int{"localhost:9443": 200, "tickets.test": 200, "attacker.example:9443": 400, addresses[1]: 400} {
+		req, err := http.NewRequest("GET", "http://"+addresses[1]+"/", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Host = host
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		if res.StatusCode != want {
+			t.Errorf("host %s: %s", host, res.Status)
+		}
+	}
+	// The container health check uses the listen address, which is not listed.
+	if _, _, err := lab(t, "health", "--url", "http://"+addresses[1]+"/healthz"); err != nil {
+		t.Error(err)
+	}
+}
+
 func TestIssuerMode(t *testing.T) {
 	dir := material(t)
 	at := func(name string) string { return filepath.Join(dir, name) }
@@ -459,14 +487,17 @@ func TestProbe(t *testing.T) {
 		ok   bool
 		want string
 	}{
-		"reachable":                 {[]string{"--url", open.URL}, true, `"cause":"connected"`},
-		"reachable but unwanted":    {[]string{"--url", open.URL, "--expect-blocked"}, false, `"ok":false`},
-		"blocked as expected":       {[]string{"--url", refusing, "--expect-blocked"}, true, `"result":"blocked"`},
-		"blocked but wanted":        {[]string{"--url", refusing}, false, `"ok":false`},
-		"unresolved name":           {[]string{"--url", "https://nothing.invalid/", "--expect-blocked"}, true, `"cause":"unresolved"`},
-		"one of two is unwanted":    {[]string{"--url", refusing, "--url", open.URL, "--expect-blocked"}, false, `"result":"reachable"`},
-		"both blocked as expected":  {[]string{"--url", refusing, "--url", "http://nothing.invalid", "--expect-blocked"}, true, `"ok":true`},
-		"default port of the https": {[]string{"--url", "https://nothing.invalid", "--expect-blocked"}, true, `"address":"nothing.invalid:443"`},
+		"reachable":                 {[]string{"--url", open.URL}, true, `"cause":"connected","expected":"connected","ok":true`},
+		"reachable, stated":         {[]string{"--url", open.URL, "--expect", "connected"}, true, `"ok":true`},
+		"reachable but unwanted":    {[]string{"--url", open.URL, "--expect", "timeout,unreachable"}, false, `"cause":"connected","expected":"timeout,unreachable","ok":false`},
+		"refused as expected":       {[]string{"--url", refusing, "--expect", "refused"}, true, `"cause":"refused","expected":"refused","ok":true`},
+		"refused but wanted":        {[]string{"--url", refusing}, false, `"cause":"refused","expected":"connected","ok":false`},
+		"stopped is not isolated":   {[]string{"--url", refusing, "--expect", "timeout,unreachable"}, false, `"cause":"refused"`},
+		"misspelled, not isolated":  {[]string{"--url", "http://nothing.invalid", "--expect", "timeout", "--expect", "unreachable"}, false, `"cause":"unresolved","expected":"timeout,unreachable","ok":false`},
+		"unresolved as expected":    {[]string{"--url", "https://nothing.invalid/", "--expect", "unresolved"}, true, `"cause":"unresolved"`},
+		"one of two is unwanted":    {[]string{"--url", refusing, "--url", open.URL, "--expect", "refused"}, false, `"cause":"connected","expected":"refused","ok":false`},
+		"both causes are accepted":  {[]string{"--url", refusing, "--url", "http://nothing.invalid", "--expect", "refused,unresolved"}, true, `"expected":"refused,unresolved","ok":true`},
+		"default port of the https": {[]string{"--url", "https://nothing.invalid", "--expect", "unresolved"}, true, `"address":"nothing.invalid:443"`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			stdout, _, err := lab(t, append([]string{"probe"}, tc.args...)...)
@@ -496,6 +527,9 @@ func TestCommandLine(t *testing.T) {
 		"certs no dir":    {[]string{"certs"}, true, "--dir"},
 		"probe no url":    {[]string{"probe"}, true, "--url"},
 		"probe bad url":   {[]string{"probe", "--url", "tickets:8443"}, true, "absolute"},
+		"probe bad cause": {[]string{"probe", "--url", "http://127.0.0.1", "--expect", "refused,blocked"}, true, `unknown cause "blocked"`},
+		"probe no cause":  {[]string{"probe", "--url", "http://127.0.0.1", "--expect", ""}, true, "unknown cause"},
+		"probe old flag":  {[]string{"probe", "--url", "http://127.0.0.1", "--expect-blocked"}, true, "expect-blocked"},
 		"health bad url":  {[]string{"health", "--url", "file:///etc/hosts"}, true, "absolute"},
 		"excessive hold":  {ticketArgs(secret, "--fault-hold", "1h"), true, "--fault-hold"},
 		"two line secret": {ticketArgs(secret), false, "one value on one line"},

@@ -9,8 +9,10 @@ import (
 	"io"
 	"maps"
 	"mime"
+	"net"
 	"net/http"
 	"slices"
+	"strings"
 )
 
 const (
@@ -27,7 +29,9 @@ var pages = template.Must(template.ParseFS(assets, "pages.html"))
 
 // Human returns the plain HTTP pages where a person reads a ticket at its
 // source, and the lab controls under /_lab/. It needs no credential, so publish
-// it on loopback only.
+// it on loopback only. Loopback alone does not keep other websites out: a
+// person's browser can reach it, and a site can point its own name at it. The
+// Host check stops such names, and the Origin check stops posts by other sites.
 func (s *Server) Human() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", s.showList)
@@ -69,12 +73,37 @@ func (s *Server) Human() http.Handler {
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "no-referrer")
 		h.Set("Cache-Control", "no-store")
+		if !s.acceptsHost(r) {
+			writeError(w, http.StatusBadRequest, "invalid_host")
+			return
+		}
+		// Tools send no Origin. A browser always sends one with a POST.
+		if origins := r.Header.Values("Origin"); r.Method == http.MethodPost && len(origins) > 0 &&
+			(len(origins) > 1 || !strings.EqualFold(origins[0], "http://"+r.Host)) {
+			writeError(w, http.StatusForbidden, "invalid_origin")
+			return
+		}
 		mux.ServeHTTP(w, r)
 	})
 }
 
-// decodeControl reads a strict JSON body. Requiring the JSON media type also
-// stops other websites from posting to the lab through a person's browser.
+// acceptsHost compares the Host header with Options.HumanHosts. The listener's
+// own loopback names are the default. They always work for /healthz, because a
+// health check inside the container does not know the published name.
+func (s *Server) acceptsHost(r *http.Request) bool {
+	hosts := s.humanHosts
+	if len(hosts) == 0 || r.URL.Path == "/healthz" {
+		if address, ok := r.Context().Value(http.LocalAddrContextKey).(net.Addr); ok {
+			if _, port, err := net.SplitHostPort(address.String()); err == nil {
+				hosts = append(slices.Clone(hosts), "localhost:"+port, "127.0.0.1:"+port)
+			}
+		}
+	}
+	return slices.ContainsFunc(hosts, func(host string) bool { return strings.EqualFold(host, r.Host) })
+}
+
+// decodeControl reads a strict JSON body. The media type check catches wrong
+// calls. It is no defence on its own against other websites.
 func decodeControl(w http.ResponseWriter, r *http.Request, into any) bool {
 	if mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || mediaType != "application/json" {
 		writeError(w, http.StatusUnsupportedMediaType, "unsupported_media_type")
@@ -135,11 +164,13 @@ func (s *Server) showReceipts(w http.ResponseWriter, r *http.Request) {
 	operations := slices.SortedFunc(maps.Values(s.operations), func(a, b operation) int { return cmp.Compare(b.order, a.order) })
 	applied := make([]operationRow, 0, len(operations))
 	for _, op := range operations {
-		applied = append(applied, operationRow{ID: op.key, Receipt: op.receipt})
+		if op.refusal == nil {
+			applied = append(applied, operationRow{ID: op.key, Receipt: op.receipt})
+		}
 	}
 	var none []operationRow
 	for _, key := range slices.Backward(s.noEffect) {
-		if _, ok := s.operations[key]; !ok {
+		if _, ok := s.applied(key); !ok {
 			none = append(none, operationRow{ID: key, LookupRef: lookupRef(key)})
 		}
 	}

@@ -20,6 +20,9 @@ const usage = `usage: lab <mode> [flags]
   tickets   serve the synthetic ticket service
   issuer    serve the synthetic identity provider
   certs     create lab certificates and secret files
+  provision register the second agent and publish the lab policy
+  agent     make one call as a lab agent, and wait for a reviewer
+  mcp       read an incident with the official MCP client
   probe     report whether addresses can be reached
   health    check a local HTTP endpoint
 
@@ -58,6 +61,12 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		return runIssuer(ctx, rest, log, stderr)
 	case "certs":
 		return runCerts(rest, stdout, stderr)
+	case "provision":
+		return runProvision(ctx, rest, stdout, stderr)
+	case "agent":
+		return runAgent(ctx, rest, stdout, stderr)
+	case "mcp":
+		return runMCP(ctx, rest, stdout, stderr)
 	case "probe":
 		return runProbe(ctx, rest, stdout, stderr)
 	case "health":

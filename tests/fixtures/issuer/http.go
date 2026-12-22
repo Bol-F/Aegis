@@ -9,6 +9,7 @@ import (
 	"encoding/base64"
 	"encoding/json/v2"
 	"errors"
+	"fmt"
 	"html/template"
 	"io"
 	"log/slog"
@@ -40,6 +41,7 @@ var (
 	// authorizeParameters survive from the authorization request to the form.
 	authorizeParameters = []string{
 		"response_type", "client_id", "redirect_uri", "scope", "state", "nonce", "code_challenge", "code_challenge_method",
+		"response_mode", "prompt",
 	}
 )
 
@@ -48,6 +50,7 @@ type authorizationCode struct {
 	redirectURI string
 	challenge   string
 	nonce       string
+	scope       string // The granted scope.
 	subject     string
 	authTime    time.Time
 	expires     time.Time
@@ -140,6 +143,8 @@ func (i *Issuer) metadata(w http.ResponseWriter, _ *http.Request) {
 		"id_token_signing_alg_values_supported":          []string{"ES256"},
 		"claims_supported":                               []string{"iss", "sub", "aud", "exp", "iat", "nonce", "name", "auth_time", "amr"},
 		"authorization_response_iss_parameter_supported": true,
+		"request_parameter_supported":                    false,
+		"request_uri_parameter_supported":                false, // Discovery reads an absent value as true.
 	})
 }
 
@@ -195,11 +200,16 @@ func (i *Issuer) postAuthorize(w http.ResponseWriter, r *http.Request) {
 
 // SignIn approves an authorization request as the given person without the HTML
 // page. It returns the callback URL with the code, exactly as a browser would
-// receive it. Refused requests return an error.
+// receive it. Refused requests return an error. So does a URL that would lead a
+// browser elsewhere. SetFailure counts one call as one request.
 func (i *Issuer) SignIn(authorizationURL, subject string) (string, error) {
+	endpoint, _, _ := strings.Cut(authorizationURL, "?")
 	u, err := url.Parse(authorizationURL)
-	if err != nil {
-		return "", errors.New("issuer: invalid authorization URL")
+	if err != nil || endpoint != i.url+"/authorize" {
+		return "", errors.New("issuer: not an authorization URL of this issuer")
+	}
+	if status, fail := i.takeFailure(EndpointAuthorize); fail {
+		return "", fmt.Errorf("issuer: the authorization endpoint answered %d", status)
 	}
 	return i.approve(u.Query(), subject)
 }
@@ -228,11 +238,21 @@ func (i *Issuer) approve(params url.Values, subject string) (string, error) {
 		redirectURI: params.Get("redirect_uri"),
 		challenge:   params.Get("code_challenge"),
 		nonce:       params.Get("nonce"),
+		scope:       grantedScope(params.Get("scope")),
 		subject:     subject,
 		authTime:    now,
 		expires:     now.Add(defaultCodeTTL),
 	}
 	return i.callback(params, url.Values{"code": {code}}), nil
+}
+
+// grantedScope returns the part of a requested scope that people can grant.
+// OpenID Connect ignores the rest. checkAuthorize requires openid.
+func grantedScope(requested string) string {
+	if slices.Contains(strings.Fields(requested), "profile") {
+		return "openid profile"
+	}
+	return "openid"
 }
 
 // callback adds the response, the state and the RFC 9207 issuer to the redirect
@@ -264,6 +284,12 @@ func (i *Issuer) checkAuthorize(params url.Values) error {
 		}
 	}
 	switch {
+	case params.Has("request"):
+		return refuse("request_not_supported", "request objects are not supported")
+	case params.Has("request_uri"):
+		return refuse("request_uri_not_supported", "request objects are not supported")
+	case params.Has("response_mode") && params.Get("response_mode") != "query":
+		return refuse("invalid_request", "only the query response mode is supported")
 	case !params.Has("response_type"):
 		return refuse("invalid_request", "response_type is missing")
 	case params.Get("response_type") != "code":
@@ -276,6 +302,8 @@ func (i *Issuer) checkAuthorize(params url.Values) error {
 		return refuse("invalid_request", "code_challenge is missing or malformed")
 	case len(params.Get("state")) > maxOpaque || len(params.Get("nonce")) > maxOpaque:
 		return refuse("invalid_request", "state or nonce is too long")
+	case slices.Contains(strings.Fields(params.Get("prompt")), "none"):
+		return refuse("login_required", "there are no sessions here, so a person has to choose an account")
 	}
 	return nil
 }
@@ -408,7 +436,7 @@ func (i *Issuer) redeem(clientID string, form url.Values) (map[string]any, error
 		!verifierPattern.MatchString(verifier) || subtle.ConstantTimeCompare([]byte(challenge), []byte(code.challenge)) != 1 {
 		return nil, invalid
 	}
-	idToken, err := i.mint("JWT", i.idClaims(person, clientID, code.nonce, code.authTime), distortion)
+	idToken, err := i.mint("JWT", i.idClaims(person, clientID, code.nonce, code.scope, code.authTime), distortion)
 	if err != nil {
 		return nil, err
 	}
@@ -418,7 +446,7 @@ func (i *Issuer) redeem(clientID string, form url.Values) (map[string]any, error
 		"token_type":   "Bearer",
 		"expires_in":   int64(i.accessTTL / time.Second),
 		"id_token":     idToken,
-		"scope":        "openid",
+		"scope":        code.scope,
 	}, nil
 }
 

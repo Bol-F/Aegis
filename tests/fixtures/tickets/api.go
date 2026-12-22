@@ -28,12 +28,13 @@ type apiError struct {
 type recordKey struct{}
 
 // API returns the service that callers use with a bearer credential. The lab
-// serves it over TLS.
+// serves it over TLS. Each credential opens its own routes only: the write
+// credential closes incidents, and the read credential does everything else.
 func (s *Server) API() http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /incidents/{id}", s.handleRead)
-	mux.HandleFunc("POST /incidents/{id}/close", s.handleClose)
-	mux.HandleFunc("GET /receipts/{key}", s.handleLookup)
+	mux.HandleFunc("GET /incidents/{id}", only(CredentialRead, s.handleRead))
+	mux.HandleFunc("POST /incidents/{id}/close", only(CredentialWrite, s.handleClose))
+	mux.HandleFunc("GET /receipts/{key}", only(CredentialRead, s.handleLookup))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
 		_, pattern := mux.Handler(r)
@@ -52,8 +53,25 @@ func (s *Server) API() http.Handler {
 			writeError(out, http.StatusUnauthorized, "unauthorized")
 			return
 		}
+		// No route takes a query, and only a close takes a body. Refusing them
+		// shows when a caller forwards more than the contract allows.
+		if r.URL.RawQuery != "" || r.Method != http.MethodPost && r.ContentLength != 0 {
+			writeError(out, http.StatusBadRequest, "invalid_request")
+			return
+		}
 		mux.ServeHTTP(out, r.WithContext(context.WithValue(r.Context(), recordKey{}, rec)))
 	})
+}
+
+// only refuses every credential except the given one before next runs.
+func only(credential string, next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Context().Value(recordKey{}).(*RequestRecord).Credential != credential {
+			writeError(w, http.StatusForbidden, "forbidden")
+			return
+		}
+		next(w, r)
+	}
 }
 
 // authenticate names the presented credential. It compares digests so that
@@ -95,10 +113,6 @@ func (s *Server) handleRead(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleClose(w http.ResponseWriter, r *http.Request) {
 	rec := r.Context().Value(recordKey{}).(*RequestRecord)
-	if rec.Credential != CredentialWrite {
-		writeError(w, http.StatusForbidden, "forbidden")
-		return
-	}
 	// Read the body before a fault can hold the request. The server notices a
 	// departed client only after the body is consumed.
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBody))
@@ -197,6 +211,9 @@ func (s *Server) withFault(w http.ResponseWriter, r *http.Request, id string, wr
 			next(w)
 		}
 	case FaultHTTP500:
+		writeError(w, http.StatusInternalServerError, "internal")
+	case FaultHTTP500After:
+		next(&capture{})
 		writeError(w, http.StatusInternalServerError, "internal")
 	case FaultRedirect:
 		w.Header().Set("Location", s.redirectURL)

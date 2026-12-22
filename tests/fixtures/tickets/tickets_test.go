@@ -127,12 +127,15 @@ func fields(t *testing.T, body string) map[string]any {
 
 func TestNewRejectsUnsafeOptions(t *testing.T) {
 	for name, opts := range map[string]Options{
-		"no tokens":        {},
-		"short token":      {ReadToken: "short", WriteToken: writeToken},
-		"same token":       {ReadToken: readToken, WriteToken: readToken},
-		"negative hold":    {ReadToken: readToken, WriteToken: writeToken, FaultHold: -1},
-		"bad redirect":     {ReadToken: readToken, WriteToken: writeToken, RedirectURL: "ftp://elsewhere.invalid/"},
-		"invalid incident": {ReadToken: readToken, WriteToken: writeToken, Incidents: []Incident{{ID: "42", Version: 1, Status: StatusOpen}}},
+		"no tokens":          {},
+		"short token":        {ReadToken: "short", WriteToken: writeToken},
+		"same token":         {ReadToken: readToken, WriteToken: readToken},
+		"negative hold":      {ReadToken: readToken, WriteToken: writeToken, FaultHold: -1},
+		"bad redirect":       {ReadToken: readToken, WriteToken: writeToken, RedirectURL: "ftp://elsewhere.invalid/"},
+		"host with a scheme": {ReadToken: readToken, WriteToken: writeToken, HumanHosts: []string{"http://localhost:9443"}},
+		"host with a path":   {ReadToken: readToken, WriteToken: writeToken, HumanHosts: []string{"localhost:9443/"}},
+		"empty host":         {ReadToken: readToken, WriteToken: writeToken, HumanHosts: []string{""}},
+		"invalid incident":   {ReadToken: readToken, WriteToken: writeToken, Incidents: []Incident{{ID: "42", Version: 1, Status: StatusOpen}}},
 		"repeated incident": {ReadToken: readToken, WriteToken: writeToken, Incidents: []Incident{
 			{ID: "INC-1", Version: 1, Status: StatusOpen}, {ID: "INC-1", Version: 2, Status: StatusOpen}}},
 	} {
@@ -181,7 +184,11 @@ func TestCredentials(t *testing.T) {
 		"scheme in lower case":      {call: read, auth: []string{"bearer " + readToken}, status: 200},
 		"write without credential":  {call: with(ok, ""), status: 401},
 		"write with read token":     {call: with(ok, readToken), status: 403},
+		"read with write token":     {call: with(read, writeToken), status: 403},
+		"unknown incident, write":   {call: call{method: "GET", path: "/incidents/INC-1", token: writeToken}, status: 403},
 		"lookup without credential": {call: call{method: "GET", path: "/receipts/" + operation1}, status: 401},
+		"lookup with write token":   {call: call{method: "GET", path: "/receipts/" + operation1, token: writeToken}, status: 403},
+		"lookup with read token":    {call: call{method: "GET", path: "/receipts/" + operation1, token: readToken}, status: 404},
 		"unknown route, no token":   {call: call{method: "GET", path: "/admin"}, status: 401},
 		"unknown route":             {call: call{method: "GET", path: "/admin", token: readToken}, status: 404},
 	} {
@@ -198,8 +205,51 @@ func TestCredentials(t *testing.T) {
 			}
 		})
 	}
-	if stats := l.Stats(); stats.Effects != 0 {
-		t.Fatalf("a refused request changed an incident: %+v", stats)
+	if stats := l.Stats(); stats.Effects != 0 || stats.Reads != 2 || stats.Closes != 0 || stats.Lookups != 1 {
+		t.Fatalf("a refused request counted as authorized: %+v", stats)
+	}
+}
+
+func TestUnexpectedRequestParts(t *testing.T) {
+	l := start(t, nil)
+	if err := l.SetFault(FaultHTTP500, 1); err != nil {
+		t.Fatal(err)
+	}
+	withQuery := closeCall("INC-1042", operation1, `"7"`, "resolved")
+	withQuery.path += "?force=true"
+	for name, c := range map[string]call{
+		"read with a query":    {method: "GET", path: "/incidents/INC-1042?fields=title", token: readToken},
+		"lookup with a query":  {method: "GET", path: "/receipts/" + operation1 + "?x", token: readToken},
+		"close with a query":   withQuery,
+		"unknown with a query": {method: "GET", path: "/admin?x=1", token: readToken},
+		"read with a body":     {method: "GET", path: "/incidents/INC-1042", token: readToken, body: `{}`},
+		"lookup with a body":   {method: "GET", path: "/receipts/" + operation1, token: readToken, body: "x"},
+	} {
+		if res, body := l.do(t, c); res.StatusCode != 400 || body != `{"error":"invalid_request"}` {
+			t.Errorf("%s: %d %s", name, res.StatusCode, body)
+		}
+	}
+	// A chunked body announces no length.
+	req, err := http.NewRequest("GET", l.api.URL+"/incidents/INC-1042", io.MultiReader(strings.NewReader("x")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+readToken)
+	res, err := l.client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if res.StatusCode != 400 {
+		t.Errorf("chunked body: %s", res.Status)
+	}
+	// The caller learns nothing about the shape before it authenticates.
+	if res, _ := l.do(t, call{method: "GET", path: "/incidents/INC-1042?x=1"}); res.StatusCode != 401 {
+		t.Errorf("without a credential: %s", res.Status)
+	}
+	stats := l.Stats()
+	if in, _ := l.Incident("INC-1042"); in.Status != StatusOpen || stats.Reads+stats.Closes+stats.Lookups != 0 || stats.Fault.Count != 1 {
+		t.Fatalf("a malformed request was processed: %+v", stats)
 	}
 }
 
@@ -244,7 +294,7 @@ func TestCloseAppliesOnceAndRepeatsTheReceipt(t *testing.T) {
 		t.Fatalf("incident %+v, closes %d, effects %d", in, stats.Closes, stats.Effects)
 	}
 
-	res, body = l.do(t, call{method: "GET", path: "/receipts/" + operation1, token: writeToken})
+	res, body = l.do(t, call{method: "GET", path: "/receipts/" + operation1, token: readToken})
 	want := map[string]any{"receipt_ref": ref, "incident_id": "INC-1042", "version": 8.0, "effect": "closed"}
 	if got := fields(t, body); res.StatusCode != 200 || len(got) != len(want) || got["receipt_ref"] != ref || got["effect"] != "closed" || got["version"] != 8.0 {
 		t.Fatalf("receipt lookup: %d %v", res.StatusCode, got)
@@ -326,6 +376,75 @@ func TestSameKeyWithDifferentContentConflicts(t *testing.T) {
 	}
 	if res, _ := l.do(t, closeCall("INC-1042", operation2, `"7"`, "resolved")); res.StatusCode != 412 {
 		t.Fatalf("a new key on a closed incident returned %d", res.StatusCode)
+	}
+}
+
+// TestRefusedCloseBindsItsKey checks that a refusal is as final as a success. A
+// key that could still take effect later would contradict the lookup that
+// reported no effect.
+func TestRefusedCloseBindsItsKey(t *testing.T) {
+	for name, tc := range map[string]struct {
+		first  call
+		status int
+		code   string
+		others map[string]call
+		repair Incident // Would let the first request succeed under a new key.
+	}{
+		"version conflict": {
+			first: closeCall("INC-1042", operation1, `"6"`, "resolved"), status: 412, code: "version_conflict",
+			others: map[string]call{
+				"corrected version": closeCall("INC-1042", operation1, `"7"`, "resolved"),
+				"other resolution":  closeCall("INC-1042", operation1, `"6"`, "duplicate"),
+				"other incident":    closeCall("INC-1043", operation1, `"6"`, "resolved"),
+			},
+			repair: Incident{ID: "INC-1042", Version: 6, Status: StatusOpen},
+		},
+		"unknown incident": {
+			first: closeCall("INC-1", operation1, `"7"`, "resolved"), status: 404, code: "not_found",
+			others: map[string]call{
+				"existing incident": closeCall("INC-1042", operation1, `"7"`, "resolved"),
+				"other version":     closeCall("INC-1", operation1, `"8"`, "resolved"),
+			},
+			repair: Incident{ID: "INC-1", Version: 7, Status: StatusOpen},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			l := start(t, nil)
+			// A malformed attempt binds nothing.
+			malformed := closeCall("INC-1044", operation1, `"12"`, "wontfix")
+			if res, _ := l.do(t, malformed); res.StatusCode != 400 {
+				t.Fatal(res.Status)
+			}
+			refused := func(when string) {
+				t.Helper()
+				if res, body := l.do(t, tc.first); res.StatusCode != tc.status || body != `{"error":"`+tc.code+`"}` {
+					t.Fatalf("%s: %d %s", when, res.StatusCode, body)
+				}
+			}
+			refused("first attempt")
+			for other, c := range tc.others {
+				if res, body := l.do(t, c); res.StatusCode != 409 || body != `{"error":"idempotency_mismatch"}` {
+					t.Errorf("%s: %d %s", other, res.StatusCode, body)
+				}
+			}
+			if err := l.Seed(tc.repair); err != nil {
+				t.Fatal(err)
+			}
+			refused("identical retry")
+			if _, ok := l.Receipt(operation1); ok || l.Stats().Effects != 0 {
+				t.Fatal("a refused operation had an effect")
+			}
+			if res, body := l.do(t, call{method: "GET", path: "/receipts/" + operation1, token: readToken}); res.StatusCode != 404 || !strings.Contains(body, lookupRef(operation1)) {
+				t.Fatalf("lookup: %d %s", res.StatusCode, body)
+			}
+			fresh := tc.first
+			fresh.header = fresh.header.Clone()
+			fresh.header.Set("Idempotency-Key", operation2)
+			if res, _ := l.do(t, fresh); res.StatusCode != 200 {
+				t.Fatalf("the same request under a new key: %s", res.Status)
+			}
+			refused("retry after the effect of another operation")
+		})
 	}
 }
 
@@ -512,6 +631,14 @@ func TestFaultsOnClose(t *testing.T) {
 				t.Fatalf("%d %s", res.StatusCode, body)
 			}
 		}},
+		{FaultHTTP500After, 1, func(t *testing.T, l *lab) {
+			if res, body := l.do(t, c); res.StatusCode != 500 || body != `{"error":"internal"}` {
+				t.Fatalf("%d %s", res.StatusCode, body)
+			}
+			if in, _ := l.Incident("INC-1042"); in.Status != StatusClosed {
+				t.Fatal("the close was not applied")
+			}
+		}},
 		{FaultMalformed, 1, func(t *testing.T, l *lab) {
 			res, body := l.do(t, c)
 			var v any
@@ -570,6 +697,7 @@ func TestFaultsOnRead(t *testing.T) {
 	}
 	// Refused requests and receipt lookups must not use a fault up.
 	l.do(t, call{method: "GET", path: read.path})
+	l.do(t, call{method: "GET", path: read.path, token: writeToken})
 	l.do(t, call{method: "GET", path: "/receipts/" + operation1, token: readToken})
 	for i, want := range []int{500, 500, 200} {
 		if res, _ := l.do(t, read); res.StatusCode != want {

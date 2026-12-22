@@ -11,6 +11,8 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"slices"
+	"strings"
 	"time"
 	"uuid"
 
@@ -100,8 +102,9 @@ func (i *Issuer) MintAccessToken(clientID, resource string, o MintOptions) (stri
 	return i.mint("at+jwt", i.accessClaims(clientID, resource), o)
 }
 
-// MintIDToken returns an ID token for a subject and a client. It checks no
-// value. An empty nonce is omitted.
+// MintIDToken returns an ID token for a subject and a client, as if the client
+// had asked for the profile scope. It checks no value. An empty nonce is
+// omitted.
 func (i *Issuer) MintIDToken(subject, clientID, nonce string, o MintOptions) (string, error) {
 	i.mu.Lock()
 	p := Person{Subject: subject, Name: subject, AMR: []string{"pwd", "mfa"}}
@@ -109,7 +112,7 @@ func (i *Issuer) MintIDToken(subject, clientID, nonce string, o MintOptions) (st
 		p = *known
 	}
 	i.mu.Unlock()
-	return i.mint("JWT", i.idClaims(p, clientID, nonce, i.now()), o)
+	return i.mint("JWT", i.idClaims(p, clientID, nonce, "openid profile", i.now()), o)
 }
 
 // OverrideIDTokens distorts every ID token that the token endpoint issues from
@@ -134,11 +137,14 @@ func (i *Issuer) accessClaims(clientID, resource string) map[string]any {
 	}
 }
 
-func (i *Issuer) idClaims(p Person, clientID, nonce string, authTime time.Time) map[string]any {
+func (i *Issuer) idClaims(p Person, clientID, nonce, scope string, authTime time.Time) map[string]any {
 	now := i.now()
 	claims := map[string]any{
-		"iss": i.url, "sub": p.Subject, "aud": clientID, "name": p.Name,
+		"iss": i.url, "sub": p.Subject, "aud": clientID,
 		"iat": now.Unix(), "exp": now.Add(i.idTokenTTL).Unix(), "auth_time": authTime.Unix(),
+	}
+	if slices.Contains(strings.Fields(scope), "profile") {
+		claims["name"] = p.Name
 	}
 	if nonce != "" {
 		claims["nonce"] = nonce

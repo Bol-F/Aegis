@@ -32,6 +32,8 @@ func runTickets(ctx context.Context, args []string, log *slog.Logger, stderr io.
 	writeFile := set.String("write-token-file", "", "file with the write credential")
 	hold := set.Duration("fault-hold", 10*time.Second, "how long the timeout fault holds a request")
 	redirect := set.String("redirect-url", "", "target of the redirect fault (default an unresolvable name)")
+	var hosts values
+	set.Var(&hosts, "human-host", "Host `header` that the pages accept, for example localhost:9443, repeatable (default localhost and 127.0.0.1 with the listen port)")
 	if err := parse(set, args, stderr, "listen", "human-listen", "tls-cert", "tls-key", "read-token-file", "write-token-file"); err != nil {
 		return err
 	}
@@ -51,7 +53,7 @@ func runTickets(ctx context.Context, args []string, log *slog.Logger, stderr io.
 		return fmt.Errorf("load the API certificate: %w", err)
 	}
 	service, err := tickets.New(tickets.Options{
-		ReadToken: readToken, WriteToken: writeToken, FaultHold: *hold, RedirectURL: *redirect, Logger: log,
+		ReadToken: readToken, WriteToken: writeToken, FaultHold: *hold, RedirectURL: *redirect, HumanHosts: hosts, Logger: log,
 	})
 	if err != nil {
 		return err

@@ -1,0 +1,21 @@
+{
+  "people": [
+    { "slug": "lab-analyst", "display_name": "Lab Analyst", "issuer": "http://127.0.0.1:8082", "subject": "lab-analyst", "status": "active", "roles": ["analyst"] },
+    { "slug": "lab-operator", "display_name": "Lab Operator", "issuer": "http://127.0.0.1:8082", "subject": "lab-operator", "status": "active", "roles": ["operator"] },
+    { "slug": "lab-reviewer", "display_name": "Lab Reviewer", "issuer": "http://127.0.0.1:8082", "subject": "lab-reviewer", "status": "active", "roles": ["reviewer", "analyst"] },
+    { "slug": "lab-owner", "display_name": "Lab Owner", "issuer": "http://127.0.0.1:8082", "subject": "lab-owner", "status": "active", "roles": ["developer"] }
+  ],
+  "integrations": [
+    {
+      "slug": "lab-tickets",
+      "connector": "tickets@1",
+      "target_ref": "lab",
+      "target_label": "Lab ticket service",
+      "read_credential": "reader",
+      "write_credential": "closer"
+    }
+  ],
+  "workloads": [
+    { "issuer": "http://127.0.0.1:8082", "client_id": "lab-mcp-reader", "agent": "triage-bot", "status": "active" }
+  ]
+}
