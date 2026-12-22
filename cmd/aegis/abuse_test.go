@@ -156,6 +156,11 @@ func TestHangingTarget(t *testing.T) {
 			t.Fatal("more calls than the share are waiting for the target")
 		}
 	}
+	for deadline := time.Now().Add(3 * time.Second); c.tickets.Stats().Fault.Count > 0; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the target did not get the held calls")
+		}
+	}
 	if r := c.call(getBody, second); r.status != 200 {
 		t.Errorf("another agent: %d %s", r.status, r.body)
 	}
