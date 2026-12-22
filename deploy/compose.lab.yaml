@@ -31,7 +31,7 @@ services:
     configs:
       - { source: aegis, target: /etc/aegis/aegis.json }
       - { source: records, target: /etc/aegis/records.json }
-    secrets: [db_owner_password, audit_signing.key]
+    secrets: [db_owner_password, audit_signing.key, action_binding.key]
     networks: [data]
     depends_on: { seed: { condition: service_completed_successfully } }
     restart: "no"
@@ -138,6 +138,11 @@ services:
     <<: *agent
     entrypoint: [/lab, agent, --gateway=http://127.0.0.1:8080, --connect-to=127.0.0.1:8080=aegis:8080, --token-file=/run/secrets/resolver.token]
     secrets: [resolver.token]
+
+  load:
+    <<: *agent
+    entrypoint: [/lab, load, --gateway=http://127.0.0.1:8080, --connect-to=127.0.0.1:8080=aegis:8080, --token-file=/run/secrets/agent.token]
+    secrets: [agent.token]
 
   reader:
     <<: *agent

@@ -558,3 +558,17 @@ func ticketArgs(secret string, more ...string) []string {
 func discardLog() *slog.Logger { return slog.New(slog.DiscardHandler) }
 
 func jsonLog(w io.Writer) *slog.Logger { return slog.New(slog.NewJSONHandler(w, nil)) }
+
+func TestLoadReport(t *testing.T) {
+	good := []sample{{"200 succeeded completed", 4 * time.Millisecond}, {"200 succeeded completed", 2 * time.Millisecond}, {"403 denied close_forbidden", time.Millisecond}}
+	var out bytes.Buffer
+	if err := report(&out, good); err != nil || !strings.Contains(out.String(), "4.0") {
+		t.Errorf("good calls: %v\n%s", err, out.String())
+	}
+	if err := report(&out, append(good, sample{"503  overloaded", time.Millisecond})); err == nil || !strings.Contains(err.Error(), "1 of 4") {
+		t.Errorf("one refusal: %v", err)
+	}
+	if report(&out, nil) == nil {
+		t.Error("an empty measurement passed")
+	}
+}

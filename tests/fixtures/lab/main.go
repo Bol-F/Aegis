@@ -22,6 +22,7 @@ const usage = `usage: lab <mode> [flags]
   certs     create lab certificates and secret files
   provision register the second agent and publish the lab policy
   agent     make one call as a lab agent, and wait for a reviewer
+  load      send a steady mix of reads and denied closes, and report latency
   mcp       read an incident with the official MCP client
   probe     report whether addresses can be reached
   health    check a local HTTP endpoint
@@ -65,6 +66,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		return runProvision(ctx, rest, stdout, stderr)
 	case "agent":
 		return runAgent(ctx, rest, stdout, stderr)
+	case "load":
+		return runLoad(ctx, rest, stdout, stderr)
 	case "mcp":
 		return runMCP(ctx, rest, stdout, stderr)
 	case "probe":

@@ -29,7 +29,8 @@ type Config struct {
 	BindingKey []byte
 	// Deadline bounds admission and each evidence transaction.
 	Deadline time.Duration
-	// Dispatches bounds how many target requests may be active at once.
+	// Dispatches bounds how many target requests may be active at once. One
+	// agent can use half of them.
 	Dispatches int
 	// Gate is nil if independent checkpoints are not required.
 	Gate *model.Gate
@@ -45,7 +46,7 @@ type Service struct {
 	metrics    *telemetry.Metrics
 	log        *slog.Logger
 	bindID     string
-	slots      chan struct{}
+	slots      *slots
 }
 
 // New returns a Service.
@@ -54,7 +55,7 @@ func New(cfg Config, store ports.EnforceStore, connectors ports.Connectors, regi
 		return nil, errors.New("enforcement needs a tenant, a 32-byte binding key, a deadline and a dispatch limit")
 	}
 	return &Service{cfg: cfg, store: store, connectors: connectors, registry: registry, ledger: ledger, metrics: metrics, log: log,
-		bindID: evidence.KeyID(cfg.BindingKey), slots: make(chan struct{}, cfg.Dispatches)}, nil
+		bindID: evidence.KeyID(cfg.BindingKey), slots: newSlots(cfg.Dispatches)}, nil
 }
 
 // Request is one validated intent.
@@ -197,7 +198,7 @@ func (s *Service) admit(ctx context.Context, tx ports.EnforceTx, caller model.Ca
 	switch verdict.Decision {
 	case model.Deny:
 	case model.Allow:
-		if ready, err = s.prepare(cfg, integration, req.Tool); err != nil {
+		if ready, err = s.prepare(agent.ID, cfg, integration, req.Tool); err != nil {
 			return out, err
 		}
 		defer func() {

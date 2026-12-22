@@ -8,6 +8,7 @@ Runs the local Aegis lab. Everything in it is synthetic and listens on 127.0.0.1
   close      ask for one close and wait for a reviewer: close INC-1044 12
   isolation  show what an agent's network can and cannot reach
   verify     export the evidence and check it offline
+  load       measure a steady mix of reads and denials for ten minutes, or: load -Seconds 60
   status     show the services and the last independent verification
   down       stop the lab and keep its data
   reset      stop the lab and delete its data and secrets
@@ -17,10 +18,11 @@ Works in Windows PowerShell 5.1 and in PowerShell 7. Needs Docker with Compose.
 [CmdletBinding()]
 param(
     [Parameter(Position = 0)]
-    [ValidateSet('up', 'demo', 'close', 'isolation', 'verify', 'status', 'down', 'reset')]
+    [ValidateSet('up', 'demo', 'close', 'isolation', 'verify', 'load', 'status', 'down', 'reset')]
     [string]$Command = 'status',
     [Parameter(Position = 1)][ValidatePattern('^INC-[0-9]{1,10}$')][string]$Incident = 'INC-1043',
     [Parameter(Position = 2)][ValidateRange(1, 2147483647)][int]$Version = 3,
+    [ValidateRange(1, 86400)][int]$Seconds = 600,
     # Secrets stay outside the checkout.
     [string]$SecretsDir = (Join-Path $HOME '.aegis-lab'),
     # Skips the question before a reset.
@@ -152,6 +154,7 @@ switch ($Command) {
     'close' { Assert-Running; Request-Close }
     'isolation' { Test-Isolation }
     'verify' { Test-Evidence }
+    'load' { Assert-Running; Invoke-Agent load --for "${Seconds}s" }
     'status' {
         Invoke-Compose ps --all
         Invoke-Compose logs --no-log-prefix --tail 1 verifier

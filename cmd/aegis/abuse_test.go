@@ -124,6 +124,47 @@ func TestSignInFlood(t *testing.T) {
 	}
 }
 
+// One agent whose target hangs cannot use up the target capacity of the others.
+func TestHangingTarget(t *testing.T) {
+	c := newConnected(t)
+	otto := c.as("lab-operator")
+	made := otto.do("POST", "/api/v1/agents", `{"name":"second-bot","owner_id":"`+c.personID("oona")+`","ttl_hours":1}`)
+	if made.status != 201 {
+		t.Fatalf("create: %d %s", made.status, made.body)
+	}
+	second := header("Authorization", "Bearer "+made.json["token"].(string))
+	if r := c.grant(otto, allowRead, "second-bot incident.get allow"); r.status != 201 {
+		t.Fatalf("publish: %d %s", r.status, r.body)
+	}
+	const share = dispatches / 2
+	if err := c.tickets.SetFault(tickets.FaultTimeout, share); err != nil {
+		t.Fatal(err)
+	}
+	answers := make(chan int, share+4)
+	var wait sync.WaitGroup
+	for range share + 4 {
+		wait.Go(func() { answers <- c.call(getBody).status })
+	}
+	// The calls above the share are refused at once.
+	for range 4 {
+		select {
+		case status := <-answers:
+			if status != 503 {
+				t.Errorf("above the share: %d", status)
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatal("more calls than the share are waiting for the target")
+		}
+	}
+	if r := c.call(getBody, second); r.status != 200 {
+		t.Errorf("another agent: %d %s", r.status, r.body)
+	}
+	wait.Wait()
+	if r := c.call(getBody); r.status != 200 {
+		t.Errorf("after the target answered: %d %s", r.status, r.body)
+	}
+}
+
 // A provider that hangs affects sign-in and nothing else.
 func TestHangingProvider(t *testing.T) {
 	release := make(chan struct{})

@@ -53,7 +53,7 @@ func (s *Service) dispatchable(cfg model.Config, integration ports.Integration, 
 
 // prepare finds the connector and takes a dispatch slot before anything is
 // stored, so an unusable permit leaves no trace of a dispatch.
-func (s *Service) prepare(cfg model.Config, integration ports.Integration, tool ports.Tool) (*permit, error) {
+func (s *Service) prepare(agent uuid.UUID, cfg model.Config, integration ports.Integration, tool ports.Tool) (*permit, error) {
 	if err := s.dispatchable(cfg, integration, tool); err != nil {
 		return nil, err
 	}
@@ -61,12 +61,11 @@ func (s *Service) prepare(cfg model.Config, integration ports.Integration, tool 
 	if err != nil {
 		return nil, errPermit
 	}
-	select {
-	case s.slots <- struct{}{}:
-		return &permit{connector: connector, release: func() { <-s.slots }}, nil
-	default:
+	release, ok := s.slots.take(agent)
+	if !ok {
 		return nil, fmt.Errorf("%w: dispatch limit reached", ports.ErrBusy)
 	}
+	return &permit{connector: connector, release: release}, nil
 }
 
 func (p *permit) bind(tenant uuid.UUID, call model.Call, args model.Arguments) {

@@ -93,7 +93,7 @@ func (s *Service) resume(ctx context.Context, tx ports.EnforceTx, in admitted, i
 		return answer(call, true), nil
 	}
 
-	ready, err := s.prepare(in.cfg, in.integration, in.req.Tool)
+	ready, err := s.prepare(in.agent.ID, in.cfg, in.integration, in.req.Tool)
 	if err != nil {
 		return out, err
 	}

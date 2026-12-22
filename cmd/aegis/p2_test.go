@@ -389,9 +389,9 @@ func TestRevocationRace(t *testing.T) {
 	otto := c.as("lab-operator")
 	c.grant(otto, allowRead)
 	var group sync.WaitGroup
-	for i := range 12 {
+	for i := range dispatches/2 + 1 {
 		group.Go(func() {
-			if i == 6 {
+			if i == 4 {
 				if r := c.grant(otto); r.status != 201 {
 					t.Errorf("publish: %d %s", r.status, r.body)
 				}
