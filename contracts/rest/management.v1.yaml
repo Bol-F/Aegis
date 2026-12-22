@@ -286,6 +286,7 @@ components:
       type: object
       properties:
         id: { type: string, description: Slug used by agents }
+        uuid: { type: string, format: uuid, description: ID used in policy documents }
         revision: { type: integer }
         connector: { type: string, examples: [tickets@1, disabled@1] }
         dispatch_enabled: { type: boolean }

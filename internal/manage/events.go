@@ -1,0 +1,255 @@
+package manage
+
+import (
+	json "encoding/json/v2"
+	"net/http"
+	"net/url"
+	"regexp"
+	"slices"
+	"strconv"
+	"time"
+	"uuid"
+
+	"github.com/Bol-F/Aegis/internal/identity"
+	"github.com/Bol-F/Aegis/internal/model"
+	"github.com/Bol-F/Aegis/internal/ports"
+	"github.com/Bol-F/Aegis/internal/wire"
+)
+
+// recorded is the part of a signed payload that the UI may show.
+type recorded struct {
+	Seq            string         `json:"seq"`
+	EventID        string         `json:"event_id"`
+	At             string         `json:"at"`
+	Kind           string         `json:"kind"`
+	ActorType      string         `json:"actor_type"`
+	Tool           *string        `json:"tool"`
+	CallID         *string        `json:"call_id"`
+	Decision       *string        `json:"decision"`
+	State          *string        `json:"state"`
+	Reason         *string        `json:"reason"`
+	PolicyRevision *int           `json:"policy_revision"`
+	RequestID      *string        `json:"request_id"`
+	CredentialID   *string        `json:"credential_id"`
+	SafeSummary    map[string]any `json:"safe_summary"`
+}
+
+type eventRow struct {
+	Seq            string  `json:"seq"`
+	EventID        string  `json:"event_id"`
+	At             string  `json:"at"`
+	Kind           string  `json:"kind"`
+	Actor          *string `json:"actor"`
+	ActorType      string  `json:"actor_type"`
+	Agent          *string `json:"agent"`
+	Tool           *string `json:"tool"`
+	CallID         *string `json:"call_id"`
+	Decision       *string `json:"decision"`
+	State          *string `json:"state"`
+	Reason         *string `json:"reason"`
+	PolicyRevision *string `json:"policy_revision"`
+	Resource       *string `json:"resource"`
+}
+
+type timelineEvent struct {
+	eventRow
+	RequestID    *string        `json:"request_id"`
+	CredentialID *string        `json:"credential_id"`
+	SafeSummary  map[string]any `json:"safe_summary"`
+	Verified     bool           `json:"verified"`
+}
+
+func project(e ports.StoredEvent) (eventRow, recorded, error) {
+	var p recorded
+	if err := json.Unmarshal(e.Payload, &p); err != nil {
+		return eventRow{}, p, err
+	}
+	row := eventRow{Seq: p.Seq, EventID: p.EventID, At: p.At, Kind: p.Kind, Actor: e.ActorLabel, ActorType: p.ActorType,
+		Agent: e.AgentLabel, Tool: p.Tool, CallID: p.CallID, Decision: p.Decision, State: p.State, Reason: p.Reason}
+	if p.PolicyRevision != nil {
+		row.PolicyRevision = model.Ptr(model.RevisionLabel(*p.PolicyRevision))
+	}
+	if id, ok := p.SafeSummary["incident_id"].(string); ok && p.CallID != nil {
+		row.Resource = &id
+	}
+	return row, p, nil
+}
+
+var (
+	labelPattern = regexp.MustCompile(`^[a-z][a-z0-9._-]{1,62}$`)
+	knownFilters = []string{"after_seq", "before_seq", "limit", "from", "to", "agent", "tool", "call_id", "decision"}
+)
+
+func parseFilter(q url.Values) (ports.EventFilter, bool) {
+	f := ports.EventFilter{Limit: 50}
+	for name, values := range q {
+		if len(values) != 1 || !slices.Contains(knownFilters, name) {
+			return f, false
+		}
+	}
+	ok := true
+	seq := func(name string) *int64 {
+		if !q.Has(name) {
+			return nil
+		}
+		n, err := strconv.ParseInt(q.Get(name), 10, 64)
+		ok = ok && err == nil && n >= 0
+		return &n
+	}
+	when := func(name string) *time.Time {
+		if !q.Has(name) {
+			return nil
+		}
+		t, err := time.Parse(time.RFC3339Nano, q.Get(name))
+		ok = ok && err == nil
+		return &t
+	}
+	label := func(name string) string {
+		v := q.Get(name)
+		ok = ok && (!q.Has(name) || labelPattern.MatchString(v))
+		return v
+	}
+	f.After, f.Before = seq("after_seq"), seq("before_seq")
+	f.From, f.To = when("from"), when("to")
+	f.Agent, f.Tool = label("agent"), label("tool")
+	if q.Has("limit") {
+		n, err := strconv.Atoi(q.Get("limit"))
+		ok = ok && err == nil && n >= 1 && n <= 100
+		f.Limit = n
+	}
+	if q.Has("call_id") {
+		id, err := uuid.Parse(q.Get("call_id"))
+		ok = ok && err == nil
+		f.CallID = &id
+	}
+	if f.Decision = q.Get("decision"); f.Decision != "" || q.Has("decision") {
+		ok = ok && model.Decision(f.Decision).Valid()
+	}
+	return f, ok && (f.After == nil || f.Before == nil)
+}
+
+func (s *Server) events(w http.ResponseWriter, r *http.Request, p identity.Principal) {
+	f, ok := parseFilter(r.URL.Query())
+	if !ok {
+		wire.Fail(w, http.StatusBadRequest, model.ReasonInvalidRequest)
+		return
+	}
+	if !p.Has(Analyst, Operator) {
+		f.OwnedBy = &p.Person.ID
+	}
+	page, err := s.evidence.Events(r.Context(), f)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	out := struct {
+		Items         []eventRow `json:"items"`
+		NextAfterSeq  string     `json:"next_after_seq"`
+		NextBeforeSeq *string    `json:"next_before_seq"`
+		HasMore       bool       `json:"has_more"`
+	}{Items: []eventRow{}, NextAfterSeq: strconv.FormatInt(page.Examined, 10), HasMore: page.HasMore}
+	for _, e := range page.Items {
+		row, _, err := project(e)
+		if err != nil {
+			s.fail(w, r, err)
+			return
+		}
+		out.Items = append(out.Items, row)
+	}
+	if f.After == nil && page.HasMore {
+		out.NextBeforeSeq = &out.Items[len(out.Items)-1].Seq
+	}
+	wire.JSON(w, http.StatusOK, out)
+}
+
+type callDetail struct {
+	CallID              uuid.UUID        `json:"call_id"`
+	RequestID           uuid.UUID        `json:"request_id"`
+	CredentialID        *uuid.UUID       `json:"credential_id"`
+	CreatedAt           string           `json:"created_at"`
+	CompletedAt         *string          `json:"completed_at"`
+	State               string           `json:"state"`
+	Decision            string           `json:"decision"`
+	Reason              string           `json:"reason"`
+	Agent               string           `json:"agent"`
+	AgentID             uuid.UUID        `json:"agent_id"`
+	Owner               string           `json:"owner"`
+	Tool                string           `json:"tool"`
+	Effect              string           `json:"effect"`
+	Resource            string           `json:"resource"`
+	IntegrationID       string           `json:"integration_id"`
+	IntegrationRevision int              `json:"integration_revision"`
+	PolicyRevision      string           `json:"policy_revision"`
+	MatchedRules        []string         `json:"matched_rules"`
+	SafeSummary         map[string]any   `json:"safe_summary"`
+	DispatchReserved    bool             `json:"dispatch_reserved"`
+	TargetReceiptRef    *string          `json:"target_receipt_ref"`
+	ApprovalID          *uuid.UUID       `json:"approval_id"`
+	Reconciliation      *reconciliation  `json:"reconciliation"`
+	CanReconcile        bool             `json:"can_reconcile"`
+	Verification        verificationBody `json:"verification"`
+	Events              []timelineEvent  `json:"events"`
+}
+
+type reconciliation struct {
+	Effect     string `json:"effect"`
+	ReceiptRef string `json:"receipt_ref"`
+	By         string `json:"by"`
+	At         string `json:"at"`
+}
+
+type verificationBody struct {
+	Status      string  `json:"status"`
+	VerifiedSeq *string `json:"verified_seq"`
+	ReportedAt  *string `json:"reported_at"`
+}
+
+func stamp(t time.Time) string { return t.UTC().Format(model.TimeFormat) }
+
+func stampPtr(t *time.Time) *string {
+	if t == nil {
+		return nil
+	}
+	return model.Ptr(stamp(*t))
+}
+
+func (s *Server) call(w http.ResponseWriter, r *http.Request, p identity.Principal) {
+	id, err := uuid.Parse(r.PathValue("call_id"))
+	if err != nil {
+		wire.Fail(w, http.StatusNotFound, model.ReasonNotFound)
+		return
+	}
+	detail, err := s.callDetail(r, p, id)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	wire.JSON(w, http.StatusOK, detail)
+}
+
+func (s *Server) callDetail(r *http.Request, p identity.Principal, id uuid.UUID) (callDetail, error) {
+	c, err := s.evidence.Call(r.Context(), id)
+	if err != nil {
+		return callDetail{}, err
+	}
+	if !p.Has(Analyst, Operator) && c.OwnerID != p.Person.ID {
+		return callDetail{}, ports.ErrNotFound
+	}
+	page, err := s.evidence.Events(r.Context(), ports.EventFilter{CallID: &id, After: model.Ptr(int64(0)), Limit: 100})
+	if err != nil {
+		return callDetail{}, err
+	}
+	out := callDetail{CallID: c.ID, RequestID: c.RequestID, CredentialID: c.CredentialID, CreatedAt: stamp(c.CreatedAt),
+		CompletedAt: stampPtr(c.CompletedAt), State: c.State, Decision: c.Decision, Reason: c.Reason, Agent: c.Agent, AgentID: c.AgentID,
+		Owner: c.Owner, Tool: c.Tool, Effect: c.Effect, Resource: c.Resource, IntegrationID: c.Integration,
+		IntegrationRevision: c.IntegrationRevision, PolicyRevision: model.RevisionLabel(c.PolicyRevision), MatchedRules: c.MatchedRules,
+		SafeSummary: c.SafeSummary, Verification: verificationBody{Status: "none"}, Events: []timelineEvent{}}
+	for _, e := range page.Items {
+		row, rec, err := project(e)
+		if err != nil {
+			return callDetail{}, err
+		}
+		out.Events = append(out.Events, timelineEvent{eventRow: row, RequestID: rec.RequestID, CredentialID: rec.CredentialID, SafeSummary: rec.SafeSummary})
+	}
+	return out, nil
+}

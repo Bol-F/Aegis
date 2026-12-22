@@ -1,0 +1,158 @@
+// Package ports defines the narrow interfaces between business logic and the
+// outside world. It depends only on model.
+package ports
+
+import (
+	"context"
+	"errors"
+	"time"
+	"uuid"
+
+	"github.com/Bol-F/Aegis/internal/model"
+)
+
+var (
+	// ErrNotFound means that no visible record matches.
+	ErrNotFound = errors.New("not found")
+	// ErrUnavailable means that storage could not complete the operation.
+	// Nothing was committed.
+	ErrUnavailable = errors.New("storage unavailable")
+	// ErrCommitUncertain means that the outcome of a commit is not known.
+	ErrCommitUncertain = errors.New("commit outcome uncertain")
+	// ErrBusy means that no storage connection became free in time.
+	ErrBusy = errors.New("storage busy")
+	// ErrStale means that the record changed since the caller read it.
+	ErrStale = errors.New("stale record")
+	// ErrConflict means that a uniqueness or state rule refused the change.
+	ErrConflict = errors.New("conflict")
+)
+
+// Tool is the immutable, reviewed description of one operation. It carries no
+// way to reach a target.
+type Tool struct {
+	Name            string
+	Title           string
+	Description     string
+	Effect          model.Effect
+	MinimumDecision model.Decision
+	// InputSchema and OutputSchema are JSON Schema documents.
+	InputSchema  []byte
+	OutputSchema []byte
+	// Decode validates raw arguments. It returns a strict.Invalid error.
+	Decode func(raw []byte) (model.Arguments, error)
+}
+
+// Catalog lists the registered tools.
+type Catalog interface {
+	Tool(name string) (Tool, bool)
+	Tools() []Tool
+	// Digest identifies the exact tool set and schemas.
+	Digest() string
+}
+
+// LedgerTx is the evidence part of a transaction.
+type LedgerTx interface {
+	LockHead(ctx context.Context) (model.Head, error)
+	AppendEvent(ctx context.Context, payload, tag []byte) error
+}
+
+// LedgerRecord is one signed event as stored.
+type LedgerRecord struct {
+	Payload []byte
+	Tag     []byte
+}
+
+// AgentCredential is what authentication needs to know about a token.
+type AgentCredential struct {
+	ID        uuid.UUID
+	AgentID   uuid.UUID
+	AgentSlug string
+	Digest    []byte
+	Epoch     int
+	ExpiresAt *time.Time
+	Revoked   bool
+}
+
+// Agent is an agent's current authority-relevant state.
+type Agent struct {
+	ID      uuid.UUID
+	Slug    string
+	OwnerID uuid.UUID
+	Active  bool
+	Epoch   int
+}
+
+// Integration is the active revision of a registered integration. The target
+// and credential fields are names. The process configuration maps them to
+// addresses and files, so a database change cannot redirect a credential.
+type Integration struct {
+	ID              uuid.UUID
+	Slug            string
+	Revision        int
+	Connector       string
+	TargetRef       string
+	ReadCredential  string
+	WriteCredential string
+	CatalogDigest   string
+}
+
+// Invocation is one authorized operation, sent at most once.
+type Invocation struct {
+	OperationID uuid.UUID
+	Action      model.Action
+}
+
+// OutcomeStatus classifies what is known after contacting a target.
+type OutcomeStatus int
+
+const (
+	// OutcomeUnknown means that an effect is possible but unconfirmed. It is
+	// the zero value so that a forgotten status is never read as success.
+	OutcomeUnknown OutcomeStatus = iota
+	// OutcomeFailed means that the target confirmed no effect, or that the
+	// request was never sent.
+	OutcomeFailed
+	// OutcomeSucceeded means that a validated response confirmed the result.
+	OutcomeSucceeded
+)
+
+// Outcome is the result of an Invocation. Result holds only approved fields.
+type Outcome struct {
+	Status     OutcomeStatus
+	Reason     model.Reason
+	Result     map[string]any
+	ReceiptRef string
+}
+
+// Connector contacts one approved target.
+type Connector interface {
+	Invoke(ctx context.Context, in Invocation) Outcome
+}
+
+// Connectors resolves the connector for an integration revision.
+type Connectors interface {
+	// Enabled reports whether the tool can be dispatched on this revision.
+	Enabled(in Integration, tool string) bool
+	For(in Integration) (Connector, error)
+}
+
+// EnforceTx is one admission or completion transaction. Methods must be called
+// in lock order: configuration, call, approval, evidence head.
+type EnforceTx interface {
+	LedgerTx
+	LockConfig(ctx context.Context) (model.Config, error)
+	Agent(ctx context.Context, id uuid.UUID) (Agent, error)
+	// CredentialUsable rechecks revocation and expiry using database time.
+	CredentialUsable(ctx context.Context, id uuid.UUID) (bool, error)
+	Integration(ctx context.Context, slug string) (Integration, error)
+	Policy(ctx context.Context, revision int) (model.PolicyRevision, error)
+	CallByRetryKey(ctx context.Context, agentID uuid.UUID, digest []byte) (model.Call, error)
+	// InsertCall claims the retry key. It returns false if the key exists.
+	InsertCall(ctx context.Context, call model.Call) (bool, error)
+}
+
+// EnforceStore is the storage used by the agent path.
+type EnforceStore interface {
+	AgentCredential(ctx context.Context, keyID string) (AgentCredential, error)
+	InTx(ctx context.Context, fn func(context.Context, EnforceTx) error) error
+}

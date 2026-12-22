@@ -1,0 +1,267 @@
+// Package gateway is the REST transport for agents. It decodes and maps, and
+// leaves every decision to enforcement.
+package gateway
+
+import (
+	"context"
+	"encoding/json/jsontext"
+	"errors"
+	"net/http"
+	"regexp"
+	"sync"
+	"time"
+	"uuid"
+
+	"golang.org/x/time/rate"
+
+	"github.com/Bol-F/Aegis/internal/enforce"
+	"github.com/Bol-F/Aegis/internal/identity"
+	"github.com/Bol-F/Aegis/internal/model"
+	"github.com/Bol-F/Aegis/internal/ports"
+	"github.com/Bol-F/Aegis/internal/strict"
+	"github.com/Bol-F/Aegis/internal/telemetry"
+	"github.com/Bol-F/Aegis/internal/wire"
+)
+
+// BodyLimit is the largest accepted request body.
+const BodyLimit = 16 << 10
+
+// Enforcer decides requests.
+type Enforcer interface {
+	Submit(ctx context.Context, caller model.Caller, req enforce.Request) enforce.Result
+	Reject(ctx context.Context, caller model.Caller, request uuid.UUID, code string)
+}
+
+// Authenticator verifies agent tokens.
+type Authenticator interface {
+	Authenticate(ctx context.Context, bearer string) (model.Caller, error)
+}
+
+// Limits bounds the work one process accepts.
+type Limits struct {
+	Concurrent int
+	PerSecond  float64
+	Burst      int
+	// AuthDeadline bounds the credential lookup.
+	AuthDeadline time.Duration
+}
+
+// Gateway serves the agent listener.
+type Gateway struct {
+	auth    Authenticator
+	enforce Enforcer
+	catalog ports.Catalog
+	quota   *Quota
+	slots   chan struct{}
+	limits  Limits
+	metrics *telemetry.Metrics
+}
+
+// New returns a Gateway.
+func New(auth Authenticator, enforcer Enforcer, catalog ports.Catalog, limits Limits, metrics *telemetry.Metrics) *Gateway {
+	return &Gateway{auth: auth, enforce: enforcer, catalog: catalog, limits: limits, metrics: metrics,
+		quota: NewQuota(limits.PerSecond, limits.Burst), slots: make(chan struct{}, limits.Concurrent)}
+}
+
+// Register adds the REST routes.
+func (g *Gateway) Register(mux *http.ServeMux) {
+	mux.HandleFunc("POST /v1/calls", g.postCall)
+	mux.HandleFunc("/v1/calls", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Allow", http.MethodPost)
+		wire.Fail(w, http.StatusMethodNotAllowed, model.ReasonMethodNotAllowed)
+	})
+	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
+		wire.Fail(w, http.StatusNotFound, model.ReasonNotFound)
+	})
+}
+
+// authenticate applies the credential, quota and concurrency checks in the
+// documented order. It answers the request itself when it returns false.
+func (g *Gateway) authenticate(w http.ResponseWriter, r *http.Request) (caller model.Caller, release func(), ok bool) {
+	ctx, cancel := context.WithTimeout(r.Context(), g.limits.AuthDeadline)
+	defer cancel()
+	caller, err := g.auth.Authenticate(ctx, wire.Bearer(r))
+	switch {
+	case errors.Is(err, identity.ErrUnauthenticated):
+		g.metrics.Count(telemetry.Unauthenticated)
+		w.Header().Set("WWW-Authenticate", `Bearer realm="aegis"`)
+		wire.Fail(w, http.StatusUnauthorized, model.ReasonUnauthenticated)
+		return caller, nil, false
+	case errors.Is(err, ports.ErrBusy):
+		g.metrics.Count(telemetry.Overloaded)
+		wire.Fail(w, http.StatusServiceUnavailable, model.ReasonOverloaded)
+		return caller, nil, false
+	case err != nil:
+		g.metrics.Count(telemetry.StorageUnavailable)
+		wire.Fail(w, http.StatusServiceUnavailable, model.ReasonStorageUnavailable)
+		return caller, nil, false
+	}
+	if !g.quota.Allow(caller.AgentID) {
+		g.metrics.Count(telemetry.RateLimited)
+		w.Header().Set("Retry-After", "1")
+		wire.Fail(w, http.StatusTooManyRequests, model.ReasonRateLimited)
+		return caller, nil, false
+	}
+	select {
+	case g.slots <- struct{}{}:
+		return caller, func() { <-g.slots }, true
+	default:
+		g.metrics.Count(telemetry.Overloaded)
+		wire.Fail(w, http.StatusServiceUnavailable, model.ReasonOverloaded)
+		return caller, nil, false
+	}
+}
+
+func (g *Gateway) postCall(w http.ResponseWriter, r *http.Request) {
+	body, err := wire.ReadJSON(w, r, BodyLimit)
+	if err != nil {
+		g.metrics.Count(telemetry.BodyRefused)
+		switch {
+		case errors.Is(err, wire.ErrTooLarge):
+			wire.Fail(w, http.StatusRequestEntityTooLarge, model.ReasonBodyTooLarge)
+		case errors.Is(err, wire.ErrMediaType):
+			wire.Fail(w, http.StatusUnsupportedMediaType, model.ReasonUnsupportedMedia)
+		default:
+			wire.Fail(w, http.StatusBadRequest, model.ReasonInvalidRequest)
+		}
+		return
+	}
+	caller, release, ok := g.authenticate(w, r)
+	if !ok {
+		return
+	}
+	defer release()
+	req, err := g.decode(r, body)
+	if err != nil {
+		g.enforce.Reject(r.Context(), caller, wire.RequestID(r.Context()), strict.Code(err))
+		wire.Fail(w, http.StatusBadRequest, model.ReasonInvalidRequest)
+		return
+	}
+	g.answer(w, g.enforce.Submit(r.Context(), caller, req))
+}
+
+var (
+	slugPattern = regexp.MustCompile(`^[a-z][a-z0-9-]{1,62}$`)
+	uuidPattern = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
+)
+
+// decode validates the whole request. Identity never comes from here.
+func (g *Gateway) decode(r *http.Request, body []byte) (enforce.Request, error) {
+	key, ok := wire.Single(r, "Idempotency-Key")
+	retry, err := parseUUID(key)
+	if !ok || err != nil {
+		return enforce.Request{}, strict.Fail(strict.BadRetryKey)
+	}
+	var in struct {
+		IntegrationID *string        `json:"integration_id"`
+		Tool          *string        `json:"tool"`
+		Arguments     jsontext.Value `json:"arguments"`
+	}
+	if err := strict.Decode(body, &in); err != nil {
+		return enforce.Request{}, err
+	}
+	if in.IntegrationID == nil || in.Tool == nil || in.Arguments == nil || in.Arguments.Kind() != '{' {
+		return enforce.Request{}, strict.Fail(strict.InvalidValue)
+	}
+	if !slugPattern.MatchString(*in.IntegrationID) {
+		return enforce.Request{}, strict.Fail(strict.UnknownIntegration)
+	}
+	tool, ok := g.catalog.Tool(*in.Tool)
+	if !ok {
+		return enforce.Request{}, strict.Fail(strict.UnknownTool)
+	}
+	args, err := tool.Decode(in.Arguments)
+	if err != nil {
+		return enforce.Request{}, err
+	}
+	return enforce.Request{RequestID: wire.RequestID(r.Context()), RetryKey: retry, IntegrationSlug: *in.IntegrationID, Tool: tool, Args: args}, nil
+}
+
+// parseUUID accepts only the canonical text form of a non-nil UUID.
+func parseUUID(s string) (uuid.UUID, error) {
+	if !uuidPattern.MatchString(s) {
+		return uuid.Nil(), errors.New("not a UUID")
+	}
+	id, err := uuid.Parse(s)
+	if err == nil && id == uuid.Nil() {
+		err = errors.New("nil UUID")
+	}
+	return id, err
+}
+
+// callBody is the documented result shape.
+type callBody struct {
+	CallID         uuid.UUID       `json:"call_id"`
+	Decision       model.Decision  `json:"decision"`
+	State          model.CallState `json:"state"`
+	Reason         model.Reason    `json:"reason"`
+	PolicyRevision string          `json:"policy_revision"`
+	Replayed       bool            `json:"replayed,omitzero"`
+	Result         map[string]any  `json:"result,omitempty"`
+}
+
+func (g *Gateway) answer(w http.ResponseWriter, res enforce.Result) {
+	if res.Call == nil {
+		if res.Reason == model.ReasonUnauthenticated {
+			w.Header().Set("WWW-Authenticate", `Bearer realm="aegis"`)
+			g.metrics.Count(telemetry.Unauthenticated)
+		}
+		wire.Fail(w, RefusalStatus(res.Reason), res.Reason)
+		return
+	}
+	c := res.Call
+	wire.JSON(w, CallStatus(c.State), callBody{CallID: c.ID, Decision: c.Decision, State: c.State, Reason: c.Reason,
+		PolicyRevision: model.RevisionLabel(c.PolicyRevision), Replayed: res.Replayed && c.State != model.StateDenied, Result: res.Output})
+}
+
+// RefusalStatus maps a refusal without a stored decision.
+func RefusalStatus(reason model.Reason) int {
+	switch reason {
+	case model.ReasonInvalidRequest:
+		return http.StatusBadRequest
+	case model.ReasonUnauthenticated:
+		return http.StatusUnauthorized
+	case model.ReasonAgentInactive:
+		return http.StatusForbidden
+	case model.ReasonIdempotencyMismatch, model.ReasonRetryWindowElapsed:
+		return http.StatusConflict
+	default:
+		return http.StatusServiceUnavailable
+	}
+}
+
+// CallStatus maps a stored call state.
+func CallStatus(state model.CallState) int {
+	switch state {
+	case model.StateDenied:
+		return http.StatusForbidden
+	default:
+		return http.StatusServiceUnavailable
+	}
+}
+
+// Quota limits each agent. Entries exist only for authenticated agents, so the
+// map is bounded by the number of registered agents.
+type Quota struct {
+	mu        sync.Mutex
+	perSecond rate.Limit
+	burst     int
+	agents    map[uuid.UUID]*rate.Limiter
+}
+
+// NewQuota returns a quota with the given rate and burst.
+func NewQuota(perSecond float64, burst int) *Quota {
+	return &Quota{perSecond: rate.Limit(perSecond), burst: burst, agents: map[uuid.UUID]*rate.Limiter{}}
+}
+
+// Allow takes one token for the agent.
+func (q *Quota) Allow(agent uuid.UUID) bool {
+	q.mu.Lock()
+	limiter, ok := q.agents[agent]
+	if !ok {
+		limiter = rate.NewLimiter(q.perSecond, q.burst)
+		q.agents[agent] = limiter
+	}
+	q.mu.Unlock()
+	return limiter.Allow()
+}

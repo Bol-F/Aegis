@@ -1,0 +1,236 @@
+package main
+
+import (
+	"context"
+	"crypto/tls"
+	"embed"
+	"errors"
+	"flag"
+	"fmt"
+	"io/fs"
+	"log/slog"
+	"net/http"
+	"time"
+
+	"github.com/Bol-F/Aegis/internal/connectors"
+	"github.com/Bol-F/Aegis/internal/enforce"
+	"github.com/Bol-F/Aegis/internal/evidence"
+	"github.com/Bol-F/Aegis/internal/gateway"
+	"github.com/Bol-F/Aegis/internal/identity"
+	"github.com/Bol-F/Aegis/internal/manage"
+	"github.com/Bol-F/Aegis/internal/policy"
+	"github.com/Bol-F/Aegis/internal/policy/rules"
+	"github.com/Bol-F/Aegis/internal/postgres"
+	"github.com/Bol-F/Aegis/internal/telemetry"
+	"github.com/Bol-F/Aegis/internal/wire"
+	"github.com/Bol-F/Aegis/migrations"
+)
+
+//go:embed all:assets/dist
+var bundle embed.FS
+
+// Pool sizes from the capacity budget.
+const (
+	enforceConns = 8
+	manageConns  = 3
+	// outerLimit bounds unauthenticated work per listener.
+	outerLimit = 128
+)
+
+func runServe(ctx context.Context, args []string) error {
+	c, err := configFlag("serve", args)
+	if err != nil {
+		return err
+	}
+	app, err := build(ctx, c, logger())
+	if err != nil {
+		return err
+	}
+	defer app.close()
+	return app.serve(ctx)
+}
+
+// app is a complete, checked process that has not started listening.
+type app struct {
+	config     Config
+	log        *slog.Logger
+	agent      http.Handler
+	management http.Handler
+	closers    []func()
+}
+
+func (a *app) close() {
+	for _, f := range a.closers {
+		f()
+	}
+}
+
+// build wires the process and refuses to start on any mismatch between its
+// keys, configuration and database.
+func build(ctx context.Context, c Config, log *slog.Logger) (*app, error) {
+	a := &app{config: c, log: log}
+	ok := false
+	defer func() {
+		if !ok {
+			a.close()
+		}
+	}()
+	binding, err := c.key(fileBindingKey)
+	if err != nil {
+		return nil, err
+	}
+	signer, err := c.signer()
+	if err != nil {
+		return nil, err
+	}
+	enforceDB, err := c.open(ctx, roleEnforce, fileEnforcePassword, enforceConns, c.deadline())
+	if err != nil {
+		return nil, err
+	}
+	a.closers = append(a.closers, enforceDB.Close)
+	manageDB, err := c.open(ctx, roleManage, fileManagePassword, manageConns, 2*time.Second)
+	if err != nil {
+		return nil, err
+	}
+	a.closers = append(a.closers, manageDB.Close)
+
+	registry := rules.BuiltIn()
+	catalog, err := connectors.NewCatalog()
+	if err != nil {
+		return nil, err
+	}
+	all, err := postgres.LoadMigrations(migrations.Files)
+	if err != nil {
+		return nil, err
+	}
+	store := postgres.ManageStore{DB: manageDB}
+	ready := func(ctx context.Context) error {
+		return checkState(ctx, c, store, enforceDB, len(all), evidence.KeyID(binding), registry)
+	}
+	startCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	if err := ready(startCtx); err != nil {
+		return nil, fmt.Errorf("refusing to start: %w", err)
+	}
+	if key, err := store.HeadKeyID(startCtx); err != nil {
+		return nil, fmt.Errorf("refusing to start: %w", err)
+	} else if key != signer.KeyID() {
+		return nil, errors.New("refusing to start: the audit signing key does not match the ledger")
+	}
+
+	metrics := telemetry.New()
+	writer := evidence.NewWriter(c.TenantID, signer)
+	enforceStore := postgres.EnforceStore{DB: enforceDB}
+	core, err := enforce.New(enforce.Config{Tenant: c.TenantID, BindingKey: binding, Deadline: c.deadline()}, enforceStore, catalog, registry, writer, metrics, log)
+	if err != nil {
+		return nil, err
+	}
+	gw := gateway.New(identity.NewAgents(enforceStore, time.Now), core, catalog, gateway.Limits{Concurrent: c.Limits.Concurrent,
+		PerSecond: c.Limits.AgentPerSecond, Burst: c.Limits.AgentBurst, AuthDeadline: c.deadline()}, metrics)
+	agentMux := http.NewServeMux()
+	gw.Register(agentMux)
+	a.agent = wire.Guard(wire.Limit(agentMux, outerLimit, metrics), c.Agent.Hosts, metrics, log)
+
+	assets, err := fs.Sub(bundle, "assets/dist")
+	if err != nil {
+		return nil, err
+	}
+	server := manage.New(manage.Config{Demo: c.Mode == modeDemo, Secure: c.Management.TLSCert != "", Origins: c.Management.Origins, Deadline: 3 * time.Second},
+		c.TenantSlug, identity.NewSessions(store, writer), store, ready, assets, metrics, log)
+	a.management = wire.Guard(wire.Limit(server.Routes(), outerLimit, metrics), c.Management.Hosts, metrics, log)
+	ok = true
+	return a, nil
+}
+
+// checkState compares the database with this process. It also serves readyz.
+func checkState(ctx context.Context, c Config, store postgres.ManageStore, enforceDB *postgres.DB, schema int, bindingID string, registry *rules.Registry) error {
+	state, err := store.ServingState(ctx)
+	if err != nil {
+		return errors.New("the database has no usable tenant, schema or active policy")
+	}
+	switch {
+	case state.SchemaVersion != schema:
+		return fmt.Errorf("the database schema is version %d and this binary needs %d", state.SchemaVersion, schema)
+	case state.TenantSlug != c.TenantSlug:
+		return errors.New("the configured tenant does not match the database")
+	case state.BindingKeyID != bindingID:
+		return errors.New("the action binding key does not match the database")
+	}
+	if _, err := policy.Compile(state.Policy.Content, state.Policy.Digest, registry); err != nil {
+		return errors.New("the active policy cannot be evaluated")
+	}
+	if err := enforceDB.CheckDurability(ctx); err != nil {
+		return fmt.Errorf("the enforcement database role is not usable: %w", err)
+	}
+	return nil
+}
+
+func (a *app) serve(ctx context.Context) error {
+	servers := []*http.Server{
+		a.server(a.config.Agent, a.agent),
+		a.server(a.config.Management, a.management),
+	}
+	failed := make(chan error, len(servers))
+	for i, s := range servers {
+		l := []ListenerConfig{a.config.Agent, a.config.Management}[i]
+		go func() {
+			var err error
+			if l.TLSCert != "" {
+				err = s.ListenAndServeTLS(l.TLSCert, l.TLSKey)
+			} else {
+				err = s.ListenAndServe()
+			}
+			if !errors.Is(err, http.ErrServerClosed) {
+				failed <- err
+			}
+		}()
+	}
+	a.log.Info("serving", "mode", a.config.Mode, "agent", a.config.Agent.Address, "management", a.config.Management.Address)
+	var err error
+	select {
+	case <-ctx.Done():
+	case err = <-failed:
+	}
+	stop, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
+	for _, s := range servers {
+		err = errors.Join(err, s.Shutdown(stop))
+	}
+	return err
+}
+
+func (a *app) server(l ListenerConfig, h http.Handler) *http.Server {
+	return &http.Server{
+		Addr: l.Address, Handler: h, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second,
+		WriteTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16 << 10,
+		TLSConfig: &tls.Config{MinVersion: tls.VersionTLS12},
+		ErrorLog:  slog.NewLogLogger(a.log.Handler(), slog.LevelWarn),
+	}
+}
+
+// runHealthcheck lets an image without a shell query its own probe.
+func runHealthcheck(ctx context.Context, args []string) error {
+	var url, host string
+	if err := flags("healthcheck", args, func(fs *flag.FlagSet) {
+		fs.StringVar(&url, "url", "http://127.0.0.1:8081/readyz", "readiness address")
+		fs.StringVar(&host, "host", "127.0.0.1:8081", "Host header")
+	}); err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return err
+	}
+	req.Host = host
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return errNotReady
+	}
+	defer func() { _ = res.Body.Close() }()
+	if res.StatusCode != http.StatusOK {
+		return errNotReady
+	}
+	return nil
+}

@@ -1,0 +1,230 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"net"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+	"uuid"
+
+	"github.com/Bol-F/Aegis/internal/postgres"
+	"github.com/Bol-F/Aegis/internal/strict"
+)
+
+// Config is the operator-owned process configuration. It names secret files
+// and never contains a secret.
+type Config struct {
+	TenantID   uuid.UUID `json:"tenant_id"`
+	TenantSlug string    `json:"tenant_slug"`
+	// Mode is demo or pilot. Demo is a local loopback installation only.
+	Mode string `json:"mode"`
+	// Container confirms that the published ports are restricted by the
+	// container runtime, which the process cannot see.
+	Container  bool           `json:"container"`
+	SecretsDir string         `json:"secrets_dir"`
+	Database   DatabaseConfig `json:"database"`
+	Agent      ListenerConfig `json:"agent_listener"`
+	Management ListenerConfig `json:"management_listener"`
+	Limits     LimitsConfig   `json:"limits"`
+}
+
+// DatabaseConfig locates PostgreSQL. Role names are fixed.
+type DatabaseConfig struct {
+	Host     string `json:"host"`
+	Port     int    `json:"port"`
+	Name     string `json:"name"`
+	SSLMode  string `json:"sslmode"`
+	RootCert string `json:"root_cert"`
+}
+
+// ListenerConfig describes one HTTP listener.
+type ListenerConfig struct {
+	Address string `json:"address"`
+	// Hosts are the accepted Host headers, including the port.
+	Hosts []string `json:"hosts"`
+	// Origins are the accepted browser origins.
+	Origins []string `json:"origins"`
+	TLSCert string   `json:"tls_cert"`
+	TLSKey  string   `json:"tls_key"`
+}
+
+// LimitsConfig overrides the documented defaults. Zero keeps the default.
+type LimitsConfig struct {
+	AdmissionDeadlineMS int     `json:"admission_deadline_ms"`
+	Concurrent          int     `json:"concurrent_requests"`
+	AgentPerSecond      float64 `json:"agent_requests_per_second"`
+	AgentBurst          int     `json:"agent_burst"`
+}
+
+const (
+	modeDemo  = "demo"
+	modePilot = "pilot"
+)
+
+func loadConfig(path string) (Config, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return Config{}, fmt.Errorf("read configuration: %w", err)
+	}
+	var c Config
+	if err := strict.Decode(data, &c); err != nil {
+		return Config{}, fmt.Errorf("configuration %s: %w", path, err)
+	}
+	c.defaults()
+	return c, c.validate()
+}
+
+func (c *Config) defaults() {
+	set := func(v *int, d int) {
+		if *v == 0 {
+			*v = d
+		}
+	}
+	set(&c.Limits.AdmissionDeadlineMS, 100)
+	set(&c.Limits.Concurrent, 32)
+	set(&c.Limits.AgentBurst, 20)
+	if c.Limits.AgentPerSecond == 0 {
+		c.Limits.AgentPerSecond = 10
+	}
+}
+
+func (c *Config) validate() error {
+	switch {
+	case c.TenantID == uuid.Nil():
+		return errors.New("configuration needs tenant_id")
+	case c.TenantSlug == "":
+		return errors.New("configuration needs tenant_slug")
+	case c.Mode != modeDemo && c.Mode != modePilot:
+		return errors.New("mode must be demo or pilot")
+	case c.SecretsDir == "":
+		return errors.New("configuration needs secrets_dir")
+	case c.Database.Host == "" || c.Database.Name == "" || c.Database.Port < 1 || c.Database.Port > 65535:
+		return errors.New("configuration needs database host, port and name")
+	case !slices.Contains([]string{"disable", "require", "verify-ca", "verify-full"}, c.Database.SSLMode):
+		return errors.New("database sslmode must be disable, require, verify-ca or verify-full")
+	case c.Mode == modePilot && c.Database.SSLMode != "verify-full":
+		return errors.New("pilot mode needs database sslmode verify-full")
+	case c.Limits.AdmissionDeadlineMS < 10 || c.Limits.AdmissionDeadlineMS > 5000:
+		return errors.New("admission_deadline_ms must be between 10 and 5000")
+	case c.Limits.Concurrent < 1 || c.Limits.Concurrent > 1024 || c.Limits.AgentPerSecond <= 0 || c.Limits.AgentBurst < 1:
+		return errors.New("limits must be positive and bounded")
+	}
+	for name, l := range map[string]ListenerConfig{"agent_listener": c.Agent, "management_listener": c.Management} {
+		if err := c.validateListener(name, l); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (c *Config) validateListener(name string, l ListenerConfig) error {
+	host, _, err := net.SplitHostPort(l.Address)
+	if err != nil || len(l.Hosts) == 0 {
+		return fmt.Errorf("%s needs an address and at least one accepted host", name)
+	}
+	if name == "management_listener" && len(l.Origins) == 0 {
+		return fmt.Errorf("%s needs at least one accepted origin", name)
+	}
+	for _, h := range l.Hosts {
+		if h != strings.ToLower(h) || strings.ContainsAny(h, "*/ ") {
+			return fmt.Errorf("%s hosts must be exact lower-case names", name)
+		}
+	}
+	secure := l.TLSCert != "" && l.TLSKey != ""
+	if (l.TLSCert != "") != (l.TLSKey != "") {
+		return fmt.Errorf("%s needs both tls_cert and tls_key", name)
+	}
+	if c.Mode == modePilot && !secure {
+		return fmt.Errorf("pilot mode needs TLS on %s", name)
+	}
+	if c.Mode == modeDemo {
+		ip := net.ParseIP(host)
+		if !c.Container && !(host == "localhost" || (ip != nil && ip.IsLoopback())) {
+			return fmt.Errorf("demo mode accepts only a loopback address for %s", name)
+		}
+		for _, h := range l.Hosts {
+			n, _, err := net.SplitHostPort(h)
+			if err != nil || (n != "localhost" && n != "127.0.0.1") {
+				return fmt.Errorf("demo mode accepts only localhost and 127.0.0.1 as hosts of %s", name)
+			}
+		}
+	}
+	return nil
+}
+
+func (c *Config) deadline() time.Duration {
+	return time.Duration(c.Limits.AdmissionDeadlineMS) * time.Millisecond
+}
+
+// Secret file names.
+const (
+	fileAdminPassword   = "postgres_admin_password"
+	fileOwnerPassword   = "db_owner_password"
+	fileEnforcePassword = "db_enforce_password"
+	fileManagePassword  = "db_manage_password"
+	fileExportPassword  = "db_export_password"
+	fileBindingKey      = "action_binding.key"
+	fileSigningKey      = "audit_signing.key"
+	fileVerifyKey       = "audit_verify.pub"
+	fileAgentToken      = "agent.token"
+	fileReaderToken     = "reader.token"
+)
+
+// secret reads one secret file and drops surrounding whitespace.
+func (c *Config) secret(name string) (string, error) {
+	data, err := os.ReadFile(filepath.Join(c.SecretsDir, name))
+	if err != nil {
+		return "", fmt.Errorf("secret file %s is not readable", name)
+	}
+	value := strings.TrimSpace(string(data))
+	if value == "" {
+		return "", fmt.Errorf("secret file %s is empty", name)
+	}
+	return value, nil
+}
+
+// Database roles.
+const (
+	roleOwner   = "aegis_owner"
+	roleEnforce = "aegis_enforce"
+	roleManage  = "aegis_manage"
+	roleExport  = "aegis_export"
+)
+
+func (c *Config) open(ctx context.Context, role, passwordFile string, conns int32, timeout time.Duration) (*postgres.DB, error) {
+	password, err := c.secret(passwordFile)
+	if err != nil {
+		return nil, err
+	}
+	return postgres.Open(ctx, postgres.Options{Host: c.Database.Host, Port: c.Database.Port, Database: c.Database.Name,
+		SSLMode: c.Database.SSLMode, RootCert: c.Database.RootCert, User: role, Password: password, MaxConns: conns, Timeout: timeout}, c.TenantID)
+}
+
+// flags parses a mode's flags. Every mode that needs configuration shares the
+// same flag name.
+func flags(mode string, args []string, define func(*flag.FlagSet)) error {
+	fs := flag.NewFlagSet("aegis "+mode, flag.ContinueOnError)
+	fs.SetOutput(os.Stderr)
+	define(fs)
+	if err := fs.Parse(args); err != nil {
+		return &exitError{2, fmt.Errorf("%s: %w", mode, err)}
+	}
+	if fs.NArg() != 0 {
+		return &exitError{2, fmt.Errorf("%s takes no positional arguments", mode)}
+	}
+	return nil
+}
+
+func configFlag(mode string, args []string) (Config, error) {
+	var path string
+	if err := flags(mode, args, func(fs *flag.FlagSet) { fs.StringVar(&path, "config", "/etc/aegis/aegis.json", "configuration file") }); err != nil {
+		return Config{}, err
+	}
+	return loadConfig(path)
+}

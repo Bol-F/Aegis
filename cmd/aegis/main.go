@@ -1,0 +1,72 @@
+// Command aegis is the gateway and its one-off maintenance modes.
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"os"
+	"os/signal"
+	"syscall"
+)
+
+const usage = `usage: aegis <mode> [flags]
+
+  init         create the secret files for a new installation
+  migrate      apply database migrations (owner role)
+  seed         create or check the lab configuration (owner role)
+  serve        run the agent and management listeners
+  export       write the evidence ledger as JSON Lines (export role)
+  verify       check an export offline
+  healthcheck  query the local readiness probe
+`
+
+// exitError carries a documented process exit code.
+type exitError struct {
+	code int
+	err  error
+}
+
+func (e *exitError) Error() string { return e.err.Error() }
+
+func main() {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	err := run(ctx, os.Args[1:])
+	stop()
+	if err == nil {
+		return
+	}
+	fmt.Fprintln(os.Stderr, "aegis:", err)
+	if e, ok := errors.AsType[*exitError](err); ok {
+		os.Exit(e.code)
+	}
+	os.Exit(1)
+}
+
+func run(ctx context.Context, args []string) error {
+	if len(args) == 0 {
+		return errors.New(usage)
+	}
+	mode, args := args[0], args[1:]
+	switch mode {
+	case "init":
+		return runInit(args)
+	case "migrate":
+		return runMigrate(ctx, args)
+	case "seed":
+		return runSeed(ctx, args)
+	case "serve":
+		return runServe(ctx, args)
+	case "export":
+		return runExport(ctx, args)
+	case "verify":
+		return runVerify(args)
+	case "healthcheck":
+		return runHealthcheck(ctx, args)
+	default:
+		return errors.New(usage)
+	}
+}
+
+func logger() *slog.Logger { return slog.New(slog.NewJSONHandler(os.Stderr, nil)) }
