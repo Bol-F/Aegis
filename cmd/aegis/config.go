@@ -35,6 +35,8 @@ type Config struct {
 	// Targets are the approved destinations by name.
 	Targets map[string]TargetConfig `json:"targets"`
 	OIDC    *OIDCConfig             `json:"oidc"`
+	// MCP adds the read tools for OAuth clients to the agent listener.
+	MCP *MCPConfig `json:"mcp"`
 	// Verifier serves the independent evidence job.
 	Verifier *VerifierConfig `json:"verifier_listener"`
 	// CheckpointsRequired keeps dispatch closed after each start until the
@@ -149,6 +151,9 @@ func (c *Config) validate() error {
 		}
 	}
 	if err := c.validateVerifier(); err != nil {
+		return err
+	}
+	if err := c.validateMCP(); err != nil {
 		return err
 	}
 	return c.validateOIDC()

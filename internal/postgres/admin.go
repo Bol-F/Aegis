@@ -17,6 +17,15 @@ import (
 type Changes struct {
 	People       []PersonState
 	Integrations []IntegrationState
+	Workloads    []WorkloadState
+}
+
+// WorkloadState is the desired state of one OAuth client.
+type WorkloadState struct {
+	Issuer, ClientID string
+	// Agent is the slug of the agent that the client acts as.
+	Agent  string
+	Active bool
 }
 
 // PersonState is the complete desired state of one person.
@@ -54,6 +63,11 @@ func (s OwnerStore) Apply(ctx context.Context, in Changes, record Append) ([]str
 		for _, i := range in.Integrations {
 			if err := a.integration(ctx, i); err != nil {
 				return fmt.Errorf("integration %s: %w", i.Slug, err)
+			}
+		}
+		for _, w := range in.Workloads {
+			if err := a.workload(ctx, w); err != nil {
+				return fmt.Errorf("workload %s: %w", w.ClientID, err)
 			}
 		}
 		done = a.done
@@ -178,6 +192,38 @@ func (a *applier) integration(ctx context.Context, i IntegrationState) error {
 	a.note("integration %s is now revision %d", i.Slug, revision)
 	return a.record(model.Event{Kind: model.KindIntegrationChanged, IntegrationID: &id, IntegrationRevision: &revision,
 		SafeSummary: map[string]any{"connector": i.Connector, "target_ref": i.TargetRef, "read_credential": i.ReadCredential, "write_credential": i.WriteCredential}})
+}
+
+func (a *applier) workload(ctx context.Context, w WorkloadState) error {
+	var agent uuid.UUID
+	err := a.tx.QueryRow(ctx, `SELECT id FROM aegis.agents WHERE slug = $1`, w.Agent).Scan(&agent)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return fmt.Errorf("agent %s does not exist", w.Agent)
+	}
+	if err != nil {
+		return err
+	}
+	status := map[bool]string{true: "active", false: "revoked"}[w.Active]
+	var id, current uuid.UUID
+	var now string
+	err = a.tx.QueryRow(ctx, `SELECT id, agent_id, status FROM aegis.workload_bindings WHERE issuer = $1 AND client_id = $2`, w.Issuer, w.ClientID).Scan(&id, &current, &now)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		id = uuid.New()
+		_, err = a.tx.Exec(ctx, `INSERT INTO aegis.workload_bindings (tenant_id, id, issuer, client_id, agent_id, status) VALUES (aegis.current_tenant(), $1, $2, $3, $4, $5)`,
+			id, w.Issuer, w.ClientID, agent, status)
+	case err != nil:
+	case current == agent && now == status:
+		return nil
+	default:
+		// Tokens from before the change must not act as another agent.
+		_, err = a.tx.Exec(ctx, `UPDATE aegis.workload_bindings SET agent_id = $2, status = $3, not_before = greatest(not_before, clock_timestamp()) WHERE id = $1`, id, agent, status)
+	}
+	if err != nil {
+		return err
+	}
+	a.note("client %s is %s for agent %s", w.ClientID, status, w.Agent)
+	return a.record(model.Event{Kind: model.KindWorkloadBound, AgentID: &agent, SafeSummary: map[string]any{"binding_id": id.String(), "client_id": w.ClientID, "status": status}})
 }
 
 // Unfreeze reopens dispatch if the newest report confirmed the ledger after

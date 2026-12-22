@@ -57,7 +57,8 @@ func newConnected(t *testing.T, change ...func(*Config)) *connected {
 	}
 	login := httptest.NewUnstartedServer(nil)
 	issuerURL := "http://" + login.Listener.Addr().String()
-	provider, err := issuer.New(issuer.Options{IssuerURL: issuerURL, Clients: []issuer.Client{issuer.ConsoleClient(clientSecret, callbackURL)}})
+	provider, err := issuer.New(issuer.Options{IssuerURL: issuerURL, Resources: []string{mcpURL}, Clients: []issuer.Client{issuer.ConsoleClient(clientSecret, callbackURL),
+		issuer.MachineClient(issuer.ReaderClientID, clientSecret), issuer.MachineClient(issuer.StrangerClientID, clientSecret)}})
 	if err != nil {
 		t.Fatal(err)
 	}

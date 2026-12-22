@@ -11,6 +11,9 @@ import (
 	"syscall"
 )
 
+// version is shown to MCP clients.
+const version = "0.1.0"
+
 const usage = `usage: aegis <mode> [flags]
 
   init         create the secret files for a new installation

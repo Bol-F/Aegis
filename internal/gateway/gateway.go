@@ -101,19 +101,30 @@ func (g *Gateway) authenticate(w http.ResponseWriter, r *http.Request) (caller m
 		wire.Fail(w, http.StatusServiceUnavailable, model.ReasonStorageUnavailable)
 		return caller, nil, false
 	}
-	if !g.quota.Allow(caller.AgentID) {
-		g.metrics.Count(telemetry.RateLimited)
-		w.Header().Set("Retry-After", "1")
-		wire.Fail(w, http.StatusTooManyRequests, model.ReasonRateLimited)
+	release, reason := g.Take(caller.AgentID)
+	if reason != "" {
+		if reason == model.ReasonRateLimited {
+			w.Header().Set("Retry-After", "1")
+		}
+		wire.Fail(w, RefusalStatus(reason), reason)
 		return caller, nil, false
+	}
+	return caller, release, true
+}
+
+// Take applies the agent's quota and takes a concurrency slot. Every transport
+// shares both, so an agent gains nothing by switching between them.
+func (g *Gateway) Take(agent uuid.UUID) (release func(), refused model.Reason) {
+	if !g.quota.Allow(agent) {
+		g.metrics.Count(telemetry.RateLimited)
+		return nil, model.ReasonRateLimited
 	}
 	select {
 	case g.slots <- struct{}{}:
-		return caller, func() { <-g.slots }, true
+		return func() { <-g.slots }, ""
 	default:
 		g.metrics.Count(telemetry.Overloaded)
-		wire.Fail(w, http.StatusServiceUnavailable, model.ReasonOverloaded)
-		return caller, nil, false
+		return nil, model.ReasonOverloaded
 	}
 }
 
@@ -283,7 +294,7 @@ func RefusalStatus(reason model.Reason) int {
 		return http.StatusForbidden
 	case model.ReasonIdempotencyMismatch, model.ReasonRetryWindowElapsed, model.ReasonApprovalMismatch, model.ReasonReviewPending, model.ReasonWriteUnresolved:
 		return http.StatusConflict
-	case model.ReasonTooManyPending:
+	case model.ReasonTooManyPending, model.ReasonRateLimited:
 		return http.StatusTooManyRequests
 	default:
 		return http.StatusServiceUnavailable

@@ -63,15 +63,14 @@ func (t *enforceTx) Agent(ctx context.Context, id uuid.UUID) (ports.Agent, error
 	return a, classify(err)
 }
 
-func (t *enforceTx) CredentialUsable(ctx context.Context, id uuid.UUID) (bool, error) {
+// CredentialUsable covers local tokens and workload bindings. The caller also
+// compares the agent's epoch, which every rotation advances.
+func (t *enforceTx) CredentialUsable(ctx context.Context, id, agentID uuid.UUID) (bool, error) {
 	var ok bool
 	err := t.QueryRow(ctx, `
-		SELECT c.revoked_at IS NULL AND c.epoch = a.epoch AND (c.expires_at IS NULL OR c.expires_at > clock_timestamp())
-		FROM aegis.credentials c JOIN aegis.agents a ON a.tenant_id = c.tenant_id AND a.id = c.agent_id
-		WHERE c.id = $1`, id).Scan(&ok)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return false, nil
-	}
+		SELECT EXISTS (SELECT 1 FROM aegis.credentials c JOIN aegis.agents a ON a.tenant_id = c.tenant_id AND a.id = c.agent_id
+				WHERE c.id = $1 AND c.agent_id = $2 AND c.revoked_at IS NULL AND c.epoch = a.epoch AND (c.expires_at IS NULL OR c.expires_at > clock_timestamp()))
+			OR EXISTS (SELECT 1 FROM aegis.workload_bindings WHERE id = $1 AND agent_id = $2 AND status = 'active')`, id, agentID).Scan(&ok)
 	return ok, classify(err)
 }
 
@@ -101,7 +100,7 @@ func (t *enforceTx) Policy(ctx context.Context, revision int) (model.PolicyRevis
 	return p, classify(err)
 }
 
-const callColumns = `c.id, c.agent_id, coalesce(c.credential_id, '00000000-0000-0000-0000-000000000000'::uuid), c.credential_epoch,
+const callColumns = `c.id, c.agent_id, coalesce(c.credential_id, c.workload_id), c.credential_epoch,
 	c.retry_digest, c.fingerprint, c.binding_key_id, c.tool, c.effect, c.resource, c.safe_summary, c.integration_id, i.slug,
 	c.integration_revision, c.policy_revision, c.policy_digest, c.generation, c.state, c.decision, c.reason, c.matched_rules, c.request_id,
 	c.created_at, c.dispatched_at, c.completed_at, c.receipt_ref, ap.id, ap.expires_at,
@@ -125,13 +124,13 @@ func (t *enforceTx) CallByRetryKey(ctx context.Context, agentID uuid.UUID, diges
 
 func (t *enforceTx) InsertCall(ctx context.Context, c model.Call) (bool, error) {
 	tag, err := t.Exec(ctx, `
-		INSERT INTO aegis.calls (tenant_id, id, agent_id, credential_id, credential_epoch, retry_digest, fingerprint, binding_key_id,
+		INSERT INTO aegis.calls (tenant_id, id, agent_id, credential_id, workload_id, credential_epoch, retry_digest, fingerprint, binding_key_id,
 			tool, effect, resource, safe_summary, integration_id, integration_revision, policy_revision, policy_digest, generation,
 			state, decision, reason, matched_rules, request_id, completed_at, dispatched_at)
-		VALUES (aegis.current_tenant(), $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21,
+		VALUES (aegis.current_tenant(), $1, $2, (SELECT id FROM aegis.credentials WHERE id = $3), (SELECT id FROM aegis.workload_bindings WHERE id = $3), $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21,
 			CASE WHEN $17 = 'denied' THEN clock_timestamp() END, CASE WHEN $17 = 'dispatching' THEN clock_timestamp() END)
 		ON CONFLICT (tenant_id, agent_id, retry_digest) DO NOTHING`,
-		c.ID, c.AgentID, nullUUID(c.CredentialID), c.CredentialEpoch, c.RetryDigest, c.Fingerprint, c.BindingKeyID,
+		c.ID, c.AgentID, c.CredentialID, c.CredentialEpoch, c.RetryDigest, c.Fingerprint, c.BindingKeyID,
 		c.Tool, string(c.Effect), c.Resource, c.Summary, c.IntegrationID, c.IntegrationRevision, c.PolicyRevision, c.PolicyDigest,
 		c.Generation, string(c.State), string(c.Decision), string(c.Reason), c.MatchedRules, c.RequestID)
 	return tag.RowsAffected() == 1, classify(err)
@@ -193,6 +192,16 @@ func (s EnforceStore) CallForAgent(ctx context.Context, agentID, callID uuid.UUI
 	return c, err
 }
 
+// WorkloadBinding finds the agent of an OAuth client.
+func (s EnforceStore) WorkloadBinding(ctx context.Context, issuer, clientID string) (ports.WorkloadBinding, error) {
+	var b ports.WorkloadBinding
+	err := s.query(ctx, one(&b.ID, &b.AgentID, &b.AgentSlug, &b.Active, &b.Epoch, &b.NotBefore, &b.Revoked), `
+		SELECT b.id, b.agent_id, a.slug, a.status = 'active', a.epoch, b.not_before, b.status <> 'active'
+		FROM aegis.workload_bindings b JOIN aegis.agents a ON a.tenant_id = b.tenant_id AND a.id = b.agent_id
+		WHERE b.issuer = $1 AND b.client_id = $2`, issuer, clientID)
+	return b, err
+}
+
 // StaleDispatches lists reservations without a recorded outcome.
 func (s EnforceStore) StaleDispatches(ctx context.Context, age time.Duration, limit int) ([]model.Call, error) {
 	return s.callList(ctx, `SELECT `+callColumns+callFrom+`
@@ -217,13 +226,6 @@ func (s EnforceStore) callList(ctx context.Context, sql string, args ...any) ([]
 		return nil
 	}, sql, args...)
 	return out, err
-}
-
-func nullUUID(u uuid.UUID) *uuid.UUID {
-	if u == uuid.Nil() {
-		return nil
-	}
-	return &u
 }
 
 // summaryColumn reads a safe summary. Integers stay integers, because the

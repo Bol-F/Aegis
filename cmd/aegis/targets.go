@@ -10,8 +10,10 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/Bol-F/Aegis/internal/connectors"
+	"github.com/Bol-F/Aegis/internal/gateway/mcp"
 	"github.com/Bol-F/Aegis/internal/identity"
 	"github.com/Bol-F/Aegis/internal/ports"
 )
@@ -114,6 +116,51 @@ func (c *Config) validateOIDC() error {
 		return errors.New("oidc needs client_id and client_secret_file")
 	}
 	return nil
+}
+
+// MCPConfig describes the MCP endpoint and the authorization server that issues
+// its access tokens.
+type MCPConfig struct {
+	// Resource is the exact URL that clients use. It is also the audience of
+	// their tokens.
+	Resource string `json:"resource"`
+	// Integration is the slug of the integration behind the tools.
+	Integration string   `json:"integration"`
+	Issuer      string   `json:"issuer"`
+	Algorithms  []string `json:"algorithms"`
+	RootCA      string   `json:"root_ca"`
+	// ConnectTo is accepted in demo mode only. See identity.HTTPConfig.
+	ConnectTo string `json:"connect_to"`
+	// Origins are browser origins that may call the endpoint.
+	Origins []string `json:"origins"`
+}
+
+func (c *Config) validateMCP() error {
+	m := c.MCP
+	if m == nil {
+		return nil
+	}
+	if err := c.validateIssuer("mcp", m.Issuer, m.ConnectTo, m.Algorithms); err != nil {
+		return err
+	}
+	u, err := url.Parse(m.Resource)
+	if err != nil || u.Path != mcp.Path || u.RawQuery != "" || u.User != nil || !slices.Contains(c.Agent.Hosts, u.Host) ||
+		(u.Scheme != "https" && (c.Mode != modeDemo || u.Scheme != "http" || !loopbackHost(u.Hostname()))) {
+		return fmt.Errorf("mcp resource must be the HTTPS URL of %s on an accepted host of agent_listener", mcp.Path)
+	}
+	if !slugFormat.MatchString(m.Integration) {
+		return errors.New("mcp needs the slug of one integration")
+	}
+	return nil
+}
+
+func (c *Config) workloads(store identity.WorkloadDirectory) (*identity.Workloads, error) {
+	roots, err := pool(c.MCP.RootCA)
+	if err != nil {
+		return nil, err
+	}
+	return identity.NewWorkloads(identity.WorkloadConfig{Issuer: c.MCP.Issuer, Resource: c.MCP.Resource, Scope: mcp.Scope, Algorithms: c.MCP.Algorithms,
+		HTTP: identity.HTTPConfig{RootCAs: roots, ConnectTo: c.MCP.ConnectTo}}, store, time.Now)
 }
 
 func (c *Config) networks(name string, t TargetConfig) ([]netip.Prefix, error) {

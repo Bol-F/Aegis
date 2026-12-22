@@ -120,6 +120,7 @@ const (
 	ReasonWriteUnresolved     Reason = "write_unresolved"
 	ReasonEffectConfirmed     Reason = "effect_confirmed"
 	ReasonNoEffect            Reason = "no_effect"
+	ReasonReviewUnsupported   Reason = "review_unsupported"
 	ReasonInternal            Reason = "internal"
 )
 
@@ -138,7 +139,7 @@ func ReservedReasons() map[Reason]bool {
 		ReasonTargetNotFound, ReasonTargetConflict, ReasonTargetInvalid, ReasonOutcomeUnknown,
 		ReasonInterrupted, ReasonApprovalRequired, ReasonApprovalRejected,
 		ReasonApprovalExpired, ReasonApprovalInvalidated, ReasonApprovalMismatch, ReasonReviewPending,
-		ReasonTooManyPending, ReasonWriteUnresolved, ReasonEffectConfirmed, ReasonNoEffect, ReasonInternal,
+		ReasonTooManyPending, ReasonWriteUnresolved, ReasonEffectConfirmed, ReasonNoEffect, ReasonReviewUnsupported, ReasonInternal,
 	} {
 		out[r] = true
 	}

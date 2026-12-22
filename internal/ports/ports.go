@@ -79,6 +79,18 @@ type AgentCredential struct {
 	Revoked   bool
 }
 
+// WorkloadBinding maps an OAuth client to an agent.
+type WorkloadBinding struct {
+	ID        uuid.UUID
+	AgentID   uuid.UUID
+	AgentSlug string
+	Active    bool // The agent is enabled.
+	Epoch     int
+	// NotBefore refuses access tokens that were issued earlier.
+	NotBefore time.Time
+	Revoked   bool
+}
+
 // Agent is an agent's current authority-relevant state.
 type Agent struct {
 	ID      uuid.UUID
@@ -148,8 +160,9 @@ type EnforceTx interface {
 	LedgerTx
 	LockConfig(ctx context.Context) (model.Config, error)
 	Agent(ctx context.Context, id uuid.UUID) (Agent, error)
-	// CredentialUsable rechecks revocation and expiry using database time.
-	CredentialUsable(ctx context.Context, id uuid.UUID) (bool, error)
+	// CredentialUsable rechecks revocation, expiry and the agent behind a
+	// credential using database time.
+	CredentialUsable(ctx context.Context, id, agentID uuid.UUID) (bool, error)
 	Integration(ctx context.Context, slug string) (Integration, error)
 	Policy(ctx context.Context, revision int) (model.PolicyRevision, error)
 	CallByRetryKey(ctx context.Context, agentID uuid.UUID, digest []byte) (model.Call, error)

@@ -148,7 +148,11 @@ func (s *Server) Routes() http.Handler {
 }
 
 func (s *Server) features() []string {
-	return []string{"events", "agents", "integrations", "policies", "health", "approvals", "reconcile"}
+	out := []string{"events", "agents", "integrations", "policies", "health", "approvals", "reconcile"}
+	if s.cfg.MCP != nil {
+		out = append(out, "mcp")
+	}
+	return out
 }
 
 // origin refuses requests that a foreign page could have started.

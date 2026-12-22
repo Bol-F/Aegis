@@ -19,7 +19,7 @@ import (
 const adminUsage = `usage: aegis admin apply --file <changes.json> [--config <aegis.json>]
        aegis admin unfreeze [--config <aegis.json>]
 
-  apply     bring people, roles and integrations to the state in the file
+  apply     bring people, roles, integrations and OAuth clients to the state in the file
   unfreeze  reopen dispatch after the verifier has confirmed the ledger again
 
 These changes need the database owner and the signing key. Run them offline.`
@@ -56,6 +56,12 @@ type changesFile struct {
 		ReadCredential  string `json:"read_credential"`
 		WriteCredential string `json:"write_credential"`
 	} `json:"integrations"`
+	Workloads []struct {
+		Issuer   string `json:"issuer"`
+		ClientID string `json:"client_id"`
+		Agent    string `json:"agent"`
+		Status   string `json:"status"`
+	} `json:"workloads"`
 }
 
 var (
@@ -63,7 +69,7 @@ var (
 	roleNames  = []string{"analyst", "developer", "reviewer", "operator"}
 )
 
-func (f changesFile) check(catalogDigest string) (postgres.Changes, error) {
+func (f changesFile) check(c Config, catalogDigest string) (postgres.Changes, error) {
 	var out postgres.Changes
 	for _, p := range f.People {
 		if !slugFormat.MatchString(p.Slug) || p.DisplayName == "" || len(p.DisplayName) > 80 || (p.Status != "active" && p.Status != "disabled") || (p.Issuer == "") != (p.Subject == "") {
@@ -89,6 +95,15 @@ func (f changesFile) check(catalogDigest string) (postgres.Changes, error) {
 		}
 		out.Integrations = append(out.Integrations, postgres.IntegrationState{Slug: i.Slug, Connector: i.Connector, TargetRef: i.TargetRef, TargetLabel: i.TargetLabel,
 			ReadCredential: i.ReadCredential, WriteCredential: i.WriteCredential, CatalogDigest: catalogDigest})
+	}
+	for _, w := range f.Workloads {
+		if c.MCP == nil || w.Issuer != c.MCP.Issuer {
+			return out, fmt.Errorf("client %q must use the issuer that mcp names in the configuration", w.ClientID)
+		}
+		if w.ClientID == "" || len(w.ClientID) > 255 || !slugFormat.MatchString(w.Agent) || (w.Status != "active" && w.Status != "revoked") {
+			return out, fmt.Errorf("client %q needs an agent and the status active or revoked", w.ClientID)
+		}
+		out.Workloads = append(out.Workloads, postgres.WorkloadState{Issuer: w.Issuer, ClientID: w.ClientID, Agent: w.Agent, Active: w.Status == "active"})
 	}
 	return out, nil
 }
@@ -129,7 +144,7 @@ func apply(ctx context.Context, c Config, path string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	changes, err := file.check(catalog.Digest())
+	changes, err := file.check(c, catalog.Digest())
 	if err != nil {
 		return nil, err
 	}

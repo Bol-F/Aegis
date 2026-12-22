@@ -16,6 +16,7 @@ import (
 	"github.com/Bol-F/Aegis/internal/enforce"
 	"github.com/Bol-F/Aegis/internal/evidence"
 	"github.com/Bol-F/Aegis/internal/gateway"
+	"github.com/Bol-F/Aegis/internal/gateway/mcp"
 	"github.com/Bol-F/Aegis/internal/identity"
 	"github.com/Bol-F/Aegis/internal/manage"
 	"github.com/Bol-F/Aegis/internal/model"
@@ -148,6 +149,24 @@ func build(ctx context.Context, c Config, log *slog.Logger) (*app, error) {
 		PerSecond: c.Limits.AgentPerSecond, Burst: c.Limits.AgentBurst, AuthDeadline: c.deadline()}, metrics)
 	agentMux := http.NewServeMux()
 	gw.Register(agentMux)
+	var tools *mcp.Server
+	if c.MCP != nil {
+		auth, err := c.workloads(enforceStore)
+		if err != nil {
+			return nil, err
+		}
+		if tools, err = mcp.New(mcp.Config{Resource: c.MCP.Resource, Issuer: c.MCP.Issuer, Integration: c.MCP.Integration, Origins: c.MCP.Origins,
+			AuthDeadline: max(c.deadline(), time.Second), Server: version}, auth, core, gw, catalog, metrics); err != nil {
+			return nil, err
+		}
+		// Token checks can wait for the issuer. A separate limit keeps them
+		// from using up the capacity of the local tokens.
+		own := http.NewServeMux()
+		tools.Register(own)
+		limited := wire.Limit(own, c.Limits.Concurrent, metrics)
+		agentMux.Handle(mcp.Path, limited)
+		agentMux.Handle(mcp.MetadataPath, limited)
+	}
 	a.agent = wire.Guard(wire.Limit(agentMux, outerLimit, metrics), c.Agent.Hosts, metrics, log)
 
 	assets, err := fs.Sub(bundle, "assets/dist")
@@ -165,6 +184,10 @@ func build(ctx context.Context, c Config, log *slog.Logger) (*app, error) {
 		Deadline: 3 * time.Second, Tenant: c.TenantSlug, TenantID: c.TenantID, Gate: gate}
 	if c.Verifier != nil {
 		settings.Verifier = c.Verifier.ClientName
+	}
+	if tools != nil {
+		settings.MCPIntegration = c.MCP.Integration
+		settings.MCP = &manage.MCPInfo{URL: c.MCP.Resource, Issuer: c.MCP.Issuer, Scope: mcp.Scope, ProtocolVersion: mcp.Version, Tools: tools.ToolNames()}
 	}
 	server := manage.New(settings, deps)
 	a.management = wire.Guard(wire.Limit(server.Routes(), outerLimit, metrics), c.Management.Hosts, metrics, log)

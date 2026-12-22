@@ -71,13 +71,15 @@ func (s ManageStore) attachCredentials(ctx context.Context, agents []ports.Agent
 	// Show the current credential and a few earlier ones.
 	found, err := list(ctx, s.DB, func(c *ports.CredentialRecord) []any {
 		return []any{&c.ID, &c.AgentID, &c.Kind, &c.Hint, &c.ExpiresAt, &c.State}
-	}, `SELECT id, agent_id, 'rest_token', key_id, expires_at, state FROM (
+	}, `SELECT id, agent_id, 'mcp_client', client_id, NULL::timestamptz, status FROM aegis.workload_bindings WHERE agent_id = ANY ($1::text[]::uuid[])
+		UNION ALL
+		SELECT id, agent_id, 'rest_token', key_id, expires_at, state FROM (
 			SELECT c.*, CASE WHEN c.revoked_at IS NOT NULL OR c.epoch <> a.epoch THEN 'revoked'
 					WHEN c.expires_at <= clock_timestamp() THEN 'expired' ELSE 'active' END AS state,
 				row_number() OVER (PARTITION BY c.agent_id ORDER BY c.created_at DESC) AS position
 			FROM aegis.agent_credentials c JOIN aegis.agents a ON a.tenant_id = c.tenant_id AND a.id = c.agent_id
 			WHERE c.agent_id = ANY ($1::text[]::uuid[])
-		) x WHERE position <= 5 ORDER BY agent_id, position`, ids)
+		) x WHERE position <= 5`, ids)
 	if err != nil {
 		return err
 	}

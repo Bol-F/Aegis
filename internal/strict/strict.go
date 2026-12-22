@@ -46,7 +46,7 @@ func Fail(code string) error { return &Invalid{Code: code} }
 // forms for integers, and nesting beyond MaxDepth. Required fields are the
 // caller's responsibility, so v should use pointers for them.
 func Decode(data []byte, v any) error {
-	if err := scan(data); err != nil {
+	if err := scan(data, MaxDepth, false); err != nil {
 		return err
 	}
 	if err := json.Unmarshal(data, v, json.RejectUnknownMembers(true)); err != nil {
@@ -58,8 +58,13 @@ func Decode(data []byte, v any) error {
 	return nil
 }
 
+// Check accepts exactly one JSON document without duplicate names, down to the
+// given depth. Protocols with open objects use it before they pick the members
+// they know.
+func Check(data []byte, depth int) error { return scan(data, depth, true) }
+
 // scan checks properties that decoding into Go values would hide.
-func scan(data []byte) error {
+func scan(data []byte, depth int, nulls bool) error {
 	dec := jsontext.NewDecoder(bytes.NewReader(data))
 	seen := false
 	for {
@@ -78,10 +83,10 @@ func scan(data []byte) error {
 			return Fail(MalformedJSON)
 		}
 		seen = true
-		if token.Kind() == 'n' {
+		if token.Kind() == 'n' && !nulls {
 			return Fail(InvalidValue)
 		}
-		if dec.StackDepth() > MaxDepth {
+		if dec.StackDepth() > depth {
 			return Fail(InvalidValue)
 		}
 	}

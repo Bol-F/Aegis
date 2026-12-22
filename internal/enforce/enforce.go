@@ -66,6 +66,9 @@ type Request struct {
 	Args            model.Arguments
 	// ApprovalID resumes a reviewed call. It is nil for an ordinary request.
 	ApprovalID uuid.UUID
+	// NoReview is set by a transport that cannot return for a decision. A call
+	// that needs a review is then denied.
+	NoReview bool
 }
 
 // Result is what a caller may learn about its request.
@@ -147,7 +150,7 @@ func (s *Service) admit(ctx context.Context, tx ports.EnforceTx, caller model.Ca
 	if err != nil {
 		return out, err
 	}
-	usable, err := tx.CredentialUsable(ctx, caller.CredentialID)
+	usable, err := tx.CredentialUsable(ctx, caller.CredentialID, caller.AgentID)
 	if err != nil {
 		return out, err
 	}
@@ -185,6 +188,9 @@ func (s *Service) admit(ctx context.Context, tx ports.EnforceTx, caller model.Ca
 	revision, verdict, err := s.evaluate(ctx, tx, cfg, agent, integration, req)
 	if err != nil {
 		return out, err
+	}
+	if verdict.Decision == model.RequireApproval && req.NoReview {
+		verdict.Decision, verdict.Reason = model.Deny, model.ReasonReviewUnsupported
 	}
 	state, kind := model.StateDenied, model.KindCallDenied
 	var ready *permit
@@ -270,7 +276,11 @@ func (s *Service) evaluate(ctx context.Context, tx ports.EnforceTx, cfg model.Co
 	if !agent.Active {
 		return revision, none, nil
 	}
-	return revision, compiled.Evaluate(rules.Input{AgentID: agent.ID, IntegrationID: integration.ID, Tool: req.Tool.Name, Resource: req.Args.Resource()}, req.Tool.MinimumDecision), nil
+	resource := "" // Discovery asks about a tool, not about one object.
+	if req.Args != nil {
+		resource = req.Args.Resource()
+	}
+	return revision, compiled.Evaluate(rules.Input{AgentID: agent.ID, IntegrationID: integration.ID, Tool: req.Tool.Name, Resource: resource}, req.Tool.MinimumDecision), nil
 }
 
 // replay answers a repeated retry key from the stored call.
@@ -351,6 +361,40 @@ func (s *Service) Reject(ctx context.Context, caller model.Caller, request uuid.
 		s.metrics.Count(telemetry.RejectionNotLogged)
 		s.log.Warn("a rejection could not be recorded", "request_id", request)
 	}
+}
+
+// Allowed lists the tools that the caller may use directly on an integration.
+// It is a view for discovery. Each call is decided again.
+func (s *Service) Allowed(ctx context.Context, caller model.Caller, integration string, tools []ports.Tool) ([]ports.Tool, error) {
+	ctx, cancel := context.WithTimeout(ctx, s.cfg.Deadline)
+	defer cancel()
+	var out []ports.Tool
+	err := s.store.InTx(ctx, func(ctx context.Context, tx ports.EnforceTx) error {
+		out = nil
+		cfg, err := tx.LockConfig(ctx)
+		if err != nil {
+			return err
+		}
+		agent, err := tx.Agent(ctx, caller.AgentID)
+		if err != nil {
+			return err
+		}
+		target, err := tx.Integration(ctx, integration)
+		if err != nil {
+			return err
+		}
+		for _, tool := range tools {
+			_, verdict, err := s.evaluate(ctx, tx, cfg, agent, target, Request{Tool: tool})
+			if err != nil {
+				return err
+			}
+			if verdict.Decision == model.Allow {
+				out = append(out, tool)
+			}
+		}
+		return nil
+	})
+	return out, err
 }
 
 // callEvent records what an agent's request led to.
