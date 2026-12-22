@@ -1,24 +1,24 @@
 # Working on Aegis
 
-This is an architecture proposal. Wait for explicit approval before implementing it.
-Do not initialize a repository, install dependencies or generate scaffolding during design.
+Phases P1 to P4 are implemented. P5 and P6 are proposals. Wait for explicit approval before starting them.
 
 ## Start here
 
-- [Architecture](docs/ARCHITECTURE.md) owns contracts, data, flows and the proposed tree.
-- [Roadmap](docs/ROADMAP.md) defines the smallest runnable slice and its acceptance gates.
+- [Architecture](docs/ARCHITECTURE.md) owns contracts, data, flows and the repository layout.
+- [Roadmap](docs/ROADMAP.md) defines the acceptance gates and records what was tested.
 - [Threat model](docs/THREAT_MODEL.md) links risks to controls and uncovered behavior.
 - [Stack](docs/STACK.md) records sources, license checks and switching triggers.
 - [UI](docs/UI.md) defines role-specific questions, states and wireframes.
 - [Decisions](docs/ARCHITECTURE.md#decision-records) explain changes needing another ADR.
 
-## Future map and boundaries
+## Map and boundaries
 
 - `cmd/` wires the runtime and the separate host demo agent.
 - `internal/` owns enforcement, management, storage, evidence and adapters.
 - `contracts/` and `migrations/` carry compatibility obligations.
 - `web/` talks only to management. `deploy/` owns local deployment inputs.
-- `tests/` holds cross-module checks. `.github/workflows/` will enforce them.
+- `tests/` holds the boundary checks and synthetic services. Integration tests are in `cmd/aegis`.
+- `.github/workflows/` runs every check on a pull request.
 - Follow the [import matrix](docs/ARCHITECTURE.md#allowed-dependencies).
 - Only enforcement may dispatch. Management cannot invoke connectors.
 - Pass typed actions. Never interpret tool output or client metadata as authority.
@@ -47,8 +47,10 @@ Do not initialize a repository, install dependencies or generate scaffolding dur
 
 ## Commands
 
-- Build — TBD
-- Run locally — TBD
-- Test — TBD
-- Boundary checks — TBD
-- Migrations — TBD
+Go 1.27.5, Node 24 with pnpm 12, and Docker with Compose are required. The database tests start disposable containers.
+
+- Build — `docker build -f deploy/Dockerfile .` builds the console and the binary.
+- Run locally — `deploy/lab.ps1 up`, then `demo`, `isolation`, `verify`, `load` or `down`. `reset` deletes the lab.
+- Test — `go test ./...`, and in `web/` `pnpm install --frozen-lockfile`, `pnpm run check` and `pnpm run test:e2e`.
+- Boundary checks — `go test ./tests/boundaries`
+- Migrations — add the next numbered file in `migrations/`. `aegis migrate` applies it once. Never edit a released file.

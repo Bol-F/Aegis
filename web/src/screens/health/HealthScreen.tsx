@@ -184,7 +184,7 @@ const faults = new Map([
   ['rejection_not_logged', 'Refusal left no evidence'],
   ['completion_unwritten', 'Result not recorded'],
   ['outcome_unknown', 'Call ended with an unknown effect'],
-  ['dispatch_refused', 'Dispatch started too late, not sent'],
+  ['dispatch_refused', 'Dispatch closed or too late, not sent'],
   ['sweep_failed', 'Cleanup of old calls failed'],
   ['token_unverifiable', 'Provider token could not be checked'],
   ['unexpected_permit', 'Permit stopped by a safety check'],

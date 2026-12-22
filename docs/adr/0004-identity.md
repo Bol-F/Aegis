@@ -1,6 +1,6 @@
 # ADR 0004 — Separate customers, agents and human operators
 
-Proposed · 2026-12-22
+Implemented · 2026-12-23 · proposed 2026-12-22
 
 ## Context
 

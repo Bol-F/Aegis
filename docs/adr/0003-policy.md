@@ -1,6 +1,6 @@
 # ADR 0003 — Keep the source of authority deterministic
 
-Proposed · 2026-12-22
+Implemented · 2026-12-23 · proposed 2026-12-22
 
 ## Context
 

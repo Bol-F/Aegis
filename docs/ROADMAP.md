@@ -1,14 +1,14 @@
 # Delivery gates
 
-Each phase ends in a runnable demonstration. The repository currently contains design documents only. Commands, dates and measured performance remain unset. Do not start implementation before approval. [Architecture](ARCHITECTURE.md) owns contracts and [threat IDs](THREAT_MODEL.md) identify the risks to verify.
+Each phase ends in a runnable demonstration. Phases P1 to P4 are implemented. P5 and P6 need approval before they start. [Architecture](ARCHITECTURE.md) owns contracts and [threat IDs](THREAT_MODEL.md) identify the risks to verify.
+
+**How to read the registers.** Results are from 23 December 2026, on one Windows machine with Docker Desktop. **Passed** names the automated test or command that shows it. **Open** says what is missing. All tests use synthetic services, so none of them replaces a test in a customer's network. The CI workflow runs the same tests, but it has not run yet because nothing has been pushed.
 
 ## P1 — One live denial
 
 **Question.** Can one actual model-requested tool invocation be refused before dispatch and explained in the UI?
 
-**Before step 1.** Approve the [P1 contract tables](ARCHITECTURE.md#p1-contract-tables). [ADR 0007](adr/0007-evidence-signatures.md) is accepted, so bootstrap creates an Ed25519 key pair.
-
-**Build in order.** Approve and finish one step at a time. A step ends when its checks pass.
+**Built in this order.** A step ended when its checks passed.
 
 1. **Runtime, migration and bootstrap.** Start the two-service local deployment. Add the init, migrate, seed, serve and healthcheck modes. Create only the [P1 relations](ARCHITECTURE.md#storage-and-verifiable-evidence), the [database roles](ARCHITECTURE.md#database-roles), one synthetic tenant, one agent, a local reader, two disabled catalog entries, one immutable deny rule and the bootstrap events. Serve only the probes. Start CI with the tests and the import check.
 2. **Denial path, offline.** Implement the [example request and response](ARCHITECTURE.md#first-demonstration), credential check, exact rule, unique retry claim and transactional append. Cover the whole [outcome table](ARCHITECTURE.md#outcomes-on-the-agent-listener). Count connector invocations with a test double.
@@ -20,74 +20,112 @@ Each phase ends in a runnable demonstration. The repository currently contains d
 
 ### P1 check register
 
-P1 passes when every check passes. Record each as planned, passed, failed or blocked with its evidence. Threat IDs refer to the [threat model](THREAT_MODEL.md). All checks are currently **planned**.
+P1 passes when every check passes. Threat IDs refer to the [threat model](THREAT_MODEL.md). **P1-LIVE-01 is open, so P1 is not closed.**
 
-| Check | Pass condition | Threats |
-|---|---|---|
-| **Step 1** | | |
-| P1-RUN-01 | Rendered Compose has two running services and publishes only 127.0.0.1:8080 and 127.0.0.1:8081. No database port. | G2, G8 |
-| P1-RUN-02 | Aegis runs without root, on a read-only filesystem, with no host control socket. No secret is in an image layer. | G8 |
-| P1-RUN-03 | `serve` refuses a missing or mismatched key, tenant, schema or active policy. | G6, G8 |
-| P1-BOOT-01 | Repeating `init` and `seed`, or restarting, keeps every ID, key and the ledger position. | G5 |
-| P1-BOOT-02 | A partial secret set or a conflicting value exits nonzero, names the item without its value and changes nothing. | G5 |
-| P1-ROLE-01 | Each serving role can perform every allowed operation in the role table and none of the refused ones, including migration. | G1, G5 |
-| P1-TEN-01 | An absent or empty tenant setting returns no rows. A second synthetic tenant's rows stay hidden, including on a reused connection. | G1 |
-| P1-IMP-01 | CI passes, and fails on a deliberately forbidden import and on SQL outside storage. | G7, G8 |
-| **Step 2** | | |
-| P1-CALL-01 | Closing INC-1042 returns 403 `close_forbidden` from `p1/block-close`, with one call, one `call.denied` and zero dispatches. | C1, C2 |
-| P1-CALL-02 | `incident.get` returns `no_grant`. A disabled agent returns `agent_inactive`. | C1, C2 |
-| P1-CALL-03 | Every outcome table row produces its stated response, row and event. Every response has a request ID. | G4, G6 |
-| P1-DISP-01 | A forced permit is rolled back with 503. Dispatch count stays zero. | C2 |
-| P1-ID-01 | A missing, revoked or reader token returns 401 on the agent listener. | C3 |
-| P1-ID-02 | A tenant, agent or supervisor claimed in a body or header never changes identity or the decision. | C3, C5 |
-| P1-REQ-01 | Duplicate, unknown or null fields, invalid UTF-8, ambiguous numbers, trailing data, compression, excess depth and caller-supplied targets are rejected. | C2, G4 |
-| P1-RETRY-01 | 20 simultaneous identical requests give one `call_id`, one call and one event. | G4 |
-| P1-RETRY-02 | The same key with reordered but equal fields returns the same call. Changed content returns 409. | G4 |
-| P1-OUT-01 | A stopped database, failed append or interrupted commit gives no invented decision, partial record or dispatch. A same-key retry then resolves it. | G6 |
-| P1-LIM-01 | Size, rate, concurrency and pool limits refuse excess work within their deadline. | C7, G6 |
-| P1-SEC-01 | A synthetic secret in any input never appears in logs, events, errors or exports. Step 4 repeats this for the UI. | C6, G7 |
-| **Step 3** | | |
-| P1-EV-01 | Canonical bytes match published RFC 8785 vectors and signatures match a stored fixture made with a test-only key. | G5 |
-| P1-EV-02 | The verifier reports edited, reordered, missing and truncated events in a disposable copy. | G5 |
-| P1-EV-03 | A missing public key, head or range reports Incomplete and never Verified. | G5 |
-| P1-EV-04 | `verify` works with only the public key. An event signed by another key reports Mismatch. | G5 |
-| **Step 4** | | |
-| P1-UI-01 | The denial appears within three seconds in a healthy local run and survives a restart. | G6 |
-| P1-UI-02 | Every management data read needs a reader session. Agent tokens and foreign Host or Origin values fail. | C3, G2 |
-| P1-UI-03 | Hostile-looking labels render as plain text under the content security policy. | G7 |
-| P1-UI-04 | Newest-first history and polling show no gap or duplicate while events are added. | None, UI contract |
-| **Step 5** | | |
-| P1-LIVE-01 | A live model produced the arguments and received the structured denial. | C1, C2 |
-| P1-LIVE-02 | The demo agent makes at most one call, stops on malformed output and counts connection failures. | C7, G6 |
-| P1-CI-01 | Dependencies and image sources are pinned and scanned. The demo runs from a clean checkout. | G8 |
+| Check | Pass condition | Threats | Result |
+|---|---|---|---|
+| **Step 1** | | | |
+| P1-RUN-01 | Rendered Compose has two running services and publishes only 127.0.0.1:8080 and 127.0.0.1:8081. No database port. | G2, G8 | Passed: `docker compose config` and `docker ps` |
+| P1-RUN-02 | Aegis runs without root, on a read-only filesystem, with no host control socket. No secret is in an image layer. | G8 | Passed: `docker inspect`, image scan |
+| P1-RUN-03 | `serve` refuses a missing or mismatched key, tenant, schema or active policy. | G6, G8 | Passed: TestServeRefusesMismatch, TestBootstrap |
+| P1-BOOT-01 | Repeating `init` and `seed`, or restarting, keeps every ID, key and the ledger position. | G5 | Passed: TestBootstrap, repeated `lab.ps1 up` |
+| P1-BOOT-02 | A partial secret set or a conflicting value exits nonzero, names the item without its value and changes nothing. | G5 | Passed: TestBootstrap |
+| P1-ROLE-01 | Each serving role can perform every allowed operation in the role table and none of the refused ones, including migration. | G1, G5 | Passed: TestDatabaseRoles, TestReviewBypassInDatabase, and for other permitted writes the P1 to P4 tests that run with these roles |
+| P1-TEN-01 | An absent or empty tenant setting returns no rows. A second synthetic tenant's rows stay hidden, including on a reused connection. | G1 | Passed: TestTenantIsolation |
+| P1-IMP-01 | CI passes, and fails on a deliberately forbidden import and on SQL outside storage. | G7, G8 | Passed locally: TestImportMatrix, TestCheckDetectsViolations. Open: a run in CI |
+| **Step 2** | | | |
+| P1-CALL-01 | Closing INC-1042 returns 403 `close_forbidden` from `p1/block-close`, with one call, one `call.denied` and zero dispatches. | C1, C2 | Passed: TestDenial |
+| P1-CALL-02 | `incident.get` returns `no_grant`. A disabled agent returns `agent_inactive`. | C1, C2 | Passed: TestDenial |
+| P1-CALL-03 | Every outcome table row produces its stated response, row and event. Every response has a request ID. | G4, G6 | Passed: TestDenial, TestRefusedRequests, TestRetries, TestUnexpectedPermitIsRolledBack, TestStorageFailures, TestRateLimit, TestConcurrencyLimit, TestLimit, TestStalledBodies, TestHangingTarget, TestCheckpoints, TestReviewedWrite, TestVotes, TestGrantLapses, TestReviewLimits, TestLostWrite, TestProtocolDecisions |
+| P1-DISP-01 | A forced permit is rolled back with 503. Dispatch count stays zero. | C2 | Passed: TestUnexpectedPermitIsRolledBack |
+| P1-ID-01 | A missing, revoked or reader token returns 401 on the agent listener. | C3 | Passed: TestRefusedRequests |
+| P1-ID-02 | A tenant, agent or supervisor claimed in a body or header never changes identity or the decision. | C3, C5 | Passed: TestRefusedRequests |
+| P1-REQ-01 | Duplicate, unknown or null fields, invalid UTF-8, ambiguous numbers, trailing data, compression, excess depth and caller-supplied targets are rejected. | C2, G4 | Passed: TestRefusedRequests, TestDecodeRejectsAmbiguity |
+| P1-RETRY-01 | 20 simultaneous identical requests give one `call_id`, one call and one event. | G4 | Passed: TestRetries |
+| P1-RETRY-02 | The same key with reordered but equal fields returns the same call. Changed content returns 409. | G4 | Passed: TestRetries |
+| P1-OUT-01 | A stopped database, failed append or interrupted commit gives no invented decision, partial record or dispatch. A same-key retry then resolves it. | G6 | Passed: TestStorageFailures, TestInterruptedCommit |
+| P1-LIM-01 | Size, rate, concurrency and pool limits refuse excess work within their deadline. | C7, G6 | Passed: TestRefusedRequests, TestRateLimit, TestConcurrencyLimit, TestLimit, TestFullPool, TestStalledBodies |
+| P1-SEC-01 | A synthetic secret in any input never appears in logs, events, errors or exports. Step 4 repeats this for the UI. | C6, G7 | Passed for logs, events, calls, exports and answers: TestExportAndVerify. Passed for the console in the lab: planted text in ten places and 18 lab secrets appear in no page, answer, browser storage or log. |
+| **Step 3** | | | |
+| P1-EV-01 | Canonical bytes match published RFC 8785 vectors and signatures match a stored fixture made with a test-only key. | G5 | Passed: TestCanonicalMatchesRFC8785, TestFrozenFormat |
+| P1-EV-02 | The verifier reports edited, reordered, missing and truncated events in a disposable copy. | G5 | Passed: TestVerify, TestExportAndVerify |
+| P1-EV-03 | A missing public key, head or range reports Incomplete and never Verified. | G5 | Passed: TestVerify, TestExportAndVerify |
+| P1-EV-04 | `verify` works with only the public key. An event signed by another key reports Mismatch. | G5 | Passed: TestVerify, TestExportAndVerify |
+| **Step 4** | | | |
+| P1-UI-01 | The denial appears within three seconds in a healthy local run and survives a restart. | G6 | Passed in the lab. Over 12 denials the row appeared after 1.4 s at the median and 2.0 s at most, and it was there after a restart. |
+| P1-UI-02 | Every management data read needs a reader session. Agent tokens and foreign Host or Origin values fail. | C3, G2 | Passed: TestManagementReads |
+| P1-UI-03 | Hostile-looking labels render as plain text under the content security policy. | G7 | Passed: `quality.spec.ts` |
+| P1-UI-04 | Newest-first history and polling show no gap or duplicate while events are added. | None, UI contract | Passed: TestManagementReads, `events.spec.ts` |
+| **Step 5** | | | |
+| P1-LIVE-01 | A live model produced the arguments and received the structured denial. | C1, C2 | **Open.** No model provider key was available. No fixture replaces it. |
+| P1-LIVE-02 | The demo agent makes at most one call, stops on malformed output and counts connection failures. | C7, G6 | Passed with a synthetic provider: `cmd/demoagent` tests |
+| P1-CI-01 | Dependencies and image sources are pinned and scanned. The demo runs from a clean checkout. | G8 | Passed on this computer: sources are pinned by digest or commit, and govulncheck, `pnpm audit`, Trivy and gitleaks found nothing. The lab job of the workflow ran from a clean clone on Linux. Open: the workflow has not run on GitHub yet |
 
-Run offline fixtures on every change. Offline tests alone cannot close P1. Mark P1-LIVE-01 pending if provider access is unavailable.
 
-**Deliberately absent.** No live target, management mutations, MCP, reviewer, detector, broker, distributed tracing backend or SIEM. Stop once this slice works. Covers C1–C3, C5–C7, G1–G2 and G4–G8 at demo scope.
+Offline tests run on every change and cannot close P1. To close it, run `cmd/demoagent` once with a provider key, as the [README](../README.md) describes, and record the model, the time and the call ID here.
+
+**Deliberately absent from P1.** No live target, management mutations, MCP, reviewer, detector, broker, distributed tracing backend or SIEM. Covers C1–C3, C5–C7, G1–G2 and G4–G8 at demo scope.
 
 ## P2 — A controlled read and revocation
 
-**Build.** Add pilot TLS and human OIDC, private management access, roles, agent creation and rotation, integration inventory, active policy preview and publication. Add `incident.get` against a controlled HTTPS ticket fixture with a read-only credential. Keep close writes disabled. Introduce safe outcome events, reconciliation sweep, status and optional OpenTelemetry spans. Record an SBOM, image provenance and tested backup restore.
+**Built.** Pilot TLS and human OIDC, private management access, roles, agent creation and rotation, integration inventory, active policy preview and publication. `incident.get` against a controlled HTTPS ticket service with a read-only credential. Safe outcome events, a recovery sweep and a status page. OpenTelemetry was left out ([ADR 0008](adr/0008-mvp-contracts.md)).
 
 **Demo.** Publish `p2` retaining the close denial and granting `triage-bot` a read. Read INC-1042, view the permit and completed result, disable the agent and verify the next request fails. Publish a rollback as a new revision.
 
-**Pass when** the target sees exactly one read and only the designated credential. A mismatched route or redirect cannot be contacted. The agent network cannot reach the protected target or administration port directly. Non-operators cannot publish. Stale publication fails. Two synthetic tenants sharing a pool cannot read each other's records. Oversized replies are suppressed. Exercise omissions, unavailable trace export and the [mixed load baseline](ARCHITECTURE.md#capacity-and-failure-budgets). Verify G1–G3, G6–G9, C3–C7 and C9. Keep pilot traffic synthetic until these checks pass.
+| Check | Pass condition | Result |
+|---|---|---|
+| P2-READ-01 | The target sees exactly one read and only the designated credential. | Passed: TestControlledRead |
+| P2-NET-01 | A mismatched route, address or redirect is never contacted. | Passed: TestMismatchedRoute, TestDestination, TestRedirectIsNotFollowed |
+| P2-NET-02 | The agent network cannot reach the target, database, management or verifier listener. | Passed in the lab: `lab.ps1 isolation`. Open: a customer network |
+| P2-ROLE-01 | Non-operators cannot change anything, stale changes fail and everything is recorded. | Passed: TestConfigurationChanges, TestIdentityEvidence |
+| P2-REV-01 | A revocation that commits first wins, also under steady traffic, and undoing it revives nothing. | Passed: TestRevocationRace, TestRemovalDuringRequest, TestChangesUnderLoad |
+| P2-ID-01 | Sign-in checks state, nonce, PKCE, issuer, audience and membership. Sessions end after 15 idle minutes. | Passed: TestProviderSignIn, TestIdleSession. Open: a real identity provider with MFA |
+| P2-OUT-01 | Unexpected and oversized replies are withheld. An interrupted read is closed once and never sent again. | Passed: TestHostileTarget, TestTargetTimeout, TestInterruptedRead |
+| P2-LIM-01 | A slow target, provider or client cannot use up the capacity of others. | Passed: TestHangingTarget, TestHangingProvider, TestHangingExchange, TestStalledBodies, TestSignInFlood, TestProbeFlood |
+| P2-LOAD-01 | Ten minutes of mixed load stay within the [latency budget](ARCHITECTURE.md#capacity-and-failure-budgets). | Passed in the lab: 5,400 calls with 20% denials and no wrong result. Gateway work was 19.3 ms at p95, a denial 15.8 ms end to end ([numbers](ARCHITECTURE.md#measured-in-the-lab)). Open: a customer network |
+| P2-BLD-01 | The contents of the image are listed and its origin can be proven. | SBOM in CI. Open: signed provenance |
+| P2-BAK-01 | A backup can be restored. | Passed in the lab. A `pg_dump` of 9,859 events was restored into an empty database, served again 19 seconds after the loss and was verified. |
+
+Covers G1–G3, G6–G9, C3–C7 and C9. Keep pilot traffic synthetic until the open items are done.
 
 ## P3 — One reviewed write
 
-**Build.** Register `resolver-bot` with a distinct owner, reviewer and policy publisher. Add `p3` requiring approval for its close operation. Introduce approval binding and consumption, conditional updates, idempotent upstream receipts, independent checkpointing and operator reconciliation. Use a controlled ticket service implementing the required write contract.
+**Built.** `resolver-bot` with a distinct owner, reviewer and policy publisher, and a policy that requires approval for its close operation. Approval binding and consumption, conditional updates, idempotent target receipts, independent checkpoints and operator reconciliation. The controlled ticket service implements the required write contract.
 
 **Demo.** Request a close, inspect the proposed change, approve it, then have the agent resubmit. Show the receipt and complete ledger. Repeat with a rejected action and with a lost target response.
 
-**Pass when** one of two simultaneous resumes reaches the target, with no automatic resend. Verify rejection, self-review, stale ETag, altered arguments, expiration, revocation, policy change, old target version and reviewer removal. Failure after reservation must become `unknown` within 30 seconds plus one sweep interval. A conflicting write remains blocked until reconciliation. Restore an older test backup and detect the mismatch against the independent checkpoint. Have an analyst explain one action from the UI in two minutes. Record the time. Covers C2, C8, C9 and G2–G6. Keep writes off for any integration missing a prerequisite.
+| Check | Pass condition | Result |
+|---|---|---|
+| P3-REV-01 | One reviewed close reaches the target once and leaves a receipt and a complete ledger. | Passed: TestReviewedWrite, and in the lab through the console, both for an approved and for a rejected close |
+| P3-REV-02 | One of several simultaneous resumes reaches the target, with no automatic resend. | Passed: TestConcurrentResume |
+| P3-REV-03 | Owner, publisher, operator and stale votes are refused. A reviewer sees only calls that have a review. | Passed: TestVotes, TestReviewerEvidence |
+| P3-REV-04 | Expiry, revocation, policy change and reviewer removal end a grant. Altered arguments are refused and leave the grant unchanged. | Passed: TestGrantLapses, TestReviewSweep, TestBindingCoversEverything |
+| P3-REV-05 | Reviews cannot be flooded or duplicated. | Passed: TestReviewLimits, TestParallelRequests |
+| P3-REV-06 | A target that changed since the review is not touched. | Passed: TestChangedTarget |
+| P3-REV-07 | Neither serving database role can bypass a review. | Passed: TestReviewBypassInDatabase |
+| P3-UNK-01 | A lost response becomes `unknown`, blocks the next write and is settled only by an operator with a receipt. | Passed: TestLostWrite, TestOutcomeUnderContention |
+| P3-CHK-01 | Only the verifier can report. A changed, forged or cut ledger freezes dispatch, also for events confirmed earlier. | Passed: TestCheckpoints, TestVerifierListener, TestConfirmedHistory, TestLongLedger |
+| P3-CHK-02 | A restored older backup is detected and cannot revive a used grant. | Passed: TestRestoredBackup. In the lab an older dump was reported as a mismatch and every dispatch was refused with `dispatch_frozen`. |
+| P3-UX-01 | An analyst explains one action from the console in two minutes. | **Open.** Needs a person who does not know the system |
+
+Covers C2, C8, C9 and G2–G6. Keep writes off for any integration missing a prerequisite.
 
 ## P4 — Authenticated MCP reads and MVP cutoff
 
-**Build.** Add the [2026-07-28 MCP profile](ARCHITECTURE.md#mcp-profile-in-p4) to the agent listener. Bind a pre-registered OAuth client to a real agent. Reuse the existing read contract, enforcement, transaction and evidence path.
+**Built.** The [2026-07-28 MCP profile](ARCHITECTURE.md#mcp-profile-in-p4) on the agent listener. A pre-registered OAuth client is bound to a real agent and uses the same read contract, enforcement, transaction and evidence path.
 
 **Demo.** An independent compatible client discovers the one eligible read tool and reads the same synthetic incident. Change its grant, then try the same read from a cached tool list. Find the new denial beside the earlier success.
 
-**Pass when** discovery, valid invocation and scope challenges work with the pilot issuer. Wrong audience, expired key cache, bad origin, missing metadata, mismatched headers, unknown method, unsupported protocol and a write attempt produce the documented outcomes with zero unauthorized dispatch. Repeat the P1–P3 regression suite. Record client and server revisions and unresolved interoperability gaps. Covers C3–C5, G3–G4. **MVP stops here.**
+| Check | Pass condition | Result |
+|---|---|---|
+| P4-MCP-01 | The official client finds the issuer, gets a token, lists the one tool and reads the incident. | Passed with Go SDK v1.9.1: TestOfficialClient, and in the lab |
+| P4-MCP-02 | Bad origin, missing metadata, mismatched headers, unknown methods and unsupported versions get their documented answers without a dispatch. | Passed: TestProtocolConformance |
+| P4-MCP-03 | Wrong audience, type, issuer, scope, client or age of a token is refused. | Passed: TestProtocolAuthentication, TestAccessToken |
+| P4-MCP-04 | The same decisions and evidence as over REST. A write or a tool under review is refused. | Passed: TestProtocolDecisions |
+| P4-MCP-05 | Every way to end a client's access takes effect on the next call. An issuer outage fails closed. | Passed: TestProtocolRevocation, TestProtocolOutage, TestProtocolIssuerDown |
+| P4-MCP-06 | Another client and the pilot's authorization server work. | **Open.** Tell users to set the issuer in their client. Without it, the SDK can send its secret to the wrong origin |
+
+All P1 to P3 tests ran again with P4 in place. Covers C3–C5, G3–G4. **MVP stops here.**
 
 ## P5 — Optional integrations and signals
 

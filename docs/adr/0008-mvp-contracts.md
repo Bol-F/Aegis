@@ -19,7 +19,7 @@ The first design review found questions that P1 could ignore and later phases ca
 9. **Target location.** The database stores only the names of a target and its credentials. The process configuration maps names to origins, networks and files. A database writer cannot redirect a credential.
 10. **Offline administration.** `aegis admin` applies memberships, integration revisions and workload bindings from a file, and clears a freeze. It needs the owner role and the signing key. Each change is recorded with an offline operator as the actor.
 11. **MCP adapter.** Write the small stateless server by hand so that it shares the strict decoder. Use the official Go SDK as the independent client in tests.
-12. **Tracing.** OpenTelemetry stays optional and is left out of the MVP. The health page reports gateway time and target time separately from bounded in-process histograms.
+12. **Tracing.** OpenTelemetry stays optional and is left out of the MVP. The health page reports gateway time and target time separately from a bounded in-process window of recent samples.
 
 ## Consequences
 

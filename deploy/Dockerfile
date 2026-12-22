@@ -19,9 +19,17 @@ COPY --from=web /src/cmd/aegis/assets/dist ./cmd/aegis/assets/dist
 RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
     CGO_ENABLED=0 go build -mod=readonly -trimpath -ldflags="-s -w" -o /out/aegis ./cmd/aegis \
     && mkdir /out/state
+# The licences of every module that is compiled in. A module without one fails.
+RUN --mount=type=cache,target=/go/pkg/mod mkdir -p /out/licenses/go && cp /usr/local/go/LICENSE /out/licenses/go/ \
+    && go list -deps -f '{{with .Module}}{{if not .Main}}{{.Path}} {{.Dir}}{{end}}{{end}}' ./cmd/aegis > /tmp/modules \
+    && sort -u /tmp/modules | while read -r path dir; do \
+        mkdir -p "/out/licenses/$path" && cp "$dir"/LICENSE* "/out/licenses/$path/" || exit 1; \
+        find "$dir" -maxdepth 1 -name 'NOTICE*' -exec cp {} "/out/licenses/$path/" ';'; \
+    done
 
 FROM gcr.io/distroless/static-debian13:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
 COPY --from=build /out/aegis /aegis
+COPY --from=build /out/licenses /licenses
 # The verifier keeps its position here. A named volume inherits the owner.
 COPY --from=build --chown=65532:65532 --chmod=0700 /out/state /state
 USER 65532:65532

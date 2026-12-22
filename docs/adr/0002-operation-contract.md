@@ -1,6 +1,6 @@
 # ADR 0002 — Authorize a typed operation
 
-Proposed · 2026-12-22
+Implemented · 2026-12-23 · proposed 2026-12-22
 
 ## Context
 
