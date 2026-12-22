@@ -246,6 +246,15 @@ func (l *lab) agentID(slug string) string {
 	return id
 }
 
+func (l *lab) personID(slug string) string {
+	l.t.Helper()
+	var id string
+	if err := l.db.Admin(l.t).QueryRow(context.Background(), `SELECT id::text FROM aegis.people WHERE slug = $1 AND tenant_id = $2`, slug, l.config.TenantID).Scan(&id); err != nil {
+		l.t.Fatal(err)
+	}
+	return id
+}
+
 func (l *lab) kinds(kind string) int {
 	return l.count(`SELECT count(*) FROM aegis.events WHERE kind = $1`, kind)
 }

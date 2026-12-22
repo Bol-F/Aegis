@@ -38,6 +38,10 @@ const (
 	dispatches   = 16
 	// outerLimit bounds unauthenticated work per listener.
 	outerLimit = 128
+	// Sign-in waits for the identity provider and probes must always answer, so
+	// neither shares the capacity of the people who are signed in.
+	signInLimit = 8
+	probeLimit  = 4
 )
 
 func runServe(ctx context.Context, args []string) error {
@@ -190,7 +194,13 @@ func build(ctx context.Context, c Config, log *slog.Logger) (*app, error) {
 		settings.MCP = &manage.MCPInfo{URL: c.MCP.Resource, Issuer: c.MCP.Issuer, Scope: mcp.Scope, ProtocolVersion: mcp.Version, Tools: tools.ToolNames()}
 	}
 	server := manage.New(settings, deps)
-	a.management = wire.Guard(wire.Limit(server.Routes(), outerLimit, metrics), c.Management.Hosts, metrics, log)
+	routes, front := server.Routes(), http.NewServeMux()
+	probes := wire.Limit(routes, probeLimit, metrics)
+	front.Handle("/livez", probes)
+	front.Handle("/readyz", probes)
+	front.Handle("/auth/", wire.Limit(routes, signInLimit, metrics))
+	front.Handle("/", wire.Limit(routes, outerLimit, metrics))
+	a.management = wire.Guard(front, c.Management.Hosts, metrics, log)
 	if c.Verifier != nil {
 		// One job uses this listener, so it needs little capacity.
 		a.evidence = wire.Guard(wire.Limit(server.EvidenceRoutes(), 2, metrics), c.Verifier.Hosts, metrics, log)

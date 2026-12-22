@@ -63,6 +63,8 @@ type ConfigTx interface {
 	// LockConfig takes the exclusive configuration lock and advances the
 	// generation.
 	LockConfig(ctx context.Context) (model.Config, error)
+	// Standing returns whether a person is active and which roles they hold.
+	Standing(ctx context.Context, person uuid.UUID) (active bool, roles []string, err error)
 	AgentVersion(ctx context.Context, id uuid.UUID) (Agent, int, error)
 	InsertAgent(ctx context.Context, id uuid.UUID, slug string, owner uuid.UUID) error
 	// UpdateAgent stores status, owner and epoch and advances the version.

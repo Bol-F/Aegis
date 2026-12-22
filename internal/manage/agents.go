@@ -66,6 +66,7 @@ func verdict(v policy.Verdict) verdictBody {
 
 // inventory is the configuration needed to explain access.
 type inventory struct {
+	revision     int
 	policy       *policy.Compiled
 	integrations []ports.IntegrationRecord
 }
@@ -80,7 +81,7 @@ func (s *Server) inventoryView(ctx context.Context) (inventory, error) {
 		return inventory{}, err
 	}
 	integrations, err := s.store.Integrations(ctx)
-	return inventory{compiled, integrations}, err
+	return inventory{active.Revision, compiled, integrations}, err
 }
 
 func (s *Server) describeAgent(a ports.AgentRecord, inv inventory) agentBody {
@@ -225,7 +226,7 @@ func (s *Server) createAgent(w http.ResponseWriter, r *http.Request, p identity.
 	}
 	id, token := uuid.New(), identity.NewToken(identity.AgentPrefix)
 	var expires time.Time
-	err := s.change(r.Context(), func(ctx context.Context, tx ports.ConfigTx, _ model.Config) error {
+	err := s.change(r.Context(), p, func(ctx context.Context, tx ports.ConfigTx, _ model.Config) error {
 		if err := activeOwner(ctx, tx, *in.OwnerID); err != nil {
 			return err
 		}
@@ -290,7 +291,7 @@ func (s *Server) rotateAgent(w http.ResponseWriter, r *http.Request, p identity.
 	}
 	token := identity.NewToken(identity.AgentPrefix)
 	var expires time.Time
-	err := s.change(r.Context(), func(ctx context.Context, tx ports.ConfigTx, _ model.Config) error {
+	err := s.change(r.Context(), p, func(ctx context.Context, tx ports.ConfigTx, _ model.Config) error {
 		a, err := currentAgent(ctx, tx, id, tag)
 		if err != nil {
 			return err
@@ -332,7 +333,7 @@ func (s *Server) patchAgent(w http.ResponseWriter, r *http.Request, p identity.P
 		wire.Fail(w, http.StatusBadRequest, model.ReasonInvalidRequest)
 		return
 	}
-	err := s.change(r.Context(), func(ctx context.Context, tx ports.ConfigTx, _ model.Config) error {
+	err := s.change(r.Context(), p, func(ctx context.Context, tx ports.ConfigTx, _ model.Config) error {
 		a, err := currentAgent(ctx, tx, id, tag)
 		if err != nil {
 			return err

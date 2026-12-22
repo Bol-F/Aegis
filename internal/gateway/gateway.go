@@ -161,24 +161,21 @@ func (g *Gateway) getCall(w http.ResponseWriter, r *http.Request) {
 
 func (g *Gateway) postCall(w http.ResponseWriter, r *http.Request) {
 	started := time.Now()
-	body, err := wire.ReadJSON(w, r, BodyLimit)
-	if err != nil {
-		g.metrics.Count(telemetry.BodyRefused)
-		switch {
-		case errors.Is(err, wire.ErrTooLarge):
-			wire.Fail(w, http.StatusRequestEntityTooLarge, model.ReasonBodyTooLarge)
-		case errors.Is(err, wire.ErrMediaType):
-			wire.Fail(w, http.StatusUnsupportedMediaType, model.ReasonUnsupportedMedia)
-		default:
-			wire.Fail(w, http.StatusBadRequest, model.ReasonInvalidRequest)
-		}
+	if err := wire.CheckJSON(r, BodyLimit); err != nil {
+		g.refuseBody(w, err)
 		return
 	}
+	// Only a known agent within its quota may make the gateway wait for a body.
 	caller, release, ok := g.authenticate(w, r)
 	if !ok {
 		return
 	}
 	defer release()
+	body, err := wire.ReadJSON(w, r, BodyLimit)
+	if err != nil {
+		g.refuseBody(w, err)
+		return
+	}
 	req, err := g.decode(r, body)
 	if err != nil {
 		g.enforce.Reject(r.Context(), caller, wire.RequestID(r.Context()), strict.Code(err))
@@ -188,6 +185,18 @@ func (g *Gateway) postCall(w http.ResponseWriter, r *http.Request) {
 	res := g.enforce.Submit(r.Context(), caller, req)
 	g.answer(w, res)
 	g.metrics.Observe(time.Since(started), res.Target)
+}
+
+func (g *Gateway) refuseBody(w http.ResponseWriter, err error) {
+	g.metrics.Count(telemetry.BodyRefused)
+	switch {
+	case errors.Is(err, wire.ErrTooLarge):
+		wire.Fail(w, http.StatusRequestEntityTooLarge, model.ReasonBodyTooLarge)
+	case errors.Is(err, wire.ErrMediaType):
+		wire.Fail(w, http.StatusUnsupportedMediaType, model.ReasonUnsupportedMedia)
+	default:
+		wire.Fail(w, http.StatusBadRequest, model.ReasonInvalidRequest)
+	}
 }
 
 var (

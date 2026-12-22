@@ -241,6 +241,9 @@ func (s *Server) reconcile(w http.ResponseWriter, r *http.Request, p identity.Pr
 		if _, err := tx.LockConfig(ctx); err != nil {
 			return err
 		}
+		if err := recheck(ctx, tx, p, Operator); err != nil {
+			return err
+		}
 		call, err := tx.LockCall(ctx, id)
 		if err != nil {
 			return err

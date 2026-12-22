@@ -175,21 +175,29 @@ func (s *Server) preview(w http.ResponseWriter, r *http.Request, _ identity.Prin
 	for _, i := range integrations {
 		refs.Integrations[i.ID] = true
 	}
-	out := struct {
-		Valid    bool             `json:"valid"`
-		Problems []policy.Problem `json:"problems"`
-		Changes  []changeBody     `json:"changes"`
-	}{Problems: policy.Check(doc, s.registry, refs), Changes: []changeBody{}}
-	if len(out.Problems) > 0 {
-		wire.JSON(w, http.StatusOK, out)
-		return
-	}
-	out.Valid, out.Problems = true, []policy.Problem{}
 	active, err := s.inventoryView(r.Context())
 	if err != nil {
 		s.fail(w, r, err)
 		return
 	}
+	// The baseline is part of the answer. Publishing with its tag then fails if
+	// another policy became active after this comparison.
+	type baseline struct {
+		Revision string `json:"revision"`
+		ETag     string `json:"etag"`
+	}
+	label := model.RevisionLabel(active.revision)
+	out := struct {
+		Valid        bool             `json:"valid"`
+		Problems     []policy.Problem `json:"problems"`
+		Changes      []changeBody     `json:"changes"`
+		ComparedWith baseline         `json:"compared_with"`
+	}{Problems: policy.Check(doc, s.registry, refs), Changes: []changeBody{}, ComparedWith: baseline{label, label}}
+	if len(out.Problems) > 0 {
+		wire.JSON(w, http.StatusOK, out)
+		return
+	}
+	out.Valid, out.Problems = true, []policy.Problem{}
 	content, digest, err := policy.Encode(doc)
 	if err != nil {
 		s.fail(w, r, err)
@@ -239,7 +247,7 @@ func (s *Server) publish(w http.ResponseWriter, r *http.Request, p identity.Prin
 		return
 	}
 	next := model.PolicyRevision{PublisherID: &p.Person.ID}
-	err := s.change(r.Context(), func(ctx context.Context, tx ports.ConfigTx, cfg model.Config) error {
+	err := s.change(r.Context(), p, func(ctx context.Context, tx ports.ConfigTx, cfg model.Config) error {
 		if model.RevisionLabel(cfg.ActiveRevision) != tag {
 			return errStale
 		}

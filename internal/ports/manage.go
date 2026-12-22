@@ -97,8 +97,8 @@ type SessionTx interface {
 type SessionStore interface {
 	ReaderCredential(ctx context.Context, keyID string) (ReaderCredential, error)
 	// LiveSession finds a session within its idle and absolute limits and
-	// refreshes its idle timer.
-	LiveSession(ctx context.Context, digest []byte, idle time.Duration) (Session, error)
+	// refreshes its idle timer if a person was active.
+	LiveSession(ctx context.Context, digest []byte, idle time.Duration, active bool) (Session, error)
 	Person(ctx context.Context, id uuid.UUID) (Person, error)
 	// PersonBySubject resolves a provider identity.
 	PersonBySubject(ctx context.Context, issuer, subject string) (Person, error)

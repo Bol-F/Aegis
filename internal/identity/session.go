@@ -137,11 +137,13 @@ func (s *Sessions) Open(ctx context.Context, request, person uuid.UUID, credenti
 }
 
 // Authenticate resolves a session cookie and rechecks membership.
-func (s *Sessions) Authenticate(ctx context.Context, cookie string) (Principal, error) {
+// Without activity the idle timer keeps running. A client can only shorten its
+// own session with that.
+func (s *Sessions) Authenticate(ctx context.Context, cookie string, active bool) (Principal, error) {
 	if len(cookie) != base64.RawURLEncoding.EncodedLen(32) {
 		return Principal{}, ErrUnauthenticated
 	}
-	session, err := s.store.LiveSession(ctx, digest(cookie), SessionIdle)
+	session, err := s.store.LiveSession(ctx, digest(cookie), SessionIdle, active)
 	if errors.Is(err, ports.ErrNotFound) {
 		return Principal{}, ErrUnauthenticated
 	}

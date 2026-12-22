@@ -171,6 +171,31 @@ func TestReviewedWrite(t *testing.T) {
 	c.checkLedger()
 }
 
+// P3: a reviewer reads the call behind a review and no other.
+func TestReviewerEvidence(t *testing.T) {
+	c := newReviewed(t)
+	// This person is a reviewer and nothing else.
+	c.apply(`{"people":[{"slug":"rhea","display_name":"Rhea Reviewer","issuer":"` + c.config.OIDC.Issuer + `","subject":"lab-stranger","status":"active","roles":["reviewer"]}],"integrations":[]}`)
+	rhea := c.as("lab-stranger")
+	p := c.ask(closeBody)
+	read := c.call(getBody)
+	if read.status != 200 {
+		t.Fatalf("read: %d %s", read.status, read.body)
+	}
+	if r := rhea.do("GET", "/api/v1/calls/"+p.call, ""); r.status != 200 || r.json["approval_id"] != p.approval || r.json["can_reconcile"] != false {
+		t.Errorf("the reviewed call: %d %s", r.status, r.body)
+	}
+	want(t, rhea.do("GET", "/api/v1/calls/"+read.json["call_id"].(string), ""), 404, "not_found")
+	want(t, rhea.do("GET", "/api/v1/events", ""), 403, "forbidden")
+	// The facts keep their place, so a review looks the same at every refresh.
+	first := rhea.do("GET", "/api/v1/approvals/"+p.approval, "")
+	for range 20 {
+		if next := rhea.do("GET", "/api/v1/approvals/"+p.approval, ""); next.body != first.body {
+			t.Fatalf("the answer changed:\n%s\n%s", first.body, next.body)
+		}
+	}
+}
+
 func (l *lab) publicKey() string { return filepath.Join(l.config.SecretsDir, fileVerifyKey) }
 
 // checkLedger verifies the whole ledger with the offline check.
@@ -473,7 +498,7 @@ func TestChangedTarget(t *testing.T) {
 
 // P3: a lost response is never guessed and never resent.
 func TestLostWrite(t *testing.T) {
-	for _, fault := range []tickets.FaultMode{tickets.FaultDropAfter, tickets.FaultDropBefore, tickets.FaultHTTP500, tickets.FaultMalformed, tickets.FaultWrongID, tickets.FaultOversize, tickets.FaultRedirect} {
+	for _, fault := range []tickets.FaultMode{tickets.FaultDropAfter, tickets.FaultDropBefore, tickets.FaultHTTP500, tickets.FaultHTTP500After, tickets.FaultMalformed, tickets.FaultWrongID, tickets.FaultOversize, tickets.FaultRedirect} {
 		t.Run(string(fault), func(t *testing.T) {
 			c := newReviewed(t)
 			p := c.ask(closeBody)
@@ -490,14 +515,20 @@ func TestLostWrite(t *testing.T) {
 			}
 		})
 	}
-	t.Run("reconciled", func(t *testing.T) {
+	// Both faults hide a close that really happened.
+	reconciled := func(t *testing.T, fault tickets.FaultMode) {
 		c := newReviewed(t)
 		p := c.ask(closeBody)
 		c.approve(p)
-		if err := c.tickets.SetFault(tickets.FaultDropAfter, 1); err != nil {
+		if err := c.tickets.SetFault(fault, 1); err != nil {
 			t.Fatal(err)
 		}
-		c.resume(p, closeBody)
+		if r := c.resume(p, closeBody); r.json["state"] != "unknown" {
+			t.Fatalf("resume: %d %s", r.status, r.body)
+		}
+		if in, _ := c.tickets.Incident("INC-1042"); in.Status != tickets.StatusClosed || in.Version != 8 {
+			t.Fatalf("the ticket is %s at version %d", in.Status, in.Version)
+		}
 		want(t, c.call(closing("INC-1042", 8)), 409, "write_unresolved")
 		if n := c.count(`SELECT count(*) FROM aegis.approvals`); n != 1 {
 			t.Errorf("%d reviews", n)
@@ -530,7 +561,10 @@ func TestLostWrite(t *testing.T) {
 			t.Errorf("%d closes", n)
 		}
 		c.ask(closing("INC-1042", 8))
-	})
+	}
+	for _, fault := range []tickets.FaultMode{tickets.FaultDropAfter, tickets.FaultHTTP500After} {
+		t.Run("reconciled "+string(fault), func(t *testing.T) { reconciled(t, fault) })
+	}
 	t.Run("crash", func(t *testing.T) {
 		c := newReviewed(t)
 		p := c.ask(closeBody)

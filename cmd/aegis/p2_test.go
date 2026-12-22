@@ -475,6 +475,10 @@ func TestConfigurationChanges(t *testing.T) {
 	if preview.json["valid"] != true || len(changes) != 1 || changes[0].(map[string]any)["widens"] != false {
 		t.Errorf("preview %s", preview.body)
 	}
+	// The answer names its baseline, so a publication can depend on it.
+	if with := preview.json["compared_with"].(map[string]any); with["revision"] != "p2" || with["etag"] != "p2" {
+		t.Errorf("the baseline is %v", with)
+	}
 	if c.count(`SELECT count(*) FROM aegis.policies`) != 2 {
 		t.Error("a refused policy was stored")
 	}

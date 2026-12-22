@@ -206,17 +206,8 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 		empty(w, http.StatusMethodNotAllowed)
 		return
 	}
-	body, err := wire.ReadJSON(w, r, gateway.BodyLimit)
-	if err != nil {
-		s.metrics.Count(telemetry.BodyRefused)
-		switch {
-		case errors.Is(err, wire.ErrTooLarge):
-			fail(w, nil, &failure{status: http.StatusRequestEntityTooLarge, code: codeInvalid, message: "Request body is too large"})
-		case errors.Is(err, wire.ErrMediaType):
-			fail(w, nil, &failure{status: http.StatusUnsupportedMediaType, code: codeInvalid, message: "Content-Type must be application/json"})
-		default:
-			fail(w, nil, bad(codeParse, "Parse error"))
-		}
+	if err := wire.CheckJSON(r, gateway.BodyLimit); err != nil {
+		s.refuseBody(w, err)
 		return
 	}
 	caller, ok := s.authenticate(w, r)
@@ -234,6 +225,12 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer release()
+	// Only a known client within its quota may make the server wait for a body.
+	body, err := wire.ReadJSON(w, r, gateway.BodyLimit)
+	if err != nil {
+		s.refuseBody(w, err)
+		return
+	}
 	if !accepts(r) {
 		fail(w, nil, &failure{status: http.StatusNotAcceptable, code: codeInvalid, message: "Accept must list application/json and text/event-stream"})
 		return
@@ -263,6 +260,18 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 		s.list(w, r, caller, in.ID)
 	default:
 		s.call(w, r, caller, in.ID, params, started)
+	}
+}
+
+func (s *Server) refuseBody(w http.ResponseWriter, err error) {
+	s.metrics.Count(telemetry.BodyRefused)
+	switch {
+	case errors.Is(err, wire.ErrTooLarge):
+		fail(w, nil, &failure{status: http.StatusRequestEntityTooLarge, code: codeInvalid, message: "Request body is too large"})
+	case errors.Is(err, wire.ErrMediaType):
+		fail(w, nil, &failure{status: http.StatusUnsupportedMediaType, code: codeInvalid, message: "Content-Type must be application/json"})
+	default:
+		fail(w, nil, bad(codeParse, "Parse error"))
 	}
 }
 

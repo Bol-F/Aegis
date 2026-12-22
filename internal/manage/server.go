@@ -119,7 +119,7 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("DELETE /api/v1/session", s.signedIn(s.signOut))
 	mux.HandleFunc("GET /api/v1/me", s.signedIn(s.me))
 	mux.HandleFunc("GET /api/v1/events", s.signedIn(s.events, Analyst, Operator, Developer))
-	mux.HandleFunc("GET /api/v1/calls/{call_id}", s.signedIn(s.call, Analyst, Operator, Developer))
+	mux.HandleFunc("GET /api/v1/calls/{call_id}", s.signedIn(s.call, Analyst, Operator, Developer, Reviewer))
 	mux.HandleFunc("POST /api/v1/calls/{call_id}/reconcile", s.signedIn(s.reconcile, Operator))
 	mux.HandleFunc("GET /api/v1/approvals", s.signedIn(s.approvals, Reviewer, Analyst, Operator))
 	mux.HandleFunc("GET /api/v1/approvals/{approval_id}", s.signedIn(s.approval, Reviewer, Analyst, Operator))
@@ -168,6 +168,10 @@ func (s *Server) origin(next http.Handler) http.Handler {
 	})
 }
 
+// backgroundHeader marks a poll that no person caused. An open but unattended
+// page then reaches the idle limit.
+const backgroundHeader = "Aegis-Background"
+
 type handler func(w http.ResponseWriter, r *http.Request, p identity.Principal)
 
 // signedIn requires a session, one of the roles if any are given, and a CSRF
@@ -177,7 +181,7 @@ func (s *Server) signedIn(next handler, roles ...string) http.HandlerFunc {
 		ctx, cancel := context.WithTimeout(r.Context(), s.cfg.Deadline)
 		defer cancel()
 		r = r.WithContext(ctx)
-		p, err := s.sessions.Authenticate(ctx, s.cookie(r))
+		p, err := s.sessions.Authenticate(ctx, s.cookie(r), r.Header.Get(backgroundHeader) == "")
 		if err != nil {
 			s.fail(w, r, err)
 			return

@@ -5,11 +5,15 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"time"
 
 	"github.com/Bol-F/Aegis/internal/identity"
 	"github.com/Bol-F/Aegis/internal/telemetry"
 	"github.com/Bol-F/Aegis/internal/wire"
 )
+
+// providerDeadline bounds one sign-in step at the provider.
+const providerDeadline = 5 * time.Second
 
 // Provider is the configured identity provider.
 type Provider interface {
@@ -37,7 +41,9 @@ func (s *Server) back(w http.ResponseWriter, r *http.Request, code string) {
 }
 
 func (s *Server) login(w http.ResponseWriter, r *http.Request) {
-	redirect, browser, err := s.provider.Begin(r.Context())
+	ctx, cancel := context.WithTimeout(r.Context(), providerDeadline)
+	defer cancel()
+	redirect, browser, err := s.provider.Begin(ctx)
 	if err != nil {
 		s.back(w, r, "provider_unavailable")
 		return
@@ -53,7 +59,9 @@ func (s *Server) callback(w http.ResponseWriter, r *http.Request) {
 		browser = c[0].Value
 	}
 	s.setAttempt(w, "", -1)
-	subject, err := s.provider.Finish(r.Context(), r.URL.Query(), browser)
+	provider, done := context.WithTimeout(r.Context(), providerDeadline)
+	defer done()
+	subject, err := s.provider.Finish(provider, r.URL.Query(), browser)
 	switch {
 	case errors.Is(err, identity.ErrState):
 		s.back(w, r, "invalid_state")
@@ -68,7 +76,7 @@ func (s *Server) callback(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), s.cfg.Deadline)
 	defer cancel()
 	// Signing in again must not leave the earlier session usable.
-	if old, err := s.sessions.Authenticate(ctx, s.cookie(r)); err == nil {
+	if old, err := s.sessions.Authenticate(ctx, s.cookie(r), true); err == nil {
 		if err := s.sessions.Close(ctx, wire.RequestID(ctx), old); err != nil {
 			s.back(w, r, "unavailable")
 			return

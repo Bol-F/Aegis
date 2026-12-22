@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"time"
 	"uuid"
 
 	"github.com/Bol-F/Aegis/internal/model"
@@ -39,7 +40,9 @@ type Error struct {
 
 // JSON writes v with a status. Responses are never cacheable.
 func JSON(w http.ResponseWriter, status int, v any) {
-	body, err := json.Marshal(v)
+	// Without a fixed order the fields of a map move between two answers, and a
+	// person who reviews a change would see its facts swap places.
+	body, err := json.Marshal(v, json.Deterministic(true))
 	if err != nil {
 		status, body = http.StatusInternalServerError, []byte(`{"reason":"internal"}`)
 	}
@@ -70,6 +73,9 @@ func Guard(next http.Handler, hosts []string, metrics *telemetry.Metrics, log *s
 			Fail(w, http.StatusBadRequest, model.ReasonInvalidHost)
 			return
 		}
+		// After an early refusal the server still waits for the unread body before
+		// it answers. That wait gets the same bound as a read.
+		defer func() { _ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(bodyDeadline)) }()
 		defer func() {
 			if v := recover(); v != nil {
 				if v == http.ErrAbortHandler {
@@ -113,23 +119,39 @@ var (
 	ErrMediaType = errors.New("unsupported media type")
 )
 
-// ReadJSON returns a bounded JSON body. It does not parse it.
-func ReadJSON(w http.ResponseWriter, r *http.Request, limit int64) ([]byte, error) {
+// bodyDeadline bounds how long a client may take to send its body. Without it
+// a stalled body would hold a concurrency slot for the whole read timeout.
+const bodyDeadline = time.Second
+
+// CheckJSON refuses a body by its headers alone, before anything waits for it.
+func CheckJSON(r *http.Request, limit int64) error {
 	kind, params, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if err != nil || kind != "application/json" || len(r.Header.Values("Content-Type")) != 1 {
-		return nil, ErrMediaType
+		return ErrMediaType
 	}
 	for name, value := range params {
 		if name != "charset" || !strings.EqualFold(value, "utf-8") {
-			return nil, ErrMediaType
+			return ErrMediaType
 		}
 	}
 	if enc := r.Header.Values("Content-Encoding"); len(enc) != 0 {
-		return nil, ErrMediaType
+		return ErrMediaType
 	}
 	if r.ContentLength > limit {
-		return nil, ErrTooLarge
+		return ErrTooLarge
 	}
+	return nil
+}
+
+// ReadJSON returns a bounded JSON body. It does not parse it. Listeners that
+// know their callers authenticate them between CheckJSON and this read.
+func ReadJSON(w http.ResponseWriter, r *http.Request, limit int64) ([]byte, error) {
+	if err := CheckJSON(r, limit); err != nil {
+		return nil, err
+	}
+	// A writer without deadlines, as in some tests, has no connection to stall.
+	conn := http.NewResponseController(w)
+	_ = conn.SetReadDeadline(time.Now().Add(bodyDeadline))
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, limit))
 	if err != nil {
 		if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
@@ -137,6 +159,9 @@ func ReadJSON(w http.ResponseWriter, r *http.Request, limit int64) ([]byte, erro
 		}
 		return nil, err
 	}
+	// The server keeps reading to notice a client that leaves. An old deadline
+	// would look like that and cancel the call.
+	_ = conn.SetReadDeadline(time.Time{})
 	return body, nil
 }
 

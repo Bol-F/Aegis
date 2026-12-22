@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -120,6 +121,22 @@ func TestRefusedRequests(t *testing.T) {
 			AND seq = (SELECT max(seq) FROM aegis.events)`, c.code)
 		if got != 1 || l.kinds("request.rejected") != i+1 {
 			t.Errorf("%s: want one event with %s", c.name, c.code)
+		}
+	}
+	// The feed says why each request was refused.
+	feed := l.signIn().do("GET", "/api/v1/events?limit=100&agent=triage-bot", "")
+	var codes []string
+	for _, item := range slices.Backward(feed.json["items"].([]any)) {
+		if row := item.(map[string]any); row["kind"] == "request.rejected" {
+			codes = append(codes, row["reason"].(string))
+		}
+	}
+	if len(codes) != len(logged) {
+		t.Fatalf("the feed shows %d of %d refusals", len(codes), len(logged))
+	}
+	for i, c := range logged {
+		if codes[i] != c.code {
+			t.Errorf("%s: the feed says %s, want %s", c.name, codes[i], c.code)
 		}
 	}
 	for _, key := range []string{"", "not-a-uuid", "00000000-0000-0000-0000-000000000000", "{" + uuid.New().String() + "}"} {

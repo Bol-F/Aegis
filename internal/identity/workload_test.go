@@ -180,9 +180,11 @@ func TestBindingState(t *testing.T) {
 	k.directory.binding.Revoked = true
 	k.check(token, identity.ErrUnauthenticated)
 	k.directory.binding = good
-	k.directory.binding.NotBefore = k.clock.time()
+	// The issuer's clock may be five seconds ahead, so a token counts as five
+	// seconds older than it says.
+	k.directory.binding.NotBefore = k.clock.time().Add(-5 * time.Second)
 	k.check(token, nil)
-	k.directory.binding.NotBefore = k.clock.time().Add(time.Millisecond)
+	k.directory.binding.NotBefore = k.clock.time().Add(-5*time.Second + time.Millisecond)
 	k.check(token, identity.ErrUnauthenticated)
 	k.clock.add(time.Second)
 	k.check(k.good(), nil)

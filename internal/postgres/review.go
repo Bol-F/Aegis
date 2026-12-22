@@ -155,9 +155,13 @@ func (t *reviewTx) LockCall(ctx context.Context, id uuid.UUID) (model.Call, erro
 	return c, classify(err)
 }
 
-func (t *reviewTx) Standing(ctx context.Context, person uuid.UUID) (active bool, roles []string, err error) {
+func (t *reviewTx) Standing(ctx context.Context, person uuid.UUID) (bool, []string, error) {
+	return standing(ctx, t, person)
+}
+
+func standing(ctx context.Context, tx pgx.Tx, person uuid.UUID) (active bool, roles []string, err error) {
 	var p ports.Person
-	err = t.QueryRow(ctx, `SELECT `+personColumns+` FROM aegis.people p WHERE p.id = $1`, person).Scan(personFields(&p)...)
+	err = tx.QueryRow(ctx, `SELECT `+personColumns+` FROM aegis.people p WHERE p.id = $1`, person).Scan(personFields(&p)...)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil, nil
 	}

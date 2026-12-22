@@ -73,6 +73,11 @@ func project(e ports.StoredEvent) (eventRow, recorded, error) {
 	if id, ok := p.SafeSummary["incident_id"].(string); ok && p.CallID != nil {
 		row.Resource = &id
 	}
+	// A refused request led to no decision, so its record has a fixed code
+	// where others have a reason.
+	if code, ok := p.SafeSummary["validation_code"].(string); ok && p.Kind == model.KindRequestRejected && row.Reason == nil {
+		row.Reason = &code
+	}
 	return row, p, nil
 }
 
@@ -266,7 +271,8 @@ func (s *Server) callDetail(r *http.Request, p identity.Principal, id uuid.UUID)
 	if err != nil {
 		return callDetail{}, err
 	}
-	if !p.Has(Analyst, Operator) && c.OwnerID != p.Person.ID {
+	// A reviewer needs the call behind a review, and no other.
+	if !p.Has(Analyst, Operator) && c.OwnerID != p.Person.ID && !(p.Has(Reviewer) && c.ApprovalID != nil) {
 		return callDetail{}, ports.ErrNotFound
 	}
 	page, err := s.evidence.Events(r.Context(), ports.EventFilter{CallID: &id, After: model.Ptr(int64(0)), Limit: 100})

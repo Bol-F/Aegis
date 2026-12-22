@@ -27,8 +27,10 @@ var (
 const (
 	// maxAccessLifetime bounds how long a stolen token can work.
 	maxAccessLifetime = time.Hour
-	// clockLeeway tolerates an issuer clock that runs slightly ahead.
-	clockLeeway = 30 * time.Second
+	// clockLeeway tolerates an issuer clock that runs slightly ahead. After a
+	// rotation it also delays the first accepted token by as much, because a
+	// token from a fast clock would otherwise look newer than the rotation.
+	clockLeeway = 5 * time.Second
 )
 
 // WorkloadConfig describes the authorization server whose access tokens this
@@ -147,7 +149,7 @@ func (w *Workloads) Authenticate(ctx context.Context, bearer string) (model.Call
 	if err != nil {
 		return none, err
 	}
-	if b.Revoked || instant(*claims.IssuedAt).Before(b.NotBefore) {
+	if b.Revoked || instant(*claims.IssuedAt).Add(-clockLeeway).Before(b.NotBefore) {
 		return none, ErrUnauthenticated
 	}
 	if !slices.Contains(strings.Fields(claims.Scope), w.cfg.Scope) {

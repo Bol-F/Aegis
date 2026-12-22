@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 	"uuid"
 
@@ -40,11 +41,26 @@ func precondition(w http.ResponseWriter, r *http.Request) (string, bool) {
 	return tag, true
 }
 
-// change runs one configuration change under the exclusive lock.
-func (s *Server) change(ctx context.Context, fn func(context.Context, ports.ConfigTx, model.Config) error) error {
+// recheck refuses a person who lost the role after the request began. It runs
+// under the configuration lock, so a removal that committed first wins.
+func recheck(ctx context.Context, tx interface {
+	Standing(ctx context.Context, person uuid.UUID) (active bool, roles []string, err error)
+}, p identity.Principal, role string) error {
+	active, roles, err := tx.Standing(ctx, p.Person.ID)
+	if err == nil && (!active || !slices.Contains(roles, role)) {
+		err = &refused{http.StatusForbidden, model.ReasonForbidden}
+	}
+	return err
+}
+
+// change runs one configuration change of an operator under the exclusive lock.
+func (s *Server) change(ctx context.Context, p identity.Principal, fn func(context.Context, ports.ConfigTx, model.Config) error) error {
 	return s.config.InConfigTx(ctx, func(ctx context.Context, tx ports.ConfigTx) error {
 		cfg, err := tx.LockConfig(ctx)
 		if err != nil {
+			return err
+		}
+		if err := recheck(ctx, tx, p, Operator); err != nil {
 			return err
 		}
 		return fn(ctx, tx, cfg)

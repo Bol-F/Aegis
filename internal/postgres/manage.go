@@ -30,8 +30,9 @@ func (s ManageStore) ReaderCredential(ctx context.Context, keyID string) (ports.
 	return c, err
 }
 
-// LiveSession finds a usable session and refreshes its idle timer.
-func (s ManageStore) LiveSession(ctx context.Context, digest []byte, idle time.Duration) (ports.Session, error) {
+// LiveSession finds a usable session and refreshes its idle timer if a person
+// was active.
+func (s ManageStore) LiveSession(ctx context.Context, digest []byte, idle time.Duration, active bool) (ports.Session, error) {
 	var out ports.Session
 	var stale bool
 	err := s.query(ctx, one(&out.ID, &out.PersonID, &out.ExpiresAt, &out.MFA, &stale), `
@@ -39,7 +40,7 @@ func (s ManageStore) LiveSession(ctx context.Context, digest []byte, idle time.D
 		FROM aegis.sessions
 		WHERE digest = $1 AND revoked_at IS NULL AND expires_at > clock_timestamp() AND last_seen_at > clock_timestamp() - $2::interval`,
 		digest, idle)
-	if err != nil || !stale {
+	if err != nil || !stale || !active {
 		return out, err
 	}
 	// Write at most twice a minute per session.

@@ -2,11 +2,14 @@ package identity
 
 import (
 	"context"
+	"crypto/aes"
+	"crypto/cipher"
 	"crypto/rand"
 	"crypto/subtle"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/base64"
+	json "encoding/json/v2"
 	"errors"
 	"io"
 	"net"
@@ -23,7 +26,8 @@ import (
 const (
 	// attemptLifetime is how long a person may take at the provider.
 	attemptLifetime = 10 * time.Minute
-	maxAttempts     = 4096
+	// maxSpent bounds the memory of finished attempts.
+	maxSpent        = 4096
 	providerTimeout = 10 * time.Second
 	providerBody    = 1 << 20
 )
@@ -70,16 +74,28 @@ type Subject struct {
 type Provider struct {
 	cfg    ProviderConfig
 	client *http.Client
+	seal   cipher.AEAD
 
-	mu       sync.Mutex
-	provider *oidc.Provider
-	attempts map[string]attempt
+	// discovery is held during a fetch, so waiting requests share its result.
+	discovery sync.Mutex
+	provider  *oidc.Provider
+	nextTry   time.Time
+
+	mu    sync.Mutex
+	spent map[string]time.Time
 }
 
+// attempt is an unfinished sign-in. It exists only inside a sealed cookie. If
+// the server remembered it, anonymous requests could push out real people.
 type attempt struct {
-	browser, nonce, verifier string
-	expires                  time.Time
+	State    string    `json:"s"`
+	Nonce    string    `json:"n"`
+	Verifier string    `json:"v"`
+	Expires  time.Time `json:"e"`
 }
+
+// sealed separates this use of the key from any other.
+var sealed = []byte("aegis.sign-in.v1")
 
 // NewProvider validates the configuration. Discovery happens on first use, so
 // an unavailable provider cannot keep the gateway from starting.
@@ -91,7 +107,18 @@ func NewProvider(cfg ProviderConfig) (*Provider, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Provider{cfg: cfg, client: client, attempts: map[string]attempt{}}, nil
+	// A restart ends open sign-ins, so the key never leaves this process.
+	var key [32]byte
+	_, _ = rand.Read(key[:]) // crypto/rand.Read never returns an error.
+	block, err := aes.NewCipher(key[:])
+	if err != nil {
+		return nil, err
+	}
+	seal, err := cipher.NewGCMWithRandomNonce(block)
+	if err != nil {
+		return nil, err
+	}
+	return &Provider{cfg: cfg, client: client, seal: seal, spent: map[string]time.Time{}}, nil
 }
 
 // issuerClient talks to one issuer without a proxy and without redirects.
@@ -144,21 +171,22 @@ func (l limitBody) RoundTrip(r *http.Request) (*http.Response, error) {
 }
 
 func (p *Provider) discover(ctx context.Context) (*oidc.Provider, *oauth2.Config, error) {
-	p.mu.Lock()
-	known := p.provider
-	p.mu.Unlock()
-	if known == nil {
+	p.discovery.Lock()
+	defer p.discovery.Unlock()
+	if p.provider == nil {
+		if time.Now().Before(p.nextTry) {
+			return nil, nil, ErrProvider
+		}
 		// The key set keeps this context, so it must outlive the request.
 		found, err := oidc.NewProvider(oidc.ClientContext(context.WithoutCancel(ctx), p.client), p.cfg.Issuer)
 		if err != nil {
+			p.nextTry = time.Now().Add(failurePause)
 			return nil, nil, ErrProvider
 		}
-		p.mu.Lock()
-		p.provider, known = found, found
-		p.mu.Unlock()
+		p.provider = found
 	}
-	return known, &oauth2.Config{ClientID: p.cfg.ClientID, ClientSecret: p.cfg.ClientSecret, RedirectURL: p.cfg.RedirectURL,
-		Endpoint: known.Endpoint(), Scopes: []string{oidc.ScopeOpenID, "profile"}}, nil
+	return p.provider, &oauth2.Config{ClientID: p.cfg.ClientID, ClientSecret: p.cfg.ClientSecret, RedirectURL: p.cfg.RedirectURL,
+		Endpoint: p.provider.Endpoint(), Scopes: []string{oidc.ScopeOpenID, "profile"}}, nil
 }
 
 func random() string {
@@ -174,42 +202,53 @@ func (p *Provider) Begin(ctx context.Context) (redirect, browser string, err err
 	if err != nil {
 		return "", "", err
 	}
-	state := random()
-	a := attempt{browser: random(), nonce: random(), verifier: oauth2.GenerateVerifier(), expires: time.Now().Add(attemptLifetime)}
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	p.trim()
-	p.attempts[state] = a
-	return config.AuthCodeURL(state, oidc.Nonce(a.nonce), oauth2.S256ChallengeOption(a.verifier)), a.browser, nil
+	a := attempt{State: random(), Nonce: random(), Verifier: oauth2.GenerateVerifier(), Expires: time.Now().Add(attemptLifetime)}
+	plain, err := json.Marshal(a)
+	if err != nil {
+		return "", "", err
+	}
+	browser = base64.RawURLEncoding.EncodeToString(p.seal.Seal(nil, nil, plain, sealed))
+	return config.AuthCodeURL(a.State, oidc.Nonce(a.Nonce), oauth2.S256ChallengeOption(a.Verifier)), browser, nil
 }
 
-// trim keeps the attempts bounded by dropping expired and then oldest ones.
-func (p *Provider) trim() {
-	if len(p.attempts) < maxAttempts {
-		return
-	}
-	now, oldest := time.Now(), ""
-	for state, a := range p.attempts {
-		if now.After(a.expires) {
-			delete(p.attempts, state)
-		} else if oldest == "" || a.expires.Before(p.attempts[oldest].expires) {
-			oldest = state
-		}
-	}
-	if len(p.attempts) >= maxAttempts {
-		delete(p.attempts, oldest)
-	}
-}
-
+// take opens the attempt of this browser and marks it as used.
 func (p *Provider) take(state, browser string) (attempt, bool) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	a, ok := p.attempts[state]
-	if !ok || subtle.ConstantTimeCompare([]byte(a.browser), []byte(browser)) != 1 {
+	var a attempt
+	raw, err := base64.RawURLEncoding.DecodeString(browser)
+	if err != nil {
+		return a, false
+	}
+	plain, err := p.seal.Open(nil, nil, raw, sealed)
+	if err != nil || json.Unmarshal(plain, &a) != nil || subtle.ConstantTimeCompare([]byte(a.State), []byte(state)) != 1 {
 		return attempt{}, false
 	}
-	delete(p.attempts, state)
-	return a, time.Now().Before(a.expires)
+	now := time.Now()
+	return a, now.Before(a.Expires) && p.spend(a, now)
+}
+
+// spend returns false for an attempt that was used before. A full memory
+// forgets the oldest one. The provider still accepts each code only once.
+func (p *Provider) spend(a attempt, now time.Time) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if _, used := p.spent[a.State]; used {
+		return false
+	}
+	if len(p.spent) >= maxSpent {
+		oldest := ""
+		for state, expires := range p.spent {
+			if now.After(expires) {
+				delete(p.spent, state)
+			} else if oldest == "" || expires.Before(p.spent[oldest]) {
+				oldest = state
+			}
+		}
+		if len(p.spent) >= maxSpent {
+			delete(p.spent, oldest)
+		}
+	}
+	p.spent[a.State] = a.Expires
+	return true
 }
 
 // Finish verifies a callback and returns the signed-in subject.
@@ -231,7 +270,7 @@ func (p *Provider) Finish(ctx context.Context, query url.Values, browser string)
 		return Subject{}, err
 	}
 	ctx = oidc.ClientContext(ctx, p.client)
-	token, err := config.Exchange(ctx, query.Get("code"), oauth2.VerifierOption(a.verifier))
+	token, err := config.Exchange(ctx, query.Get("code"), oauth2.VerifierOption(a.Verifier))
 	if err != nil {
 		return Subject{}, ErrProvider
 	}
@@ -240,7 +279,7 @@ func (p *Provider) Finish(ctx context.Context, query url.Values, browser string)
 		return Subject{}, ErrProvider
 	}
 	id, err := provider.Verifier(&oidc.Config{ClientID: p.cfg.ClientID, SupportedSigningAlgs: p.cfg.Algorithms}).Verify(ctx, raw)
-	if err != nil || id.Subject == "" || len(id.Subject) > 255 || subtle.ConstantTimeCompare([]byte(id.Nonce), []byte(a.nonce)) != 1 {
+	if err != nil || id.Subject == "" || len(id.Subject) > 255 || subtle.ConstantTimeCompare([]byte(id.Nonce), []byte(a.Nonce)) != 1 {
 		return Subject{}, ErrProvider
 	}
 	var claims struct {

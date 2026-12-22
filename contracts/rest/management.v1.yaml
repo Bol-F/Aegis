@@ -10,7 +10,8 @@ info:
     - Errors are {"reason": "<code>"}. 401 means no valid session, 403 means the
       role does not permit it, 404 also covers records the caller may not see.
     - Every POST, PATCH and DELETE except sign-in needs the X-CSRF-Token header
-      from GET /api/v1/me and a same-origin Origin header.
+      from GET /api/v1/me and a same-origin Origin header. A wrong or missing
+      token is 403 csrf_required.
     - Endpoints marked "needs If-Match" return 428 when it is missing and 412
       when it is stale. The value is the etag field of the resource, in quotes.
     - Sequences are decimal strings. Times are UTC RFC 3339 with microseconds.
@@ -24,7 +25,7 @@ paths:
       responses: { "302": { description: Redirect } }
   /auth/callback:
     get:
-      description: Finishes OIDC sign-in and redirects to /. On failure redirects to /?signin_error=<code>.
+      description: Finishes OIDC sign-in and redirects to /. On failure redirects to /?signin_error=<code>. The code is invalid_state, access_denied, provider_unavailable, no_membership, mfa_required or unavailable.
       responses: { "302": { description: Redirect } }
   /api/v1/session:
     get:
@@ -61,7 +62,9 @@ paths:
         - { name: decision, in: query, schema: { enum: [deny, allow, require_approval] } }
       responses: { "200": { content: { application/json: { schema: { $ref: "#/components/schemas/EventPage" } } } } }
   /api/v1/calls/{call_id}:
-    get: { responses: { "200": { content: { application/json: { schema: { $ref: "#/components/schemas/CallDetail" } } } } } }
+    get:
+      description: Analyst and operator. A developer sees calls of owned agents. A reviewer sees calls that have a review. Anything else is 404.
+      responses: { "200": { content: { application/json: { schema: { $ref: "#/components/schemas/CallDetail" } } } } }
   /api/v1/calls/{call_id}/reconcile:
     post:
       description: Operator only. The call must be unknown. Never resends anything.
@@ -79,6 +82,7 @@ paths:
       responses:
         "201": { content: { application/json: { schema: { $ref: "#/components/schemas/IssuedCredential" } } } }
         "409": { description: "reason name_taken" }
+        "422": { description: "reason unknown_owner" }
   /api/v1/agents/{agent_id}:
     get: { responses: { "200": { content: { application/json: { schema: { $ref: "#/components/schemas/Agent" } } } } } }
     patch:
@@ -124,6 +128,10 @@ paths:
                 type: object
                 properties:
                   valid: { type: boolean }
+                  compared_with:
+                    type: object
+                    description: The active policy that the comparison used. Publish with this etag.
+                    properties: { revision: { type: string, examples: [p2] }, etag: { type: string } }
                   problems: { type: array, items: { $ref: "#/components/schemas/Problem" } }
                   changes:
                     type: array
@@ -146,7 +154,11 @@ paths:
     get: { responses: { "200": { content: { application/json: { schema: { $ref: "#/components/schemas/Approval" } } } } } }
   /api/v1/approvals/{approval_id}/vote:
     post:
-      description: Reviewer only. Needs If-Match. A vote sends nothing to the target.
+      description: |
+        Reviewer only. Needs If-Match. A vote sends nothing to the target.
+        Approve needs the reason verified_with_requester or matches_ticket.
+        Reject needs wrong_target, not_needed, insufficient_context or suspicious_request.
+        Any other pair is 400.
       requestBody: { content: { application/json: { schema: { type: object, additionalProperties: false, required: [vote, reason], properties: { vote: { enum: [approve, reject] }, reason: { $ref: "#/components/schemas/VoteReason" } } } } } }
       responses:
         "200": { content: { application/json: { schema: { $ref: "#/components/schemas/Approval" } } } }
@@ -195,7 +207,7 @@ components:
         call_id: { type: [string, "null"] }
         decision: { type: [string, "null"] }
         state: { type: [string, "null"] }
-        reason: { type: [string, "null"] }
+        reason: { type: [string, "null"], description: "For request.rejected the fixed code of the refusal." }
         policy_revision: { type: [string, "null"] }
         resource: { type: [string, "null"], examples: [INC-1042] }
     TimelineEvent:
@@ -212,7 +224,7 @@ components:
       properties:
         call_id: { type: string }
         request_id: { type: string }
-        credential_id: { type: string }
+        credential_id: { type: [string, "null"], format: uuid }
         created_at: { type: string }
         completed_at: { type: [string, "null"] }
         state: { type: string }

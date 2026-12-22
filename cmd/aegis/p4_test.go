@@ -45,6 +45,7 @@ func newProtocol(t *testing.T, change ...func(*Config)) *protocol {
 	}}, change...)...)
 	p := &protocol{connected: c, otto: c.as("lab-operator")}
 	p.bind("triage-bot", "active")
+	p.settle()
 	if r := p.grant(p.otto, denyClose, allowRead); r.status != 201 {
 		t.Fatalf("publish: %d %s", r.status, r.body)
 	}
@@ -54,6 +55,13 @@ func newProtocol(t *testing.T, change ...func(*Config)) *protocol {
 func (p *protocol) bind(agent, status string) []string {
 	p.t.Helper()
 	return p.apply(fmt.Sprintf(`{"people":[],"integrations":[],"workloads":[{"issuer":%q,"client_id":%q,"agent":%q,"status":%q}]}`, p.config.MCP.Issuer, issuer.ReaderClientID, agent, status))
+}
+
+// settle lets the seconds pass in which a new token is still refused after a
+// change.
+func (p *protocol) settle() {
+	p.t.Helper()
+	p.rewrite(`UPDATE aegis.workload_bindings SET not_before = not_before - interval '10 seconds' WHERE $1`, true)
 }
 
 func (p *protocol) token(o ...issuer.MintOptions) string {
@@ -435,8 +443,7 @@ func TestProtocolRevocation(t *testing.T) {
 	}
 	accepted := func(what string) string {
 		t.Helper()
-		// Tokens carry whole seconds. One from the second of the change is old.
-		time.Sleep(time.Until(time.Now().Truncate(time.Second).Add(1010 * time.Millisecond)))
+		p.settle()
 		token := p.token()
 		if r := p.read(token); r.status != 200 || at(r, "result", "isError") != false {
 			t.Errorf("%s: %d %s", what, r.status, r.body)
@@ -449,13 +456,26 @@ func TestProtocolRevocation(t *testing.T) {
 		t.Fatalf("rotate: %d %s", r.status, r.body)
 	}
 	refused("a token from before the rotation", token)
+	refused("a token from the seconds around the rotation", p.token())
 	token = accepted("after the rotation")
+
+	// The issuer's clock may run ahead. Its tokens still end with a rotation.
+	ahead := time.Now().Add(4 * time.Second).Unix()
+	fast := p.token(issuer.MintOptions{Claims: map[string]any{"iat": ahead, "nbf": nil, "exp": ahead + 600}})
+	if r := p.read(fast); r.status != 200 {
+		t.Fatalf("a token from a fast clock: %d %s", r.status, r.body)
+	}
+	if r := p.otto.do("POST", path+"/rotate", `{}`, etag()); r.status/100 != 2 {
+		t.Fatalf("rotate: %d %s", r.status, r.body)
+	}
+	refused("a token from a fast clock after the rotation", fast)
+	token = accepted("after the second rotation")
 
 	if r := p.otto.do("PATCH", path, `{"status":"disabled"}`, etag()); r.status != 200 {
 		t.Fatalf("disable: %d %s", r.status, r.body)
 	}
 	refused("a token from before the disabling", token)
-	time.Sleep(time.Until(time.Now().Truncate(time.Second).Add(1010 * time.Millisecond)))
+	p.settle()
 	if got := refusedTool(t, p.read(p.token())); got != "agent_inactive" {
 		t.Errorf("a new token for a disabled agent: %s", got)
 	}
