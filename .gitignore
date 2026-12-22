@@ -1,0 +1,28 @@
+# Local secrets never belong in the checkout. This is a second safeguard.
+/secrets/
+*.key
+*.token
+*.pem
+.env
+.env.*
+!.env.example
+
+# Build output
+/bin/
+/dist/
+/web/node_modules/
+/web/dist/
+/cmd/aegis/assets/dist/*
+!/cmd/aegis/assets/dist/.gitkeep
+
+# Test output
+/coverage*
+/test-results/
+/playwright-report/
+*.test
+*.out
+
+# Editors and local agent settings
+.idea/
+.vscode/
+.claude/settings.local.json

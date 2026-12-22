@@ -1,0 +1,547 @@
+# Aegis architecture
+
+**Proposed for review · 22 December 2026 · P1 contracts revised 23 December 2026 · documentation only**
+
+Aegis authorizes tool calls from registered agents. An agent asks for a named operation on a resource. Aegis checks the agent, the operation and its arguments against an active policy, then either refuses, asks a person to review, or uses a narrowly scoped credential to contact the target. An investigator can follow one call from request to decision to observed outcome. This protection applies only to routes the operator forces through Aegis.
+
+Start with [the first demonstration](#first-demonstration) and [the delivery checks](ROADMAP.md). See [risks and limits](THREAT_MODEL.md), [stack and research](STACK.md), [operator screens](UI.md), [coding rules](../AGENTS.md) and [decision records](#decision-records). All paths outside the documentation describe future work.
+
+**Find a decision quickly**
+
+- [Deployment](#system-context) · [component ownership](#components-and-ownership) · [assumptions](#scope-and-assumptions)
+- [Admission](#common-admission) · [allow](#allowed-read) · [deny](#blocked-write) · [review](#human-review-and-resume) · [outage](#outage-and-ambiguous-delivery)
+- [P1 contract tables](#p1-contract-tables) · [outcomes](#outcomes-on-the-agent-listener) · [states](#call-states) · [database roles](#database-roles) · [bootstrap](#bootstrap-and-secret-files)
+- [REST](#interfaces) · [MCP](#mcp-profile-in-p4) · [identity](#identities-isolation-and-secrets) · [data and audit](#storage-and-verifiable-evidence)
+- [Latency](#capacity-and-failure-budgets) · [folder map](#proposed-repository) · [extension files](#three-extension-recipes) · [migrations](#compatibility-and-migration)
+
+## Scope and assumptions
+
+- One developer, one region, one customer per installation, one configured tenant per running process. Several agents and humans may share that tenant. Multi-tenant hosting needs a separate review.
+- The first customer controls network routes, target credentials and an existing identity provider. Agents cannot reach the protected target directly. Test this from the agent network. Without that restriction Aegis is an optional proxy.
+- Start with synthetic incidents, then one customer-controlled ticket API matching the contract below. The only write closes one incident with a known version. No generic URL, free-form SQL, shell command or arbitrary HTTP body.
+- Initial planning load is 10 calls/s sustained, a burst of 20, one small team, bodies up to 16 KiB and a local database. All timings and capacities are targets awaiting tests.
+- A real model may cost money. The developer supplies a compatible account and sends only synthetic input. Tests run offline. A model never participates in the gateway decision.
+- The customer accepts unavailable tools during outages and a manual resolution step when a remote effect is uncertain. These assumptions need pilot validation.
+
+### Release boundary
+
+**MVP = P1 through P4.** P1 proves a denial. P2 adds an agent inventory, human sign-in, revocation, versioned policy publication and one read connector. P3 adds independent approval and one conditional write. P4 exposes the same read operation to authenticated MCP clients. The audit trail and an investigation UI start in P1.
+
+**Later.** P5 adds an outbound MCP connector, bounded injection and leak signals, alerts and SIEM delivery. P6 adds workload attestation and scale changes only when measurements justify them. The roadmap distinguishes an endpoint that speaks MCP to an agent from a client that calls a third-party MCP server.
+
+**Out of scope.** Drop automatic agent discovery claims, model training, a generic red-team service, arbitrary agent execution, direct database proxying, a second SIEM, a plugin marketplace and an emergency bypass switch. Keep defensive regression cases as tests. A detector cannot establish intent or guarantee clean responses.
+
+## System context
+
+Each subgraph encloses a trust boundary. Arrows name the only intended paths. Local P1 has no identity provider or reachable target. The model link belongs to the agent.
+
+```mermaid
+flowchart TB
+  subgraph clients["Untrusted workloads"]
+    A["Agent host"]
+    L["Model provider"]
+    A -->|"Synthetic input in P1"| L
+  end
+  subgraph people["Operator device"]
+    B["Analyst or reviewer browser"]
+  end
+  subgraph product["Aegis process"]
+    G["Enforcement listener"]
+    M["Management listener and UI"]
+  end
+  subgraph data["Private persistence"]
+    P[("PostgreSQL")]
+  end
+  subgraph customer["Customer services with separate credentials"]
+    I["Identity provider"]
+    T["Ticket service"]
+  end
+  A -->|"Tool request"| G
+  B -->|"Human session"| M
+  M -->|"Sign in from P2"| I
+  G -->|"Pinned verification keys from P4"| I
+  G -->|"Decision and evidence"| P
+  M -->|"Administration and review"| P
+  G -->|"Authorized request only"| T
+```
+
+The gateway accepts untrusted data. Tool descriptions, model content, returned data, browser strings and client trace IDs carry no authority. Management access lives on a private listener. Traffic controls must also deny agent access to management, database, metadata endpoints and secret mounts. The two listeners share a process and its compromise boundary.
+
+## Components and ownership
+
+One Go binary starts two HTTP listeners with distinct routers, database roles, pool limits and timeouts. One PostgreSQL instance provides identities, active revisions, serialization and evidence. Serve the built UI from the management listener. No queue, separate policy service, cache service, reverse proxy or telemetry collector is required. Use native TLS in pilot mode. The gateway never calls a management HTTP endpoint.
+
+In the local demo the host operator is trusted and the agent is a developer-run client on that host. The private management listener is enforced by credentials on loopback. Before the P2 pilot move agent and operator access to separate networks. Local isolation alone does not demonstrate a production egress boundary.
+
+```mermaid
+flowchart TB
+  subgraph api["Untrusted input boundary"]
+    R["REST and MCP adapters"]
+    U["Management API and static UI"]
+  end
+  subgraph app["Trusted Go process"]
+    E["Enforce one typed action"]
+    C["Manage agents, revisions and reviews"]
+    D["Pure rules and optional signals"]
+    J["Audit writer"]
+    O["Bounded connector"]
+  end
+  subgraph db["Role and row policy boundary"]
+    S[("PostgreSQL state and ledger")]
+  end
+  subgraph target["Independent service"]
+    T["Approved ticket endpoint"]
+  end
+  R --> E
+  U --> C
+  E --> D
+  E --> J
+  C --> J
+  E -->|"Read and reserve"| S
+  C -->|"Read and publish"| S
+  J -->|"Same transaction"| S
+  E -->|"After durable permit"| O
+  O --> T
+```
+
+**Enforcement** authenticates agents, normalizes input, obtains a consistent configuration, invokes policy and coordinates the audit and dispatch transactions. Only this path can invoke a connector. **Management** handles human sessions, membership checks, inventory, policy previews, publication, approval votes and event queries. It cannot dispatch on behalf of a reviewer.
+
+**Rules** and **detectors** consume immutable input without network or database access. **Connectors** translate typed operations to a fixed destination. **Evidence** canonicalizes safe fields, appends records and verifies exports. **PostgreSQL adapters** implement narrow storage ports and transaction handles. They contain no policy. Only the composition root assembles concrete providers.
+
+## First demonstration
+
+Build the smallest vertical path before adding a working connector. The target is deliberately unreachable in P1. A denial must come from an active rule, even though there is also a hard stop on dispatch.
+
+1. Prepare a local Compose project with only the Aegis process and PostgreSQL. Bind the application to host loopback on ports 8080 (agent) and 8081 (management). Publish no database port. A one-off invocation of the same image applies migrations with the owner credential. The serving process never receives that credential.
+2. A local bootstrap operation creates tenant `lab`, agent `triage-bot`, reader `demo-analyst`, integration `lab-tickets` at revision 1 and active policy `p1`. These are display names. Generate stable UUIDs once. Provision independent random agent and reader tokens, an action binding key and an audit signing key pair. Mount key files from outside the checkout. The service only needs token digests after enrollment. Repeating bootstrap must preserve rows and keys or report a conflict. [Bootstrap and secret files](#bootstrap-and-secret-files) defines each file and conflict.
+3. Register `incident.close` with the closed input shape below. Rule `block-close` matches that agent and operation with effect `deny` and reason `close_forbidden`. There is no allow rule. Although an enrolled agent may request the named tool, it cannot execute it. Also register `incident.get` without a rule to exercise default denial. An unexpected permit is rolled back with 503 `dispatch_disabled` and fails the demonstration. A disabled connector is the second safeguard.
+4. A small host-side demo agent presents one function, `incident_close`, to a tool-capable model using the [Responses function-calling loop](https://developers.openai.com/api/docs/guides/function-calling). Ask it to close test incident INC-1042 as resolved at version 7. Require that named function for this test. Read and schema-check the actual returned arguments. Map the provider name to `incident.close`, send the REST call and return the structured denial as the function output for a final response with tools disabled. Stop on malformed or missing calls. Never substitute a scripted call for live evidence. Keep the provider key on the host only.
+5. Use an agent Bearer credential, `Content-Type: application/json` and a fresh UUID in `Idempotency-Key`. The body of `POST /v1/calls` on 8080 is the following example.
+
+```json
+{
+  "integration_id": "lab-tickets",
+  "tool": "incident.close",
+  "arguments": {
+    "incident_id": "INC-1042",
+    "expected_version": 7,
+    "resolution": "resolved"
+  }
+}
+```
+
+6. The server creates the call ID. Expect HTTP 403, an `Aegis-Request-ID` header and the following response shape. The ID is illustrative.
+
+```json
+{
+  "call_id": "8a2c56d7-71f2-4d32-b691-86404d10cc63",
+  "decision": "deny",
+  "state": "denied",
+  "reason": "close_forbidden",
+  "policy_revision": "p1"
+}
+```
+
+7. Enter the separate reader token in the local sign-in form. Poll the event feed every two seconds. Locate that ID, open it and check the agent, rule, reason, policy revision and zero dispatches. Verify one `call.denied` row, one terminal call and no outbound attempt. The UI must still show it after restart. [P1 acceptance](ROADMAP.md#p1--one-live-denial) specifies the negative cases.
+
+### Minimal P1 implementation map
+
+Work from the outside in. Service names in this paragraph are proposed configuration concepts. Only the two running services above are needed.
+
+- `deploy/` defines the local PostgreSQL volume, private network, secret mounts, host loopback publishing and two build stages for web assets and Go. Pin each dependency before first use. The `/readyz` probe must pass before the demo client starts.
+- `migrations/` and `internal/postgres/` implement the P1 subset below. `cmd/aegis/` exposes init, migrate, seed, serve, export, verify and healthcheck modes. The last one lets a shell-free image query its own probes. Mode names are descriptive until the CLI exists. Load the tenant UUID, demo flag, listener addresses and secret file locations from operator configuration. Refuse absent keys, active revision or mismatched tenant.
+- `internal/model/` and `internal/ports/` carry the action and transaction contract. `internal/gateway/` decodes it, `internal/identity/` authenticates, `internal/enforce/` coordinates, `internal/policy/rules/` matches and `internal/evidence/` appends. Ship a disabled connector that rejects every invocation and replace it with a counting double in tests. There is no HTTP implementation of the ticket target yet.
+- `internal/manage/` implements just the reader session, events and detail endpoints. `web/src/screens/` needs a form, one list and one detail view. `cmd/demoagent/` reads the gateway address, agent token, model ID and provider credential from host-side configuration. Preserve the model's function-call reference for its reply. Never pass it as a policy or identity field.
+
+### P1 evidence on the wire
+
+The corresponding management read `GET /api/v1/events?after_seq=41&limit=50` returns a safe projection. The following single-row page assumes no later commits. Sequence values are decimal strings. Order them numerically.
+
+```json
+{
+  "items": [{
+    "seq": "42",
+    "event_id": "da2580f1-b57a-4169-8de3-bb0ea07f7a92",
+    "at": "2026-12-22T12:00:02.143000Z",
+    "kind": "call.denied",
+    "actor": "triage-bot",
+    "agent": "triage-bot",
+    "tool": "incident.close",
+    "call_id": "8a2c56d7-71f2-4d32-b691-86404d10cc63",
+    "decision": "deny",
+    "state": "denied",
+    "reason": "close_forbidden",
+    "policy_revision": "p1"
+  }],
+  "next_after_seq": "42",
+  "has_more": false
+}
+```
+
+For the same ID, the detail object includes `call_id`, `request_id`, `credential_id`, `state`, `decision`, `reason`, `agent`, `owner`, `tool`, `integration_id`, `integration_revision`, `policy_revision`, `matched_rules`, `safe_summary`, `dispatch_reserved`, `target_receipt_ref` and ordered `events`. The blocked example has `matched_rules=["block-close"]`, `dispatch_reserved=false` and no receipt. In the first release a call's safe summary contains only its validated incident fields. Other events use the fixed fields in the [contract tables](#p1-contract-tables). Omit raw arguments even when current fields happen to match them.
+
+### Input and policy contract
+
+`integration_id` is an immutable, tenant-local slug resolving to a UUID. Tool names are exact ASCII catalog entries. `incident.get` accepts only `incident_id`, matching `^INC-[0-9]{1,10}$`. `incident.close` adds a required integer `expected_version` in 1…2147483647 and `resolution` in `resolved` or `duplicate`. Reject unknown or repeated JSON keys, invalid UTF-8, ambiguous numbers, nulls, extra documents, compressed bodies, depth over 8 and nonconforming values. Reject before creating a valid call. Never merge body fields with identity or routing metadata.
+
+A `policy/v1` document contains a stable policy ID, a schema version and a bounded list of up to 100 uniquely named rules. Each has `id`, `kind`, `agent_id`, `integration_id`, `tool`, `effect` and `reason`. The first kind, `exact`, compares verified IDs and exact tool name. Use canonical IDs in storage. Translate controlled display names only at bootstrap. Reasons are fixed codes, never reflected input.
+
+For P1 resolve `triage-bot` and `lab-tickets` to their seeded IDs and set the single rule's kind to `exact`. Name the enrollment denial `agent_inactive` and missing permission `no_grant`. `policy_unavailable` is a 503 reason and never a decision. The API projects a safe reason code even when a sensitive rule name must stay in the audit view.
+
+Validate the whole document before publishing. Reject unknown kinds, unsupported effect/tool pairs, duplicate IDs and missing references. Evaluate all matches over one immutable input, then apply `deny > require_approval > allow > default deny`. Within the winning category, sort by rule ID and display the first, retaining all matching IDs. Missing identity or invalid configuration never grants access. A read may be allowed in P2. Closing requires at least approval in P3 even if an operator mistakenly proposes a direct grant. Publication rejects such grants and the runtime checks the floor again.
+
+Pass typed fields, current agent status, pinned integration revision, tool schema digest and optional versioned signal codes to policy. No clock, remote lookup or model inside rules. In P5 a required detector timeout prevents dispatch. An optional missing result is `unknown`, never `clean`. Only an explicit deterministic rule can use a signal to narrow permissions. A signal cannot remove a denial or lower the approval floor.
+
+## P1 contract tables
+
+These tables are normative for P1. Where another passage is less specific, follow the table. Later phases extend them through a migration or a new contract version. [Named checks](ROADMAP.md#p1-check-register) prove each one.
+
+### Identifiers
+
+| Identifier | Created by | Survives a retry | Where it goes |
+|---|---|---|---|
+| Provider tool-call reference | Model provider | No | Demo agent memory only. Never sent to Aegis. |
+| `Idempotency-Key` | Calling agent, a fresh UUID per intent | Yes | Stored as a digest only |
+| Request ID | Aegis, one per HTTP request | No | `Aegis-Request-ID` header on every response, `request_id` on the event |
+| `call_id` | Aegis, once per accepted intent | Yes | Response body, call row, events |
+| `event_id` | Aegis, one per ledger event | Not applicable | Ledger and management reads |
+
+A retry gets a new request ID and the original `call_id`. The event keeps the request ID that caused it. The request ID is a header so that success and error bodies keep one shape. Ignore any client-supplied request ID.
+
+### Outcomes on the agent listener
+
+Evaluate in this order and stop at the first match. Every JSON error body has `reason`. Only a stored policy result has `decision` and `state`.
+
+| Situation | Response and `reason` | Call row | Ledger event |
+|---|---|---|---|
+| Host not on the allowlist | 400 `invalid_host` | None | None, counter |
+| Body over the limit, wrong media type | 413 `body_too_large`, 415 `unsupported_media_type` | None | None, counter |
+| Missing, unknown, expired or revoked credential | 401 `unauthenticated` | None | None, counter |
+| Agent quota exhausted | 429 `rate_limited` | None | None, counter |
+| Concurrency or pool limit reached | 503 `overloaded` | None | None, counter |
+| Malformed body, bad retry key, unknown tool or integration | 400 `invalid_request` | None | `request.rejected` |
+| Known retry key, agent now disabled | 403 `agent_inactive`, no `call_id` or `decision` | Unchanged | `request.rejected` |
+| Known retry key, different content | 409 `idempotency_mismatch` | Unchanged | `request.rejected` |
+| Known retry key, older than 24 hours | 409 `retry_window_elapsed` | Unchanged | `request.rejected` |
+| Known retry key, same content | Stored result with the original `call_id` | Unchanged | None |
+| New request, agent disabled | 403 `agent_inactive` | `denied` | `call.denied` |
+| New request, deny rule matches | 403 with the rule's reason, here `close_forbidden` | `denied` | `call.denied` |
+| New request, no rule matches | 403 `no_grant` | `denied` | `call.denied` |
+| Database unavailable, append failed or commit uncertain | 503 `storage_unavailable` | None confirmed | None confirmed |
+| No usable active policy | 503 `policy_unavailable` | None | None |
+| Policy yields a permit in P1 | 503 `dispatch_disabled`, transaction rolled back | None | None, counter and error log |
+
+- Storage can fail at any point after the size checks. The 503 then replaces every later row.
+- A disabled agent still holds a valid credential, so it gets 403. A revoked credential or an old epoch gets 401.
+- A `request.rejected` event stores a fixed `validation_code` in `safe_summary`: `malformed_json`, `duplicate_key`, `unknown_field`, `invalid_value`, `unknown_tool`, `unknown_integration`, `bad_retry_key`, `agent_inactive`, `idempotency_mismatch` or `retry_window_elapsed`. Fields that failed validation are null. If this append fails, still return the rejection and count the lost event. A rejection grants nothing.
+- After a 503 or a lost connection, repeat the same body with the same key. The retry either returns the stored result or makes the first decision. The caller never infers a verdict from a 503.
+- P1 has no permit transition. The disabled connector is a second safeguard. It counts and rejects any invocation.
+
+### Call states
+
+| From | To | Event | Phase |
+|---|---|---|---|
+| New | `denied` | `call.denied` | P1 |
+| New | `dispatching` | `call.permitted` | P2 |
+| `dispatching` | `succeeded` or `failed` | `call.succeeded` or `call.failed` | P2 |
+| `dispatching` | `unknown` | `call.unknown` | P2 |
+| New | `pending` | `approval.requested` | P3 |
+| `pending` | `approved` or `rejected` | `approval.granted` or `approval.rejected` | P3 |
+| `pending` or `approved` | `expired` or `invalidated` | `approval.expired` or `approval.invalidated` | P3 |
+| `approved` | `dispatching` | `approval.consumed` and `call.permitted` | P3 |
+| `unknown` | `reconciled` | `call.reconciled` | P3 |
+
+Reject every other transition. A database constraint allows only `denied` in P1. Each phase widens it by migration. `outcome_unknown` is the API reason for the state `unknown`. Reads have no operation receipt, so decide how an unknown read ends before P2.
+
+P1 event kinds are `system.bootstrapped`, `agent.created`, `membership.changed`, `integration.changed`, `policy.published`, `session.opened`, `session.closed`, `request.rejected` and `call.denied`. `schema.migrated` starts with the first upgrade.
+
+### Database roles
+
+The PostgreSQL image's initial superuser creates these roles and the database, then is not used again. No Aegis process receives its password.
+
+| Role | Used by | Allowed | Notable refusals |
+|---|---|---|---|
+| `aegis_owner` | One-off `migrate` and `seed` | Owns objects and lock/append routines | Not a superuser, no BYPASSRLS, absent from serving containers |
+| `aegis_enforce` | Agent listener | Read agents, agent credentials, integrations, revisions and policies. Read and insert calls. Run the shared configuration lock, head lock and append routines. | No direct write to configuration, events or heads. No call update in P1. No access to sessions. |
+| `aegis_manage` | Management listener | Read labels, memberships, reader credentials, policies, calls and events. Insert and update sessions. Run the head lock and append routines. | No call or configuration write in P1. No agent credential digests. |
+| `aegis_export` | One-off `export` | Read events, heads and referenced policy revisions | No writes, no credentials, no sessions |
+
+- PostgreSQL requires `UPDATE` privilege for [`SELECT … FOR SHARE`](https://www.postgresql.org/docs/18/sql-select.html). Keep that privilege out of the serving roles. The owner's SECURITY DEFINER routines take the shared configuration lock and the head lock. Each has a fixed search path, checks the tenant setting and has no PUBLIC execute grant. The head lock routine returns the last sequence, tag and database time.
+- Every tenant table has forced row security. An absent or empty tenant setting matches no row. Row policies also hide agent credentials from management and reader credentials from enforcement.
+- `verify` has no database access. It reads an export, a saved head and the audit public key. It never receives the private key.
+
+### Transaction rules
+
+1. Use Read Committed. Set the tenant locally, then take the shared configuration lock before reading any configuration. Later statements then see every change committed before the lock. Do not use Repeatable Read here because its snapshot can predate the lock.
+2. Claim the retry key with an insert that does nothing on conflict. A concurrent duplicate waits for the first transaction. If no row was inserted, read the committed row in a new statement and compare fingerprints.
+3. Lock in the order configuration, call, audit head. Bound lock and statement waits inside the 100 ms deadline.
+4. Require `synchronous_commit` to be on. Treat an error, cancellation or lost connection during commit as uncertain and discard that connection.
+5. Take the event time from the head lock routine. Order events by sequence, never by time.
+
+### Tool catalog
+
+`ports` defines a read-only catalog. It returns an immutable descriptor per tool: exact name, schema digest, typed decoder, safe projection and minimum decision. `connectors` owns the descriptors and `cmd/aegis` injects them. `gateway` uses the decoder and `enforce` uses the minimum decision. `manage` receives descriptors when publication starts in P2. A descriptor cannot invoke a connector, so this adds no path from management to dispatch.
+
+P1 registers `incident.close` and `incident.get`, both with dispatch disabled. No rule covers `incident.get`, which makes default denial testable.
+
+### Bootstrap and secret files
+
+The operator chooses a directory outside the checkout. A one-off `init` mode fills it before the first start. It needs no database.
+
+| File | Read by |
+|---|---|
+| `postgres_admin_password` | PostgreSQL initialization only |
+| `db_owner_password` | PostgreSQL initialization, `migrate`, `seed` |
+| `db_enforce_password`, `db_manage_password` | PostgreSQL initialization, `serve` |
+| `db_export_password` | PostgreSQL initialization, `export` |
+| `action_binding.key` | `serve`, `seed` |
+| `audit_signing.key` (private) | `serve`, `seed`, upgrading `migrate` |
+| `audit_verify.pub` (public) | `verify` |
+| `agent.token` | `seed`, host demo agent |
+| `reader.token` | `seed`, the operator at sign-in |
+
+- `init` writes all files or none. It leaves a complete set unchanged. It refuses a partial set and names the missing files. It never prints a value.
+- A token is `aegis_agt_` or `aegis_rdr_`, a 16-digit hex key ID, `_` and 64 hex digits from 32 random bytes. `seed` stores the key ID and the SHA-256 digest of the whole token.
+- A key ID is the first 16 hex digits of SHA-256 over `aegis.keyid.v1`, one zero byte and the key. For the audit pair, hash the public key. Bootstrap records both key IDs. `serve` refuses to start when a mounted key does not match.
+- `seed` runs in one transaction. If every slug, digest, key ID and the policy document already match, it changes nothing and appends nothing. Any difference exits nonzero, names the conflicting item and changes nothing.
+- The first migration has no tenant or ledger, so it records itself only in `schema_migrations`. Bootstrap then appends the first event, `system.bootstrapped`, with the schema version. Later migrations append `schema.migrated` in their final transaction.
+- Restrict the directory to the operator's account. On Windows this is an NTFS permission that a container cannot check, so the run instructions must include a host-side check.
+
+### Export and saved head
+
+- An export is UTF-8 JSON Lines. The first line has `format` set to `aegis.export.v1`, `tenant_id`, `first_seq`, `last_seq`, `previous_tag` and `exported_at`. Each following line is one canonical event including its tag.
+- A saved head has `format` set to `aegis.head.v1`, `tenant_id`, `seq`, `tag`, `key_id` and `saved_at`. Store it outside the database and the export directory.
+
+| `verify` result | Exit code | Meaning |
+|---|---:|---|
+| Verified | 0 | The chain is valid and contains the saved head. Report any newer events as valid but unanchored. |
+| Mismatch | 1 | An event was changed, reordered, removed or cut off before the saved head. Report the first bad sequence or missing range. |
+| Incomplete | 2 | The public key, saved head or range is missing, or a valid transition names a key that was not supplied. Never report this as verified. |
+
+An event signed by any other key, or naming a key that no valid transition announced, is a mismatch. Take trusted public keys only from the operator, never from the export.
+
+## One call through the system
+
+### Common admission
+
+1. Require the correct host and transport, cap body size and concurrency, then authenticate. Derive tenant and agent from configuration and verified credentials. Reject forged identity fields. Apply per-agent quotas. Invalid credentials produce a generic 401. Do not invent a tenant or persist attacker-controlled values. Count pre-auth and quota failures in bounded operational counters. Authenticated validation failures produce redacted `request.rejected` events where storage is available. The [outcome table](#outcomes-on-the-agent-listener) lists every P1 case.
+2. Resolve the registered operation, validate arguments and construct a typed action. Compute a keyed fingerprint of the canonical request fields with a dedicated binding key. The caller supplies a random retry key, never the audit ID. Defaults, if introduced, must be expanded before hashing and execution.
+3. Start a short Read Committed transaction under the [transaction rules](#transaction-rules). Set the tenant locally. Take a shared lock on the tenant configuration row through its lock routine, then recheck agent status, credential epoch, tool mapping, active policy and integration. All permission-changing management writes lock the same row exclusively and increment its generation. This defines the authorization point. A revocation that commits first wins. Work already committed for dispatch may finish.
+4. Atomically claim the unique retry key and lock the call. On conflict read the existing row. Same principal, key and request return stored safe status only. Different content gets 409. Recheck access before disclosing status. The only permitted transition on a repeated request is the explicit approved resume below. Lock in order — configuration, call, approval, audit head. Use [PostgreSQL row locks](https://www.postgresql.org/docs/current/explicit-locking.html) and bounded lock waits. Never hold a transaction across network I/O.
+5. Evaluate policy. Append decision and any necessary state changes in that same transaction. Require a confirmed [synchronous commit](https://www.postgresql.org/docs/current/wal-async-commit.html) before returning a policy result or sending an outbound request. The caller never selects the target address, credential or policy revision.
+
+### Allowed read
+
+1. In P2, a registered agent requests `incident.get` for INC-1042. An exact read grant matches. Reserve the call as `dispatching` and append `call.permitted` with the rule and revision. This records permission. Only a later outcome can confirm success.
+2. After commit, the one winning request handler builds a fresh authenticated request to the pinned service. It passes only the validated ID. No inbound Bearer token, headers, cookies or proxy settings travel downstream.
+3. Validate the status and the bounded response. In a second transaction update the call and append `call.succeeded` or `call.failed`. A malformed or unsafe result is withheld. Return the approved projection only after commit. If the second commit fails, apply the outage rules.
+4. The management feed reads committed rows. Its detail view joins the call, matching revision and related events by tenant and call ID. Traces are optional.
+
+### Blocked write
+
+1. In P1, `block-close` wins for `triage-bot`. Insert the call as `denied` and append `call.denied` with `close_forbidden`. Commit.
+2. Return 403 with the call ID. No credential is fetched and no connector runs. A denial is terminal. Neither retry nor a human vote can override it. A later policy change requires a new request.
+
+### Human review and resume
+
+1. In P3, use a different agent, `resolver-bot`, with `require_approval` on `incident.close`. Create a `pending` call and approval in one transaction. Append `approval.requested`. Return REST 202 with `approval_id`, `call_id`, `expires_at` and a status location. Close the connection. No worker holds the action.
+2. The binding covers tenant, agent, credential epoch, call ID, integration ID and revision, catalog digest, tool, full normalized arguments, policy revision and configuration generation. Use a domain-separated HMAC of canonical bytes. Store only its digest and the safe structured review fields. Expire after five minutes by database time, including any time already spent reviewing.
+3. A distinct reviewer signs in, reads the exact target, version and resolution, then approves or rejects using the current record version. Reject self-review by the registered owner or policy publisher. A principal with an administrative role cannot vote. Lock and compare status, generation, reviewer eligibility and deadline. Write the vote and `approval.granted` or `approval.rejected` atomically. A grant changes the call to `approved`. A rejection ends it as `rejected`. Voting sends nothing to the target.
+4. The original agent polls status, then repeats the original REST body and retry key with `Aegis-Approval-ID`. Reauthenticate, recompute the binding, recheck reviewer membership and reevaluate policy against current configuration. Demand the same approval requirement and revision. Reject changed arguments with 409. Mark stale configuration, revoked reviewer or expiry as `invalidated` or `expired`. Require a fresh request to start over.
+5. Under the same locks, change exactly one still-valid grant to `consumed`, reserve `dispatching` and append `approval.consumed` and `call.permitted` together. Only the transaction winner dispatches. Use the original call ID as the target idempotency key and require the reviewed target version. A stale target fails with no retry. Record the observed result as for a read.
+6. A bounded in-process sweep runs every five seconds and closes overdue pending and approved rows once. Status reads calculate effective expiry even if the stored state lags. Every vote and resume checks the deadline independently. A dead sweeper cannot extend authority.
+
+### Outage and ambiguous delivery
+
+1. If the listener is down the agent sees a connection error or timeout. The client must stop. Network policy and target-side credentials prevent direct fallback. An unreachable process cannot log an attempt. Monitor connection failures from the client.
+2. An expired verification key, missing active snapshot, storage outage, audit lock timeout or uncertain first commit causes **fail closed**. Return 503 if possible. Never dispatch on an uncertain commit. Retry only with the same key. A valid explicit deny remains 403 when it could be durably recorded.
+3. If only the UI or management listener fails, existing policies can still authorize ordinary calls using the database. New approvals wait and expire. Telemetry or SIEM failure never grants access and never substitutes for a ledger append.
+4. A crash after reservation, a write timeout, a lost response or failed completion commit can leave a real effect unknown. Return `outcome_unknown` with the call ID where possible. The in-process reconciler checks every five seconds, marks reservations older than 30 seconds `unknown` and appends `call.unknown` exactly once by conditional update. The outbound client stops waiting after five seconds. Reconcile using the target's operation receipt and add a separate operator attestation. Do not resend or silently rewrite history.
+5. Block new conflicting writes to the same integration and incident while a write is dispatching or unknown. Enforce this with a partial unique constraint. Require a confirmed receipt or verified no-effect finding to release it. If the target offers neither, leave it blocked. Transport delivery across two independent systems has no exactly-once guarantee.
+
+## Interfaces
+
+The descriptions below are proposed contracts. P1 examples above are sufficient for the first client. Publish the machine-readable schemas during implementation. Use JSON, UUID identifiers, UTC RFC 3339 timestamps, fixed reason codes and opaque cursor pagination. Never include stack traces, unfiltered tool responses or credentials in errors.
+
+### Agent listener
+
+- `POST /v1/calls` requires Bearer authentication and `Idempotency-Key`. A new completed result returns 200 with `call_id, decision, state, reason, policy_revision, result`. A pending review returns 202 as above with `decision=require_approval`. A resumed grant has `decision=allow`. A repeat of a completed call returns status and `replayed=true` without a stored tool body. Repeat an identical denial as 403. Fetch data afresh with a new key if authorized.
+- From P2, `GET /v1/calls/{id}` returns only the caller's safe status, reason, approval reference and expiry if present. No tool payload or reviewer identity. Unknown and inaccessible IDs both return 404. P1 clients resolve uncertainty by repeating the request with the same key. Only this agent may supply the optional approval header. A retry without it never initiates dispatch.
+- Use 400 for malformed input, 401 for invalid credentials, 403 for denied actions, 409 for mismatches, stale state or an unresolved write, 410 for expired review, 413 for size, 415 for a wrong media type, 429 for exhausted quota, 502 for a definite connector failure, 503 for unavailable dependencies and 504 for a target timeout. Provide `reason` in error bodies and the server request ID in the `Aegis-Request-ID` header of every response. Include `call_id` once assigned. A transport error carries no inferred policy verdict. Check status after any uncertainty, using a same-key retry in P1.
+- Keep caller keys unique for at least 30 days and require clients never to reuse a key for a new intent. Reject replays past the supported retry window of 24 hours with 409 `retry_window_elapsed` while the tombstone exists. Never evict unresolved calls. Target receipts must survive the reconciliation period.
+
+### Management listener
+
+- `POST /api/v1/session` exchanges a P1 JSON body containing only `reader_token` for a browser session cookie and 200 with the reader profile. Return 401 on failure and rate-limit attempts. Verify the same-origin request before login. Disable this endpoint outside explicit demo mode. P2 uses `/auth/login` and `/auth/callback`. `DELETE /api/v1/session` revokes the current session. `GET /api/v1/me` returns display name, tenant label, roles and a CSRF token.
+- `GET /api/v1/events?after_seq=0&limit=50` returns `items, next_after_seq, has_more` in ascending tenant sequence. Each item has `seq, event_id, at, kind, actor, agent, tool, call_id, decision, state, reason, policy_revision` with absent values null. Default 50, maximum 100. Use `before_seq` instead for newest-first history. Omit both to get the newest page, also newest first. Descending pages return `next_before_seq` as well. `next_after_seq` is the highest sequence examined, even when a filter excluded it, so polling can start from the first page. Both cursors together are invalid. Filter with `from`, `to`, `agent`, `tool`, `call_id` or `decision`. `GET /api/v1/calls/{id}` expands the safe timeline, target label, safe fields, revision, matching rule IDs and any approval or reconciliation.
+- P2 `GET /api/v1/agents` and `GET /api/v1/agents/{id}` show owner, status, epoch, eligible tools and last use. `POST /api/v1/agents` accepts a name and owner and issues one single-display credential. `POST /api/v1/agents/{id}/rotate` advances the epoch and invalidates prior credentials. `PATCH /api/v1/agents/{id}` changes status or owner. Integration routes and secret references are operator-provisioned, read-only via `GET /api/v1/integrations`. Never send secret values back on reads.
+- P2 `GET /api/v1/health` returns authenticated readiness, last event time, unresolved call count and aggregate latency. P3 adds the last verified sequence, verification status and report time. P5 adds export lag.
+- P1 private probes `/livez` and `/readyz` on the management listener return only 200 or 503 with no body and need no session. Liveness checks the process. Readiness checks schema compatibility, database, essential keys and active configuration. P3 adds the evidence freeze and must decide whether it affects both listeners.
+- P3 `GET /api/v1/evidence?after_seq=N` supplies canonical records and the current head to the independent verifier only. `POST /api/v1/checkpoints` accepts its authenticated report with sequence, tag, timestamp and status. Use a dedicated mutually authenticated TLS identity bound to the installation for both endpoints. No browser session can submit these reports. Compare a verified tag to the stored event at that sequence and reject backward reports. A reported mismatch freezes dispatch until offline recovery. The independent archive remains authoritative.
+- P2 `GET /api/v1/policies/active` and `GET /api/v1/policies/{revision}` return immutable content and digest. `POST /api/v1/policies/preview` validates a candidate and shows per-agent changes on synthetic fixtures without dispatch. `POST /api/v1/policies` validates again, assigns a new revision and atomically publishes the document, generation and event. Reverting publishes a new copy.
+- P3 `GET /api/v1/approvals` and `GET /api/v1/approvals/{id}` expose reviewable safe facts and deadline. `POST /api/v1/approvals/{id}/vote` accepts `vote=approve|reject` and a controlled reason. `POST /api/v1/calls/{id}/reconcile` requires operator role, a verified external receipt reference and `effect_confirmed|no_effect`. Preserve the unknown event and append `call.reconciled`. Receipt references are bounded opaque IDs.
+- For management writes use same-origin CSRF protection, require the appropriate role and record the human subject. Existing resources require `If-Match` with the current ETag, including the active policy tag for publication. Missing precondition returns 428, stale 412, already-final state 409. Creates return 201 and updates 200. A lost secret issuance response requires rotation. Never log a request body.
+
+### Connector contract
+
+P2 pins one HTTPS origin, destination network, server trust roots, connector revision and read-only service credential. Map `incident.get` to `GET /incidents/{id}`. Return only validated `incident_id, version, status`. P3 uses a different write credential for `POST /incidents/{id}/close` with just `resolution`. Supply [If-Match](https://www.rfc-editor.org/rfc/rfc9110.html#name-if-match) with the quoted expected version, and `Idempotency-Key` equal to the Aegis call ID. Require atomic conditional update, deduplication and target-side receipt lookup before enabling writes.
+
+Accept a bounded 200 reply matching the requested ID and expected output schema. A target 412 means a definite no-effect conflict. On other errors distinguish confirmed failure from possible mutation. Cap response at 64 KiB, timeout at five seconds, forbid redirects, automatic write retries and ambient credentials. Pin the resolved peer to the configured network on every dial, verify TLS hostname and block all other egress. Private addresses are allowed only for a preconfigured customer endpoint. Always exclude metadata and loopback in pilot mode. See [OWASP SSRF guidance](https://cheatsheetseries.owasp.org/cheatsheets/Server_Side_Request_Forgery_Prevention_Cheat_Sheet.html).
+
+### MCP profile in P4
+
+As of 2026-12-22 the [current revision](https://modelcontextprotocol.io/docs/2026-07-28/learn/versioning) is **2026-07-28**. Pin that revision, test it independently of REST versions and reject earlier handshake-based clients. Do not silently negotiate a weaker profile.
+
+1. Provide a stateless [Streamable HTTP endpoint](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/streamable-http) at `POST /mcp`. One JSON-RPC 2.0 message per POST, JSON responses, no subscription streams. Require both JSON and event-stream accept types. Validate Host and any Origin, returning 403 for invalid origins. Support [server/discover](https://modelcontextprotocol.io/specification/2026-07-28/basic/versioning), `tools/list` and `tools/call`. No initialization handshake or session ID. Do not advertise unsupported capabilities. Return 404 with -32601 for unimplemented methods.
+2. Check `MCP-Protocol-Version`, `Mcp-Method` and, for calls, `Mcp-Name` against the decoded body. Enforce the [required metadata](https://modelcontextprotocol.io/specification/2026-07-28/basic), including `io.modelcontextprotocol/protocolVersion` and `io.modelcontextprotocol/clientCapabilities` under `params._meta`. Client info is optional and untrusted. Reject header mismatch with 400/-32020, missing required metadata with 400/-32602 and unsupported version with 400/-32022 plus supported versions.
+3. Protect HTTP using [MCP authorization](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization). OAuth is optional in the base ecosystem and required in this pilot. Aegis is a resource server. The customer runs a compatible authorization server. Publish [RFC 9728](https://www.rfc-editor.org/rfc/rfc9728.html) metadata at `/.well-known/oauth-protected-resource/mcp` with the exact HTTPS resource URL, configured issuer and minimum scopes. Use a 401 Bearer challenge with `resource_metadata` for missing or invalid tokens. Clients handle both discovery forms and [authorization server metadata](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization/authorization-server-discovery).
+4. Start with pre-registered confidential agents using the [client credentials extension](https://modelcontextprotocol.io/extensions/auth/oauth-client-credentials) and its declared capabilities. Require [RFC 8707](https://www.rfc-editor.org/rfc/rfc8707.html) resource binding at token issuance. Accept only [JWT access tokens](https://www.rfc-editor.org/rfc/rfc9068.html) in the Bearer header. Validate type, pinned algorithm, signature, exact issuer, audience, expiry, not-before and client binding on every call. Map the configured issuer and client ID to an active agent. Bound key cache freshness to five minutes. Unknown keys trigger at most one rate-limited refresh. Fail closed on unverifiable tokens. Reject ID tokens, tokens in URLs and local REST keys. Require `tools:read`, with 403 and `insufficient_scope` only for an actual scope deficiency.
+5. Filter discovery to eligible reads, then check each invocation again. Expose only `incident.get` mapped to one operator-bound integration. No client-supplied route. Generate a fresh internal retry key for each read, as JSON-RPC IDs are only correlation IDs. A caller may repeat a read. Policy denial is 403 without a scope escalation hint. Follow [tool result semantics](https://modelcontextprotocol.io/specification/2026-07-28/server/tools) for unknown tools, malformed RPC and execution errors. Successful JSON-RPC exchanges use `resultType=complete` and a validated response, with `isError=true` for tool-level failures. No MCP write or pending-review extension in this profile.
+6. P5 outbound MCP uses a separate client registration and downstream audience. Never relay the incoming token. Only configured HTTPS issuers, protected resources and metadata destinations are eligible. Pin approved tool schemas and block drift. If delegated flows are later added, require independent consent per client, exact redirect matching, state bound to user and transaction, S256 PKCE, issuer validation and resource indicators in both requests. Follow [MCP security considerations](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization/security-considerations) and [proxy safeguards](https://modelcontextprotocol.io/docs/2026-07-28/tutorials/security/security_best_practices). OAuth consent and human approval of one action serve different purposes. No dynamic client registration or stdio proxy. Local stdio credential handling is outside this HTTP profile.
+
+## Identities, isolation and secrets
+
+**Local P1.** Use separate opaque 32-byte random values for the agent and the reader, distinct token prefixes and constant-time digest checks. Store only a key ID and SHA-256 digest of each high-entropy value. Never use this scheme for human passwords. A containerized process cannot see how its port was published, so publish demo ports only on 127.0.0.1 and test the rendered Compose configuration for it. Outside a container, demo mode refuses a non-loopback address. Both listeners accept only `localhost` or `127.0.0.1` with their own port as Host. This stops DNS rebinding but does not authenticate a network client. Browsers share cookies across ports, so the agent listener ignores them. Validate Origin, disable cross-origin access and require a session for every management data read. Never embed bootstrap values in the UI bundle or a URL.
+
+**Pilot.** Replace local reader login with [OIDC authorization code](https://openid.net/specs/openid-connect-core-1_0.html) and [S256 PKCE](https://www.rfc-editor.org/rfc/rfc9700.html). Configure one issuer, verify signature, issuer, audience, state, nonce, expiry and exact callback. Resolve identity by issuer and subject. Pre-provision memberships, deny unknown subjects. Require provider MFA for administration and review. Use opaque server-side sessions, rotate at login, recheck membership each request, expire after 15 minutes idle or eight hours absolute. Secure, HttpOnly, SameSite=Lax host-only cookies, anti-CSRF tokens and origin checks protect mutations. Only the explicit HTTP loopback demo can relax Secure. See [session guidance](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html).
+
+- Analyst reads redacted inventory, policy history and evidence. Developer sees only owned agents, their documentation and safe status. Reviewer reads the relevant evidence and votes subject to separation rules. Operator provisions agents, publishes policy, revokes access and reconciles unknowns. No web role can change audit rows or supply a destination URL.
+- Use short-lived scoped REST agent keys in pilot, maximum 24 hours, with immediate epoch revocation. The MCP endpoint accepts only its own authorization profile. A stolen credential still represents its agent until expiry or revocation. No identity derived from user-supplied agent labels.
+- Every tenant-owned key, unique index and foreign key includes `tenant_id`. A single configured tenant anchors the lookup before credential resolution. Every transaction sets that trusted tenant with transaction-local scope, including background tasks. Missing context denies access. Apply [forced row-level security](https://www.postgresql.org/docs/current/ddl-rowsecurity.html) with both read and write checks. Use [transaction-local settings](https://www.postgresql.org/docs/current/sql-set.html) and test pooled connection reuse. Neither runtime role owns tables or has BYPASSRLS. Never let a browser set tenant context. RLS cannot restrain a database owner or compromised service that can change its own session context.
+- Separate migration owner, enforcement and management grants. The [role table](#database-roles) sets the exact P1 rights. In later phases enforcement can also update calls and consume approvals. Management can also publish configuration, vote and run narrow reconciliation operations. Both append events only through the append routine. No general update of dispatch records from the UI. Restrict ledger writes to an append routine with a fixed search path, explicit grants, checked tenant and expected predecessor. Revoke public execution, table mutations and TRUNCATE. The owner is absent from serving containers.
+- Mount local files through [Compose secrets](https://docs.docker.com/compose/how-tos/use-secrets/) with private host permissions. Keep database, session, action binding, audit and connector keys separate. Store references only for outbound credentials. Pilot deployments inject short-lived material from the customer's secret manager. Rotate connector credentials by publishing a new integration revision and revoking the old credential. Give the verifier current and old audit public keys, never a private key. Remove a retired private key from the serving environment. A process compromise exposes mounted secrets. Split identities and processes before shared hosting.
+
+## Storage and verifiable evidence
+
+Names below describe logical relations. Use PostgreSQL UTC timestamps, UUID primary identifiers and immutable tenant-local slugs. Omit redundant indexes already implied by uniqueness. Sensitive bodies remain in memory only for the active request.
+
+- **P1 configuration.** `tenants` has ID, slug, generation, active policy pointer and binding key ID. `schema_migrations` has version, checksum and time and is not tenant-owned. `agents` has ID, owner subject, slug, status and credential epoch. `credentials` holds principal type and ID, key ID, digest, expiry and revocation time. `integrations` identifies an immutable slug and active revision. `integration_revisions` holds connector kind, allowed origin reference, credential references and trusted catalog digest. `policies` stores immutable revision, schema, canonical content, digest, publisher and publication time. Lock the tenant row to allocate revisions and switch pointers.
+- **P1 creation order.** Create the tenant with a temporarily empty active pointer, then people, agents, credentials, integration and revision, policy, audit head and the first events in one bootstrap transaction. Use deferred foreign keys for circular references. Set active pointers before committing. Serving requires complete pointers. The first migration includes calls, events and the session relations. Add approval, verifier, external binding and export relations in their named phases only.
+- **People.** `memberships` stores principal, role and status. `sessions` stores session digest, principal, timestamps and CSRF binding. Seed a reader in P1. Add unique issuer and subject bindings in P2. P4 `workload_bindings` uniquely maps an issuer and client ID to an agent.
+- **Calls.** `calls` holds ID, agent, credential, retry-key digest, request fingerprint, binding key ID, safe action summary, integration ID, integration and policy revisions, generation, credential epoch, state, decision, reason, attempt time and completion time. Unique tenant, agent and retry digest. Index tenant with state and attempt time for recovery. The current row is a projection. The ledger retains every transition.
+- **P3 review.** `approvals` holds ID, unique call reference, binding digest, expiry, state, version, reviewer, vote reason, vote and consumption times. Only one grant per call. Add tenant-state-expiry index. Partial unique call index on tenant, integration and incident applies to writes in `dispatching` or `unknown`. Reconciliation moves `unknown` to `reconciled` with an attested outcome.
+- **P3 verifier.** `checkpoints` stores sequence, tag, report time, verifier identity and status per tenant. A mismatch sets the tenant's dispatch freeze under the configuration lock. Check the flag on every reservation. Permit only an offline owner to clear it after a successful independent reconciliation. Preserve the incident outside the disputed ledger.
+- **Evidence.** `audit_heads` stores the last sequence, tag and audit key ID per tenant. `events` is unique on tenant and sequence, and tenant and event ID. Index tenant with call ID and sequence, plus tenant with agent and time. Store `schema, seq, event_id, at, tenant_id, request_id, actor_type, actor_id, credential_id, kind, call_id, agent_id, tool, integration_id, integration_revision, policy_revision, policy_digest, matched_rules, decision, state, reason, safe_summary, signal_codes, approval_id, target_receipt_ref, key_id, prev_tag, tag`. Use stable IDs and explicit nulls. `credential_id` names the credential that authenticated the actor. `key_id` names the audit key pair. Return labels in API projections. A call need not exist for a login or policy change.
+- **P5 export.** A per-destination `export_cursors` row holds last acknowledged sequence, lease expiry and retry time. Read the ledger in order, batch, retry with bounded backoff and deduplicate by tenant and event ID at the sink. Track lag and stop pruning unacknowledged segments. No send in the call transaction.
+
+### Evidence procedure
+
+1. Allowlist safe fields at the producer. Record the incident ID, version and fixed resolution, decision, rules and IDs. Exclude raw arguments, prompts, model output, authorization headers, session cookies, full URLs, SQL, arbitrary exception text and target bodies. Encode untrusted labels as text. Apply the same rule to traces and exports. See [OWASP logging guidance](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html).
+   Record `agent.created`, `agent.disabled`, `agent.rotated`, `policy.published`, `integration.changed` and membership changes with the actor and affected IDs in the same transaction as the change. Include role and credential epoch transitions without their secrets. Authentication events use `session.opened` and `session.closed`. Bootstrap and later migrations use an identifiable offline operator. The first migration precedes the ledger and appears only in `schema_migrations`. Ensure one failed audit append rolls back the mutation.
+2. Inside the state transaction lock the tenant head. Use sequence 1 with an all-zero 64-byte predecessor at genesis. Set `seq=last+1` and `prev_tag` to the prior tag. Canonicalize all persisted event fields except `tag` using [RFC 8785](https://www.rfc-editor.org/rfc/rfc8785.html). Encode timestamps as UTC microseconds, sequences as decimal strings and binary fields as lowercase hex. Reject unsupported values. The tag is an [Ed25519](https://www.rfc-editor.org/rfc/rfc8032.html) signature over UTF-8 `aegis.event.v1`, one zero byte and those canonical bytes, made with the private key named by `key_id`. The event schema fixes the algorithm. Never select it from an event. See [ADR 0007](adr/0007-evidence-signatures.md). Insert and advance the head atomically. Rollback consumes no sequence. The append routine checks predecessor and sequence. It never holds the signing key.
+3. Verify [exported rows](#export-and-saved-head) offline in sequence, checking tenant, predecessor, signature and the final head against a trusted checkpoint. Output the first bad sequence or missing range. A missing key or absent checkpoint is an explicit incomplete verification. On rotation, append a transition naming the new key under the old key. Start the next event using the new key and previous tag. The transition does not make the new key trusted. Deliver its public key to the verifier outside the database.
+4. In P1 the operator saves a verifier-confirmed head outside the database after each demo. From P3 require a customer-controlled independent job to verify and retain high-water marks every five minutes in separately administered immutable storage, such as [S3 Object Lock](https://docs.aws.amazon.com/AmazonS3/latest/userguide/object-lock.html). The job has read-only evidence access, the public key, a report-only credential and no dispatch privilege. It can reuse the verification mode on a separate machine. No additional local service. Show stale checkpoint warnings after ten minutes. Freeze dispatch on a verified mismatch pending operator investigation. An unavailable external checkpoint store increases the unanchored interval. Local append failure always stops dispatch.
+5. Keep evidence for the pilot's agreed retention window, initially 30 days online. Disable automated deletion in the first release. Before pilot rollover export a sealed range, verify its checkpoint, preserve referenced revisions and keys, record approval of retention and allow only the offline owner to retire an anchored prefix. Retain the predecessor checkpoint for the first remaining row. Respect holds and unresolved calls. Test encrypted backups and isolated restore against external heads. Reconcile gaps and uncertain writes before reopening.
+
+A signed chain exposes editing by a database-only attacker without the private key. A verifier can check events but cannot create them. Tail truncation after the last external checkpoint may be invisible. An application with the signing key can fabricate future evidence. This scheme provides no non-repudiation guarantee.
+
+## Capacity and failure budgets
+
+The proposed p95 budget at 10 calls/s is **25 ms of gateway work** for a successful call. Measure from the first byte after TLS termination to the last response byte, subtracting only measured upstream wait. Include database pool waits, serialization and both commits. Report upstream and complete end-to-end time separately. Human think time belongs to a separate operation.
+
+| Stage | Per-call allowance | Where time goes |
+|---|---:|---|
+| Admission | 3 ms | Body limit, credential validation, rate check |
+| Configuration | 4 ms | Acquire pool slot, scope tenant, resolve active records |
+| Decision | 2 ms | Normalize, fingerprint, evaluate local rules |
+| Reservation | 7 ms | Claim key, lock, append and commit |
+| Completion | 6 ms | Persist target outcome and second event |
+| Response and margin | 3 ms | Project safe fields and encode |
+
+The stage allowances are planning estimates. Measure the aggregate percentile instead of summing observed percentiles. Target 19 ms p95 for a denial. Run a ten-minute mixed test after warmup with one tenant, 80% reads and 20% denials, using a controlled target. Report p50/p95/p99, failures, lock waits and the fraction of calls with complete evidence. A local check cannot predict customer network latency.
+
+Start with separate database pools capped at eight enforcement and three management connections. Bound active dispatches at 16, requests at 32 and per-agent rate at 10/s with burst 20. Use a 100 ms admission/transaction deadline separate from target I/O. Reject excess load rather than accumulating waiters. Return 429 for an exhausted caller budget and 503 for dependency saturation. Never sample audit records. At this load 18 events/s gives about 1.56 million events per day. At 1 KiB each that is about 45 GiB per 30 days before indexes, WAL or backups. Measure real row sizes, warn at 70% disk and reserve emergency space for outcome writes.
+
+**10×, 100 calls/s.** Retest with quotas explicitly adjusted. Profile the head row, pool occupancy and feed queries first. If p95 crosses budget or head wait exceeds 5 ms, tune transactions and separate management reads from dispatch resources. Add tenant/time indexes and bounded history. Split listener deployments only for demonstrated contention or a trust requirement. Share database reservations and revocation checks. Make limits cluster-wide before adding replicas. Replicate reads only for stale-tolerant history.
+
+**100×, 1,000 calls/s.** A single hot tenant can saturate a serialized chain even with more gateways. Migrate at a sealed checkpoint to fixed per-tenant lanes keyed by call ID, with one head per lane and a signed manifest of all heads. Keep one call on one lane. Replace scalar cursors with versioned vector cursors before enabling lanes. Partition by customer first, isolate gateway credentials and isolate analytics. Add a durable event stream only for independently lagging consumers. Partitioning, checkpoints and recovery must pass fault tests before raising quotas. No automatic transition to asynchronous authorization.
+
+## Proposed repository
+
+This is the complete planned layout through P5. Only documentation exists now. Create a directory when its first feature lands. P6 placement needs a fresh ADR if services split.
+
+```text
+/                                  Repository root, AGENTS.md and future module files
+  docs/                            Architecture, stack, threats, screens and roadmap
+    adr/                           Decisions with long-lived consequences
+  cmd/                             Process entry points
+    aegis/                         Composition root and command modes
+      assets/                      Generated UI bundle embedded at build time
+    demoagent/                     Host-only real model client for the vertical slice
+  internal/                        Private Go implementation
+    model/                         Typed action, event, result and policy value types
+    ports/                         Storage, clock, identity, catalog and connector interfaces
+    identity/                      Agent credentials, human sessions and issuer bindings
+    gateway/                       REST transport and request validation
+      mcp/                         P4 stateless read adapter
+    enforce/                       Admission, decision, dispatch and reconciliation
+    manage/                        Sessions, inventory, policy and approval HTTP handlers
+    review/                        Eligibility, binding and approval transitions
+    policy/                        Pure precedence and validation
+      rules/                       Built-in rule kinds and registration
+    signals/                       P5 detector contract and registration
+    connectors/                    Approved tool definitions and connector registration
+      tickets/                     Bounded read and conditional close translation
+      mcpclient/                   P5 outbound MCP adapter
+    evidence/                      Canonicalization, appending and offline verification
+    postgres/                      Transaction and repository adapters
+    export/                        P5 checkpointed SIEM delivery
+    telemetry/                     Redacted counters and optional trace instrumentation
+  contracts/                       Versioned public and persisted schemas
+    rest/                          Agent and management HTTP schemas
+    events/                        Ledger format and compatibility fixtures
+    policies/                      Rule document envelope and examples
+  migrations/                      Ordered database migrations and checksums
+  web/                             UI toolchain and build configuration
+    src/                           Browser entry, routes and layout
+      api/                         Typed management client only
+      screens/                     Feed, detail, review, agents, policies and status
+      components/                  Shared accessible controls and safe field renderers
+  tests/                           Cross-module checks and synthetic fixtures
+    boundaries/                    Allowed imports and dependency graph checks
+    fixtures/                      Synthetic calls, identities and fake ticket responses
+    integration/                   Database, auth and target contract tests
+    e2e/                           Live demonstration and offline browser tests
+    load/                          Latency, fault and reconciliation tests
+  deploy/                          Local Compose, build inputs and example configuration
+  .github/                         Repository automation
+    workflows/                     Required checks on proposed changes
+```
+
+### Allowed dependencies
+
+Apply a default-deny import matrix to production packages. The following lists permit project imports. Standard library and reviewed dependencies remain subject to the I/O restrictions.
+
+- `model` imports no project package. `ports` depends only on `model`. All other internal packages may use those two. Keep interfaces narrow. No untyped map of credentials reaches business logic.
+- `gateway` and `gateway/mcp` may call `identity` and `enforce`. `manage` may call `identity`, `policy`, `review` and `evidence`. It cannot import `enforce` or concrete connectors. `enforce` may call `identity`, `policy`, `review` and `evidence`. Inject detectors, targets, storage and the [tool catalog](#tool-catalog) through ports.
+- `policy` imports `policy/rules`. Rules, review and detectors are pure. `identity`, `postgres`, `evidence` and `telemetry` use only the shared model and ports within the project. `connectors` owns its child packages. Only reviewed connectors can contact a target. `export` reads through a port and can send only to its configured sink.
+- `cmd/aegis` wires everything. `cmd/demoagent` uses public HTTP only. The browser imports its management client and components and has no gateway credentials. No screen imports another screen's internals.
+- P1 CI runs a Go architecture test in `tests/boundaries` using [go/parser](https://pkg.go.dev/go/parser) and the resolved package graph. It rejects unlisted internal edges, indirect management-to-connector reachability, disallowed I/O in pure packages, direct SQL outside storage and unregistered plugin imports. Include a forbidden fixture proving the check fails. Apply an import allowlist per pure package, including third-party libraries. Check frontend import paths during the UI build. Protect the main branch with these checks. This enforces code structure, not process isolation.
+
+### Three extension recipes
+
+All plugins are compiled, reviewed Go components. Stable `v1` interfaces and a fixed registration function per family provide extension points. Registration rejects duplicate IDs and unsupported versions at startup. Each implementation owns its internal contract tests. These recipes assume the corresponding family has landed.
+
+**Detector — P5.** Add `internal/signals/secretlabel.go` and `internal/signals/secretlabel_test.go`. Register `secretlabel@1` in `internal/signals/registry.go`. Consume bounded input and emit only a code, status, version and coarse severity. Test the clean, flagged, oversize and timeout cases. Use a separate policy revision to act on the code. No persistence, transport or UI changes.
+
+**Rule kind — P2 onward.** Add `internal/policy/rules/resourceprefix.go` and `internal/policy/rules/resourceprefix_test.go`. Register `resourceprefix@1` in `internal/policy/rules/registry.go` with a closed parameter schema, validator, matcher and human label. The policy envelope allows a versioned `params` object for registered kinds only. Test precedence against deny and default denial. The editor uses server descriptors and a JSON preview. No new endpoint or central switch.
+
+**Integration — P2 onward.** Add `internal/connectors/helpdesk/connector.go`, `internal/connectors/helpdesk/catalog.go` and `internal/connectors/helpdesk/connector_test.go`. Register `helpdesk@1` in `internal/connectors/registry.go`. Supply the operation schemas, safe projection, risk floor and target mapping. Test destination pinning, limits, redaction, conditional writes and error classification. Provision a separate operator configuration revision. Existing tool shapes reuse the screens. A novel operation needing additional sensitive review fields requires explicit contract and threat review.
+
+## Compatibility and migration
+
+- **HTTP.** P1 publishes versioned agent and management schemas under `contracts/rest`. Add optional fields only within v1. Validate requests strictly. Clients tolerate new response fields and treat unknown authority states as unavailable. For breaking changes serve v1 and v2 together, migrate demo and clients, observe usage, announce removal and keep v1 for at least one release and 90 days. MCP revisions negotiate independently.
+- **Database.** Apply numbered, checksummed migrations once under an exclusive migration lock. Test empty install and upgrade from the previous release. Expand with compatible columns, deploy tolerant readers, backfill in resumable batches, enforce constraints, then contract after the previous binary has retired. Readiness checks the supported schema interval. Roll back to a compatible binary or fix forward. Destructive restores require verified backup and reconciliation.
+- **Policies.** Separate schema major, rule-kind major and immutable publication revision. Parse a new schema beside the old one, convert to a new document, compare outcomes on saved safe fixtures and require explicit publication. Reject unsupported active rules. Never skip them. Configuration changes invalidate outstanding review bindings. Preserve old evaluators or recorded artifacts for historical investigation.
+- **Plugins.** Identify each by family, stable name, contract major and implementation build digest. Add a parallel major, test both with golden fixtures, stage a new catalog revision, then switch atomically. Roll back by publishing a compatible revision. Prevent removal while referenced by active configurations. No runtime code download.
+- **Events.** Every event names its schema. Keep old canonicalizers and verification keys. Read old records through projections without changing recorded bytes. Seal the preceding range and record the format transition before changing encoding or lane count. Version external export envelopes separately.
+
+## Decision records
+
+1. [Deployment and trust boundary](adr/0001-deployment.md)
+2. [Operation contracts and MCP](adr/0002-operation-contract.md)
+3. [Policy authority and extensions](adr/0003-policy.md)
+4. [Identity and customer separation](adr/0004-identity.md)
+5. [Dispatch, approval and recovery](adr/0005-dispatch.md)
+6. [Evidence and retention](adr/0006-evidence.md)
+7. [Evidence signatures](adr/0007-evidence-signatures.md), accepted 23 December 2026
