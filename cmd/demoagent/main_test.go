@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 )
@@ -101,14 +102,19 @@ func TestStopsOnUnusableModelOutput(t *testing.T) {
 }
 
 func TestLostAnswerUsesTheSameKeyOnce(t *testing.T) {
+	var mu sync.Mutex
 	keys := map[string]bool{}
 	a, reached, _ := setup(t, ","+call(functionName, goodArguments), func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
 		keys[r.Header.Get("Idempotency-Key")] = true
+		mu.Unlock()
 		panic(http.ErrAbortHandler)
 	})
 	if err := a.run(context.Background()); err == nil || a.connectionFailures != 2 || a.calls != 1 {
 		t.Fatalf("err %v, failures %d, calls %d", err, a.connectionFailures, a.calls)
 	}
+	mu.Lock()
+	defer mu.Unlock()
 	if reached.Load() != 2 || len(keys) != 1 {
 		t.Fatalf("reached %d times with %d keys", reached.Load(), len(keys))
 	}

@@ -70,6 +70,11 @@ func start() (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
+	// On Linux the postgres user of the container must be able to read it. The
+	// passwords are random and end with the container.
+	if err := os.Chmod(dir, 0o755); err != nil {
+		return nil, err
+	}
 	s := &Server{passwords: map[string]string{}, dir: dir}
 	args := []string{"run", "--detach", "--rm", "--label", "aegis.test=1", "--publish", "127.0.0.1::5432",
 		"--tmpfs", "/var/lib/postgresql", "--env", "POSTGRES_PASSWORD_FILE=/run/secrets/postgres_admin_password",

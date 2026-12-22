@@ -111,6 +111,7 @@ func TestOutcomeUnderContention(t *testing.T) {
 	c.approve(p)
 	api := c.server.Config.Handler
 	var once sync.Once
+	released := make(chan struct{})
 	c.server.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		rec := httptest.NewRecorder()
 		api.ServeHTTP(rec, r)
@@ -123,7 +124,7 @@ func TestOutcomeUnderContention(t *testing.T) {
 			if err != nil {
 				t.Error(err)
 			}
-			time.AfterFunc(3*time.Second, func() { _ = tx.Rollback(ctx) })
+			time.AfterFunc(3*time.Second, func() { _ = tx.Rollback(ctx); close(released) })
 		})
 		for name, values := range rec.Header() {
 			w.Header()[name] = values
@@ -137,4 +138,5 @@ func TestOutcomeUnderContention(t *testing.T) {
 	if s := c.status(p.call); s.json["state"] != "succeeded" || c.tickets.Stats().Closes != 1 {
 		t.Errorf("stored: %s, %d closes", s.body, c.tickets.Stats().Closes)
 	}
+	<-released
 }
