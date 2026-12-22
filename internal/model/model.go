@@ -165,6 +165,8 @@ type Caller struct {
 	AgentSlug    string
 	CredentialID uuid.UUID
 	Epoch        int
+	// Active was true at authentication. Admission checks it again.
+	Active bool
 }
 
 // Config is the tenant state that authorizes a request. It is only meaningful

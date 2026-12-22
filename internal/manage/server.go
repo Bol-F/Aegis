@@ -16,6 +16,7 @@ import (
 
 	"github.com/Bol-F/Aegis/internal/identity"
 	"github.com/Bol-F/Aegis/internal/model"
+	"github.com/Bol-F/Aegis/internal/policy/rules"
 	"github.com/Bol-F/Aegis/internal/ports"
 	"github.com/Bol-F/Aegis/internal/telemetry"
 	"github.com/Bol-F/Aegis/internal/wire"
@@ -40,26 +41,62 @@ type Config struct {
 	Origins []string
 	// Deadline bounds each storage operation.
 	Deadline time.Duration
+	// Tenant is the display label.
+	Tenant string
+	// MCP describes the MCP endpoint of MCPIntegration if it is enabled.
+	MCP            *MCPInfo
+	MCPIntegration string
+}
+
+// Store is the storage behind the management API.
+type Store interface {
+	ports.Investigation
+	ports.Inventory
+	ports.ConfigStore
+}
+
+// Deps are the collaborators of a Server. None of them can reach a connector.
+type Deps struct {
+	Sessions *identity.Sessions
+	// Provider is nil if no identity provider is configured.
+	Provider Provider
+	Store    Store
+	Ledger   identity.Appender
+	Catalog  ports.Catalog
+	Registry *rules.Registry
+	// Status reports connector configuration without exposing the connector.
+	Status  func(ports.Integration) ports.ConnectorStatus
+	Ready   func(context.Context) error
+	Assets  fs.FS
+	Metrics *telemetry.Metrics
+	Log     *slog.Logger
 }
 
 // Server is the management API.
 type Server struct {
 	cfg      Config
 	sessions *identity.Sessions
+	provider Provider
+	store    Store
+	config   ports.ConfigStore
 	evidence ports.Investigation
+	ledger   identity.Appender
+	catalog  ports.Catalog
+	registry *rules.Registry
+	status   func(ports.Integration) ports.ConnectorStatus
 	ready    func(context.Context) error
 	assets   fs.FS
 	metrics  *telemetry.Metrics
 	log      *slog.Logger
 	signIns  *rate.Limiter
-	tenant   string
 	started  time.Time
 }
 
-// New returns a Server. tenant is the display label.
-func New(cfg Config, tenant string, sessions *identity.Sessions, evidence ports.Investigation, ready func(context.Context) error, assets fs.FS, metrics *telemetry.Metrics, log *slog.Logger) *Server {
-	return &Server{cfg: cfg, tenant: tenant, sessions: sessions, evidence: evidence, ready: ready, assets: assets,
-		metrics: metrics, log: log, signIns: rate.NewLimiter(1, 10), started: time.Now().UTC()}
+// New returns a Server.
+func New(cfg Config, d Deps) *Server {
+	return &Server{cfg: cfg, sessions: d.Sessions, provider: d.Provider, store: d.Store, config: d.Store, evidence: d.Store, ledger: d.Ledger,
+		catalog: d.Catalog, registry: d.Registry, status: d.Status, ready: d.Ready, assets: d.Assets, metrics: d.Metrics, log: d.Log,
+		signIns: rate.NewLimiter(1, 10), started: time.Now().UTC()}
 }
 
 // Routes returns the complete handler without the shared Guard.
@@ -73,12 +110,32 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("GET /api/v1/me", s.signedIn(s.me))
 	mux.HandleFunc("GET /api/v1/events", s.signedIn(s.events, Analyst, Operator, Developer))
 	mux.HandleFunc("GET /api/v1/calls/{call_id}", s.signedIn(s.call, Analyst, Operator, Developer))
+	mux.HandleFunc("GET /api/v1/agents", s.signedIn(s.agents, Analyst, Operator, Developer))
+	mux.HandleFunc("POST /api/v1/agents", s.signedIn(s.createAgent, Operator))
+	mux.HandleFunc("GET /api/v1/agents/{agent_id}", s.signedIn(s.agent, Analyst, Operator, Developer))
+	mux.HandleFunc("PATCH /api/v1/agents/{agent_id}", s.signedIn(s.patchAgent, Operator))
+	mux.HandleFunc("POST /api/v1/agents/{agent_id}/rotate", s.signedIn(s.rotateAgent, Operator))
+	mux.HandleFunc("GET /api/v1/people", s.signedIn(s.people, Operator))
+	mux.HandleFunc("GET /api/v1/integrations", s.signedIn(s.integrations, Analyst, Operator, Developer))
+	mux.HandleFunc("GET /api/v1/policies", s.signedIn(s.policies, Analyst, Operator))
+	mux.HandleFunc("POST /api/v1/policies", s.signedIn(s.publish, Operator))
+	mux.HandleFunc("GET /api/v1/policies/active", s.signedIn(s.policy, Analyst, Operator))
+	mux.HandleFunc("GET /api/v1/policies/{revision}", s.signedIn(s.policy, Analyst, Operator))
+	mux.HandleFunc("POST /api/v1/policies/preview", s.signedIn(s.preview, Operator))
+	mux.HandleFunc("GET /api/v1/health", s.signedIn(s.health, Analyst, Operator))
+	if s.provider != nil {
+		mux.HandleFunc("GET /auth/login", s.login)
+		mux.HandleFunc("GET /auth/callback", s.callback)
+	}
+	mux.HandleFunc("/auth/", func(w http.ResponseWriter, _ *http.Request) { wire.Fail(w, http.StatusNotFound, model.ReasonNotFound) })
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, _ *http.Request) { wire.Fail(w, http.StatusNotFound, model.ReasonNotFound) })
 	mux.Handle("/", s.ui())
 	return s.origin(mux)
 }
 
-func (s *Server) features() []string { return []string{"events"} }
+func (s *Server) features() []string {
+	return []string{"events", "agents", "integrations", "policies", "health"}
+}
 
 // origin refuses requests that a foreign page could have started.
 func (s *Server) origin(next http.Handler) http.Handler {

@@ -83,7 +83,7 @@ func start() (*Server, error) {
 		}
 	}
 	// The time limit removes the container even if a test binary crashes.
-	args = append(args, "--volume", dir+":/run/secrets:ro", "--entrypoint", "timeout", Image, "900", "docker-entrypoint.sh", "postgres", "-c", "fsync=on", "-c", "max_connections=200")
+	args = append(args, "--volume", dir+":/run/secrets:ro", "--entrypoint", "timeout", Image, "900", "docker-entrypoint.sh", "postgres", "-c", "fsync=on", "-c", "max_connections=400")
 	if s.container, err = docker(ctx, args...); err != nil {
 		s.remove()
 		return nil, err

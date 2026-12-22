@@ -34,8 +34,8 @@ func (s ManageStore) ReaderCredential(ctx context.Context, keyID string) (ports.
 func (s ManageStore) LiveSession(ctx context.Context, digest []byte, idle time.Duration) (ports.Session, error) {
 	var out ports.Session
 	var stale bool
-	err := s.query(ctx, one(&out.ID, &out.PersonID, &out.ExpiresAt, &stale), `
-		SELECT id, person_id, expires_at, last_seen_at < clock_timestamp() - interval '30 seconds'
+	err := s.query(ctx, one(&out.ID, &out.PersonID, &out.ExpiresAt, &out.MFA, &stale), `
+		SELECT id, person_id, expires_at, mfa, last_seen_at < clock_timestamp() - interval '30 seconds'
 		FROM aegis.sessions
 		WHERE digest = $1 AND revoked_at IS NULL AND expires_at > clock_timestamp() AND last_seen_at > clock_timestamp() - $2::interval`,
 		digest, idle)
@@ -49,14 +49,24 @@ func (s ManageStore) LiveSession(ctx context.Context, digest []byte, idle time.D
 	})
 }
 
+const personColumns = `p.id, p.slug, p.display_name, p.status = 'active',
+	array(SELECT m.role FROM aegis.memberships m WHERE m.tenant_id = p.tenant_id AND m.person_id = p.id AND m.status = 'active' ORDER BY m.role)`
+
+func personFields(p *ports.Person) []any {
+	return []any{&p.ID, &p.Slug, &p.DisplayName, &p.Active, &p.Roles}
+}
+
 // Person returns a person with the currently active roles.
 func (s ManageStore) Person(ctx context.Context, id uuid.UUID) (ports.Person, error) {
-	p := ports.Person{ID: id}
-	err := s.query(ctx, one(&p.Slug, &p.DisplayName, &p.Active, &p.Roles), `
-		SELECT p.slug, p.display_name, p.status = 'active',
-			coalesce(array_agg(m.role ORDER BY m.role) FILTER (WHERE m.status = 'active'), '{}')
-		FROM aegis.people p LEFT JOIN aegis.memberships m ON m.tenant_id = p.tenant_id AND m.person_id = p.id
-		WHERE p.id = $1 GROUP BY p.slug, p.display_name, p.status`, id)
+	var p ports.Person
+	err := s.query(ctx, one(personFields(&p)...), `SELECT `+personColumns+` FROM aegis.people p WHERE p.id = $1`, id)
+	return p, err
+}
+
+// PersonBySubject resolves a provider identity to a provisioned person.
+func (s ManageStore) PersonBySubject(ctx context.Context, issuer, subject string) (ports.Person, error) {
+	var p ports.Person
+	err := s.query(ctx, one(personFields(&p)...), `SELECT `+personColumns+` FROM aegis.people p WHERE p.oidc_issuer = $1 AND p.oidc_subject = $2`, issuer, subject)
 	return p, err
 }
 
@@ -67,12 +77,12 @@ func (s ManageStore) InSessionTx(ctx context.Context, fn func(context.Context, p
 
 type sessionTx struct{ ledger }
 
-func (t *sessionTx) InsertSession(ctx context.Context, id, person uuid.UUID, credential *uuid.UUID, digest []byte, lifetime time.Duration) (time.Time, error) {
+func (t *sessionTx) InsertSession(ctx context.Context, id, person uuid.UUID, credential *uuid.UUID, mfa bool, digest []byte, lifetime time.Duration) (time.Time, error) {
 	var expires time.Time
 	err := t.QueryRow(ctx, `
-		INSERT INTO aegis.sessions (tenant_id, id, digest, person_id, credential_id, expires_at)
-		VALUES (aegis.current_tenant(), $1, $2, $3, $4, clock_timestamp() + $5::interval) RETURNING expires_at`,
-		id, digest, person, credential, lifetime).Scan(&expires)
+		INSERT INTO aegis.sessions (tenant_id, id, digest, person_id, credential_id, mfa, expires_at)
+		VALUES (aegis.current_tenant(), $1, $2, $3, $4, $5, clock_timestamp() + $6::interval) RETURNING expires_at`,
+		id, digest, person, credential, mfa, lifetime).Scan(&expires)
 	return expires, classify(err)
 }
 
@@ -177,10 +187,10 @@ func (s ManageStore) Call(ctx context.Context, id uuid.UUID) (ports.CallRecord, 
 	c := ports.CallRecord{ID: id}
 	err := s.query(ctx, one(&c.RequestID, &c.CredentialID, &c.AgentID, &c.OwnerID, &c.Agent, &c.Owner, &c.Tool, &c.Effect,
 		&c.Resource, &c.Integration, &c.IntegrationID, &c.IntegrationRevision, &c.PolicyRevision, &c.State, &c.Decision,
-		&c.Reason, &c.MatchedRules, &c.SafeSummary, &c.CreatedAt, &c.CompletedAt), `
+		&c.Reason, &c.MatchedRules, &c.SafeSummary, &c.CreatedAt, &c.CompletedAt, &c.DispatchedAt, &c.ReceiptRef), `
 		SELECT c.request_id, c.credential_id, c.agent_id, a.owner_id, a.slug, p.display_name, c.tool, c.effect, c.resource,
 			i.slug, c.integration_id, c.integration_revision, c.policy_revision, c.state, c.decision, c.reason, c.matched_rules,
-			c.safe_summary, c.created_at, c.completed_at
+			c.safe_summary, c.created_at, c.completed_at, c.dispatched_at, c.receipt_ref
 		FROM aegis.calls c
 		JOIN aegis.agents a ON a.tenant_id = c.tenant_id AND a.id = c.agent_id
 		JOIN aegis.people p ON p.tenant_id = a.tenant_id AND p.id = a.owner_id

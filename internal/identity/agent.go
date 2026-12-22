@@ -46,5 +46,5 @@ func (a *Agents) Authenticate(ctx context.Context, bearer string) (model.Caller,
 	if !sameDigest(c.Digest, token.Digest) || c.Revoked || (c.ExpiresAt != nil && !a.now().Before(*c.ExpiresAt)) {
 		return model.Caller{}, ErrUnauthenticated
 	}
-	return model.Caller{AgentID: c.AgentID, AgentSlug: c.AgentSlug, CredentialID: c.ID, Epoch: c.Epoch}, nil
+	return model.Caller{AgentID: c.AgentID, AgentSlug: c.AgentSlug, CredentialID: c.ID, Epoch: c.Epoch, Active: c.Active}, nil
 }

@@ -16,6 +16,7 @@ import (
 	"time"
 	"uuid"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/Bol-F/Aegis/internal/evidence"
@@ -181,7 +182,7 @@ func TestRetries(t *testing.T) {
 		t.Fatalf("a disabled agent learned the stored result: %s", r.body)
 	}
 	l.exec(`UPDATE aegis.agents SET status = 'active'`)
-	l.exec(`UPDATE aegis.calls SET created_at = created_at - interval '25 hours'`)
+	l.rewrite(`UPDATE aegis.calls SET created_at = created_at - interval '25 hours'`)
 	want(t, l.call(closeBody, key), 409, "retry_window_elapsed")
 	if l.calls() != 1 || l.kinds("call.denied") != 1 || l.kinds("request.rejected") != 4 {
 		t.Fatal("a retry changed the stored call or lost a rejection")
@@ -438,8 +439,9 @@ func TestDatabaseRoles(t *testing.T) {
 	l.call(closeBody)
 	ctx := context.Background()
 	tenant := l.config.TenantID.String()
+	conns := map[string]*pgx.Conn{"enforce": l.db.As(t, "enforce"), "manage": l.db.As(t, "manage"), "export": l.db.As(t, "export")}
 	try := func(role, sql string) error {
-		conn := l.db.As(t, role)
+		conn := conns[role]
 		tx, err := conn.Begin(ctx)
 		if err != nil {
 			t.Fatal(err)
@@ -475,9 +477,15 @@ func TestDatabaseRoles(t *testing.T) {
 		`UPDATE aegis.credentials SET revoked_at = NULL`, `UPDATE aegis.memberships SET role = 'operator'`,
 	}
 	refused := map[string][]string{
-		"enforce": {`SELECT * FROM aegis.sessions`, `SELECT * FROM aegis.people`, `SELECT * FROM aegis.events`, `UPDATE aegis.tenants SET generation = 9`, `SELECT 1 FROM aegis.tenants FOR SHARE`},
-		"manage":  {`INSERT INTO aegis.agents SELECT * FROM aegis.agents`, `SELECT * FROM aegis.lock_config_shared()`},
-		"export":  {`SELECT * FROM aegis.credentials`, `SELECT * FROM aegis.sessions`, `SELECT * FROM aegis.people`, `SELECT aegis.append_event('{}', '')`, `SELECT * FROM aegis.lock_head()`},
+		"enforce": {`SELECT * FROM aegis.sessions`, `SELECT * FROM aegis.people`, `SELECT * FROM aegis.events`, `UPDATE aegis.tenants SET generation = 9`, `SELECT 1 FROM aegis.tenants FOR SHARE`,
+			`INSERT INTO aegis.policies SELECT * FROM aegis.policies`, `SELECT * FROM aegis.lock_config_exclusive()`, `SELECT aegis.activate_policy(1)`,
+			`UPDATE aegis.calls SET resource = 'x'`, `UPDATE aegis.agents SET status = 'active'`},
+		"manage": {`UPDATE aegis.agents SET slug = 'x'`, `UPDATE aegis.calls SET state = 'succeeded'`, `UPDATE aegis.tenants SET active_policy_revision = 1`,
+			`SELECT * FROM aegis.lock_config_shared()`, `UPDATE aegis.people SET status = 'active'`, `INSERT INTO aegis.memberships SELECT * FROM aegis.memberships`,
+			`INSERT INTO aegis.integration_revisions SELECT * FROM aegis.integration_revisions`, `UPDATE aegis.integrations SET active_revision = 1`,
+			`INSERT INTO aegis.credentials (tenant_id, id, principal_type, person_id, key_id, digest)
+				SELECT tenant_id, gen_random_uuid(), 'reader', id, repeat('a', 16), decode(repeat('00', 32), 'hex') FROM aegis.people`},
+		"export": {`SELECT * FROM aegis.credentials`, `SELECT * FROM aegis.sessions`, `SELECT * FROM aegis.people`, `SELECT aegis.append_event('{}', '')`, `SELECT * FROM aegis.lock_head()`},
 	}
 	for _, role := range []string{"enforce", "manage", "export"} {
 		for _, sql := range append(everyone, refused[role]...) {
@@ -578,9 +586,21 @@ func TestTenantIsolation(t *testing.T) {
 	}
 	want(t, l.call(closeBody, header("Authorization", "Bearer "+token)), 401, "unauthenticated")
 	// Another tenant's call is not found, not forbidden.
-	foreign := l.count(`WITH x AS (UPDATE aegis.calls SET resource = resource RETURNING 1) SELECT count(*) FROM x`)
-	if foreign != 1 {
-		t.Fatal("setup")
+	mine := l.call(closeBody).json["call_id"].(string)
+	if r := l.status(mine); r.status != 200 || r.json["state"] != "denied" {
+		t.Fatalf("own call: %d %s", r.status, r.body)
+	}
+	theirs := &lab{t: t, db: l.db, config: other, logs: &bytes.Buffer{}}
+	for _, name := range []string{fileEnforcePassword, fileManagePassword, fileExportPassword} {
+		write(t, filepath.Join(other.SecretsDir, name), l.db.Password(name))
+	}
+	theirs.start()
+	want(t, theirs.status(mine), 404, "not_found")
+	b := theirs.signIn()
+	want(t, b.do("GET", "/api/v1/calls/"+mine, ""), 404, "not_found")
+	want(t, b.do("GET", "/api/v1/agents/"+l.agentID("triage-bot"), ""), 404, "not_found")
+	if r := b.do("GET", "/api/v1/agents", ""); len(r.json["items"].([]any)) != 1 || strings.Contains(r.body, l.agentID("triage-bot")) {
+		t.Errorf("the second tenant sees %s", r.body)
 	}
 }
 

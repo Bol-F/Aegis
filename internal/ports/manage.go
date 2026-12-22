@@ -28,6 +28,8 @@ type Session struct {
 	ID        uuid.UUID
 	PersonID  uuid.UUID
 	ExpiresAt time.Time
+	// MFA is set when the provider confirmed a second factor at sign-in.
+	MFA bool
 }
 
 // EventFilter selects ledger rows. After and Before are mutually exclusive.
@@ -78,12 +80,14 @@ type CallRecord struct {
 	SafeSummary         map[string]any
 	CreatedAt           time.Time
 	CompletedAt         *time.Time
+	DispatchedAt        *time.Time
+	ReceiptRef          *string
 }
 
 // SessionTx changes sessions together with their evidence.
 type SessionTx interface {
 	LedgerTx
-	InsertSession(ctx context.Context, id, person uuid.UUID, credential *uuid.UUID, digest []byte, lifetime time.Duration) (expiresAt time.Time, err error)
+	InsertSession(ctx context.Context, id, person uuid.UUID, credential *uuid.UUID, mfa bool, digest []byte, lifetime time.Duration) (expiresAt time.Time, err error)
 	RevokeSession(ctx context.Context, id uuid.UUID) (bool, error)
 }
 
@@ -94,6 +98,8 @@ type SessionStore interface {
 	// refreshes its idle timer.
 	LiveSession(ctx context.Context, digest []byte, idle time.Duration) (Session, error)
 	Person(ctx context.Context, id uuid.UUID) (Person, error)
+	// PersonBySubject resolves a provider identity.
+	PersonBySubject(ctx context.Context, issuer, subject string) (Person, error)
 	InSessionTx(ctx context.Context, fn func(context.Context, SessionTx) error) error
 }
 

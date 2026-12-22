@@ -16,6 +16,7 @@ const usage = `usage: aegis <mode> [flags]
   init         create the secret files for a new installation
   migrate      apply database migrations (owner role)
   seed         create or check the lab configuration (owner role)
+  admin        change people, roles and integrations offline (owner role)
   serve        run the agent and management listeners
   export       write the evidence ledger as JSON Lines (export role)
   verify       check an export offline
@@ -56,6 +57,8 @@ func run(ctx context.Context, args []string) error {
 		return runMigrate(ctx, args)
 	case "seed":
 		return runSeed(ctx, args)
+	case "admin":
+		return runAdmin(ctx, args)
 	case "serve":
 		return runServe(ctx, args)
 	case "export":

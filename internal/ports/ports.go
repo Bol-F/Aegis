@@ -67,6 +67,7 @@ type AgentCredential struct {
 	ID        uuid.UUID
 	AgentID   uuid.UUID
 	AgentSlug string
+	Active    bool // The agent is enabled.
 	Digest    []byte
 	Epoch     int
 	ExpiresAt *time.Time
@@ -149,10 +150,16 @@ type EnforceTx interface {
 	CallByRetryKey(ctx context.Context, agentID uuid.UUID, digest []byte) (model.Call, error)
 	// InsertCall claims the retry key. It returns false if the key exists.
 	InsertCall(ctx context.Context, call model.Call) (bool, error)
+	// Transition moves a call from one state to another and returns false if
+	// the call was not in the expected state.
+	Transition(ctx context.Context, id uuid.UUID, from, to model.CallState, reason model.Reason, receipt *string) (bool, error)
 }
 
 // EnforceStore is the storage used by the agent path.
 type EnforceStore interface {
 	AgentCredential(ctx context.Context, keyID string) (AgentCredential, error)
+	CallForAgent(ctx context.Context, agentID, callID uuid.UUID) (model.Call, error)
+	// StaleDispatches lists calls reserved longer ago than age.
+	StaleDispatches(ctx context.Context, age time.Duration, limit int) ([]model.Call, error)
 	InTx(ctx context.Context, fn func(context.Context, EnforceTx) error) error
 }

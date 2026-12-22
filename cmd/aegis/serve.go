@@ -33,6 +33,7 @@ var bundle embed.FS
 const (
 	enforceConns = 8
 	manageConns  = 3
+	dispatches   = 16
 	// outerLimit bounds unauthenticated work per listener.
 	outerLimit = 128
 )
@@ -47,6 +48,7 @@ func runServe(ctx context.Context, args []string) error {
 		return err
 	}
 	defer app.close()
+	go app.core.Run(ctx)
 	return app.serve(ctx)
 }
 
@@ -56,6 +58,7 @@ type app struct {
 	log        *slog.Logger
 	agent      http.Handler
 	management http.Handler
+	core       *enforce.Service
 	closers    []func()
 }
 
@@ -99,6 +102,10 @@ func build(ctx context.Context, c Config, log *slog.Logger) (*app, error) {
 	if err != nil {
 		return nil, err
 	}
+	targets, err := c.registry(catalog)
+	if err != nil {
+		return nil, err
+	}
 	all, err := postgres.LoadMigrations(migrations.Files)
 	if err != nil {
 		return nil, err
@@ -121,10 +128,11 @@ func build(ctx context.Context, c Config, log *slog.Logger) (*app, error) {
 	metrics := telemetry.New()
 	writer := evidence.NewWriter(c.TenantID, signer)
 	enforceStore := postgres.EnforceStore{DB: enforceDB}
-	core, err := enforce.New(enforce.Config{Tenant: c.TenantID, BindingKey: binding, Deadline: c.deadline()}, enforceStore, catalog, registry, writer, metrics, log)
+	core, err := enforce.New(enforce.Config{Tenant: c.TenantID, BindingKey: binding, Deadline: c.deadline(), Dispatches: dispatches}, enforceStore, targets, registry, writer, metrics, log)
 	if err != nil {
 		return nil, err
 	}
+	a.core = core
 	gw := gateway.New(identity.NewAgents(enforceStore, time.Now), core, catalog, gateway.Limits{Concurrent: c.Limits.Concurrent,
 		PerSecond: c.Limits.AgentPerSecond, Burst: c.Limits.AgentBurst, AuthDeadline: c.deadline()}, metrics)
 	agentMux := http.NewServeMux()
@@ -135,8 +143,15 @@ func build(ctx context.Context, c Config, log *slog.Logger) (*app, error) {
 	if err != nil {
 		return nil, err
 	}
-	server := manage.New(manage.Config{Demo: c.Mode == modeDemo, Secure: c.Management.TLSCert != "", Origins: c.Management.Origins, Deadline: 3 * time.Second},
-		c.TenantSlug, identity.NewSessions(store, writer), store, ready, assets, metrics, log)
+	deps := manage.Deps{Sessions: identity.NewSessions(store, writer), Store: store, Ledger: writer, Catalog: catalog, Registry: registry,
+		Status: connectorStatus(catalog, targets), Ready: ready, Assets: assets, Metrics: metrics, Log: log}
+	if provider, err := c.provider(); err != nil {
+		return nil, err
+	} else if provider != nil {
+		deps.Provider = provider
+	}
+	server := manage.New(manage.Config{Demo: c.Mode == modeDemo, Secure: c.Management.TLSCert != "", Origins: c.Management.Origins,
+		Deadline: 3 * time.Second, Tenant: c.TenantSlug}, deps)
 	a.management = wire.Guard(wire.Limit(server.Routes(), outerLimit, metrics), c.Management.Hosts, metrics, log)
 	ok = true
 	return a, nil

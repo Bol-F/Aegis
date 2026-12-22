@@ -29,27 +29,30 @@ type Config struct {
 	BindingKey []byte
 	// Deadline bounds admission and each evidence transaction.
 	Deadline time.Duration
+	// Dispatches bounds how many target requests may be active at once.
+	Dispatches int
 }
 
 // Service is the enforcement core.
 type Service struct {
-	cfg      Config
-	store    ports.EnforceStore
-	catalog  ports.Catalog
-	registry *rules.Registry
-	ledger   *evidence.Writer
-	metrics  *telemetry.Metrics
-	log      *slog.Logger
-	bindID   string
+	cfg        Config
+	store      ports.EnforceStore
+	connectors ports.Connectors
+	registry   *rules.Registry
+	ledger     *evidence.Writer
+	metrics    *telemetry.Metrics
+	log        *slog.Logger
+	bindID     string
+	slots      chan struct{}
 }
 
 // New returns a Service.
-func New(cfg Config, store ports.EnforceStore, catalog ports.Catalog, registry *rules.Registry, ledger *evidence.Writer, metrics *telemetry.Metrics, log *slog.Logger) (*Service, error) {
-	if len(cfg.BindingKey) != 32 || cfg.Deadline <= 0 || cfg.Tenant == uuid.Nil() {
-		return nil, errors.New("enforcement needs a tenant, a 32-byte binding key and a deadline")
+func New(cfg Config, store ports.EnforceStore, connectors ports.Connectors, registry *rules.Registry, ledger *evidence.Writer, metrics *telemetry.Metrics, log *slog.Logger) (*Service, error) {
+	if len(cfg.BindingKey) != 32 || cfg.Deadline <= 0 || cfg.Dispatches < 1 || cfg.Tenant == uuid.Nil() {
+		return nil, errors.New("enforcement needs a tenant, a 32-byte binding key, a deadline and a dispatch limit")
 	}
-	return &Service{cfg: cfg, store: store, catalog: catalog, registry: registry, ledger: ledger, metrics: metrics, log: log,
-		bindID: evidence.KeyID(cfg.BindingKey)}, nil
+	return &Service{cfg: cfg, store: store, connectors: connectors, registry: registry, ledger: ledger, metrics: metrics, log: log,
+		bindID: evidence.KeyID(cfg.BindingKey), slots: make(chan struct{}, cfg.Dispatches)}, nil
 }
 
 // Request is one validated intent.
@@ -70,6 +73,8 @@ type Result struct {
 	Replayed bool
 	// Output holds approved target fields of a fresh success.
 	Output map[string]any
+	// Target is the time spent waiting for the target.
+	Target time.Duration
 }
 
 // refusal ends a transaction with a rejection that is recorded separately.
@@ -80,7 +85,7 @@ type refusal struct {
 
 func (r *refusal) Error() string { return "refused: " + r.code }
 
-// errPermit means that policy allowed something this release cannot do.
+// errPermit means that policy allowed something that cannot be dispatched.
 var errPermit = errors.New("permit without a dispatch path")
 
 // errUnauthenticated means that a credential stopped being valid.
@@ -89,79 +94,110 @@ var errUnauthenticated = errors.New("credential no longer valid")
 // errPolicy means that no usable policy is active.
 var errPolicy = errors.New("no usable active policy")
 
-// Submit decides one request and records the decision before returning it.
+// admission is the committed outcome of the first transaction.
+type admission struct {
+	Result
+	// permit is set only if this request reserved the dispatch.
+	permit *permit
+}
+
+// Submit decides one request and records the decision before acting on it.
 func (s *Service) Submit(ctx context.Context, caller model.Caller, req Request) Result {
-	ctx, cancel := context.WithTimeout(ctx, s.cfg.Deadline)
+	// Taken before the reservation, so it can only overstate its age.
+	started := time.Now()
+	admitCtx, cancel := context.WithTimeout(ctx, s.cfg.Deadline)
 	defer cancel()
-	var out Result
-	err := s.store.InTx(ctx, func(ctx context.Context, tx ports.EnforceTx) error {
+	var out admission
+	err := s.store.InTx(admitCtx, func(ctx context.Context, tx ports.EnforceTx) error {
 		var err error
 		out, err = s.admit(ctx, tx, caller, req)
 		return err
 	})
+	if out.permit != nil {
+		defer out.permit.release()
+	}
 	if err != nil {
 		return s.fail(ctx, caller, req, err)
 	}
-	return out
+	if out.permit == nil {
+		return out.Result
+	}
+	// The caller may leave now, but a reserved call must still get an outcome.
+	return s.dispatch(context.WithoutCancel(ctx), started, out.permit)
 }
 
-func (s *Service) admit(ctx context.Context, tx ports.EnforceTx, caller model.Caller, req Request) (Result, error) {
+func (s *Service) admit(ctx context.Context, tx ports.EnforceTx, caller model.Caller, req Request) (out admission, err error) {
 	cfg, err := tx.LockConfig(ctx)
 	if err != nil {
-		return Result{}, err
+		return out, err
 	}
 	agent, err := tx.Agent(ctx, caller.AgentID)
 	if err != nil {
-		return Result{}, err
+		return out, err
 	}
 	usable, err := tx.CredentialUsable(ctx, caller.CredentialID)
 	if err != nil {
-		return Result{}, err
+		return out, err
 	}
 	if !usable || agent.Epoch != caller.Epoch {
-		return Result{}, errUnauthenticated
+		return out, errUnauthenticated
 	}
 	integration, err := tx.Integration(ctx, req.IntegrationSlug)
 	if errors.Is(err, ports.ErrNotFound) {
-		return Result{}, &refusal{model.ReasonInvalidRequest, strict.UnknownIntegration}
+		return out, &refusal{model.ReasonInvalidRequest, strict.UnknownIntegration}
 	}
 	if err != nil {
-		return Result{}, err
+		return out, err
 	}
 	fingerprint, err := s.fingerprint(caller.AgentID, integration.ID, req.Tool.Name, req.Args)
 	if err != nil {
-		return Result{}, err
+		return out, err
 	}
 	retry := retryDigest(caller.AgentID, req.RetryKey)
 
 	stored, err := tx.CallByRetryKey(ctx, caller.AgentID, retry)
 	if err == nil {
-		return s.replay(stored, agent, fingerprint, cfg.DatabaseTime)
+		out.Result, err = s.replay(stored, agent, fingerprint, cfg.DatabaseTime)
+		return out, err
 	}
 	if !errors.Is(err, ports.ErrNotFound) {
-		return Result{}, err
+		return out, err
 	}
 
 	if cfg.ActiveRevision == 0 {
-		return Result{}, errPolicy
+		return out, errPolicy
 	}
 	revision, err := tx.Policy(ctx, cfg.ActiveRevision)
 	if errors.Is(err, ports.ErrNotFound) {
-		return Result{}, errPolicy
+		return out, errPolicy
 	}
 	if err != nil {
-		return Result{}, err
+		return out, err
 	}
 	compiled, err := policy.Compile(revision.Content, revision.Digest, s.registry)
 	if err != nil {
-		return Result{}, errPolicy
+		return out, errPolicy
 	}
 	verdict := policy.Verdict{Decision: model.Deny, Reason: model.ReasonAgentInactive}
 	if agent.Active {
 		verdict = compiled.Evaluate(rules.Input{AgentID: agent.ID, IntegrationID: integration.ID, Tool: req.Tool.Name, Resource: req.Args.Resource()}, req.Tool.MinimumDecision)
 	}
-	if verdict.Decision != model.Deny {
-		return Result{}, errPermit
+	state, kind := model.StateDenied, model.KindCallDenied
+	var ready *permit
+	switch verdict.Decision {
+	case model.Deny:
+	case model.Allow:
+		if ready, err = s.prepare(integration, req.Tool); err != nil {
+			return out, err
+		}
+		defer func() {
+			if out.permit == nil {
+				ready.release()
+			}
+		}()
+		state, kind = model.StateDispatching, model.KindCallPermitted
+	default:
+		return out, errPermit
 	}
 	call := model.Call{
 		ID: uuid.New(), AgentID: agent.ID, CredentialID: caller.CredentialID, CredentialEpoch: caller.Epoch,
@@ -169,25 +205,31 @@ func (s *Service) admit(ctx context.Context, tx ports.EnforceTx, caller model.Ca
 		Tool: req.Tool.Name, Effect: req.Tool.Effect, Resource: req.Args.Resource(), Summary: req.Args.Summary(),
 		IntegrationID: integration.ID, IntegrationSlug: integration.Slug, IntegrationRevision: integration.Revision,
 		PolicyRevision: revision.Revision, PolicyDigest: revision.Digest, Generation: cfg.Generation,
-		State: model.StateDenied, Decision: verdict.Decision, Reason: verdict.Reason, MatchedRules: orEmpty(verdict.Matched),
+		State: state, Decision: verdict.Decision, Reason: verdict.Reason, MatchedRules: orEmpty(verdict.Matched),
 		RequestID: req.RequestID,
 	}
 	inserted, err := tx.InsertCall(ctx, call)
 	if err != nil {
-		return Result{}, err
+		return out, err
 	}
 	if !inserted {
 		// A concurrent duplicate committed first. Read it in a new statement.
 		stored, err := tx.CallByRetryKey(ctx, caller.AgentID, retry)
 		if err != nil {
-			return Result{}, err
+			return out, err
 		}
-		return s.replay(stored, agent, fingerprint, cfg.DatabaseTime)
+		out.Result, err = s.replay(stored, agent, fingerprint, cfg.DatabaseTime)
+		return out, err
 	}
-	if err := s.ledger.Append(ctx, tx, callEvent(call, model.KindCallDenied, req.RequestID)); err != nil {
-		return Result{}, err
+	if err := s.ledger.Append(ctx, tx, callEvent(call, kind, req.RequestID)); err != nil {
+		return out, err
 	}
-	return Result{Call: &call}, nil
+	out.Call = &call
+	if ready != nil {
+		ready.bind(s.cfg.Tenant, call, req.Args)
+		out.permit = ready
+	}
+	return out, nil
 }
 
 // replay answers a repeated retry key from the stored call.

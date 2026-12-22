@@ -24,7 +24,7 @@ type meBody struct {
 }
 
 func (s *Server) profile(p identity.Principal) meBody {
-	return meBody{PersonID: p.Person.ID.String(), DisplayName: p.Person.DisplayName, Tenant: s.tenant, Roles: p.Person.Roles,
+	return meBody{PersonID: p.Person.ID.String(), DisplayName: p.Person.DisplayName, Tenant: s.cfg.Tenant, Roles: p.Person.Roles,
 		Demo: s.cfg.Demo, Features: s.features(), CSRFToken: p.CSRF, ExpiresAt: p.ExpiresAt.UTC().Format(model.TimeFormat)}
 }
 
@@ -36,6 +36,9 @@ func (s *Server) methods(w http.ResponseWriter, _ *http.Request) {
 	methods := []string{}
 	if s.cfg.Demo {
 		methods = append(methods, "reader_token")
+	}
+	if s.provider != nil {
+		methods = append(methods, "oidc")
 	}
 	wire.JSON(w, http.StatusOK, map[string]any{"methods": methods, "demo": s.cfg.Demo})
 }

@@ -1,0 +1,181 @@
+package postgres
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"uuid"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/Bol-F/Aegis/internal/model"
+)
+
+// Changes is a desired state for the records that only an offline operator
+// may change. Records that are not named stay as they are.
+type Changes struct {
+	People       []PersonState
+	Integrations []IntegrationState
+}
+
+// PersonState is the complete desired state of one person.
+type PersonState struct {
+	Slug, DisplayName string
+	Issuer, Subject   string
+	Active            bool
+	Roles             []string
+}
+
+// IntegrationState is the desired active revision of one integration.
+type IntegrationState struct {
+	Slug, Connector, TargetRef, TargetLabel string
+	ReadCredential, WriteCredential         string
+	CatalogDigest                           string
+}
+
+// Apply brings the named records to the desired state in one transaction. It
+// returns a short description of each change and records each one.
+func (s OwnerStore) Apply(ctx context.Context, in Changes, record Append) ([]string, error) {
+	var done []string
+	err := s.tx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		if err := lockConfiguration(ctx, tx); err != nil {
+			return err
+		}
+		a := applier{tx: tx, record: func(e model.Event) error {
+			e.ActorType = model.ActorOffline
+			return record(ctx, ledger{tx}, e)
+		}}
+		for _, p := range in.People {
+			if err := a.person(ctx, p); err != nil {
+				return fmt.Errorf("person %s: %w", p.Slug, err)
+			}
+		}
+		for _, i := range in.Integrations {
+			if err := a.integration(ctx, i); err != nil {
+				return fmt.Errorf("integration %s: %w", i.Slug, err)
+			}
+		}
+		done = a.done
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return done, nil
+}
+
+// lockConfiguration serializes with admissions and online changes.
+func lockConfiguration(ctx context.Context, tx pgx.Tx) error {
+	tag, err := tx.Exec(ctx, `UPDATE aegis.tenants SET generation = generation + 1`)
+	if err == nil && tag.RowsAffected() != 1 {
+		return errors.New("the installation has no tenant yet, run seed first")
+	}
+	return err
+}
+
+type applier struct {
+	tx     pgx.Tx
+	record func(model.Event) error
+	done   []string
+}
+
+func (a *applier) note(format string, args ...any) {
+	a.done = append(a.done, fmt.Sprintf(format, args...))
+}
+
+func (a *applier) person(ctx context.Context, p PersonState) error {
+	var id uuid.UUID
+	var name, issuer, subject string
+	var active bool
+	err := a.tx.QueryRow(ctx, `SELECT id, display_name, status = 'active', coalesce(oidc_issuer, ''), coalesce(oidc_subject, '') FROM aegis.people WHERE slug = $1`, p.Slug).
+		Scan(&id, &name, &active, &issuer, &subject)
+	status := map[bool]string{true: "active", false: "disabled"}[p.Active]
+	summary := func(fields map[string]any) map[string]any { fields["person_id"] = id.String(); return fields }
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		id = uuid.New()
+		if _, err := a.tx.Exec(ctx, `INSERT INTO aegis.people (tenant_id, id, slug, display_name, status, oidc_issuer, oidc_subject)
+			VALUES (aegis.current_tenant(), $1, $2, $3, $4, nullif($5, ''), nullif($6, ''))`, id, p.Slug, p.DisplayName, status, p.Issuer, p.Subject); err != nil {
+			return err
+		}
+		a.note("added person %s", p.Slug)
+	case err != nil:
+		return err
+	case name != p.DisplayName || active != p.Active || issuer != p.Issuer || subject != p.Subject:
+		if _, err := a.tx.Exec(ctx, `UPDATE aegis.people SET display_name = $2, status = $3, oidc_issuer = nullif($4, ''), oidc_subject = nullif($5, '') WHERE id = $1`,
+			id, p.DisplayName, status, p.Issuer, p.Subject); err != nil {
+			return err
+		}
+		// An existing session must not survive a changed identity or status.
+		if _, err := a.tx.Exec(ctx, `UPDATE aegis.sessions SET revoked_at = clock_timestamp() WHERE person_id = $1 AND revoked_at IS NULL`, id); err != nil {
+			return err
+		}
+		a.note("changed person %s", p.Slug)
+		if err := a.record(model.Event{Kind: model.KindMembershipChanged, SafeSummary: summary(map[string]any{"status": status})}); err != nil {
+			return err
+		}
+	}
+	var current []string
+	if err := a.tx.QueryRow(ctx, `SELECT array(SELECT role FROM aegis.memberships WHERE person_id = $1 AND status = 'active')`, id).Scan(&current); err != nil {
+		return err
+	}
+	set := func(role, status string) error {
+		if _, err := a.tx.Exec(ctx, `INSERT INTO aegis.memberships (tenant_id, person_id, role, status) VALUES (aegis.current_tenant(), $1, $2, $3)
+			ON CONFLICT (tenant_id, person_id, role) DO UPDATE SET status = excluded.status, updated_at = clock_timestamp()`, id, role, status); err != nil {
+			return err
+		}
+		a.note("%s role %s for %s", status, role, p.Slug)
+		return a.record(model.Event{Kind: model.KindMembershipChanged, SafeSummary: summary(map[string]any{"role": role, "status": status})})
+	}
+	for _, role := range p.Roles {
+		if !slices.Contains(current, role) {
+			if err := set(role, "active"); err != nil {
+				return err
+			}
+		}
+	}
+	for _, role := range current {
+		if !slices.Contains(p.Roles, role) {
+			if err := set(role, "revoked"); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func (a *applier) integration(ctx context.Context, i IntegrationState) error {
+	var id uuid.UUID
+	var revision int
+	var now IntegrationState
+	err := a.tx.QueryRow(ctx, `SELECT i.id, r.revision, i.slug, r.connector, r.target_ref, r.target_label, coalesce(r.read_credential, ''), coalesce(r.write_credential, ''), r.catalog_digest
+		FROM aegis.integrations i JOIN aegis.integration_revisions r ON r.tenant_id = i.tenant_id AND r.integration_id = i.id AND r.revision = i.active_revision
+		WHERE i.slug = $1`, i.Slug).
+		Scan(&id, &revision, &now.Slug, &now.Connector, &now.TargetRef, &now.TargetLabel, &now.ReadCredential, &now.WriteCredential, &now.CatalogDigest)
+	fresh := errors.Is(err, pgx.ErrNoRows)
+	if err != nil && !fresh {
+		return err
+	}
+	if !fresh && now == i {
+		return nil
+	}
+	if fresh {
+		id = uuid.New()
+		if _, err := a.tx.Exec(ctx, `INSERT INTO aegis.integrations (tenant_id, id, slug, active_revision) VALUES (aegis.current_tenant(), $1, $2, 1)`, id, i.Slug); err != nil {
+			return err
+		}
+	}
+	revision++
+	if _, err := a.tx.Exec(ctx, `INSERT INTO aegis.integration_revisions (tenant_id, integration_id, revision, connector, target_ref, target_label, read_credential, write_credential, catalog_digest)
+		VALUES (aegis.current_tenant(), $1, $2, $3, $4, $5, nullif($6, ''), nullif($7, ''), $8)`,
+		id, revision, i.Connector, i.TargetRef, i.TargetLabel, i.ReadCredential, i.WriteCredential, i.CatalogDigest); err != nil {
+		return err
+	}
+	if _, err := a.tx.Exec(ctx, `UPDATE aegis.integrations SET active_revision = $2 WHERE id = $1`, id, revision); err != nil {
+		return err
+	}
+	a.note("integration %s is now revision %d", i.Slug, revision)
+	return a.record(model.Event{Kind: model.KindIntegrationChanged, IntegrationID: &id, IntegrationRevision: &revision,
+		SafeSummary: map[string]any{"connector": i.Connector, "target_ref": i.TargetRef, "read_credential": i.ReadCredential, "write_credential": i.WriteCredential}})
+}

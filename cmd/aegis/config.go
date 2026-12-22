@@ -32,6 +32,9 @@ type Config struct {
 	Agent      ListenerConfig `json:"agent_listener"`
 	Management ListenerConfig `json:"management_listener"`
 	Limits     LimitsConfig   `json:"limits"`
+	// Targets are the approved destinations by name.
+	Targets map[string]TargetConfig `json:"targets"`
+	OIDC    *OIDCConfig             `json:"oidc"`
 }
 
 // DatabaseConfig locates PostgreSQL. Role names are fixed.
@@ -120,7 +123,12 @@ func (c *Config) validate() error {
 			return err
 		}
 	}
-	return nil
+	for name, t := range c.Targets {
+		if _, err := c.networks(name, t); err != nil {
+			return err
+		}
+	}
+	return c.validateOIDC()
 }
 
 func (c *Config) validateListener(name string, l ListenerConfig) error {

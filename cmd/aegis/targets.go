@@ -1,0 +1,190 @@
+package main
+
+import (
+	"crypto/x509"
+	"errors"
+	"fmt"
+	"net"
+	"net/netip"
+	"net/url"
+	"os"
+	"slices"
+	"strings"
+
+	"github.com/Bol-F/Aegis/internal/connectors"
+	"github.com/Bol-F/Aegis/internal/identity"
+	"github.com/Bol-F/Aegis/internal/ports"
+)
+
+// TargetConfig is one approved destination. Integration revisions in the
+// database refer to it and to its credentials by name only.
+type TargetConfig struct {
+	Origin string `json:"origin"`
+	// RootCA is a PEM file with the only trusted issuers.
+	RootCA string `json:"root_ca"`
+	// Networks are the only address ranges that may be dialed.
+	Networks []string `json:"networks"`
+	// Credentials maps names to files in secrets_dir.
+	Credentials map[string]string `json:"credentials"`
+}
+
+// OIDCConfig is the pre-registered browser client.
+type OIDCConfig struct {
+	Issuer           string   `json:"issuer"`
+	ClientID         string   `json:"client_id"`
+	ClientSecretFile string   `json:"client_secret_file"`
+	RedirectURL      string   `json:"redirect_url"`
+	Algorithms       []string `json:"algorithms"`
+	RootCA           string   `json:"root_ca"`
+	// ConnectTo is accepted in demo mode only. See identity.HTTPConfig.
+	ConnectTo string `json:"connect_to"`
+}
+
+var signatureAlgorithms = []string{"RS256", "RS384", "RS512", "PS256", "PS384", "PS512", "ES256", "ES384", "ES512", "EdDSA"}
+
+func loopbackHost(host string) bool {
+	ip := net.ParseIP(host)
+	return host == "localhost" || (ip != nil && ip.IsLoopback())
+}
+
+// validateIssuer allows plain HTTP only for the local lab.
+func (c *Config) validateIssuer(name, issuer, connectTo string, algorithms []string) error {
+	u, err := url.Parse(issuer)
+	if err != nil || u.Host == "" || (u.Scheme != "https" && (c.Mode != modeDemo || u.Scheme != "http" || !loopbackHost(u.Hostname()))) {
+		return fmt.Errorf("%s issuer must use HTTPS, or HTTP on a loopback name in demo mode", name)
+	}
+	if connectTo != "" && c.Mode != modeDemo {
+		return fmt.Errorf("%s connect_to is only for demo mode", name)
+	}
+	if len(algorithms) == 0 {
+		return fmt.Errorf("%s needs pinned algorithms", name)
+	}
+	for _, a := range algorithms {
+		if !slices.Contains(signatureAlgorithms, a) {
+			return fmt.Errorf("%s accepts only asymmetric signature algorithms", name)
+		}
+	}
+	return nil
+}
+
+func (c *Config) validateOIDC() error {
+	o := c.OIDC
+	if o == nil {
+		if c.Mode == modePilot {
+			return errors.New("pilot mode needs oidc")
+		}
+		return nil
+	}
+	if err := c.validateIssuer("oidc", o.Issuer, o.ConnectTo, o.Algorithms); err != nil {
+		return err
+	}
+	u, err := url.Parse(o.RedirectURL)
+	if err != nil || u.Path != "/auth/callback" || u.RawQuery != "" || !slices.Contains(c.Management.Origins, u.Scheme+"://"+u.Host) {
+		return errors.New("oidc redirect_url must be /auth/callback on an accepted management origin")
+	}
+	if o.ClientID == "" || o.ClientSecretFile == "" {
+		return errors.New("oidc needs client_id and client_secret_file")
+	}
+	return nil
+}
+
+func (c *Config) networks(name string, t TargetConfig) ([]netip.Prefix, error) {
+	var out []netip.Prefix
+	for _, text := range t.Networks {
+		p, err := netip.ParsePrefix(text)
+		if err != nil || p != p.Masked() {
+			return nil, fmt.Errorf("target %s has an invalid network", name)
+		}
+		if p.Bits() == 0 || (c.Mode == modePilot && p.Overlaps(netip.MustParsePrefix("127.0.0.0/8"))) || (c.Mode == modePilot && p.Contains(netip.IPv6Loopback())) {
+			return nil, fmt.Errorf("target %s may not allow every address or loopback", name)
+		}
+		out = append(out, p)
+	}
+	return out, nil
+}
+
+func pool(path string) (*x509.CertPool, error) {
+	if path == "" {
+		return nil, nil
+	}
+	pem, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("certificate file %s is not readable", path)
+	}
+	roots := x509.NewCertPool()
+	if !roots.AppendCertsFromPEM(pem) {
+		return nil, fmt.Errorf("certificate file %s holds no certificate", path)
+	}
+	return roots, nil
+}
+
+// plainName keeps configured file names inside the secrets directory.
+func plainName(name string) bool {
+	return name != "" && !strings.ContainsAny(name, `/\:`) && !strings.HasPrefix(name, ".")
+}
+
+func (c *Config) registry(catalog *connectors.Catalog) (*connectors.Registry, error) {
+	targets := map[string]connectors.Target{}
+	for name, t := range c.Targets {
+		networks, err := c.networks(name, t)
+		if err != nil {
+			return nil, err
+		}
+		roots, err := pool(t.RootCA)
+		if err != nil {
+			return nil, err
+		}
+		credentials := map[string]string{}
+		for credential, file := range t.Credentials {
+			if !plainName(file) {
+				return nil, fmt.Errorf("target %s names a credential file outside secrets_dir", name)
+			}
+			if credentials[credential], err = c.secret(file); err != nil {
+				return nil, err
+			}
+		}
+		targets[name] = connectors.Target{Origin: t.Origin, RootCAs: roots, Networks: networks, Credentials: credentials}
+	}
+	return connectors.NewRegistry(catalog, targets)
+}
+
+func (c *Config) provider() (*identity.Provider, error) {
+	if c.OIDC == nil {
+		return nil, nil
+	}
+	if !plainName(c.OIDC.ClientSecretFile) {
+		return nil, errors.New("oidc client_secret_file must be a name in secrets_dir")
+	}
+	secret, err := c.secret(c.OIDC.ClientSecretFile)
+	if err != nil {
+		return nil, err
+	}
+	roots, err := pool(c.OIDC.RootCA)
+	if err != nil {
+		return nil, err
+	}
+	return identity.NewProvider(identity.ProviderConfig{Issuer: c.OIDC.Issuer, ClientID: c.OIDC.ClientID, ClientSecret: secret,
+		RedirectURL: c.OIDC.RedirectURL, Algorithms: c.OIDC.Algorithms, HTTP: identity.HTTPConfig{RootCAs: roots, ConnectTo: c.OIDC.ConnectTo}})
+}
+
+// connectorStatus describes an integration without giving access to it.
+func connectorStatus(catalog *connectors.Catalog, registry *connectors.Registry) func(ports.Integration) ports.ConnectorStatus {
+	return func(in ports.Integration) ports.ConnectorStatus {
+		out := ports.ConnectorStatus{}
+		for _, t := range catalog.Tools() {
+			out.DispatchEnabled = out.DispatchEnabled || registry.Enabled(in, t.Name)
+		}
+		describe := func(name string) string {
+			switch {
+			case in.Connector == connectors.DisabledKind || name == "":
+				return "not_required"
+			case registry.Credential(in.TargetRef, name):
+				return "configured"
+			default:
+				return "missing"
+			}
+		}
+		out.ReadCredential, out.WriteCredential = describe(in.ReadCredential), describe(in.WriteCredential)
+		return out
+	}
+}

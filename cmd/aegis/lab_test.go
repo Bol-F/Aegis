@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	json "encoding/json/v2"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -204,6 +205,45 @@ func (l *lab) exec(sql string, args ...any) {
 	if _, err := l.db.Admin(l.t).Exec(context.Background(), sql, args...); err != nil {
 		l.t.Fatal(err)
 	}
+}
+
+// rewrite changes stored history, which the database forbids to every role that
+// Aegis uses.
+func (l *lab) rewrite(sql string, args ...any) {
+	l.t.Helper()
+	ctx := context.Background()
+	tx, err := l.db.Admin(l.t).Begin(ctx)
+	if err == nil {
+		if _, err = tx.Exec(ctx, `SET LOCAL session_replication_role = replica`); err == nil {
+			_, err = tx.Exec(ctx, sql, args...)
+		}
+	}
+	if err = errors.Join(err, tx.Commit(ctx)); err != nil {
+		l.t.Fatal(err)
+	}
+}
+
+// status asks for a stored call as the lab agent.
+func (l *lab) status(id string, change ...func(*http.Request)) reply {
+	l.t.Helper()
+	r := httptest.NewRequest(http.MethodGet, "http://"+agentHost+"/v1/calls/"+id, nil)
+	r.Header.Set("Authorization", "Bearer "+l.secret(fileAgentToken))
+	for _, f := range change {
+		f(r)
+	}
+	rec := httptest.NewRecorder()
+	l.app.agent.ServeHTTP(rec, r)
+	return read(rec)
+}
+
+// agentID returns the ID of one of this tenant's agents.
+func (l *lab) agentID(slug string) string {
+	l.t.Helper()
+	var id string
+	if err := l.db.Admin(l.t).QueryRow(context.Background(), `SELECT id::text FROM aegis.agents WHERE slug = $1 AND tenant_id = $2`, slug, l.config.TenantID).Scan(&id); err != nil {
+		l.t.Fatal(err)
+	}
+	return id
 }
 
 func (l *lab) kinds(kind string) int {

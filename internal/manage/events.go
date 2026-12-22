@@ -243,7 +243,7 @@ func (s *Server) callDetail(r *http.Request, p identity.Principal, id uuid.UUID)
 		CompletedAt: stampPtr(c.CompletedAt), State: c.State, Decision: c.Decision, Reason: c.Reason, Agent: c.Agent, AgentID: c.AgentID,
 		Owner: c.Owner, Tool: c.Tool, Effect: c.Effect, Resource: c.Resource, IntegrationID: c.Integration,
 		IntegrationRevision: c.IntegrationRevision, PolicyRevision: model.RevisionLabel(c.PolicyRevision), MatchedRules: c.MatchedRules,
-		SafeSummary: c.SafeSummary, Verification: verificationBody{Status: "none"}, Events: []timelineEvent{}}
+		SafeSummary: c.SafeSummary, DispatchReserved: c.DispatchedAt != nil, TargetReceiptRef: c.ReceiptRef, Verification: verificationBody{Status: "none"}, Events: []timelineEvent{}}
 	for _, e := range page.Items {
 		row, rec, err := project(e)
 		if err != nil {

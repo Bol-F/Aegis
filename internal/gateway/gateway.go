@@ -30,6 +30,7 @@ const BodyLimit = 16 << 10
 type Enforcer interface {
 	Submit(ctx context.Context, caller model.Caller, req enforce.Request) enforce.Result
 	Reject(ctx context.Context, caller model.Caller, request uuid.UUID, code string)
+	Status(ctx context.Context, caller model.Caller, id uuid.UUID) (model.Call, error)
 }
 
 // Authenticator verifies agent tokens.
@@ -70,6 +71,7 @@ func (g *Gateway) Register(mux *http.ServeMux) {
 		w.Header().Set("Allow", http.MethodPost)
 		wire.Fail(w, http.StatusMethodNotAllowed, model.ReasonMethodNotAllowed)
 	})
+	mux.HandleFunc("GET /v1/calls/{call_id}", g.getCall)
 	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
 		wire.Fail(w, http.StatusNotFound, model.ReasonNotFound)
 	})
@@ -112,7 +114,39 @@ func (g *Gateway) authenticate(w http.ResponseWriter, r *http.Request) (caller m
 	}
 }
 
+// getCall returns the safe status of the caller's own call.
+func (g *Gateway) getCall(w http.ResponseWriter, r *http.Request) {
+	caller, release, ok := g.authenticate(w, r)
+	if !ok {
+		return
+	}
+	defer release()
+	if !caller.Active {
+		wire.Fail(w, http.StatusForbidden, model.ReasonAgentInactive)
+		return
+	}
+	id, err := parseUUID(r.PathValue("call_id"))
+	if err != nil {
+		wire.Fail(w, http.StatusNotFound, model.ReasonNotFound)
+		return
+	}
+	call, err := g.enforce.Status(r.Context(), caller, id)
+	switch {
+	case errors.Is(err, ports.ErrNotFound):
+		wire.Fail(w, http.StatusNotFound, model.ReasonNotFound)
+	case errors.Is(err, ports.ErrBusy):
+		g.metrics.Count(telemetry.Overloaded)
+		wire.Fail(w, http.StatusServiceUnavailable, model.ReasonOverloaded)
+	case err != nil:
+		g.metrics.Count(telemetry.StorageUnavailable)
+		wire.Fail(w, http.StatusServiceUnavailable, model.ReasonStorageUnavailable)
+	default:
+		wire.JSON(w, http.StatusOK, describe(call))
+	}
+}
+
 func (g *Gateway) postCall(w http.ResponseWriter, r *http.Request) {
+	started := time.Now()
 	body, err := wire.ReadJSON(w, r, BodyLimit)
 	if err != nil {
 		g.metrics.Count(telemetry.BodyRefused)
@@ -137,7 +171,9 @@ func (g *Gateway) postCall(w http.ResponseWriter, r *http.Request) {
 		wire.Fail(w, http.StatusBadRequest, model.ReasonInvalidRequest)
 		return
 	}
-	g.answer(w, g.enforce.Submit(r.Context(), caller, req))
+	res := g.enforce.Submit(r.Context(), caller, req)
+	g.answer(w, res)
+	g.metrics.Observe(time.Since(started), res.Target)
 }
 
 var (
@@ -200,6 +236,10 @@ type callBody struct {
 	Result         map[string]any  `json:"result,omitempty"`
 }
 
+func describe(c model.Call) callBody {
+	return callBody{CallID: c.ID, Decision: c.Decision, State: c.State, Reason: c.Reason, PolicyRevision: model.RevisionLabel(c.PolicyRevision)}
+}
+
 func (g *Gateway) answer(w http.ResponseWriter, res enforce.Result) {
 	if res.Call == nil {
 		if res.Reason == model.ReasonUnauthenticated {
@@ -209,9 +249,10 @@ func (g *Gateway) answer(w http.ResponseWriter, res enforce.Result) {
 		wire.Fail(w, RefusalStatus(res.Reason), res.Reason)
 		return
 	}
-	c := res.Call
-	wire.JSON(w, CallStatus(c.State), callBody{CallID: c.ID, Decision: c.Decision, State: c.State, Reason: c.Reason,
-		PolicyRevision: model.RevisionLabel(c.PolicyRevision), Replayed: res.Replayed && c.State != model.StateDenied, Result: res.Output})
+	body := describe(*res.Call)
+	// A repeated denial is identical to the first one.
+	body.Replayed, body.Result = res.Replayed && res.Call.State != model.StateDenied, res.Output
+	wire.JSON(w, CallStatus(*res.Call), body)
 }
 
 // RefusalStatus maps a refusal without a stored decision.
@@ -230,11 +271,33 @@ func RefusalStatus(reason model.Reason) int {
 	}
 }
 
-// CallStatus maps a stored call state.
-func CallStatus(state model.CallState) int {
-	switch state {
+// CallStatus maps a stored call to the documented HTTP status.
+func CallStatus(c model.Call) int {
+	switch c.State {
 	case model.StateDenied:
 		return http.StatusForbidden
+	case model.StateSucceeded:
+		return http.StatusOK
+	case model.StateDispatching:
+		switch c.Reason {
+		case model.ReasonOutcomeUnknown:
+			return http.StatusGatewayTimeout
+		case model.ReasonStorageUnavailable:
+			return http.StatusServiceUnavailable
+		}
+		return http.StatusAccepted
+	case model.StateFailed:
+		switch c.Reason {
+		case model.ReasonTargetTimeout:
+			return http.StatusGatewayTimeout
+		case model.ReasonTargetConflict:
+			return http.StatusConflict
+		}
+		return http.StatusBadGateway
+	case model.StateAbandoned:
+		return http.StatusBadGateway
+	case model.StateUnknown:
+		return http.StatusGatewayTimeout
 	default:
 		return http.StatusServiceUnavailable
 	}

@@ -2,11 +2,11 @@ package identity
 
 import (
 	"context"
-	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
+	"slices"
 	"time"
 	"uuid"
 
@@ -43,6 +43,8 @@ type Principal struct {
 	ExpiresAt time.Time
 	// CSRF is derived from the session cookie and is safe to give to its owner.
 	CSRF string
+	// MFA reports that the provider confirmed a second factor at sign-in.
+	MFA bool
 }
 
 // Has reports whether the person holds any of the roles.
@@ -73,11 +75,44 @@ func (s *Sessions) SignInWithReaderToken(ctx context.Context, request uuid.UUID,
 	if !sameDigest(c.Digest, token.Digest) || !c.Usable {
 		return "", p, ErrUnauthenticated
 	}
-	return s.Open(ctx, request, c.PersonID, &c.ID)
+	return s.Open(ctx, request, c.PersonID, &c.ID, false)
+}
+
+// ErrMFARequired means that every role of the person needs a second factor.
+var ErrMFARequired = errors.New("a second factor is required")
+
+// ErrNotProvisioned means that a valid provider account has no access here.
+var ErrNotProvisioned = errors.New("no membership")
+
+// SignInWithProvider starts a session for a verified provider identity.
+func (s *Sessions) SignInWithProvider(ctx context.Context, request uuid.UUID, subject Subject) (cookie string, p Principal, err error) {
+	who, err := s.store.PersonBySubject(ctx, subject.Issuer, subject.ID)
+	if errors.Is(err, ports.ErrNotFound) || (err == nil && (!who.Active || len(who.Roles) == 0)) {
+		return "", p, ErrNotProvisioned
+	}
+	if err != nil {
+		return "", p, err
+	}
+	if len(effective(who.Roles, subject.MFA)) == 0 {
+		return "", p, ErrMFARequired
+	}
+	return s.Open(ctx, request, who.ID, nil, subject.MFA)
+}
+
+// strongRoles need a second factor at the provider.
+var strongRoles = []string{"operator", "reviewer"}
+
+// effective drops the roles that a session without a second factor may not use.
+func effective(roles []string, mfa bool) []string {
+	if mfa {
+		return roles
+	}
+	return slices.DeleteFunc(slices.Clone(roles), func(r string) bool { return slices.Contains(strongRoles, r) })
 }
 
 // Open starts a session for a verified person who has at least one role.
-func (s *Sessions) Open(ctx context.Context, request, person uuid.UUID, credential *uuid.UUID) (cookie string, p Principal, err error) {
+// mfa records that the provider confirmed a second factor.
+func (s *Sessions) Open(ctx context.Context, request, person uuid.UUID, credential *uuid.UUID, mfa bool) (cookie string, p Principal, err error) {
 	who, err := s.store.Person(ctx, person)
 	if errors.Is(err, ports.ErrNotFound) || (err == nil && (!who.Active || len(who.Roles) == 0)) {
 		return "", p, ErrUnauthenticated
@@ -85,13 +120,12 @@ func (s *Sessions) Open(ctx context.Context, request, person uuid.UUID, credenti
 	if err != nil {
 		return "", p, err
 	}
-	var secret [32]byte
-	_, _ = rand.Read(secret[:]) // crypto/rand.Read never returns an error.
-	cookie = base64.RawURLEncoding.EncodeToString(secret[:])
-	p = Principal{Person: who, SessionID: uuid.New(), CSRF: csrf(cookie)}
+	who.Roles = effective(who.Roles, mfa)
+	cookie = random()
+	p = Principal{Person: who, SessionID: uuid.New(), CSRF: csrf(cookie), MFA: mfa}
 	err = s.store.InSessionTx(ctx, func(ctx context.Context, tx ports.SessionTx) error {
 		var err error
-		if p.ExpiresAt, err = tx.InsertSession(ctx, p.SessionID, person, credential, digest(cookie), SessionLifetime); err != nil {
+		if p.ExpiresAt, err = tx.InsertSession(ctx, p.SessionID, person, credential, mfa, digest(cookie), SessionLifetime); err != nil {
 			return err
 		}
 		return s.ledger.Append(ctx, tx, sessionEvent(model.KindSessionOpened, request, person, credential))
@@ -121,7 +155,10 @@ func (s *Sessions) Authenticate(ctx context.Context, cookie string) (Principal, 
 	if err != nil {
 		return Principal{}, err
 	}
-	return Principal{Person: who, SessionID: session.ID, ExpiresAt: session.ExpiresAt, CSRF: csrf(cookie)}, nil
+	if who.Roles = effective(who.Roles, session.MFA); len(who.Roles) == 0 {
+		return Principal{}, ErrUnauthenticated
+	}
+	return Principal{Person: who, SessionID: session.ID, ExpiresAt: session.ExpiresAt, CSRF: csrf(cookie), MFA: session.MFA}, nil
 }
 
 // Close revokes the current session.

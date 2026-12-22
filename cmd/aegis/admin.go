@@ -1,0 +1,153 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"os"
+	"regexp"
+	"slices"
+
+	"github.com/Bol-F/Aegis/internal/connectors"
+	"github.com/Bol-F/Aegis/internal/connectors/tickets"
+	"github.com/Bol-F/Aegis/internal/evidence"
+	"github.com/Bol-F/Aegis/internal/postgres"
+	"github.com/Bol-F/Aegis/internal/strict"
+)
+
+const adminUsage = `usage: aegis admin apply --file <changes.json> [--config <aegis.json>]
+
+  apply  bring people, roles and integrations to the state in the file
+
+These changes need the database owner and the signing key. Run them offline.`
+
+func runAdmin(ctx context.Context, args []string) error {
+	if len(args) == 0 {
+		return &exitError{2, errors.New(adminUsage)}
+	}
+	switch args[0] {
+	case "apply":
+		return runApply(ctx, args[1:])
+	default:
+		return &exitError{2, errors.New(adminUsage)}
+	}
+}
+
+// changesFile is the reviewed input of admin apply.
+type changesFile struct {
+	People []struct {
+		Slug        string   `json:"slug"`
+		DisplayName string   `json:"display_name"`
+		Issuer      string   `json:"issuer"`
+		Subject     string   `json:"subject"`
+		Status      string   `json:"status"`
+		Roles       []string `json:"roles"`
+	} `json:"people"`
+	Integrations []struct {
+		Slug            string `json:"slug"`
+		Connector       string `json:"connector"`
+		TargetRef       string `json:"target_ref"`
+		TargetLabel     string `json:"target_label"`
+		ReadCredential  string `json:"read_credential"`
+		WriteCredential string `json:"write_credential"`
+	} `json:"integrations"`
+}
+
+var (
+	slugFormat = regexp.MustCompile(`^[a-z][a-z0-9-]{1,62}$`)
+	roleNames  = []string{"analyst", "developer", "reviewer", "operator"}
+)
+
+func (f changesFile) check(catalogDigest string) (postgres.Changes, error) {
+	var out postgres.Changes
+	for _, p := range f.People {
+		if !slugFormat.MatchString(p.Slug) || p.DisplayName == "" || len(p.DisplayName) > 80 || (p.Status != "active" && p.Status != "disabled") || (p.Issuer == "") != (p.Subject == "") {
+			return out, fmt.Errorf("person %q needs a slug, a display name, a status and both or neither of issuer and subject", p.Slug)
+		}
+		for i, r := range p.Roles {
+			if !slices.Contains(roleNames, r) || slices.Contains(p.Roles[:i], r) {
+				return out, fmt.Errorf("person %s has an unknown or repeated role", p.Slug)
+			}
+		}
+		// Whoever configures access must not also approve its use.
+		if slices.Contains(p.Roles, "operator") && slices.Contains(p.Roles, "reviewer") {
+			return out, fmt.Errorf("person %s cannot be both operator and reviewer", p.Slug)
+		}
+		out.People = append(out.People, postgres.PersonState{Slug: p.Slug, DisplayName: p.DisplayName, Issuer: p.Issuer, Subject: p.Subject, Active: p.Status == "active", Roles: p.Roles})
+	}
+	for _, i := range f.Integrations {
+		if !slugFormat.MatchString(i.Slug) || i.TargetRef == "" || i.TargetLabel == "" || (i.Connector != tickets.Kind && i.Connector != connectors.DisabledKind) {
+			return out, fmt.Errorf("integration %q needs a slug, a target, a label and a known connector", i.Slug)
+		}
+		if i.ReadCredential != "" && i.ReadCredential == i.WriteCredential {
+			return out, fmt.Errorf("integration %s must use different read and write credentials", i.Slug)
+		}
+		out.Integrations = append(out.Integrations, postgres.IntegrationState{Slug: i.Slug, Connector: i.Connector, TargetRef: i.TargetRef, TargetLabel: i.TargetLabel,
+			ReadCredential: i.ReadCredential, WriteCredential: i.WriteCredential, CatalogDigest: catalogDigest})
+	}
+	return out, nil
+}
+
+func runApply(ctx context.Context, args []string) error {
+	var path, config string
+	if err := flags("admin apply", args, func(fs *flag.FlagSet) {
+		fs.StringVar(&config, "config", "/etc/aegis/aegis.json", "configuration file")
+		fs.StringVar(&path, "file", "", "file with the desired records")
+	}); err != nil {
+		return err
+	}
+	c, err := loadConfig(config)
+	if err != nil {
+		return err
+	}
+	done, err := apply(ctx, c, path)
+	if err != nil {
+		return err
+	}
+	for _, line := range done {
+		fmt.Println(line)
+	}
+	fmt.Printf("%d changes\n", len(done))
+	return nil
+}
+
+func apply(ctx context.Context, c Config, path string) ([]string, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, errors.New("the changes file is not readable")
+	}
+	var file changesFile
+	if err := strict.Decode(data, &file); err != nil {
+		return nil, fmt.Errorf("changes file: %w", err)
+	}
+	catalog, err := connectors.NewCatalog()
+	if err != nil {
+		return nil, err
+	}
+	changes, err := file.check(catalog.Digest())
+	if err != nil {
+		return nil, err
+	}
+	store, writer, closeDB, err := c.owner(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer closeDB()
+	ctx, cancel := context.WithTimeout(ctx, maintenanceTimeout)
+	defer cancel()
+	return store.Apply(ctx, changes, writer.Append)
+}
+
+// owner opens the owner role together with the signing key.
+func (c *Config) owner(ctx context.Context) (postgres.OwnerStore, *evidence.Writer, func(), error) {
+	signer, err := c.signer()
+	if err != nil {
+		return postgres.OwnerStore{}, nil, nil, err
+	}
+	db, err := c.open(ctx, roleOwner, fileOwnerPassword, 1, maintenanceTimeout)
+	if err != nil {
+		return postgres.OwnerStore{}, nil, nil, err
+	}
+	return postgres.OwnerStore{DB: db}, evidence.NewWriter(c.TenantID, signer), db.Close, nil
+}
