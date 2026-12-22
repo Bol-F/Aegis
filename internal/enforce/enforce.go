@@ -321,10 +321,10 @@ func (s *Service) fail(ctx context.Context, caller model.Caller, req Request, er
 		s.log.Error("policy permitted a call that cannot be dispatched", "request_id", req.RequestID)
 		return Result{Reason: model.ReasonDispatchDisabled}
 	}
-	return Result{Reason: s.storageReason(req.RequestID, err)}
+	return Result{Reason: s.storageReason(ctx, req.RequestID, err)}
 }
 
-func (s *Service) storageReason(request uuid.UUID, err error) model.Reason {
+func (s *Service) storageReason(ctx context.Context, request uuid.UUID, err error) model.Reason {
 	switch {
 	case errors.Is(err, ports.ErrBusy):
 		s.metrics.Count(telemetry.Overloaded)
@@ -332,6 +332,8 @@ func (s *Service) storageReason(request uuid.UUID, err error) model.Reason {
 	case errors.Is(err, ports.ErrCommitUncertain):
 		s.metrics.Count(telemetry.CommitUncertain)
 		s.log.Error("commit outcome uncertain", "request_id", request)
+	case errors.Is(err, ports.ErrUnavailable) && errors.Is(ctx.Err(), context.Canceled):
+		// The caller left before anything was committed. The database is fine.
 	case errors.Is(err, ports.ErrUnavailable):
 		s.metrics.Count(telemetry.StorageUnavailable)
 		s.log.Warn("storage unavailable", "request_id", request)

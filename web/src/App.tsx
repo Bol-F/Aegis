@@ -41,7 +41,7 @@ export function App() {
         </main>
       );
     case 'signed-out':
-      return <SignInScreen notice={state.notice} />;
+      return <SignInScreen notice={state.notice} draftLost={state.draftLost} />;
     case 'signed-in':
       // A new key for each session throws away every piece of component state.
       return (

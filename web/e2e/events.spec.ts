@@ -225,7 +225,7 @@ test('offers older events when the newest ones hold no match', async ({ page }) 
   await page.keyboard.press('Enter');
   await expect
     .poll(said)
-    .toEqual([expect.stringMatching(/^Nothing matched down to sequence \d+\.$/)]);
+    .toEqual([expect.stringMatching(/^The search found nothing down to sequence \d+\.$/)]);
   // The button keeps the focus, so the search goes on with the same key.
   await expect(search).toBeFocused();
   await page.keyboard.press('Enter');
@@ -256,6 +256,14 @@ test('offers older events when the newest ones hold no match', async ({ page }) 
     .toBeGreaterThan(start);
   const polls = asked.filter((each) => each.path.includes('after_seq='));
   expect(new Set(polls.map((each) => each.path)).size).toBe(1);
+});
+
+test('claims no failed search when a poll brings the first match', async ({ page }) => {
+  await openQuietFeed(page, 'decision=require_approval');
+  const said = await listen(page);
+  await world(page, '/approval/decide', { name: 'pending', vote: 'approve' });
+  await expect(page.locator('.feed tbody tr').first()).toContainText('INC-2048');
+  expect((await said()).filter((text) => /nothing|no match/i.test(text))).toEqual([]);
 });
 
 test('says "no match" only after everything was searched', async ({ page }) => {

@@ -96,7 +96,7 @@ func (g *Gateway) authenticate(w http.ResponseWriter, r *http.Request) (caller m
 		wire.Fail(w, http.StatusServiceUnavailable, model.ReasonOverloaded)
 		return caller, false
 	case err != nil:
-		g.metrics.Count(telemetry.StorageUnavailable)
+		wire.StorageFailed(r.Context(), g.metrics)
 		wire.Fail(w, http.StatusServiceUnavailable, model.ReasonStorageUnavailable)
 		return caller, false
 	}
@@ -165,7 +165,7 @@ func (g *Gateway) getCall(w http.ResponseWriter, r *http.Request) {
 		g.metrics.Count(telemetry.Overloaded)
 		wire.Fail(w, http.StatusServiceUnavailable, model.ReasonOverloaded)
 	case err != nil:
-		g.metrics.Count(telemetry.StorageUnavailable)
+		wire.StorageFailed(r.Context(), g.metrics)
 		wire.Fail(w, http.StatusServiceUnavailable, model.ReasonStorageUnavailable)
 	default:
 		wire.JSON(w, http.StatusOK, describe(call))

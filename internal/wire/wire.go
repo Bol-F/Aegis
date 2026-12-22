@@ -30,6 +30,19 @@ func RequestID(ctx context.Context) uuid.UUID {
 	return id
 }
 
+// ClientGone reports whether the client ended the request. A query that was cut
+// off for that reason says nothing about the database, so it is not a fault.
+func ClientGone(ctx context.Context) bool {
+	return errors.Is(ctx.Err(), context.Canceled)
+}
+
+// StorageFailed counts a failed query, unless the client left before it ended.
+func StorageFailed(ctx context.Context, metrics *telemetry.Metrics) {
+	if !ClientGone(ctx) {
+		metrics.Count(telemetry.StorageUnavailable)
+	}
+}
+
 // Error is the common error body.
 type Error struct {
 	Reason   model.Reason `json:"reason"`

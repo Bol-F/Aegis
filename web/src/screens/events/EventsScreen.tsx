@@ -58,10 +58,11 @@ export function EventsScreen() {
 
   const end = useRef<HTMLDivElement>(null);
 
-  // Without this a search that finds nothing looks as if it did nothing.
+  // Without this a search that finds nothing looks as if it did nothing. The text
+  // must not depend on the rows, or a match that a poll brings would repeat it.
   useAnnounceChange(
     searched !== null
-      ? `Nothing ${rows.length > 0 ? 'more ' : ''}matched down to sequence ${searched}.`
+      ? `The search found nothing down to sequence ${searched}.`
       : finished && filtered && rows.length === 0
         ? 'No matching events.'
         : '',

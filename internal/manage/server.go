@@ -216,8 +216,10 @@ func (s *Server) fail(w http.ResponseWriter, r *http.Request, err error) {
 		s.metrics.Count(telemetry.Overloaded)
 		wire.Fail(w, http.StatusServiceUnavailable, model.ReasonOverloaded)
 	default:
-		s.metrics.Count(telemetry.StorageUnavailable)
-		s.log.Warn("management storage failure", "request_id", wire.RequestID(r.Context()))
+		wire.StorageFailed(r.Context(), s.metrics)
+		if !wire.ClientGone(r.Context()) {
+			s.log.Warn("management storage failure", "request_id", wire.RequestID(r.Context()))
+		}
 		wire.Fail(w, http.StatusServiceUnavailable, model.ReasonStorageUnavailable)
 	}
 }

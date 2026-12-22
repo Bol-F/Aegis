@@ -297,6 +297,57 @@ func TestStorageFailures(t *testing.T) {
 	}
 }
 
+// P1-OUT-01. A caller that hangs up is not a database fault, and changes nothing.
+func TestAbandonedRequest(t *testing.T) {
+	l := newLab(t, func(c *Config) { c.Limits.AdmissionDeadlineMS = 700 })
+	person := l.signIn()
+	faults := func() float64 {
+		t.Helper()
+		r := person.do("GET", "/api/v1/health", "")
+		n, ok := r.json["counters"].(map[string]any)["storage_unavailable"].(float64)
+		if !ok {
+			t.Fatalf("health: %d %s", r.status, r.body)
+		}
+		return n
+	}
+	leaving := func(after time.Duration) func(*http.Request) {
+		ctx, cancel := context.WithCancel(t.Context())
+		time.AfterFunc(after, cancel)
+		return func(r *http.Request) { *r = *r.WithContext(ctx) }
+	}
+	tx, err := l.db.Admin(t).Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(t.Context(), `SELECT 1 FROM aegis.audit_heads FOR UPDATE`); err != nil {
+		t.Fatal(err)
+	}
+	started := time.Now()
+	want(t, l.call(closeBody, leaving(100*time.Millisecond)), 503, "storage_unavailable")
+	if waited := time.Since(started); waited > 600*time.Millisecond {
+		t.Fatalf("the request went on for %s without its caller", waited)
+	}
+	gone := leaving(0)
+	time.Sleep(20 * time.Millisecond)
+	want(t, l.call(closeBody, gone), 503, "storage_unavailable")
+	want(t, person.do("GET", "/api/v1/events", "", gone), 503, "storage_unavailable")
+	if n := faults(); n != 0 {
+		t.Fatalf("counted %v faults of a healthy database", n)
+	}
+
+	// The same lock is a fault for a caller that waits until the deadline.
+	want(t, l.call(closeBody), 503, "storage_unavailable")
+	if n := faults(); n != 1 {
+		t.Fatalf("counted %v faults, want 1", n)
+	}
+	if err := tx.Rollback(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if l.calls() != 0 {
+		t.Fatal("an abandoned request left a call")
+	}
+}
+
 // P1-LIM-01.
 func TestRateLimit(t *testing.T) {
 	l := newLab(t, func(c *Config) { c.Limits.AgentPerSecond, c.Limits.AgentBurst = 0.001, 2 })

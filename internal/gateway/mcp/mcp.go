@@ -340,7 +340,7 @@ func (s *Server) authenticate(w http.ResponseWriter, r *http.Request) (model.Cal
 	case errors.Is(err, ports.ErrBusy):
 		s.metrics.Count(telemetry.Overloaded)
 	default:
-		s.metrics.Count(telemetry.StorageUnavailable)
+		wire.StorageFailed(r.Context(), s.metrics)
 	}
 	unavailable(w, nil)
 	return model.Caller{}, false
@@ -574,7 +574,7 @@ type toolBody struct {
 func (s *Server) list(w http.ResponseWriter, r *http.Request, caller model.Caller, id jsontext.Value) {
 	allowed, err := s.enforce.Allowed(r.Context(), caller, s.cfg.Integration, s.tools)
 	if err != nil {
-		s.metrics.Count(telemetry.StorageUnavailable)
+		wire.StorageFailed(r.Context(), s.metrics)
 		unavailable(w, id)
 		return
 	}

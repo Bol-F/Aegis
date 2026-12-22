@@ -175,7 +175,7 @@ test('keeps someone signed in who works on a page that does not poll', async ({ 
   await page.getByLabel('Reason code').first().press('End');
   expect(counted()).toEqual([]);
 
-  // Input is told at most once a minute, whatever the person does.
+  // Input alone is told at most once a minute. The minute check may add one more.
   await page.clock.fastForward('01:01');
   await expect.poll(counted).toEqual(['/me']);
   await page.keyboard.type('abc');
@@ -374,6 +374,31 @@ test('repeats a sign-out that the server did not confirm', async ({ page, expect
   await expect(page.getByText('You are signed out.')).toBeVisible();
   await page.reload();
   await expect(page.getByLabel('Reader token')).toBeVisible();
+});
+
+test('signs out again after another tab opened a new session', async ({
+  page,
+  context,
+  expected,
+}) => {
+  expected.lostRequests();
+  expected.refusals(403);
+  await open(page, 'demo-analyst', '/events');
+  let lose = true;
+  await page.route('**/api/v1/session', (route) =>
+    lose && route.request().method() === 'DELETE' ? route.abort() : route.continue(),
+  );
+  await page.getByRole('button', { name: 'Sign out' }).click();
+  await expect(page.getByText('Aegis did not confirm the sign-out')).toBeVisible();
+  const other = await context.newPage();
+  await other.goto('/auth/login');
+  await expect(other.getByRole('banner')).toContainText('demo-operator');
+
+  lose = false;
+  await page.getByRole('button', { name: 'Sign out again' }).click();
+  await expect(page.getByText('You are signed out.')).toBeVisible();
+  await expect(other.getByText('You signed out in another tab')).toBeVisible();
+  expect((await context.request.get('/api/v1/me')).status()).toBe(401);
 });
 
 const everything = ['Events', 'Pending reviews', 'Agents', 'Integrations', 'Policies', 'Health'];

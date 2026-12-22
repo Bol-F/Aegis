@@ -1,6 +1,6 @@
 import { CHECK_MS, watchInput } from './activity.ts';
 import { ManagementClient } from './api/client.ts';
-import { statusOf } from './api/errors.ts';
+import { reasonOf, statusOf } from './api/errors.ts';
 import type { Me } from './api/types.ts';
 import { connection, serverNow } from './connection.ts';
 import { SessionCache } from './resource.ts';
@@ -22,7 +22,12 @@ export type SignedOutNotice =
 export type SessionState =
   | { phase: 'starting' }
   | { phase: 'unreachable'; error: unknown }
-  | { phase: 'signed-out'; notice: SignedOutNotice }
+  | {
+      phase: 'signed-out';
+      notice: SignedOutNotice;
+      /** The session took a policy draft with it, and nobody chose that. */
+      draftLost: boolean;
+    }
   | {
       phase: 'signed-in';
       me: Me;
@@ -113,11 +118,9 @@ export class SessionStore {
   signOut = async (): Promise<void> => {
     // Clear every screen first. The data must go even if the request fails.
     this.#end('signing-out');
-    // The person who signs out knows what happens to a draft.
-    this.#draftLost = false;
     this.#tell('signing-out');
     try {
-      await this.api.signOut();
+      await this.#closeSession();
     } catch (error) {
       if (statusOf(error) !== 401) {
         // The client keeps its CSRF token, because trying again needs it.
@@ -129,6 +132,18 @@ export class SessionStore {
     this.#end('signed-out');
     this.#tell('signed-out');
   };
+
+  async #closeSession(): Promise<void> {
+    try {
+      await this.api.signOut();
+    } catch (error) {
+      // Another tab signed in since. The browser now holds the cookie of that
+      // session, so signing out here means that one, and it has its own token.
+      if (reasonOf(error) !== 'csrf_required') throw error;
+      await this.api.me();
+      await this.api.signOut();
+    }
+  }
 
   #set(state: SessionState): void {
     this.#state = state;
@@ -153,7 +168,9 @@ export class SessionStore {
     this.#question?.abort();
     clearTimeout(this.#expiry);
     this.#forget();
-    this.#set({ phase: 'signed-out', notice });
+    // The person who signs out knows what happens to a draft.
+    if (notice === 'signing-out') this.#draftLost = false;
+    this.#set({ phase: 'signed-out', notice, draftLost: this.#draftLost });
   }
 
   #forget(): void {
@@ -203,7 +220,9 @@ export class SessionStore {
     if (statusOf(error) === 401) {
       this.api.forgetSession();
       if (phase === 'signed-in') this.#end('ended');
-      else if (phase === 'starting') this.#set({ phase: 'signed-out', notice: null });
+      else if (phase === 'starting') {
+        this.#set({ phase: 'signed-out', notice: null, draftLost: false });
+      }
     } else if (phase === 'starting') {
       this.#set({ phase: 'unreachable', error });
     }

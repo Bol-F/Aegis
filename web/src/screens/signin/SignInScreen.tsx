@@ -29,7 +29,12 @@ function useSignInError(): string | null {
   return providerErrors[code] ?? 'The identity provider could not sign you in. Try again.';
 }
 
-export function SignInScreen({ notice }: { notice: SignedOutNotice }) {
+interface SignedOutProps {
+  notice: SignedOutNotice;
+  draftLost: boolean;
+}
+
+export function SignInScreen({ notice, draftLost }: SignedOutProps) {
   const api = useApi();
   const [info, setInfo] = useState<SessionInfo | null>(null);
   const [failure, setFailure] = useState<unknown>(null);
@@ -58,7 +63,7 @@ export function SignInScreen({ notice }: { notice: SignedOutNotice }) {
         <p className="brand">Aegis</p>
         <h1 tabIndex={-1}>Sign in</h1>
         {info?.demo ? <p className="demo-label">Local demo · synthetic data</p> : null}
-        <SignedOut notice={notice} />
+        <SignedOut notice={notice} draftLost={draftLost} />
         {providerError ? (
           <Notice tone="bad" title="You are not signed in" role="alert">
             <p>{providerError}</p>
@@ -82,13 +87,16 @@ export function SignInScreen({ notice }: { notice: SignedOutNotice }) {
   );
 }
 
-function SignedOut({ notice }: { notice: SignedOutNotice }) {
+function SignedOut({ notice, draftLost }: SignedOutProps) {
   const { signOut } = useSession();
+  // Said here, because a provider sign-in loads the page again and forgets it.
+  const draft = draftLost ? <p>An unpublished policy draft was cleared too.</p> : null;
   switch (notice) {
     case 'ended':
       return (
         <Notice tone="warn" title="Your session ended" role="status">
           <p>Everything that was on screen is cleared. Sign in to continue where you were.</p>
+          {draft}
         </Notice>
       );
     // The other tab may still wait for the answer, or never get one.
@@ -99,12 +107,14 @@ function SignedOut({ notice }: { notice: SignedOutNotice }) {
             Everything that was on screen is cleared. The other tab shows whether Aegis confirmed
             the sign-out.
           </p>
+          {draft}
         </Notice>
       );
     case 'elsewhere':
       return (
         <Notice tone="warn" title="You signed out in another tab" role="status">
           <p>Everything that was on screen is cleared.</p>
+          {draft}
         </Notice>
       );
     case 'signing-out':

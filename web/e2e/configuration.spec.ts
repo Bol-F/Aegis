@@ -328,6 +328,15 @@ test('says that a draft was cleared because the session changed', async ({ page,
   await expect(page.getByRole('heading', { level: 1 })).toBeFocused();
 });
 
+test('says on the sign-in page that a draft ended with the session', async ({ page }) => {
+  await open(page, 'demo-operator', '/policies/p4?mode=edit');
+  await page.getByLabel('Reason code').first().fill('not_this_agent');
+  await world(page, '/session/end');
+  await comeBack(page);
+  await expect(page.getByText('Your session ended')).toBeVisible();
+  await expect(page.getByText('An unpublished policy draft was cleared too.')).toBeVisible();
+});
+
 test('keeps an unpublished draft, says so, and discards it on request', async ({ page }) => {
   await open(page, 'demo-operator', '/policies/p4?mode=edit');
   const reason = page.getByRole('group', { name: /block-close/ }).getByLabel('Reason code');
