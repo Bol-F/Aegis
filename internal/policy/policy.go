@@ -68,6 +68,10 @@ func Parse(data []byte) (Document, error) {
 	if err := strict.Decode(data, &doc); err != nil {
 		return Document{}, err
 	}
+	// A forgotten list must not publish a policy that denies everything.
+	if doc.Rules == nil {
+		return Document{}, strict.Fail(strict.InvalidValue)
+	}
 	return doc, nil
 }
 

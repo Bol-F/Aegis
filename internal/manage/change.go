@@ -41,12 +41,12 @@ func precondition(w http.ResponseWriter, r *http.Request) (string, bool) {
 	return tag, true
 }
 
-// recheck refuses a person who lost the role after the request began. It runs
-// under the configuration lock, so a removal that committed first wins.
+// recheck refuses a person whose role or session ended after the request began.
+// It runs under the configuration lock, so a removal that committed first wins.
 func recheck(ctx context.Context, tx interface {
-	Standing(ctx context.Context, person uuid.UUID) (active bool, roles []string, err error)
+	Standing(ctx context.Context, person, session uuid.UUID) (active bool, roles []string, err error)
 }, p identity.Principal, role string) error {
-	active, roles, err := tx.Standing(ctx, p.Person.ID)
+	active, roles, err := tx.Standing(ctx, p.Person.ID, p.SessionID)
 	if err == nil && (!active || !slices.Contains(roles, role)) {
 		err = &refused{http.StatusForbidden, model.ReasonForbidden}
 	}

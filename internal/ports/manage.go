@@ -50,21 +50,26 @@ type EventPage struct {
 	Items []StoredEvent
 	// Examined is the highest sequence considered, even if filtered out.
 	Examined int64
-	HasMore  bool
+	// NextBefore continues toward older events. A page can be empty and still
+	// have more, because one page examines a bounded number of events.
+	NextBefore *int64
+	HasMore    bool
 }
 
 // StoredEvent is one ledger row with the labels needed to display it.
 type StoredEvent struct {
 	Seq        int64
 	Payload    []byte
+	Tag        []byte
 	ActorLabel *string
 	AgentLabel *string
 }
 
 // CallRecord is the management view of a call.
 type CallRecord struct {
-	ID, RequestID       uuid.UUID
-	CredentialID        *uuid.UUID
+	ID, RequestID uuid.UUID
+	// CredentialID names the token or the client binding of the call.
+	CredentialID        uuid.UUID
 	AgentID, OwnerID    uuid.UUID
 	Agent, Owner        string
 	Tool, Effect        string

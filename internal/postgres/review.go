@@ -17,7 +17,8 @@ import (
 const reviewColumns = `ap.id, ap.call_id, ap.state, ap.version, ap.binding, ap.created_at, ap.expires_at,
 	ap.state IN ('pending', 'approved') AND ap.expires_at <= clock_timestamp(), ap.reviewer_id, ap.vote_reason, ap.voted_at, po.publisher_id,
 	c.credential_epoch, ap.owner_id, c.policy_revision, c.integration_revision,
-	a.status = 'active', a.epoch, a.owner_id, coalesce(t.active_policy_revision, 0), i.active_revision`
+	a.status = 'active' AND a.standing_since <= ap.created_at, a.epoch, a.owner_id, coalesce(t.active_policy_revision, 0), i.active_revision,
+	ap.reviewer_id IS NOT NULL AND aegis.vote_stands(ap.reviewer_id, ap.voted_at)`
 
 const reviewFrom = ` FROM aegis.approvals ap
 	JOIN aegis.calls c ON c.tenant_id = ap.tenant_id AND c.id = ap.call_id
@@ -30,7 +31,7 @@ func reviewFields(r *ports.Review) []any {
 	return []any{&r.ID, &r.CallID, &r.State, &r.Version, &r.Binding, &r.CreatedAt, &r.ExpiresAt, &r.Overdue,
 		&r.ReviewerID, &r.VoteReason, &r.VotedAt, &r.PublisherID,
 		&r.Bound.Epoch, &r.Bound.OwnerID, &r.Bound.PolicyRevision, &r.Bound.IntegrationRevision,
-		&r.Current.AgentActive, &r.Current.Epoch, &r.Current.OwnerID, &r.Current.PolicyRevision, &r.Current.IntegrationRevision}
+		&r.Current.AgentActive, &r.Current.Epoch, &r.Current.OwnerID, &r.Current.PolicyRevision, &r.Current.IntegrationRevision, &r.VoteStands}
 }
 
 // lockReview takes the call lock before the review lock and reads both only
@@ -101,7 +102,8 @@ func (s ManageStore) Assurance(ctx context.Context) (ports.LedgerAssurance, erro
 	return out, err
 }
 
-// LedgerPage returns one range of the ledger from one snapshot.
+// LedgerPage returns one range of the ledger from one snapshot. A payload over
+// the limit is cut, which keeps it over the limit.
 func (s ManageStore) LedgerPage(ctx context.Context, after int64, limit int) (ports.LedgerPage, error) {
 	var out ports.LedgerPage
 	err := s.query(ctx, func(rows pgx.Rows) error {
@@ -116,8 +118,8 @@ func (s ManageStore) LedgerPage(ctx context.Context, after int64, limit int) (po
 			}
 		}
 		return nil
-	}, `SELECT coalesce((SELECT max(seq) FROM aegis.events), 0), clock_timestamp(), (SELECT tag FROM aegis.events WHERE seq = $1), e.payload::text, e.tag
-		FROM (SELECT 1) one_row LEFT JOIN LATERAL (SELECT seq, payload, tag FROM aegis.events WHERE seq > $1 ORDER BY seq LIMIT $2) e ON true ORDER BY e.seq`, after, limit)
+	}, `SELECT coalesce((SELECT max(seq) FROM aegis.events), 0), clock_timestamp(), (SELECT tag FROM aegis.events WHERE seq = $1), e.payload, e.tag
+		FROM (SELECT 1) one_row LEFT JOIN LATERAL (SELECT seq, left(payload::text, $3) AS payload, tag FROM aegis.events WHERE seq > $1 ORDER BY seq LIMIT $2) e ON true ORDER BY e.seq`, after, limit, model.MaxEvent+1)
 	return out, err
 }
 
@@ -155,13 +157,14 @@ func (t *reviewTx) LockCall(ctx context.Context, id uuid.UUID) (model.Call, erro
 	return c, classify(err)
 }
 
-func (t *reviewTx) Standing(ctx context.Context, person uuid.UUID) (bool, []string, error) {
-	return standing(ctx, t, person)
+func (t *reviewTx) Standing(ctx context.Context, person, session uuid.UUID) (bool, []string, error) {
+	return standing(ctx, t, person, session)
 }
 
-func standing(ctx context.Context, tx pgx.Tx, person uuid.UUID) (active bool, roles []string, err error) {
+func standing(ctx context.Context, tx pgx.Tx, person, session uuid.UUID) (active bool, roles []string, err error) {
 	var p ports.Person
-	err = tx.QueryRow(ctx, `SELECT `+personColumns+` FROM aegis.people p WHERE p.id = $1`, person).Scan(personFields(&p)...)
+	err = tx.QueryRow(ctx, `SELECT `+personColumns+` FROM aegis.people p WHERE p.id = $1 AND EXISTS (SELECT 1 FROM aegis.sessions s
+		WHERE s.id = $2 AND s.person_id = p.id AND s.revoked_at IS NULL AND s.expires_at > clock_timestamp())`, person, session).Scan(personFields(&p)...)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil, nil
 	}
@@ -187,20 +190,13 @@ func (t *reviewTx) Reconcile(ctx context.Context, call uuid.UUID, reason model.R
 	return tag.RowsAffected() == 1, classify(err)
 }
 
-func (t *reviewTx) EventTag(ctx context.Context, seq int64) ([]byte, error) {
-	var tag []byte
-	err := t.QueryRow(ctx, `SELECT tag FROM aegis.events WHERE seq = $1`, seq).Scan(&tag)
-	return tag, classify(err)
-}
-
-func (t *reviewTx) InsertCheckpoint(ctx context.Context, c ports.Checkpoint) error {
+func (t *reviewTx) InsertCheckpoint(ctx context.Context, c ports.Checkpoint) (recorded bool, err error) {
 	status := "mismatch"
 	if c.Verified {
 		status = "verified"
 	}
-	_, err := t.Exec(ctx, `INSERT INTO aegis.checkpoints (tenant_id, id, seq, tag, status, verifier) VALUES (aegis.current_tenant(), $1, $2, $3, $4, $5)`,
-		uuid.New(), c.Seq, c.Tag, status, c.Verifier)
-	return classify(err)
+	err = t.QueryRow(ctx, `SELECT aegis.record_checkpoint($1, $2, $3, $4, $5)`, uuid.New(), c.Seq, c.Tag, status, c.Verifier).Scan(&recorded)
+	return recorded, classify(err)
 }
 
 func (t *reviewTx) Freeze(ctx context.Context, reason string) (bool, error) {

@@ -87,6 +87,16 @@ func (d *DB) Close() { d.pool.Close() }
 
 const scopeSQL = `SELECT set_config('aegis.tenant_id', $1, true), set_config('lock_timeout', $2, true), set_config('statement_timeout', $2, true)`
 
+// patience is how long the server may work for ctx: as long as the caller
+// waits, or the default of the pool.
+func (d *DB) patience(ctx context.Context) string {
+	deadline, ok := ctx.Deadline()
+	if !ok {
+		return d.timeout
+	}
+	return strconv.FormatInt(max(1, time.Until(deadline).Milliseconds()), 10)
+}
+
 // tx runs fn in one Read Committed transaction with the tenant set locally.
 // Read Committed is required: each statement after the configuration lock must
 // see everything committed before the lock was granted.
@@ -106,7 +116,7 @@ func (d *DB) tx(ctx context.Context, fn func(context.Context, pgx.Tx) error) err
 		defer cancel()
 		_ = tx.Rollback(cleanup)
 	}()
-	if _, err := tx.Exec(ctx, scopeSQL, d.tenant, d.timeout); err != nil {
+	if _, err := tx.Exec(ctx, scopeSQL, d.tenant, d.patience(ctx)); err != nil {
 		return unavailable(err)
 	}
 	if err := fn(ctx, tx); err != nil {
@@ -138,7 +148,7 @@ func (d *DB) acquire(ctx context.Context) (*pgxpool.Conn, error) {
 // transaction, so the tenant setting cannot outlive it.
 func (d *DB) query(ctx context.Context, scan func(pgx.Rows) error, sql string, args ...any) error {
 	b := &pgx.Batch{}
-	b.Queue(scopeSQL, d.tenant, d.timeout)
+	b.Queue(scopeSQL, d.tenant, d.patience(ctx))
 	b.Queue(sql, args...)
 	conn, err := d.acquire(ctx)
 	if err != nil {

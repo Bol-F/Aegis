@@ -185,6 +185,79 @@ func TestVerify(t *testing.T) {
 	}
 }
 
+// A stored record that Aegis could not have written is a mismatch, never an
+// export that cannot be read.
+func TestImpossibleRecords(t *testing.T) {
+	s := signer(t, testSeed)
+	for name, change := range map[string]func(*Record){
+		"own tag": func(r *Record) { r.Payload = []byte(strings.Replace(string(r.Payload), "{", `{"tag":"00",`, 1)) },
+		"too large": func(r *Record) {
+			r.Payload = []byte(strings.Replace(string(r.Payload), "{", `{"x":"`+strings.Repeat("é", 1<<20)+`",`, 1))
+		},
+		"not JSON":    func(r *Record) { r.Payload = []byte("\xff{") },
+		"not object":  func(r *Record) { r.Payload = []byte(`["x"]`) },
+		"empty":       func(r *Record) { r.Payload = []byte(`{}`) },
+		"short tag":   func(r *Record) { r.Tag = r.Tag[:8] },
+		"wrong value": func(r *Record) { r.Payload = []byte(strings.Replace(string(r.Payload), "INC-1042", "INC-1043", 1)) },
+	} {
+		m := chain(t, 3)
+		head := headAt(m, 3, s.KeyID())
+		change(&m.rows[1])
+		if got := Verify(strings.NewReader(export(t, m.rows, 1, GenesisTag())), trust(t, s), head); got.Status != Mismatch || got.BadSeq != 2 {
+			t.Errorf("%s: %+v", name, got)
+		}
+		if got := Check(m.rows[1], s.Public()); got != Forged {
+			t.Errorf("%s: check says %d", name, got)
+		}
+		if got := Check(m.rows[0], s.Public()); got != Authentic {
+			t.Errorf("%s: the neighbour is %d", name, got)
+		}
+	}
+	good := chain(t, 1)
+	long := export(t, good.rows, 1, GenesisTag()) + strings.Repeat("x", 1<<20) + "\n"
+	if got := Verify(strings.NewReader(long), trust(t, s), headAt(good, 1, s.KeyID())); got.Status != Mismatch || got.BadSeq != 2 {
+		t.Errorf("an endless line: %+v", got)
+	}
+	if got := Check(good.rows[0], signer(t, otherSeed).Public()); got != Foreign {
+		t.Errorf("another key: %d", got)
+	}
+}
+
+// Ranges can be checked one after another, also before the saved head.
+func TestWalk(t *testing.T) {
+	s := signer(t, testSeed)
+	m := chain(t, 6)
+	part := func(first, last int) *strings.Reader {
+		previous := GenesisTag()
+		if first > 1 {
+			previous = m.rows[first-2].Tag
+		}
+		return strings.NewReader(export(t, m.rows[first-1:last], int64(first), previous))
+	}
+	w := Walk(trust(t, s), headAt(m, 5, s.KeyID()))
+	for i, x := range []struct {
+		first, last int
+		want        Status
+	}{{1, 2, Incomplete}, {3, 4, Incomplete}, {5, 6, Verified}, {7, 6, Verified}} {
+		if got := w.Next(part(x.first, x.last)); got.Status != x.want {
+			t.Fatalf("range %d: %+v", i, got)
+		}
+	}
+	if w.At().Seq != "6" {
+		t.Errorf("ended at %s", w.At().Seq)
+	}
+	w = Walk(trust(t, s), headAt(m, 5, s.KeyID()))
+	w.Next(part(1, 2))
+	if got := w.Next(part(4, 6)); got.Status != Mismatch {
+		t.Errorf("a gap: %+v", got)
+	}
+	w = Walk(trust(t, s), headAt(m, 5, s.KeyID()))
+	w.Next(part(1, 4))
+	if got := w.Next(part(5, 4)); got.Status != Mismatch || got.BadSeq != 5 {
+		t.Errorf("an end before the saved head: %+v", got)
+	}
+}
+
 func TestVerifyKeyRotation(t *testing.T) {
 	old, next := signer(t, testSeed), signer(t, otherSeed)
 	m := chain(t, 2)

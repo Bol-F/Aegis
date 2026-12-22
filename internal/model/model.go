@@ -336,6 +336,10 @@ const TimeFormat = "2006-01-02T15:04:05.000000Z"
 // algorithm to Ed25519.
 const EventSchema = "aegis.event.v1"
 
+// MaxEvent bounds a stored event in bytes. The database enforces the same
+// limit, so a larger one proves that something other than Aegis wrote it.
+const MaxEvent = 32 << 10
+
 // Event is one evidence record before it is sequenced and signed.
 type Event struct {
 	EventID             uuid.UUID

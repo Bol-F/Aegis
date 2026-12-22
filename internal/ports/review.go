@@ -21,6 +21,8 @@ type Review struct {
 	ReviewerID *uuid.UUID
 	VoteReason *string
 	VotedAt    *time.Time
+	// VoteStands is false once the voter lost and regained the right to vote.
+	VoteStands bool
 	// PublisherID published the policy revision that asked for the review.
 	PublisherID *uuid.UUID
 	// Bound is the configuration at request time and Current the one now.
@@ -29,6 +31,8 @@ type Review struct {
 
 // Basis is the configuration that a review relies on.
 type Basis struct {
+	// AgentActive is false if the agent was disabled at any time since the
+	// request, even if it is active again.
 	AgentActive         bool
 	Epoch               int
 	OwnerID             uuid.UUID
@@ -111,13 +115,13 @@ type ReviewTx interface {
 	// LockReview locks the call and the review and then reads both.
 	LockReview(ctx context.Context, id uuid.UUID) (model.Call, Review, error)
 	LockCall(ctx context.Context, id uuid.UUID) (model.Call, error)
-	Standing(ctx context.Context, person uuid.UUID) (active bool, roles []string, err error)
+	// Standing works like ConfigTx.Standing.
+	Standing(ctx context.Context, person, session uuid.UUID) (active bool, roles []string, err error)
 	Vote(ctx context.Context, r Review, reviewer uuid.UUID, to model.ApprovalState, reason string, callState model.CallState, callReason model.Reason) (bool, error)
 	Reconcile(ctx context.Context, call uuid.UUID, reason model.Reason) (bool, error)
-	// EventTag returns the stored tag of one event.
-	EventTag(ctx context.Context, seq int64) ([]byte, error)
-	// InsertCheckpoint stores a report.
-	InsertCheckpoint(ctx context.Context, c Checkpoint) error
+	// InsertCheckpoint stores a report. It returns false for a confirmed
+	// position that differs from the stored event.
+	InsertCheckpoint(ctx context.Context, c Checkpoint) (bool, error)
 	// Freeze closes dispatch. It returns false if it was closed already.
 	Freeze(ctx context.Context, reason string) (bool, error)
 }

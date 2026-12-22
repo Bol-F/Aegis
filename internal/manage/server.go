@@ -4,6 +4,7 @@ package manage
 
 import (
 	"context"
+	"crypto/ed25519"
 	"crypto/subtle"
 	"errors"
 	"io/fs"
@@ -69,6 +70,8 @@ type Deps struct {
 	Provider Provider
 	Store    Store
 	Ledger   identity.Appender
+	// AuditKey checks stored events before they are shown as verified.
+	AuditKey ed25519.PublicKey
 	Catalog  ports.Catalog
 	Registry *rules.Registry
 	// Status reports connector configuration without exposing the connector.
@@ -90,6 +93,7 @@ type Server struct {
 	config   ports.ConfigStore
 	evidence ports.Investigation
 	ledger   identity.Appender
+	auditKey ed25519.PublicKey
 	catalog  ports.Catalog
 	registry *rules.Registry
 	status   func(ports.Integration) ports.ConnectorStatus
@@ -104,7 +108,7 @@ type Server struct {
 
 // New returns a Server.
 func New(cfg Config, d Deps) *Server {
-	return &Server{cfg: cfg, sessions: d.Sessions, provider: d.Provider, store: d.Store, config: d.Store, evidence: d.Store, ledger: d.Ledger,
+	return &Server{cfg: cfg, sessions: d.Sessions, provider: d.Provider, store: d.Store, config: d.Store, evidence: d.Store, ledger: d.Ledger, auditKey: d.AuditKey,
 		catalog: d.Catalog, registry: d.Registry, status: d.Status, ticket: d.TicketURL, ready: d.Ready, assets: d.Assets, metrics: d.Metrics, log: d.Log,
 		signIns: rate.NewLimiter(1, 10), started: time.Now().UTC()}
 }

@@ -95,6 +95,12 @@ func runVerify(args []string) error {
 	}); err != nil {
 		return err
 	}
+	if save != "" && headPath == "" {
+		// An existing head is evidence. Check against it instead of replacing it.
+		if _, err := os.Stat(save); !errors.Is(err, os.ErrNotExist) {
+			headPath = save
+		}
+	}
 	report, err := verify(in, headPath, keys)
 	if err != nil {
 		return &exitError{evidence.Incomplete.ExitCode(), err}
@@ -106,7 +112,7 @@ func runVerify(args []string) error {
 	fmt.Println(string(line))
 	// The first head has nothing to compare with. Writing it is an explicit
 	// operator action and never turns an incomplete result into a pass.
-	if save != "" && report.Last != nil && report.Status != evidence.Mismatch {
+	if save != "" && report.Last != nil && (report.Status == evidence.Verified || headPath == "") {
 		if err := saveHead(save, *report.Last); err != nil {
 			return err
 		}
@@ -171,6 +177,9 @@ func saveHead(path string, head evidence.SavedHead) error {
 		to, errTo := strconv.ParseInt(head.Seq, 10, 64)
 		if errFrom != nil || errTo != nil || to < from || old.TenantID != head.TenantID {
 			return errors.New("refusing to move the saved head backward or to another tenant")
+		}
+		if to == from && old.Tag != head.Tag {
+			return errors.New("refusing to replace the saved head with another event of the same sequence")
 		}
 	} else if _, statErr := os.Stat(path); !errors.Is(statErr, os.ErrNotExist) {
 		return errors.New("the existing saved head is not valid, move it away first")

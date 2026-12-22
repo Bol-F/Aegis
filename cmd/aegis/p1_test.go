@@ -704,6 +704,11 @@ func TestManagementReads(t *testing.T) {
 	want(t, l.manage("POST", "/api/v1/session", `{"reader_token":"`+l.secret(fileAgentToken)+`"}`), 401, "unauthenticated")
 
 	b := l.signIn()
+	for _, path := range []string{"/api/v1/me", "/api/v1/events", "/api/v1/nothing", "/livez"} {
+		if r := b.do("GET", path, ""); r.header.Get("Cache-Control") != "no-store" {
+			t.Errorf("%s may be stored: %v", path, r.header)
+		}
+	}
 	if !b.cookie.HttpOnly || b.cookie.SameSite != http.SameSiteLaxMode || b.cookie.Path != "/" {
 		t.Errorf("weak cookie %+v", b.cookie)
 	}
@@ -775,8 +780,8 @@ func TestManagementReads(t *testing.T) {
 	}
 
 	want(t, b.do("DELETE", "/api/v1/session", "", header("X-CSRF-Token", "")), 403, "csrf_required")
-	if r := b.do("DELETE", "/api/v1/session", ""); r.status != 204 {
-		t.Fatalf("sign-out: %d %s", r.status, r.body)
+	if r := b.do("DELETE", "/api/v1/session", ""); r.status != 204 || r.header.Get("Cache-Control") != "no-store" {
+		t.Fatalf("sign-out: %d %v", r.status, r.header)
 	}
 	want(t, b.do("GET", "/api/v1/me", ""), 401, "unauthenticated")
 	if l.kinds("session.opened") != 1 || l.kinds("session.closed") != 1 {

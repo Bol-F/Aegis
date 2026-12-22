@@ -159,7 +159,13 @@ func TestRemovalDuringRequest(t *testing.T) {
 		t.Fatalf("resume: %d %s", r.status, r.body)
 	}
 	agent := "/api/v1/agents/" + c.agentID("triage-bot")
+	otto := c.person("otto", "Otto Operator", "lab-operator", "active", `"operator"`)
+	removed := c.person("otto", "Otto Operator", "lab-operator", "disabled", "")
+	// The person stays an operator, but someone else signs in as them now.
+	replaced := c.person("otto", "Otto Operator", "lab-stranger", "active", `"operator"`)
+	open := c.ask(closing("INC-1043", 3))
 	for name, x := range map[string]struct{ method, path, body, tag string }{
+		"vote":         {"POST", "/api/v1/approvals/" + open.approval + "/vote", `{"vote":"approve","reason":"matches_ticket"}`, `"1"`},
 		"create agent": {"POST", "/api/v1/agents", `{"name":"late-bot","owner_id":"` + c.personID("triage-owner") + `","ttl_hours":1}`, ""},
 		"rotate":       {"POST", agent + "/rotate", `{}`, `"1"`},
 		"disable":      {"PATCH", agent, `{"status":"disabled"}`, `"1"`},
@@ -170,38 +176,85 @@ func TestRemovalDuringRequest(t *testing.T) {
 		changes := func() int {
 			return c.count(`SELECT count(*) FROM aegis.events WHERE kind NOT IN ('membership.changed', 'session.opened', 'session.closed')`)
 		}
-		c.apply(`{"people":[{"slug":"otto","display_name":"Otto Operator","issuer":"` + c.config.OIDC.Issuer + `","subject":"lab-operator","status":"active","roles":["operator"]}],"integrations":[]}`)
-		otto := c.as("lab-operator")
-		before := changes()
-		body, send := io.Pipe()
-		reading := make(chan struct{})
-		done := make(chan reply, 1)
-		go func() {
-			r := httptest.NewRequest(x.method, "http://"+managementHost+x.path, &notice{Reader: body, reached: reading})
-			r.Header.Set("Content-Type", "application/json")
-			r.Header.Set("Origin", origin)
-			r.Header.Set("X-CSRF-Token", otto.csrf)
-			if x.tag != "" {
-				r.Header.Set("If-Match", x.tag)
+		for how, removal := range map[string]string{"removed": removed, "replaced": replaced} {
+			subject := "lab-operator"
+			if name == "vote" {
+				subject = "lab-reviewer"
+				removal = strings.NewReplacer("otto", "rita", "Otto Operator", "Rita Reviewer", "lab-operator", "lab-reviewer", `"operator"`, `"reviewer","analyst"`).Replace(removal)
 			}
-			r.AddCookie(otto.cookie)
-			rec := httptest.NewRecorder()
-			c.app.management.ServeHTTP(rec, r)
-			done <- read(rec)
-		}()
-		select {
-		case <-reading:
-		case r := <-done:
-			t.Fatalf("%s ended early: %d %s", name, r.status, r.body)
+			c.apply(otto)
+			c.apply(c.person("rita", "Rita Reviewer", "lab-reviewer", "active", `"reviewer","analyst"`))
+			person := c.as(subject)
+			before := changes()
+			body, send := io.Pipe()
+			reading := make(chan struct{})
+			done := make(chan reply, 1)
+			go func() {
+				r := httptest.NewRequest(x.method, "http://"+managementHost+x.path, &notice{Reader: body, reached: reading})
+				r.Header.Set("Content-Type", "application/json")
+				r.Header.Set("Origin", origin)
+				r.Header.Set("X-CSRF-Token", person.csrf)
+				if x.tag != "" {
+					r.Header.Set("If-Match", x.tag)
+				}
+				r.AddCookie(person.cookie)
+				rec := httptest.NewRecorder()
+				c.app.management.ServeHTTP(rec, r)
+				done <- read(rec)
+			}()
+			select {
+			case <-reading:
+			case r := <-done:
+				t.Fatalf("%s ended early: %d %s", name, r.status, r.body)
+			}
+			c.apply(removal)
+			_, _ = io.WriteString(send, x.body)
+			_ = send.Close()
+			if r := <-done; r.status != 403 {
+				t.Errorf("%s by a %s person: %d %s", name, how, r.status, r.body)
+			}
+			if n := changes(); n != before {
+				t.Errorf("%s by a %s person left %d events", name, how, n-before)
+			}
 		}
-		c.apply(`{"people":[{"slug":"otto","display_name":"Otto Operator","issuer":"` + c.config.OIDC.Issuer + `","subject":"lab-operator","status":"disabled","roles":[]}],"integrations":[]}`)
-		_, _ = io.WriteString(send, x.body)
-		_ = send.Close()
-		if r := <-done; r.status != 403 || r.json["reason"] != "forbidden" {
-			t.Errorf("%s: %d %s", name, r.status, r.body)
+	}
+}
+
+// A flood of probes cannot make the service look down.
+func TestProbeFlood(t *testing.T) {
+	l := newLab(t)
+	stop := make(chan struct{})
+	var flood sync.WaitGroup
+	for range 24 {
+		flood.Go(func() {
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+					l.manage("GET", "/readyz", "")
+				}
+			}
+		})
+	}
+	defer func() { close(stop); flood.Wait() }()
+	for deadline := time.Now().Add(3 * time.Second); l.manage("GET", "/readyz", "").status != 200; {
+		if time.Now().After(deadline) {
+			t.Fatal("never ready")
 		}
-		if n := changes(); n != before {
-			t.Errorf("%s left %d events", name, n-before)
+	}
+	reader := l.signIn()
+	for range 100 {
+		live, ready, me := l.manage("GET", "/livez", ""), l.manage("GET", "/readyz", ""), reader.do("GET", "/api/v1/me", "")
+		if live.status != 200 || ready.status != 200 || me.status != 200 {
+			t.Fatalf("live %d, ready %d, me %d", live.status, ready.status, me.status)
+		}
+	}
+	l.db.Interrupt(t)
+	time.Sleep(readyFor + 200*time.Millisecond)
+	for deadline := time.Now().Add(6 * time.Second); l.manage("GET", "/readyz", "").status != 503; time.Sleep(50 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("an outage is not reported")
 		}
 	}
 }

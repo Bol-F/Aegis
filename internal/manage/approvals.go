@@ -179,7 +179,7 @@ func (s *Server) vote(w http.ResponseWriter, r *http.Request, p identity.Princip
 		if err != nil {
 			return err
 		}
-		active, roles, err := tx.Standing(ctx, p.Person.ID)
+		active, roles, err := tx.Standing(ctx, p.Person.ID, p.SessionID)
 		if err != nil {
 			return err
 		}

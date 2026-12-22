@@ -2,14 +2,11 @@ package postgres
 
 import (
 	"context"
-	"fmt"
-	"strings"
 	"time"
 	"uuid"
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/Bol-F/Aegis/internal/model"
 	"github.com/Bol-F/Aegis/internal/ports"
 )
 
@@ -99,97 +96,13 @@ func (s ManageStore) TenantLabel(ctx context.Context) (string, error) {
 	return slug, err
 }
 
-// Events returns one page of the ledger.
-func (s ManageStore) Events(ctx context.Context, f ports.EventFilter) (ports.EventPage, error) {
-	var where []string
-	var args []any
-	arg := func(v any) string { args = append(args, v); return fmt.Sprintf("$%d", len(args)) }
-	add := func(format string, v any) { where = append(where, fmt.Sprintf(format, arg(v))) }
-	// Read the ledger end and the page from one snapshot, so that Examined
-	// never skips a row that a concurrent append makes visible in between.
-	end := `(SELECT coalesce(max(seq), 0) FROM aegis.events)`
-	if f.After != nil {
-		add("e.seq > %s", *f.After)
-	}
-	if f.Before != nil {
-		add("e.seq < %s", *f.Before)
-	}
-	if f.From != nil {
-		add("e.at >= %s", f.From.UTC().Format(model.TimeFormat))
-	}
-	if f.To != nil {
-		add("e.at < %s", f.To.UTC().Format(model.TimeFormat))
-	}
-	if f.Agent != "" {
-		add("a.slug = %s", f.Agent)
-	}
-	if f.Tool != "" {
-		add("e.tool = %s", f.Tool)
-	}
-	if f.CallID != nil {
-		add("e.call_id = %s", *f.CallID)
-	}
-	if f.Decision != "" {
-		add("e.decision = %s", f.Decision)
-	}
-	if f.OwnedBy != nil {
-		add("a.owner_id = %s", *f.OwnedBy)
-	}
-	condition := "true"
-	if len(where) > 0 {
-		condition = strings.Join(where, " AND ")
-	}
-	order := "DESC"
-	if f.After != nil {
-		order = "ASC"
-	}
-	sql := `WITH page AS (
-			SELECT e.seq, e.payload::text AS payload,
-				coalesce(p.display_name, actor_agent.slug) AS actor, a.slug AS agent
-			FROM aegis.events e
-			LEFT JOIN aegis.agents a ON a.tenant_id = e.tenant_id AND a.id = e.agent_id
-			LEFT JOIN aegis.people p ON p.tenant_id = e.tenant_id AND e.payload ->> 'actor_type' = 'person' AND p.id::text = e.payload ->> 'actor_id'
-			LEFT JOIN aegis.agents actor_agent ON actor_agent.tenant_id = e.tenant_id AND e.payload ->> 'actor_type' = 'agent' AND actor_agent.id::text = e.payload ->> 'actor_id'
-			WHERE ` + condition + ` ORDER BY e.seq ` + order + ` LIMIT ` + arg(f.Limit+1) + `)
-		SELECT ` + end + `, page.seq, page.payload, page.actor, page.agent
-		FROM (SELECT 1) one_row LEFT JOIN page ON true ORDER BY page.seq ` + order
-	var out ports.EventPage
-	err := s.query(ctx, func(rows pgx.Rows) error {
-		for rows.Next() {
-			var seq *int64
-			var payload *string
-			var e ports.StoredEvent
-			if err := rows.Scan(&out.Examined, &seq, &payload, &e.ActorLabel, &e.AgentLabel); err != nil {
-				return err
-			}
-			if seq == nil {
-				continue
-			}
-			e.Seq, e.Payload = *seq, []byte(*payload)
-			out.Items = append(out.Items, e)
-		}
-		return nil
-	}, sql, args...)
-	if err != nil {
-		return ports.EventPage{}, err
-	}
-	if len(out.Items) > f.Limit {
-		out.HasMore = true
-		out.Items = out.Items[:f.Limit]
-		if f.After != nil {
-			out.Examined = out.Items[f.Limit-1].Seq
-		}
-	}
-	return out, nil
-}
-
 // Call returns the management view of one call.
 func (s ManageStore) Call(ctx context.Context, id uuid.UUID) (ports.CallRecord, error) {
 	c := ports.CallRecord{ID: id}
 	err := s.query(ctx, one(&c.RequestID, &c.CredentialID, &c.AgentID, &c.OwnerID, &c.Agent, &c.Owner, &c.Tool, &c.Effect,
 		&c.Resource, &c.Integration, &c.IntegrationID, &c.IntegrationRevision, &c.PolicyRevision, &c.State, &c.Decision,
 		&c.Reason, &c.MatchedRules, &c.SafeSummary, &c.CreatedAt, &c.CompletedAt, &c.DispatchedAt, &c.ReceiptRef, &c.ApprovalID, &c.Overdue), `
-		SELECT c.request_id, c.credential_id, c.agent_id, a.owner_id, a.slug, p.display_name, c.tool, c.effect, c.resource,
+		SELECT c.request_id, coalesce(c.credential_id, c.workload_id), c.agent_id, a.owner_id, a.slug, p.display_name, c.tool, c.effect, c.resource,
 			i.slug, c.integration_id, c.integration_revision, c.policy_revision, c.state, c.decision, c.reason, c.matched_rules,
 			c.safe_summary, c.created_at, c.completed_at, c.dispatched_at, c.receipt_ref, ap.id,
 			coalesce(c.state IN ('pending', 'approved') AND ap.expires_at <= clock_timestamp(), false)

@@ -19,8 +19,10 @@ import (
 
 const (
 	// evidencePage bounds one answer to the verifier.
-	evidencePage = 2000
+	evidencePage = 1000
 	reportLimit  = 4 << 10
+	// LedgerEndHeader tells the verifier how far the ledger reached.
+	LedgerEndHeader = "Aegis-Ledger-End"
 	// ledgerMismatch is the recorded cause of a freeze.
 	ledgerMismatch = "ledger_mismatch"
 )
@@ -76,6 +78,7 @@ func (s *Server) evidencePage(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	w.Header().Set(LedgerEndHeader, strconv.FormatInt(page.Head, 10))
 	w.Header().Set("Content-Type", "application/x-ndjson")
 	w.Header().Set("Cache-Control", "no-store")
 	out := bufio.NewWriter(w)
@@ -121,15 +124,12 @@ func (s *Server) checkpoint(w http.ResponseWriter, r *http.Request) {
 			if cfg.CheckpointAt != nil && report.Seq < cfg.CheckpointSeq {
 				return &refused{http.StatusConflict, "backward_report"}
 			}
-			stored, err := tx.EventTag(ctx, report.Seq)
-			if err != nil && !errors.Is(err, ports.ErrNotFound) {
-				return err
+			recorded, err := tx.InsertCheckpoint(ctx, report)
+			if err == nil && !recorded {
+				// The verifier confirmed something else than what is stored now.
+				err = &refused{http.StatusConflict, ledgerMismatch}
 			}
-			if bytes.Equal(stored, report.Tag) {
-				return tx.InsertCheckpoint(ctx, report)
-			}
-			// The verifier confirmed something else than what is stored now.
-			return &refused{http.StatusConflict, ledgerMismatch}
+			return err
 		}
 		return s.freeze(ctx, tx, report)
 	})
@@ -153,7 +153,7 @@ func (s *Server) freeze(ctx context.Context, tx ports.ReviewTx, report ports.Che
 	if err != nil {
 		return err
 	}
-	if err := tx.InsertCheckpoint(ctx, report); err != nil || !changed {
+	if _, err := tx.InsertCheckpoint(ctx, report); err != nil || !changed {
 		return err
 	}
 	s.log.Error("dispatch is frozen", "reason", ledgerMismatch)

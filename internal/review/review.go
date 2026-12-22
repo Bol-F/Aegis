@@ -47,6 +47,8 @@ func Lapse(r ports.Review) Cause {
 		return PolicyChanged
 	case r.Current.IntegrationRevision != r.Bound.IntegrationRevision:
 		return IntegrationChanged
+	case r.ReviewerID != nil && !r.VoteStands:
+		return ReviewerChanged
 	}
 	return ""
 }

@@ -53,7 +53,9 @@ paths:
       responses:
         "200": { description: Current status, content: { application/json: { schema: { $ref: "#/components/schemas/CallResult" } } } }
         "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
 components:
   securitySchemes:

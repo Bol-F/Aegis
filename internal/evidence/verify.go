@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"strconv"
+	"strings"
 	"time"
 	"uuid"
 
@@ -82,21 +83,35 @@ type Report struct {
 // Record is one ledger row as stored.
 type Record = ports.LedgerRecord
 
-// WriteLine writes one export line: the canonical event including its tag.
+// WriteLine writes one export line: the canonical event including its tag. A
+// record that Aegis could not have written becomes a line that every verifier
+// rejects. An error would make tampering look like an outage.
 func WriteLine(w io.Writer, r Record) error {
+	line, err := exportLine(r)
+	if err != nil {
+		stored := r.Payload[:min(len(r.Payload), 1024)]
+		if line, err = json.Marshal(map[string]string{"stored": strings.ToValidUTF8(string(stored), "?"), "tag": hex.EncodeToString(r.Tag)}, json.Deterministic(true)); err != nil {
+			return err
+		}
+	}
+	_, err = w.Write(append(line, '\n'))
+	return err
+}
+
+func exportLine(r Record) ([]byte, error) {
+	if len(r.Payload) > model.MaxEvent {
+		return nil, errors.New("the event is too large")
+	}
 	value := jsontext.Value(bytes.Clone(r.Payload))
 	if err := value.Canonicalize(); err != nil {
-		return err
+		return nil, err
 	}
-	// The payload is a non-empty object, so the tag can be appended and the
-	// whole object canonicalized again.
-	line := append(value[:len(value)-1:len(value)-1], `,"tag":"`+hex.EncodeToString(r.Tag)+`"}`...)
-	out := jsontext.Value(line)
-	if err := out.Canonicalize(); err != nil {
-		return err
+	if value.Kind() != '{' || len(value) == len("{}") {
+		return nil, errors.New("the event is not an object")
 	}
-	_, err := w.Write(append(out, '\n'))
-	return err
+	// A payload that has a tag of its own fails here as a repeated name.
+	out := jsontext.Value(append(value[:len(value)-1:len(value)-1], `,"tag":"`+hex.EncodeToString(r.Tag)+`"}`...))
+	return out, out.Canonicalize()
 }
 
 // ManifestFor describes a range of records.
@@ -127,8 +142,104 @@ func NewTrusted(keys ...[]byte) (Trusted, error) {
 	return out, nil
 }
 
+// Authenticity is what one stored event proves by itself.
+type Authenticity int
+
+const (
+	// Forged means that the event is not what was signed.
+	Forged Authenticity = iota
+	// Foreign means that another key signed the event.
+	Foreign
+	Authentic
+)
+
+// Check verifies the signature of one stored event with one key. It says
+// nothing about missing events.
+func Check(r Record, key ed25519.PublicKey) Authenticity {
+	line, err := exportLine(r)
+	if err != nil {
+		return Forged
+	}
+	canonical, p, tag, err := parseLine(line)
+	switch {
+	case err != nil:
+		return Forged
+	case p.KeyID != KeyID(key):
+		return Foreign
+	case !ed25519.Verify(key, message(canonical), tag):
+		return Forged
+	}
+	return Authentic
+}
+
 // maxLine bounds one exported event.
-const maxLine = 1 << 20
+const maxLine = model.MaxEvent + 1024
+
+// span is an opened export.
+type span struct {
+	in          *bufio.Scanner
+	tenant      uuid.UUID
+	first, last int64
+	previous    []byte
+}
+
+func open(r io.Reader) (span, *Report) {
+	s := span{in: bufio.NewScanner(r)}
+	s.in.Buffer(make([]byte, 64<<10), maxLine)
+	if !s.in.Scan() {
+		return s, &Report{Status: Incomplete, Detail: "the export is empty"}
+	}
+	var m Manifest
+	if err := json.Unmarshal(s.in.Bytes(), &m, json.RejectUnknownMembers(true)); err != nil || m.Format != ExportFormat {
+		return s, &Report{Status: Incomplete, Detail: "the export has no valid manifest"}
+	}
+	var errFirst, errLast, errPrev error
+	s.tenant = m.TenantID
+	s.first, errFirst = parseSeq(m.FirstSeq)
+	s.last, errLast = parseSeq(m.LastSeq)
+	s.previous, errPrev = hex.DecodeString(m.PreviousTag)
+	if errFirst != nil || errLast != nil || errPrev != nil || len(s.previous) != TagSize || s.first < 1 {
+		return s, &Report{Status: Mismatch, Detail: "the manifest is not valid"}
+	}
+	if s.last < s.first-1 {
+		return s, &Report{Status: Mismatch, BadSeq: s.last + 1, Detail: fmt.Sprintf("the ledger ends at %d, before the requested range", s.last)}
+	}
+	return s, nil
+}
+
+// Walker verifies one ledger in consecutive ranges. It keeps the end of the
+// last range apart from the saved head, so events before the saved head can be
+// checked again.
+type Walker struct {
+	trusted  Trusted
+	head     *SavedHead
+	at       *SavedHead
+	anchored bool
+}
+
+// Walk starts at the first event.
+func Walk(trusted Trusted, head *SavedHead) *Walker { return &Walker{trusted: trusted, head: head} }
+
+// Resume starts right after the saved head and trusts everything before it.
+func Resume(trusted Trusted, head *SavedHead) *Walker {
+	return &Walker{trusted: trusted, head: head, at: head, anchored: true}
+}
+
+// At is the last valid position, or nil at the start.
+func (w *Walker) At() *SavedHead { return w.at }
+
+// Next verifies the range that follows. The result stays incomplete until the
+// saved head was found. An empty range is the end of the ledger.
+func (w *Walker) Next(r io.Reader) Report {
+	if len(w.trusted) == 0 {
+		return Report{Status: Incomplete, Detail: "no public key was supplied"}
+	}
+	s, failed := open(r)
+	if failed != nil {
+		return *failed
+	}
+	return w.check(s)
+}
 
 // Verify checks an export offline. It never consults a database. A nil head or
 // an empty key set yields Incomplete, never Verified.
@@ -136,36 +247,40 @@ func Verify(r io.Reader, trusted Trusted, head *SavedHead) Report {
 	if len(trusted) == 0 {
 		return Report{Status: Incomplete, Detail: "no public key was supplied"}
 	}
-	in := bufio.NewScanner(r)
-	in.Buffer(make([]byte, 64<<10), maxLine)
-	if !in.Scan() {
-		return Report{Status: Incomplete, Detail: "the export is empty"}
+	s, failed := open(r)
+	if failed != nil {
+		return *failed
 	}
-	var m Manifest
-	if err := json.Unmarshal(in.Bytes(), &m, json.RejectUnknownMembers(true)); err != nil || m.Format != ExportFormat {
-		return Report{Status: Incomplete, Detail: "the export has no valid manifest"}
+	w := Walk(trusted, head)
+	if s.first > 1 {
+		if head == nil || head.Seq != strconv.FormatInt(s.first-1, 10) {
+			return Report{Status: Incomplete, Detail: "the export does not start at the first event or right after the saved head"}
+		}
+		w = Resume(trusted, head)
 	}
-	first, errFirst := parseSeq(m.FirstSeq)
-	last, errLast := parseSeq(m.LastSeq)
-	prev, errPrev := hex.DecodeString(m.PreviousTag)
-	if errFirst != nil || errLast != nil || errPrev != nil || len(prev) != TagSize || first < 1 {
-		return Report{Status: Mismatch, Detail: "the manifest is not valid"}
+	report := w.check(s)
+	if report.Status == Incomplete && report.Last != nil && head != nil {
+		return missing(head, report.Last)
 	}
-	if last < first-1 {
-		return Report{Status: Mismatch, BadSeq: last + 1, Detail: fmt.Sprintf("the ledger ends at %d, before the requested range", last)}
-	}
+	return report
+}
 
+func missing(head, last *SavedHead) Report {
+	seq, _ := parseSeq(last.Seq)
+	return Report{Status: Mismatch, BadSeq: seq + 1, Detail: "events through the saved head " + head.Seq + " are missing"}
+}
+
+func (w *Walker) check(s span) Report {
 	var headSeq int64
 	var headTag []byte
-	if head != nil {
-		var err error
-		if headSeq, err = parseSeq(head.Seq); err != nil || head.Format != HeadFormat {
+	if w.head != nil {
+		var errSeq, errTag error
+		headSeq, errSeq = parseSeq(w.head.Seq)
+		headTag, errTag = hex.DecodeString(w.head.Tag)
+		if errSeq != nil || errTag != nil || len(headTag) != TagSize || w.head.Format != HeadFormat {
 			return Report{Status: Incomplete, Detail: "the saved head is not valid"}
 		}
-		if headTag, err = hex.DecodeString(head.Tag); err != nil || len(headTag) != TagSize {
-			return Report{Status: Incomplete, Detail: "the saved head is not valid"}
-		}
-		if head.TenantID != m.TenantID {
+		if w.head.TenantID != s.tenant {
 			return Report{Status: Mismatch, Detail: "the saved head belongs to another tenant"}
 		}
 	}
@@ -173,34 +288,31 @@ func Verify(r io.Reader, trusted Trusted, head *SavedHead) Report {
 	// The first event needs a trusted starting point.
 	currentKey := ""
 	switch {
-	case first == 1:
-		if !bytes.Equal(prev, GenesisTag()) {
+	case w.at == nil:
+		if s.first != 1 || !bytes.Equal(s.previous, GenesisTag()) {
 			return Report{Status: Mismatch, BadSeq: 1, Detail: "the first event does not start the chain"}
 		}
-	case head != nil && headSeq == first-1:
-		if !bytes.Equal(prev, headTag) {
-			return Report{Status: Mismatch, BadSeq: first, Detail: "the range does not continue from the saved head"}
-		}
-		currentKey = head.KeyID
 	default:
-		return Report{Status: Incomplete, Detail: "the export does not start at the first event or right after the saved head"}
+		if w.at.Seq != strconv.FormatInt(s.first-1, 10) || w.at.Tag != hex.EncodeToString(s.previous) {
+			return Report{Status: Mismatch, BadSeq: s.first, Detail: "the range does not continue from the saved head"}
+		}
+		currentKey = w.at.KeyID
 	}
 
-	anchored := head != nil && headSeq == first-1 && first > 1
-	seq := first - 1
-	for in.Scan() {
+	seq, prev := s.first-1, s.previous
+	for s.in.Scan() {
 		seq++
 		bad := func(detail string) Report {
 			return Report{Status: Mismatch, BadSeq: seq, Detail: detail}
 		}
-		canonical, p, tag, err := parseLine(in.Bytes())
+		canonical, p, tag, err := parseLine(s.in.Bytes())
 		if err != nil {
 			return bad("the event is not a valid canonical record")
 		}
 		switch {
 		case p.Schema != model.EventSchema:
 			return bad("the event schema is not supported")
-		case p.TenantID != m.TenantID:
+		case p.TenantID != s.tenant:
 			return bad("the event belongs to another tenant")
 		case p.Seq != strconv.FormatInt(seq, 10):
 			return bad("the sequence is broken")
@@ -209,14 +321,14 @@ func Verify(r io.Reader, trusted Trusted, head *SavedHead) Report {
 		}
 		if currentKey == "" {
 			currentKey = p.KeyID
-			if _, ok := trusted[currentKey]; !ok {
+			if _, ok := w.trusted[currentKey]; !ok {
 				return bad("the event names a key that is not trusted")
 			}
 		}
 		if p.KeyID != currentKey {
 			return bad("the event names an unannounced key")
 		}
-		key, ok := trusted[currentKey]
+		key, ok := w.trusted[currentKey]
 		if !ok {
 			return Report{Status: Incomplete, BadSeq: seq, Detail: "a rotation announced key " + currentKey + ", whose public key was not supplied"}
 		}
@@ -230,29 +342,32 @@ func Verify(r io.Reader, trusted Trusted, head *SavedHead) Report {
 			}
 			currentKey = next
 		}
-		if head != nil && seq == headSeq {
+		if w.head != nil && seq == headSeq {
 			if !bytes.Equal(tag, headTag) {
 				return bad("the event differs from the saved head")
 			}
-			anchored = true
+			w.anchored = true
 		}
 		prev = tag
 	}
-	if err := in.Err(); err != nil {
+	if err := s.in.Err(); errors.Is(err, bufio.ErrTooLong) {
+		return Report{Status: Mismatch, BadSeq: seq + 1, Detail: "the event is larger than Aegis writes"}
+	} else if err != nil {
 		return Report{Status: Incomplete, BadSeq: seq + 1, Detail: "the export could not be read completely"}
 	}
-	if seq != last {
-		return Report{Status: Mismatch, BadSeq: seq + 1, Detail: fmt.Sprintf("the manifest promises events through %d", last)}
+	if seq != s.last {
+		return Report{Status: Mismatch, BadSeq: seq + 1, Detail: fmt.Sprintf("the manifest promises events through %d", s.last)}
 	}
-	if head == nil {
-		return Report{Status: Incomplete, Detail: "the chain is internally valid, but no saved head was supplied",
-			Unanchored: seq - first + 1, Last: position(m.TenantID, seq, prev, currentKey)}
+	w.at = position(s.tenant, seq, prev, currentKey)
+	switch {
+	case w.head == nil:
+		return Report{Status: Incomplete, Detail: "the chain is internally valid, but no saved head was supplied", Unanchored: seq, Last: w.at}
+	case !w.anchored && seq == s.first-1:
+		return missing(w.head, w.at)
+	case !w.anchored:
+		return Report{Status: Incomplete, Detail: "the saved head was not reached yet", Last: w.at}
 	}
-	if !anchored {
-		return Report{Status: Mismatch, BadSeq: seq + 1, Detail: fmt.Sprintf("events through the saved head %d are missing", headSeq)}
-	}
-	return Report{Status: Verified, Detail: "the chain is valid and contains the saved head",
-		AnchoredThrough: headSeq, Unanchored: seq - headSeq, Last: position(m.TenantID, seq, prev, currentKey)}
+	return Report{Status: Verified, Detail: "the chain is valid and contains the saved head", AnchoredThrough: headSeq, Unanchored: seq - headSeq, Last: w.at}
 }
 
 func position(tenant uuid.UUID, seq int64, tag []byte, keyID string) *SavedHead {

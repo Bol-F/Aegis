@@ -48,8 +48,10 @@ paths:
       description: >
         Omit both cursors for the newest page, newest first. before_seq pages
         backward, newest first. after_seq pages forward, oldest first. Poll with
-        after_seq set to the last next_after_seq. Roles analyst and operator see
-        the tenant. A developer sees calls of owned agents.
+        after_seq set to the last next_after_seq. One page examines a bounded
+        number of events, so with a filter it can be short or empty and still
+        have more. Continue while has_more is true. Roles analyst and operator
+        see the tenant. A developer sees calls of owned agents.
       parameters:
         - { name: after_seq, in: query, schema: { type: string } }
         - { name: before_seq, in: query, schema: { type: string } }
@@ -190,8 +192,8 @@ components:
       type: object
       properties:
         items: { type: array, items: { $ref: "#/components/schemas/EventRow" } }
-        next_after_seq: { type: string, description: Highest sequence examined. Use it for polling. }
-        next_before_seq: { type: [string, "null"] }
+        next_after_seq: { type: string, description: Highest sequence examined. Nothing above it was skipped. Use it for polling. }
+        next_before_seq: { type: [string, "null"], description: Continues toward older events. Null at the start of the ledger. }
         has_more: { type: boolean }
     EventRow:
       type: object
@@ -218,13 +220,13 @@ components:
             request_id: { type: [string, "null"] }
             credential_id: { type: [string, "null"] }
             safe_summary: { type: object, additionalProperties: true }
-            verified: { type: boolean, description: Covered by a verified independent checkpoint. }
+            verified: { type: boolean, description: Covered by a verified independent checkpoint, and the stored event still carries its valid signature. }
     CallDetail:
       type: object
       properties:
         call_id: { type: string }
         request_id: { type: string }
-        credential_id: { type: [string, "null"], format: uuid }
+        credential_id: { type: string, format: uuid, description: The agent token or the OAuth client binding that made the call. }
         created_at: { type: string }
         completed_at: { type: [string, "null"] }
         state: { type: string }
@@ -258,6 +260,8 @@ components:
             none means no independent checkpoint exists. verified means the
             newest event shown is covered. partial means newer events are not
             covered yet. stale means the last report is over ten minutes old.
+            mismatch means the verifier found a contradiction or a shown event
+            no longer carries a valid signature.
           enum: [none, verified, partial, stale, mismatch]
         verified_seq: { type: [string, "null"] }
         reported_at: { type: [string, "null"] }

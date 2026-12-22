@@ -26,6 +26,8 @@ func TestLapse(t *testing.T) {
 		"new owner":            {func(r *ports.Review) { r.Current.OwnerID = uuid.New() }, OwnerChanged},
 		"new policy":           {func(r *ports.Review) { r.Current.PolicyRevision++ }, PolicyChanged},
 		"older policy":         {func(r *ports.Review) { r.Current.PolicyRevision-- }, PolicyChanged},
+		"voter still stands":   {func(r *ports.Review) { r.ReviewerID, r.VoteStands = new(uuid.New()), true }, ""},
+		"voter was revoked":    {func(r *ports.Review) { r.ReviewerID = new(uuid.New()) }, ReviewerChanged},
 		"new integration":      {func(r *ports.Review) { r.Current.IntegrationRevision++ }, IntegrationChanged},
 	}
 	for name, c := range cases {

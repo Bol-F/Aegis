@@ -82,6 +82,12 @@ func newConnected(t *testing.T, change ...func(*Config)) *connected {
 	return c
 }
 
+// person is an administration file that sets one person.
+func (c *connected) person(slug, name, subject, status, roles string) string {
+	return fmt.Sprintf(`{"people":[{"slug":"%s","display_name":"%s","issuer":"%s","subject":"%s","status":"%s","roles":[%s]}],"integrations":[]}`,
+		slug, name, c.config.OIDC.Issuer, subject, status, roles)
+}
+
 // apply runs the offline administration command.
 func (l *lab) apply(changes string) []string {
 	l.t.Helper()
@@ -470,6 +476,9 @@ func TestConfigurationChanges(t *testing.T) {
 		}
 	}
 	want(t, otto.do("POST", "/api/v1/policies", `{"document":{"schema":"policy/v1","id":"lab-policy","rules":[],"extra":1}}`, header("If-Match", `"p2"`)), 400, "invalid_request")
+	for _, rules := range []string{``, `,"rules":null`} {
+		want(t, otto.do("POST", "/api/v1/policies", `{"document":{"schema":"policy/v1","id":"lab-policy"`+rules+`}}`, header("If-Match", `"p2"`)), 400, "invalid_request")
+	}
 	preview := otto.do("POST", "/api/v1/policies/preview", c.document())
 	changes := preview.json["changes"].([]any)
 	if preview.json["valid"] != true || len(changes) != 1 || changes[0].(map[string]any)["widens"] != false {

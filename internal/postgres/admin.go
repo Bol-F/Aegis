@@ -2,9 +2,12 @@ package postgres
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"uuid"
 
 	"github.com/jackc/pgx/v5"
@@ -81,6 +84,9 @@ func (s OwnerStore) Apply(ctx context.Context, in Changes, record Append) ([]str
 
 // lockConfiguration serializes with admissions and online changes.
 func lockConfiguration(ctx context.Context, tx pgx.Tx) error {
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(aegis.configuration_key())`); err != nil {
+		return err
+	}
 	tag, err := tx.Exec(ctx, `UPDATE aegis.tenants SET generation = generation + 1`)
 	if err == nil && tag.RowsAffected() != 1 {
 		return errors.New("the installation has no tenant yet, run seed first")
@@ -96,6 +102,16 @@ type applier struct {
 
 func (a *applier) note(format string, args ...any) {
 	a.done = append(a.done, fmt.Sprintf(format, args...))
+}
+
+// identityDigest lets the ledger prove a changed sign-in identity without
+// storing it. It is empty for a person who cannot sign in.
+func identityDigest(issuer, subject string) string {
+	if subject == "" {
+		return ""
+	}
+	sum := sha256.Sum256([]byte(issuer + "\x00" + subject))
+	return hex.EncodeToString(sum[:])
 }
 
 func (a *applier) person(ctx context.Context, p PersonState) error {
@@ -114,6 +130,10 @@ func (a *applier) person(ctx context.Context, p PersonState) error {
 			return err
 		}
 		a.note("added person %s", p.Slug)
+		if err := a.record(model.Event{Kind: model.KindMembershipChanged, SafeSummary: summary(map[string]any{
+			"change": "created", "status": status, "identity": identityDigest(p.Issuer, p.Subject)})}); err != nil {
+			return err
+		}
 	case err != nil:
 		return err
 	case name != p.DisplayName || active != p.Active || issuer != p.Issuer || subject != p.Subject:
@@ -126,7 +146,21 @@ func (a *applier) person(ctx context.Context, p PersonState) error {
 			return err
 		}
 		a.note("changed person %s", p.Slug)
-		if err := a.record(model.Event{Kind: model.KindMembershipChanged, SafeSummary: summary(map[string]any{"status": status})}); err != nil {
+		var changes []string
+		fields := map[string]any{"status": status}
+		if name != p.DisplayName {
+			changes = append(changes, "name")
+		}
+		if active != p.Active {
+			changes = append(changes, "status")
+		}
+		if issuer != p.Issuer || subject != p.Subject {
+			// Whoever signs in as this person is now someone else.
+			changes = append(changes, "identity")
+			fields["identity_before"], fields["identity"] = identityDigest(issuer, subject), identityDigest(p.Issuer, p.Subject)
+		}
+		fields["change"] = strings.Join(changes, ",")
+		if err := a.record(model.Event{Kind: model.KindMembershipChanged, SafeSummary: summary(fields)}); err != nil {
 			return err
 		}
 	}
@@ -210,7 +244,10 @@ func (a *applier) workload(ctx context.Context, w WorkloadState) error {
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 		id = uuid.New()
-		_, err = a.tx.Exec(ctx, `INSERT INTO aegis.workload_bindings (tenant_id, id, issuer, client_id, agent_id, status) VALUES (aegis.current_tenant(), $1, $2, $3, $4, $5)`,
+		// There is nothing to revoke yet, so the clock leeway must not refuse the
+		// first token.
+		_, err = a.tx.Exec(ctx, `INSERT INTO aegis.workload_bindings (tenant_id, id, issuer, client_id, agent_id, status, not_before)
+			VALUES (aegis.current_tenant(), $1, $2, $3, $4, $5, date_trunc('second', clock_timestamp()) - interval '5 seconds')`,
 			id, w.Issuer, w.ClientID, agent, status)
 	case err != nil:
 	case current == agent && now == status:

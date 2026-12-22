@@ -150,6 +150,11 @@ func (t *enforceTx) Transition(ctx context.Context, id uuid.UUID, from, to model
 
 func (t *enforceTx) OpenWork(ctx context.Context, integration uuid.UUID, resource string, agent uuid.UUID) (ports.OpenWork, error) {
 	var w ports.OpenWork
+	// Parallel requests of one agent must count one after another. The key is
+	// taken after the configuration and before any call, like everywhere.
+	if _, err := t.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('aegis.reviews:' || $1::text, 0))`, agent); err != nil {
+		return w, classify(err)
+	}
 	err := t.QueryRow(ctx, `SELECT
 		EXISTS (SELECT 1 FROM aegis.calls WHERE integration_id = $1 AND resource = $2 AND effect = 'write' AND state IN ('dispatching', 'unknown')),
 		(SELECT id FROM aegis.calls WHERE integration_id = $1 AND resource = $2 AND state IN ('pending', 'approved')),

@@ -18,6 +18,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 	"uuid"
@@ -348,6 +349,24 @@ func TestGrantLapses(t *testing.T) {
 		"reviewer removed": {func(c *reviewed, _ pending) {
 			c.apply(`{"people":[{"slug":"rita","display_name":"Rita Reviewer","issuer":"` + c.config.OIDC.Issuer + `","subject":"lab-reviewer","status":"disabled","roles":[]}],"integrations":[]}`)
 		}, 409, "approval_invalidated", "reviewer_changed"},
+		"reviewer removed and restored": {func(c *reviewed, _ pending) {
+			c.apply(c.person("rita", "Rita Reviewer", "lab-reviewer", "disabled", ""))
+			c.apply(c.person("rita", "Rita Reviewer", "lab-reviewer", "active", `"reviewer","analyst"`))
+		}, 409, "approval_invalidated", "reviewer_changed"},
+		"role taken and given back": {func(c *reviewed, _ pending) {
+			c.apply(c.person("rita", "Rita Reviewer", "lab-reviewer", "active", `"analyst"`))
+			c.apply(c.person("rita", "Rita Reviewer", "lab-reviewer", "active", `"reviewer","analyst"`))
+		}, 409, "approval_invalidated", "reviewer_changed"},
+		"another sign-in identity": {func(c *reviewed, _ pending) {
+			c.apply(c.person("rita", "Rita Reviewer", "lab-stranger", "active", `"reviewer","analyst"`))
+		}, 409, "approval_invalidated", "reviewer_changed"},
+		"agent disabled and enabled": {func(c *reviewed, p pending) {
+			agentChange(`{"status":"disabled"}`)(c, p)
+			r := c.otto.do("PATCH", "/api/v1/agents/"+c.agentID("triage-bot"), `{"status":"active"}`, header("If-Match", `"2"`))
+			if r.status != 200 {
+				c.t.Fatalf("enable: %d %s", r.status, r.body)
+			}
+		}, 409, "approval_invalidated", "agent_changed"},
 		"reviewer became operator": {func(c *reviewed, _ pending) {
 			c.apply(`{"people":[{"slug":"rita","display_name":"Rita Reviewer","issuer":"` + c.config.OIDC.Issuer + `","subject":"lab-reviewer","status":"active","roles":["operator"]}],"integrations":[]}`)
 		}, 409, "approval_invalidated", "reviewer_changed"},
@@ -369,6 +388,15 @@ func TestGrantLapses(t *testing.T) {
 			}
 		})
 	}
+	t.Run("unrelated change", func(t *testing.T) {
+		c := newReviewed(t)
+		p := c.ask(closeBody)
+		c.approve(p)
+		c.apply(c.person("rita", "Rita R. Reviewer", "lab-reviewer", "active", `"reviewer"`))
+		if r := c.resume(p, closeBody); r.status != 200 {
+			t.Errorf("resume: %d %s", r.status, r.body)
+		}
+	})
 	t.Run("disabled agent", func(t *testing.T) {
 		c := newReviewed(t)
 		p := c.ask(closeBody)
@@ -449,6 +477,27 @@ func TestReviewLimits(t *testing.T) {
 	if n := c.calls(); n != 5 {
 		t.Errorf("%d stored calls", n)
 	}
+	t.Run("in parallel", func(t *testing.T) {
+		c := newReviewed(t)
+		var group sync.WaitGroup
+		var accepted, refused atomic.Int32
+		for i := range 24 {
+			group.Go(func() {
+				switch r := c.call(closing(fmt.Sprintf("INC-%d", 3000+i), 7)); {
+				case r.status == 202:
+					accepted.Add(1)
+				case r.status == 429 && r.json["reason"] == "too_many_pending":
+					refused.Add(1)
+				default:
+					t.Errorf("%d %s", r.status, r.body)
+				}
+			})
+		}
+		group.Wait()
+		if n := c.count(`SELECT count(*) FROM aegis.approvals WHERE state = 'pending'`); n != 5 || accepted.Load() != 5 || refused.Load() != 19 {
+			t.Errorf("%d open reviews, %d accepted, %d refused", n, accepted.Load(), refused.Load())
+		}
+	})
 }
 
 // P3: parallel requests cannot open two reviews for one resource.
@@ -636,6 +685,9 @@ func TestReviewBypassInDatabase(t *testing.T) {
 		"management rewrites a vote":      {"manage", []string{vote, `UPDATE aegis.approvals SET vote_reason = 'verified_with_requester' WHERE id = $review`}},
 		"management lets the owner vote":  {"manage", []string{`UPDATE aegis.approvals SET state = 'approved', version = 2, reviewer_id = owner_id, vote_reason = 'matches_ticket', voted_at = now() WHERE id = $review`}},
 		"management unfreezes":            {"manage", []string{`UPDATE aegis.tenants SET frozen_at = NULL`}},
+		"management confirms a ledger":    {"manage", []string{`INSERT INTO aegis.checkpoints (tenant_id, id, seq, tag, status, verifier, reported_at) VALUES (aegis.current_tenant(), gen_random_uuid(), 9000000, decode(repeat('00', 64), 'hex'), 'verified', 'x', '2099-01-01')`}},
+		"management invents a position":   {"manage", []string{`SELECT 1 / aegis.record_checkpoint(gen_random_uuid(), 9000000, decode(repeat('00', 64), 'hex'), 'verified', 'x')::int`}},
+		"management retimes an agent":     {"manage", []string{`UPDATE aegis.agents SET standing_since = '2000-01-01'`}},
 		"enforcement freezes":             {"enforce", []string{`SELECT aegis.freeze_dispatch('x')`}},
 		"enforcement confirms a ledger":   {"enforce", []string{`INSERT INTO aegis.checkpoints (tenant_id, id, seq, tag, status, verifier) VALUES (aegis.current_tenant(), gen_random_uuid(), 1, decode(repeat('00', 64), 'hex'), 'verified', 'x')`}},
 	} {
@@ -745,14 +797,19 @@ func (w *watched) listen() {
 	w.url = "https://" + host
 }
 
-// check runs the independent job once.
+// check runs the independent job once over the whole ledger.
 func (w *watched) check(first bool) (evidence.Report, error) {
+	w.t.Helper()
+	return w.verifier(first).run(w.t.Context(), true)
+}
+
+func (w *watched) verifier(first bool) *verifier {
 	w.t.Helper()
 	v, err := newVerifier(w.url, filepath.Join(w.dir, "ca.crt"), filepath.Join(w.dir, "verifier.crt"), filepath.Join(w.dir, "verifier.key"), w.head, first, []string{w.publicKey()})
 	if err != nil {
 		w.t.Fatal(err)
 	}
-	return v.run(w.t.Context())
+	return v
 }
 
 func (w *watched) verified(first bool) {

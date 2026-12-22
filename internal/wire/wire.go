@@ -68,6 +68,8 @@ func Guard(next http.Handler, hosts []string, metrics *telemetry.Metrics, log *s
 		h.Set(RequestIDHeader, id.String())
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "no-referrer")
+		// The few public files replace this.
+		h.Set("Cache-Control", "no-store")
 		if !slices.Contains(hosts, strings.ToLower(r.Host)) {
 			metrics.Count(telemetry.InvalidHost)
 			Fail(w, http.StatusBadRequest, model.ReasonInvalidHost)

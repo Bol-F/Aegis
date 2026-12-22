@@ -171,8 +171,8 @@ func (t *configTx) LockConfig(ctx context.Context) (model.Config, error) {
 	return c, classify(err)
 }
 
-func (t *configTx) Standing(ctx context.Context, person uuid.UUID) (bool, []string, error) {
-	return standing(ctx, t, person)
+func (t *configTx) Standing(ctx context.Context, person, session uuid.UUID) (bool, []string, error) {
+	return standing(ctx, t, person, session)
 }
 
 func (t *configTx) AgentVersion(ctx context.Context, id uuid.UUID) (ports.Agent, int, error) {

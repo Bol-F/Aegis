@@ -10,6 +10,7 @@ import (
 	"time"
 	"uuid"
 
+	"github.com/Bol-F/Aegis/internal/evidence"
 	"github.com/Bol-F/Aegis/internal/identity"
 	"github.com/Bol-F/Aegis/internal/model"
 	"github.com/Bol-F/Aegis/internal/ports"
@@ -162,8 +163,8 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request, p identity.Princ
 		}
 		out.Items = append(out.Items, row)
 	}
-	if f.After == nil && page.HasMore {
-		out.NextBeforeSeq = &out.Items[len(out.Items)-1].Seq
+	if page.NextBefore != nil {
+		out.NextBeforeSeq = model.Ptr(strconv.FormatInt(*page.NextBefore, 10))
 	}
 	wire.JSON(w, http.StatusOK, out)
 }
@@ -171,7 +172,7 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request, p identity.Princ
 type callDetail struct {
 	CallID              uuid.UUID        `json:"call_id"`
 	RequestID           uuid.UUID        `json:"request_id"`
-	CredentialID        *uuid.UUID       `json:"credential_id"`
+	CredentialID        uuid.UUID        `json:"credential_id"`
 	CreatedAt           string           `json:"created_at"`
 	CompletedAt         *string          `json:"completed_at"`
 	State               string           `json:"state"`
@@ -287,6 +288,7 @@ func (s *Server) callDetail(r *http.Request, p identity.Principal, id uuid.UUID)
 		c.State, c.Reason = string(model.StateExpired), string(model.ReasonApprovalExpired)
 	}
 	var last int64
+	proven := evidence.Authentic
 	out := callDetail{CallID: c.ID, RequestID: c.RequestID, CredentialID: c.CredentialID, CreatedAt: stamp(c.CreatedAt),
 		CompletedAt: stampPtr(c.CompletedAt), State: c.State, Decision: c.Decision, Reason: c.Reason, Agent: c.Agent, AgentID: c.AgentID,
 		Owner: c.Owner, Tool: c.Tool, Effect: c.Effect, Resource: c.Resource, IntegrationID: c.Integration,
@@ -302,9 +304,19 @@ func (s *Server) callDetail(r *http.Request, p identity.Principal, id uuid.UUID)
 		if rec.Kind == model.KindCallReconciled {
 			out.Reconciliation = &reconciliation{Effect: text(rec.Reason), ReceiptRef: text(rec.ReceiptRef), By: text(row.Actor), At: rec.At}
 		}
+		// The verifier confirmed what was stored at that time. The signature
+		// shows whether this is still what is stored.
+		signature := evidence.Check(ports.LedgerRecord{Payload: e.Payload, Tag: e.Tag}, s.auditKey)
+		proven = min(proven, signature)
 		out.Events = append(out.Events, timelineEvent{eventRow: row, RequestID: rec.RequestID, CredentialID: rec.CredentialID, SafeSummary: rec.SafeSummary,
-			Verified: covered(assurance, e.Seq)})
+			Verified: signature == evidence.Authentic && covered(assurance, e.Seq)})
 	}
 	out.Verification = verification(assurance, last)
+	switch {
+	case proven == evidence.Forged:
+		out.Verification.Status = "mismatch"
+	case proven == evidence.Foreign && out.Verification.Status == "verified":
+		out.Verification.Status = "partial"
+	}
 	return out, nil
 }

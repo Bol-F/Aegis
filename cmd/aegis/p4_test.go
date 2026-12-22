@@ -336,6 +336,13 @@ func TestProtocolDecisions(t *testing.T) {
 	if n := p.count(`SELECT count(*) FROM aegis.calls c JOIN aegis.workload_bindings b ON b.id = c.workload_id WHERE c.credential_id IS NULL AND c.state = 'succeeded'`); n != 1 {
 		t.Errorf("%d calls name the binding", n)
 	}
+	var call, binding string
+	if err := p.db.Admin(t).QueryRow(t.Context(), `SELECT id::text, workload_id::text FROM aegis.calls WHERE credential_id IS NULL AND state = 'succeeded'`).Scan(&call, &binding); err != nil {
+		t.Fatal(err)
+	}
+	if r := p.otto.do("GET", "/api/v1/calls/"+call, ""); r.json["credential_id"] != binding {
+		t.Errorf("the call names %v, not its client %s", r.json["credential_id"], binding)
+	}
 	if n := p.count(`SELECT count(*) FROM aegis.events e JOIN aegis.workload_bindings b ON e.payload ->> 'credential_id' = b.id::text WHERE e.kind IN ('call.permitted', 'call.succeeded')`); n != 2 {
 		t.Errorf("%d events name the binding", n)
 	}

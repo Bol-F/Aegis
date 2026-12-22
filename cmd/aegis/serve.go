@@ -38,10 +38,11 @@ const (
 	dispatches   = 16
 	// outerLimit bounds unauthenticated work per listener.
 	outerLimit = 128
-	// Sign-in waits for the identity provider and probes must always answer, so
-	// neither shares the capacity of the people who are signed in.
+	// Sign-in waits for the identity provider, so it does not share the capacity
+	// of the people who are signed in.
 	signInLimit = 8
-	probeLimit  = 4
+	// readyFor is how long a readiness result is reused.
+	readyFor = time.Second
 )
 
 func runServe(ctx context.Context, args []string) error {
@@ -177,8 +178,8 @@ func build(ctx context.Context, c Config, log *slog.Logger) (*app, error) {
 	if err != nil {
 		return nil, err
 	}
-	deps := manage.Deps{Sessions: identity.NewSessions(store, writer), Store: store, Ledger: writer, Catalog: catalog, Registry: registry,
-		Status: connectorStatus(catalog, targets), TicketURL: c.ticketLink, Ready: ready, Assets: assets, Metrics: metrics, Log: log}
+	deps := manage.Deps{Sessions: identity.NewSessions(store, writer), Store: store, Ledger: writer, AuditKey: signer.Public(), Catalog: catalog, Registry: registry,
+		Status: connectorStatus(catalog, targets), TicketURL: c.ticketLink, Ready: (&readiness{check: ready}).get, Assets: assets, Metrics: metrics, Log: log}
 	if provider, err := c.provider(); err != nil {
 		return nil, err
 	} else if provider != nil {
@@ -195,9 +196,10 @@ func build(ctx context.Context, c Config, log *slog.Logger) (*app, error) {
 	}
 	server := manage.New(settings, deps)
 	routes, front := server.Routes(), http.NewServeMux()
-	probes := wire.Limit(routes, probeLimit, metrics)
-	front.Handle("/livez", probes)
-	front.Handle("/readyz", probes)
+	// Probes must always answer. They have no limit because they do no work of
+	// their own: readiness is shared.
+	front.Handle("/livez", routes)
+	front.Handle("/readyz", routes)
 	front.Handle("/auth/", wire.Limit(routes, signInLimit, metrics))
 	front.Handle("/", wire.Limit(routes, outerLimit, metrics))
 	a.management = wire.Guard(front, c.Management.Hosts, metrics, log)
