@@ -1,0 +1,12 @@
+[extend]
+useDefault = true
+
+# Retry keys in tests are made up and grant nothing.
+[[rules]]
+id = "generic-api-key"
+
+[[rules.allowlists]]
+condition = "AND"
+regexTarget = "match"
+regexes = ['''^Idempotency-Key"''']
+paths = ['''_test\.go$''']
