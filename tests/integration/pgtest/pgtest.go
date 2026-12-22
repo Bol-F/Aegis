@@ -148,7 +148,9 @@ type Database struct {
 	Name   string
 }
 
-// New creates a database for one test.
+// New creates a database for one test. It copies the database that the role
+// script prepared, so that a test meets the same function privileges as an
+// installation.
 func New(t testing.TB) *Database {
 	t.Helper()
 	ctx := context.Background()
@@ -160,7 +162,7 @@ func New(t testing.TB) *Database {
 	b := make([]byte, 6)
 	_, _ = rand.Read(b)
 	d := &Database{Server: shared, Name: "t_" + hex.EncodeToString(b)}
-	if _, err := admin.Exec(ctx, "CREATE DATABASE "+d.Name+" OWNER aegis_owner"); err != nil {
+	if _, err := admin.Exec(ctx, "CREATE DATABASE "+d.Name+" OWNER aegis_owner TEMPLATE aegis"); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {

@@ -32,7 +32,17 @@ param(
 $ErrorActionPreference = 'Stop'
 $onWindows = [Environment]::OSVersion.Platform -eq 'Win32NT'
 $compose = @('compose', '--file', (Join-Path $PSScriptRoot 'compose.yaml'), '--file', (Join-Path $PSScriptRoot 'compose.lab.yaml'))
+# Docker takes a relative path for the name of a volume.
+$SecretsDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($SecretsDir)
 $env:AEGIS_SECRETS_DIR = $SecretsDir
+$marker = Join-Path $SecretsDir '.aegis-lab'
+# Everything that the lab writes into the folder.
+$labFiles = @(
+    'action_binding.key', 'agent.token', 'audit_signing.key', 'audit_verify.pub', 'db_enforce_password', 'db_export_password',
+    'db_manage_password', 'db_owner_password', 'evidence_tls.crt', 'evidence_tls.key', 'lab_ca.crt', 'mcp_reader.secret',
+    'mcp_stranger.secret', 'oidc_console.secret', 'postgres_admin_password', 'reader.token', 'tickets_read.token', 'tickets_tls.crt',
+    'tickets_tls.key', 'tickets_write.token', 'verifier_client.crt', 'verifier_client.key', 'agents', 'evidence', '.aegis-lab'
+)
 
 function Invoke-Docker {
     # Docker reports progress on standard error, which is not a failure.
@@ -53,15 +63,26 @@ function Invoke-Tool([string]$Image, [string]$Folder) {
         --volume "${Folder}:/out" $Image @args
 }
 
+function Set-Mode {
+    & chmod @args
+    if ($LASTEXITCODE -ne 0) { throw "chmod $($args -join ' ') failed" }
+}
+
 function Assert-Running {
     if (-not (Invoke-Compose ps --status running --quiet aegis)) { throw 'The lab is not running. Start it with: deploy/lab.ps1 up' }
 }
 
 function Start-Lab {
-    if (-not (Test-Path -LiteralPath $SecretsDir)) {
-        New-Item -ItemType Directory -Path $SecretsDir | Out-Null
-        if (-not $onWindows) { & chmod 700 $SecretsDir }
+    if (-not (Test-Path -LiteralPath $SecretsDir)) { New-Item -ItemType Directory -Path $SecretsDir | Out-Null }
+    if (-not (Test-Path -LiteralPath $marker)) {
+        if (Get-ChildItem -LiteralPath $SecretsDir -Force | Select-Object -First 1) {
+            throw "$SecretsDir holds files that are not from this lab. Name an empty or a new folder with -SecretsDir."
+        }
+        Set-Content -LiteralPath $marker -Value 'Secrets of the local Aegis lab. deploy/lab.ps1 reset deletes them.' -Encoding ascii
     }
+    # The containers run as another user, so the files must be readable. Only
+    # the owner may enter the folder, so no other account here can read them.
+    if (-not $onWindows) { Set-Mode 700 $SecretsDir }
     foreach ($name in 'agents', 'evidence') {
         $folder = Join-Path $SecretsDir $name
         if (-not (Test-Path -LiteralPath $folder)) { New-Item -ItemType Directory -Path $folder | Out-Null }
@@ -70,14 +91,14 @@ function Start-Lab {
     Invoke-Tool aegis:local $SecretsDir init --out /out
     Invoke-Tool aegis-lab:local $SecretsDir certs --dir /out --evidence-host aegis-evidence
     if (-not $onWindows) {
-        # The containers run as another user. Only the owner can enter the
-        # folder itself, so no other account on this machine can read them.
-        & chmod 0777 (Join-Path $SecretsDir 'agents')
-        & sh -c 'chmod a+r "$1"/*.*  "$1"/*_password' lab $SecretsDir
+        Set-Mode 777 (Join-Path $SecretsDir 'agents')
+        foreach ($name in $labFiles) {
+            $file = Join-Path $SecretsDir $name
+            if (Test-Path -LiteralPath $file -PathType Leaf) { Set-Mode a+r $file }
+        }
     }
     Invoke-Compose up --detach --wait --wait-timeout 180
     Invoke-Compose run --rm --no-deps provision
-    if (-not $onWindows) { & chmod a+r (Join-Path $SecretsDir 'agents/resolver.token') }
     Write-Host ''
     Write-Host 'Aegis          http://127.0.0.1:8081   choose "Lab Operator" or another account at the sign-in'
     Write-Host 'Ticket service http://127.0.0.1:8090   what really happened at the target'
@@ -104,10 +125,9 @@ function Request-Close {
 function Test-Isolation {
     Assert-Running
     $id = Invoke-Compose ps --quiet tickets
-    $address = Invoke-Docker inspect --format '{{(index .NetworkSettings.Networks \"aegis-lab_targets\").IPAddress}}' $id
-    if ($PSVersionTable.PSVersion.Major -ge 7) {
-        $address = Invoke-Docker inspect --format '{{(index .NetworkSettings.Networks "aegis-lab_targets").IPAddress}}' $id
-    }
+    $details = (Invoke-Docker inspect $id) -join "`n" | ConvertFrom-Json
+    $address = @($details)[0].NetworkSettings.Networks.'aegis-lab_targets'.IPAddress
+    if (-not $address) { throw 'The address of the ticket service is unknown.' }
     Write-Host "From an agent's network:"
     Invoke-Agent probe --expect connected --url http://aegis:8080
     # Aegis is there, but these listeners are not bound to this network.
@@ -138,14 +158,18 @@ function Test-Evidence {
 
 function Remove-Lab {
     if (-not $Force) {
-        $answer = Read-Host "Delete the lab's database, evidence and secrets in $SecretsDir? Type yes"
+        $answer = Read-Host "Delete the lab's database, evidence and secrets in ${SecretsDir}? Type yes"
         if ($answer -ne 'yes') { Write-Host 'Nothing was deleted.'; return }
     }
     Invoke-Compose --profile tools down --volumes --remove-orphans
-    # Delete only a folder that this script filled.
-    if (Test-Path -LiteralPath (Join-Path $SecretsDir 'audit_signing.key')) {
-        Remove-Item -LiteralPath $SecretsDir -Recurse -Force
+    if (-not (Test-Path -LiteralPath $marker)) { Write-Host "There are no lab secrets in $SecretsDir."; return }
+    # The folder may hold files of its owner by now. They stay.
+    foreach ($name in $labFiles) {
+        $path = Join-Path $SecretsDir $name
+        if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Recurse -Force }
     }
+    if (Get-ChildItem -LiteralPath $SecretsDir -Force | Select-Object -First 1) { Write-Host "Kept $SecretsDir, because it holds other files." }
+    else { Remove-Item -LiteralPath $SecretsDir -Force }
 }
 
 switch ($Command) {

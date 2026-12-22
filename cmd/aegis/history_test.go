@@ -87,6 +87,35 @@ func TestChangedRecord(t *testing.T) {
 	if got := status(); got != "none" {
 		t.Errorf("after the repair: %v", got)
 	}
+
+	// Every other fact of the page is compared as well, here for a call with a
+	// review and a receipt.
+	p := c.ask(closeBody)
+	c.approve(p)
+	if r := c.resume(p, closeBody); r.status != 200 {
+		t.Fatalf("resume: %d %s", r.status, r.body)
+	}
+	id = p.call
+	c.exec(`CREATE TABLE public.kept AS SELECT * FROM aegis.calls WHERE id = '` + id + `'`)
+	if got := status(); got != "none" {
+		t.Fatalf("before: %v", got)
+	}
+	for _, change := range []string{
+		`resource = 'INC-9999'`, `receipt_ref = 'forged-receipt'`, `receipt_ref = NULL`,
+		`safe_summary = jsonb_set(safe_summary, '{incident_id}', '"INC-9999"')`, `safe_summary = safe_summary || '{"note": "x"}'`,
+		`tool = 'incident.get'`, `effect = 'read'`, `policy_revision = 1`, `integration_revision = 1`, `matched_rules = '{other}'`,
+		`request_id = gen_random_uuid()`, `credential_id = (SELECT id FROM aegis.credentials WHERE principal_type = 'reader')`,
+	} {
+		c.rewrite(`UPDATE aegis.calls SET `+change+` WHERE id = $1`, id)
+		if got := status(); got != "mismatch" {
+			t.Errorf("%s: %v", change, got)
+		}
+		c.rewrite(`DELETE FROM aegis.calls WHERE id = $1`, id)
+		c.rewrite(`INSERT INTO aegis.calls SELECT * FROM public.kept`)
+		if got := status(); got != "none" {
+			t.Fatalf("%s: %v after the repair", change, got)
+		}
+	}
 }
 
 // A long ledger is confirmed in several ranges and reported once.
@@ -208,6 +237,16 @@ func TestIdentityEvidence(t *testing.T) {
 	if !strings.Contains(changed, `"change": "name,identity"`) || !strings.Contains(changed, `"identity_before"`) {
 		t.Errorf("changed: %s", changed)
 	}
+	// Another key would write digests that no earlier event can confirm.
+	key := filepath.Join(c.config.SecretsDir, fileBindingKey)
+	kept := c.secret(fileBindingKey)
+	write(t, key, strings.Repeat("ab", 32))
+	file := filepath.Join(t.TempDir(), "changes.json")
+	write(t, file, `{"people":[{"slug":"nora","display_name":"Nora","issuer":"","subject":"","status":"active","roles":[]}]}`)
+	if _, err := apply(t.Context(), c.config, file); err == nil || !strings.Contains(err.Error(), "binding key") || last() != changed {
+		t.Errorf("a different binding key was used: %v", err)
+	}
+	write(t, key, kept)
 	if strings.Contains(changed+created, "lab-stranger") || strings.Contains(changed, "someone-else") || strings.Contains(changed, "Nora") {
 		t.Errorf("the ledger names the identity: %s", changed)
 	}

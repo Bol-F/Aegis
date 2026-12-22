@@ -17,8 +17,8 @@ import (
 	"github.com/Bol-F/Aegis/internal/wire"
 )
 
-// maxTokenHours is the longest lifetime of a REST agent credential.
-const maxTokenHours = 24
+// MaxAgentToken is the longest lifetime of a REST agent credential.
+const MaxAgentToken = 24 * time.Hour
 
 var agentName = regexp.MustCompile(`^[a-z][a-z0-9-]{1,62}$`)
 
@@ -186,9 +186,9 @@ func (s *Server) people(w http.ResponseWriter, r *http.Request, _ identity.Princ
 // lifetime turns the requested hours into a duration.
 func lifetime(hours *int) (time.Duration, bool) {
 	if hours == nil {
-		return maxTokenHours * time.Hour, true
+		return MaxAgentToken, true
 	}
-	return time.Duration(*hours) * time.Hour, *hours >= 1 && *hours <= maxTokenHours
+	return time.Duration(*hours) * time.Hour, *hours >= 1 && *hours <= int(MaxAgentToken/time.Hour)
 }
 
 type issuedBody struct {

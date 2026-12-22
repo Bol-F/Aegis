@@ -20,8 +20,9 @@ type Changes struct {
 	Integrations []IntegrationState
 	Workloads    []WorkloadState
 	// Identify turns a sign-in identity into a value that proves a change but
-	// does not reveal the identity.
-	Identify func(issuer, subject string) string
+	// does not reveal the identity. It uses the key that BindingKeyID names.
+	Identify     func(issuer, subject string) string
+	BindingKeyID string
 }
 
 // WorkloadState is the desired state of one OAuth client.
@@ -54,6 +55,14 @@ func (s OwnerStore) Apply(ctx context.Context, in Changes, record Append) ([]str
 	err := s.tx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		if err := lockConfiguration(ctx, tx); err != nil {
 			return err
+		}
+		// Digests under another key could never be compared with earlier ones.
+		var binding string
+		if err := tx.QueryRow(ctx, `SELECT binding_key_id FROM aegis.tenants`).Scan(&binding); err != nil {
+			return err
+		}
+		if binding != in.BindingKeyID {
+			return errors.New("the action binding key is not the key of this installation")
 		}
 		a := applier{tx: tx, identify: in.Identify, record: func(e model.Event) error {
 			e.ActorType = model.ActorOffline

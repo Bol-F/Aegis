@@ -9,11 +9,13 @@ info:
     - Every response has an Aegis-Request-ID header and Cache-Control no-store.
     - Errors are {"reason": "<code>"}. 401 means no valid session, 403 means the
       role does not permit it, 404 also covers records the caller may not see.
-    - Every POST, PATCH and DELETE except sign-in needs the X-CSRF-Token header
-      from GET /api/v1/me and a same-origin Origin header. A wrong or missing
-      token is 403 csrf_required.
+    - Every POST, PATCH and DELETE needs a same-origin Origin header, otherwise
+      it is 403 invalid_origin. All except sign-in also need the X-CSRF-Token
+      header from GET /api/v1/me. A wrong or missing token is 403 csrf_required.
     - Endpoints marked "needs If-Match" return 428 when it is missing and 412
       when it is stale. The value is the etag field of the resource, in quotes.
+    - Aegis-Background with any value marks a request that no person caused, such
+      as a poll. It does not extend the session past its idle limit of 15 minutes.
     - Sequences are decimal strings. Times are UTC RFC 3339 with microseconds.
     - Absent values are null, never missing.
 servers:
@@ -21,7 +23,7 @@ servers:
 paths:
   /auth/login:
     get:
-      description: Starts OIDC sign-in. Redirects to the provider. Present when features contains "oidc".
+      description: Starts OIDC sign-in. Redirects to the provider. Present when methods of GET /api/v1/session contains "oidc".
       responses: { "302": { description: Redirect } }
   /auth/callback:
     get:
@@ -260,8 +262,9 @@ components:
             none means no independent checkpoint exists. verified means the
             newest event shown is covered. partial means newer events are not
             covered yet. stale means the last report is over ten minutes old.
-            mismatch means the verifier found a contradiction or a shown event
-            no longer carries a valid signature.
+            mismatch means the verifier found a contradiction, a shown event no
+            longer carries a valid signature, or the call record differs from its
+            events. Only created_at and completed_at are not compared.
           enum: [none, verified, partial, stale, mismatch]
         verified_seq: { type: [string, "null"] }
         reported_at: { type: [string, "null"] }
@@ -390,7 +393,7 @@ components:
         calls: { type: object, properties: { unknown: { type: integer }, dispatching: { type: integer }, pending_review: { type: integer } } }
         latency_ms:
           type: object
-          description: Since process start. gateway excludes target time.
+          description: samples counts every answered call since process start. The percentiles cover the newest 2048 of each series. gateway excludes target time.
           properties:
             samples: { type: integer }
             gateway: { type: object, properties: { p50: { type: number }, p95: { type: number }, p99: { type: number } } }

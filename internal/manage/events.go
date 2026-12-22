@@ -4,6 +4,7 @@ import (
 	json "encoding/json/v2"
 	"net/http"
 	"net/url"
+	"reflect"
 	"regexp"
 	"slices"
 	"strconv"
@@ -34,6 +35,12 @@ type recorded struct {
 	CredentialID   *string        `json:"credential_id"`
 	SafeSummary    map[string]any `json:"safe_summary"`
 	ReceiptRef     *string        `json:"target_receipt_ref"`
+
+	AgentID             *string  `json:"agent_id"`
+	IntegrationID       *string  `json:"integration_id"`
+	IntegrationRevision *int     `json:"integration_revision"`
+	MatchedRules        []string `json:"matched_rules"`
+	ApprovalID          *string  `json:"approval_id"`
 }
 
 type eventRow struct {
@@ -267,19 +274,59 @@ func (s *Server) call(w http.ResponseWriter, r *http.Request, p identity.Princip
 	wire.JSON(w, http.StatusOK, detail)
 }
 
-// matches reports whether the record of a call says what its newest signed
-// event says. The record itself carries no signature.
-func matches(c ports.CallRecord, events []ports.StoredEvent) bool {
-	for _, e := range slices.Backward(events) {
-		_, rec, err := project(e)
+// matches reports whether the record of a call says what its signed events
+// say. The record itself carries no signature. Its two times are the only
+// facts that no event repeats.
+func (s *Server) matches(c ports.CallRecord, events []ports.StoredEvent) bool {
+	var first, last *recorded
+	var lastRow eventRow
+	var receipt string
+	permitted := false
+	for _, e := range events {
+		row, rec, err := project(e)
 		if err != nil {
 			return false
 		}
+		if first == nil {
+			first = &rec
+		}
 		if rec.State != nil {
-			return *rec.State == c.State && text(rec.Decision) == c.Decision && text(rec.Reason) == c.Reason
+			last, lastRow = &rec, row
+		}
+		permitted = permitted || rec.Kind == model.KindCallPermitted
+		// A reconciliation names its receipt in the event only.
+		if rec.Kind == model.KindCallSucceeded {
+			receipt = text(rec.ReceiptRef)
 		}
 	}
-	return false
+	if last == nil {
+		return false
+	}
+	for name, value := range c.SafeSummary {
+		// A vote and a lapse add their cause to the event.
+		if !reflect.DeepEqual(last.SafeSummary[name], value) {
+			return false
+		}
+	}
+	for _, t := range s.catalog.Tools() {
+		if t.Name == c.Tool && string(t.Effect) != c.Effect {
+			return false
+		}
+	}
+	return text(last.State) == c.State && text(last.Decision) == c.Decision && text(last.Reason) == c.Reason &&
+		text(first.RequestID) == c.RequestID.String() && text(first.CredentialID) == c.CredentialID.String() &&
+		text(last.AgentID) == c.AgentID.String() && text(last.Tool) == c.Tool && text(lastRow.Resource) == c.Resource &&
+		text(last.IntegrationID) == c.IntegrationID.String() && number(last.IntegrationRevision) == c.IntegrationRevision &&
+		number(last.PolicyRevision) == c.PolicyRevision && slices.Equal(last.MatchedRules, c.MatchedRules) &&
+		(c.ApprovalID == nil) == (last.ApprovalID == nil) && (c.ApprovalID == nil || *last.ApprovalID == c.ApprovalID.String()) &&
+		permitted == (c.DispatchedAt != nil) && receipt == text(c.ReceiptRef)
+}
+
+func number(v *int) int {
+	if v == nil {
+		return 0
+	}
+	return *v
 }
 
 func (s *Server) callDetail(r *http.Request, p identity.Principal, id uuid.UUID) (callDetail, error) {
@@ -299,14 +346,14 @@ func (s *Server) callDetail(r *http.Request, p identity.Principal, id uuid.UUID)
 	if err != nil {
 		return callDetail{}, err
 	}
-	consistent := matches(c, page.Items)
+	consistent := s.matches(c, page.Items)
 	if !consistent {
 		// The call may have moved between the two reads.
 		now, err := s.evidence.Call(r.Context(), id)
 		if err != nil {
 			return callDetail{}, err
 		}
-		consistent, c = matches(now, page.Items) || now.State != c.State, now
+		consistent, c = s.matches(now, page.Items) || now.State != c.State, now
 	}
 	if c.Overdue {
 		c.State, c.Reason = string(model.StateExpired), string(model.ReasonApprovalExpired)

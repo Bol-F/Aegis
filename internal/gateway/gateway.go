@@ -80,8 +80,7 @@ func (g *Gateway) Register(mux *http.ServeMux) {
 	})
 }
 
-// authenticate applies the credential, quota and concurrency checks in the
-// documented order. It answers the request itself when it returns false.
+// authenticate applies the credential and quota checks in the documented order. It answers the request itself when it returns false.
 func (g *Gateway) authenticate(w http.ResponseWriter, r *http.Request) (caller model.Caller, ok bool) {
 	ctx, cancel := context.WithTimeout(r.Context(), g.limits.AuthDeadline)
 	defer cancel()

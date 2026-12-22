@@ -33,7 +33,9 @@ SQL
 psql -v ON_ERROR_STOP=1 --no-psqlrc --quiet --username "$POSTGRES_USER" --dbname aegis <<'SQL'
 REVOKE ALL ON SCHEMA public FROM PUBLIC;
 -- Aegis orders configuration changes with advisory locks. Any role could
--- otherwise hold one and stop every decision, even the export role.
+-- otherwise hold one and stop every decision, even the export role. The
+-- management role still can, through the lock routines that it needs. serve
+-- refuses a database without this change, so run it by hand in an older one.
 DO $$
 DECLARE f regprocedure;
 BEGIN

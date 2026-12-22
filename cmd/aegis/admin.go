@@ -25,7 +25,8 @@ const adminUsage = `usage: aegis admin apply --file <changes.json> [--config <ae
   apply     bring people, roles, integrations and OAuth clients to the state in the file
   unfreeze  reopen dispatch after the verifier has confirmed the ledger again
 
-These changes need the database owner and the signing key. Run them offline.`
+These changes need the database owner and the signing key, and apply also needs
+the action binding key. Run them offline.`
 
 func runAdmin(ctx context.Context, args []string) error {
 	if len(args) == 0 {
@@ -155,6 +156,7 @@ func apply(ctx context.Context, c Config, path string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
+	changes.BindingKeyID = evidence.KeyID(key)
 	changes.Identify = func(issuer, subject string) string { return identityDigest(key, issuer, subject) }
 	store, writer, closeDB, err := c.owner(ctx)
 	if err != nil {

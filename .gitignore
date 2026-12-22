@@ -2,6 +2,8 @@
 /secrets/
 *.key
 *.token
+*.secret
+*_password
 *.pem
 .env
 .env.*

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"time"
 	"uuid"
 
 	"github.com/jackc/pgx/v5"
@@ -37,19 +38,21 @@ type SeedPerson struct{ Slug, DisplayName, Role string }
 
 // Seed is the complete first configuration.
 type Seed struct {
-	TenantSlug    string
-	BindingKeyID  string
-	AuditKeyID    string
-	Reader        SeedPerson
-	ReaderToken   SeedToken
-	Owner         SeedPerson
-	AgentSlug     string
-	AgentToken    SeedToken
-	Integration   string
-	Connector     string
-	TargetRef     string
-	TargetLabel   string
-	CatalogDigest string
+	TenantSlug   string
+	BindingKeyID string
+	AuditKeyID   string
+	Reader       SeedPerson
+	ReaderToken  SeedToken
+	Owner        SeedPerson
+	AgentSlug    string
+	AgentToken   SeedToken
+	// AgentTokenLifetime is zero for a token that does not expire.
+	AgentTokenLifetime time.Duration
+	Integration        string
+	Connector          string
+	TargetRef          string
+	TargetLabel        string
+	CatalogDigest      string
 	// Policy builds revision 1 once the generated IDs are known.
 	Policy func(agent, integration uuid.UUID) (content []byte, digest, id, schema string, rules int, err error)
 }
@@ -95,8 +98,9 @@ func (s OwnerStore) createSeed(ctx context.Context, tx pgx.Tx, in Seed, record A
 	person(reader, in.Reader)
 	person(owner, in.Owner)
 	b.Queue(`INSERT INTO aegis.agents (tenant_id, id, slug, owner_id) VALUES (aegis.current_tenant(), $1, $2, $3)`, agent, in.AgentSlug, owner)
-	b.Queue(`INSERT INTO aegis.credentials (tenant_id, id, principal_type, agent_id, key_id, digest) VALUES (aegis.current_tenant(), $1, 'agent', $2, $3, $4)`,
-		agentCredential, agent, in.AgentToken.KeyID, in.AgentToken.Digest)
+	b.Queue(`INSERT INTO aegis.credentials (tenant_id, id, principal_type, agent_id, key_id, digest, expires_at)
+		VALUES (aegis.current_tenant(), $1, 'agent', $2, $3, $4, CASE WHEN $5::bigint > 0 THEN clock_timestamp() + $5::bigint * interval '1 second' END)`,
+		agentCredential, agent, in.AgentToken.KeyID, in.AgentToken.Digest, int64(in.AgentTokenLifetime/time.Second))
 	b.Queue(`INSERT INTO aegis.credentials (tenant_id, id, principal_type, person_id, key_id, digest) VALUES (aegis.current_tenant(), $1, 'reader', $2, $3, $4)`,
 		readerCredential, reader, in.ReaderToken.KeyID, in.ReaderToken.Digest)
 	b.Queue(`INSERT INTO aegis.integrations (tenant_id, id, slug, active_revision) VALUES (aegis.current_tenant(), $1, $2, 1)`, integration, in.Integration)
@@ -218,14 +222,19 @@ type ServingState struct {
 	BindingKeyID  string
 	SchemaVersion int
 	Policy        model.PolicyRevision
+	// FreeLocks counts the advisory lock functions that the management or the
+	// export role may call. deploy/postgres/10-roles.sh leaves none.
+	FreeLocks int
 }
 
 // ServingState reads the configuration that serve must match.
 func (s ManageStore) ServingState(ctx context.Context) (ServingState, error) {
 	var out ServingState
 	var content string
-	err := s.query(ctx, one(&out.TenantSlug, &out.BindingKeyID, &out.SchemaVersion, &out.Policy.Revision, &out.Policy.Digest, &content), `
-		SELECT t.slug, t.binding_key_id, (SELECT coalesce(max(version), 0) FROM aegis.schema_migrations), p.revision, p.digest, p.content
+	err := s.query(ctx, one(&out.TenantSlug, &out.BindingKeyID, &out.SchemaVersion, &out.Policy.Revision, &out.Policy.Digest, &content, &out.FreeLocks), `
+		SELECT t.slug, t.binding_key_id, (SELECT coalesce(max(version), 0) FROM aegis.schema_migrations), p.revision, p.digest, p.content,
+			(SELECT count(*) FROM pg_proc f, pg_roles r WHERE f.pronamespace = 'pg_catalog'::regnamespace AND f.proname ~ '^pg_(try_)?advisory_'
+				AND r.rolname IN ('aegis_manage', 'aegis_export') AND has_function_privilege(r.oid, f.oid, 'EXECUTE'))
 		FROM aegis.tenants t JOIN aegis.policies p ON p.tenant_id = t.id AND p.revision = t.active_policy_revision`)
 	out.Policy.Content = []byte(content)
 	return out, err

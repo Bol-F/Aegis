@@ -13,6 +13,7 @@ import (
 	"github.com/Bol-F/Aegis/internal/connectors/tickets"
 	"github.com/Bol-F/Aegis/internal/evidence"
 	"github.com/Bol-F/Aegis/internal/identity"
+	"github.com/Bol-F/Aegis/internal/manage"
 	"github.com/Bol-F/Aegis/internal/model"
 	"github.com/Bol-F/Aegis/internal/policy"
 	"github.com/Bol-F/Aegis/internal/policy/rules"
@@ -116,12 +117,18 @@ func seed(ctx context.Context, c Config) (bool, error) {
 		return false, err
 	}
 	defer db.Close()
+	// A lab may run for weeks. In a pilot no agent key lives longer than one
+	// that an operator could issue.
+	var lifetime time.Duration
+	if c.Mode == modePilot {
+		lifetime = manage.MaxAgentToken
+	}
 	return postgres.OwnerStore{DB: db}.Seed(ctx, postgres.Seed{
 		TenantSlug: c.TenantSlug, BindingKeyID: evidence.KeyID(binding), AuditKeyID: signer.KeyID(),
 		Reader:      postgres.SeedPerson{Slug: "demo-analyst", DisplayName: "Demo analyst", Role: "analyst"},
 		ReaderToken: postgres.SeedToken{KeyID: reader.KeyID, Digest: reader.Digest},
 		Owner:       postgres.SeedPerson{Slug: "triage-owner", DisplayName: "Triage owner", Role: "developer"},
-		AgentSlug:   labAgent, AgentToken: postgres.SeedToken{KeyID: agent.KeyID, Digest: agent.Digest},
+		AgentSlug:   labAgent, AgentToken: postgres.SeedToken{KeyID: agent.KeyID, Digest: agent.Digest}, AgentTokenLifetime: lifetime,
 		Integration: labIntegration, Connector: connectors.DisabledKind, TargetRef: labTarget, TargetLabel: "Lab ticket service",
 		CatalogDigest: catalog.Digest(),
 		Policy:        labPolicy,

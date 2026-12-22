@@ -36,7 +36,7 @@ paths:
         "400": { $ref: "#/components/responses/Error" }
         "401": { $ref: "#/components/responses/Error" }
         "403":
-          description: Denied by policy, or Error with reason agent_inactive when a disabled agent repeats a key.
+          description: Denied by policy or rejected by a reviewer, or Error with reason agent_inactive when a disabled agent repeats a key.
           content: { application/json: { schema: { oneOf: [{ $ref: "#/components/schemas/CallResult" }, { $ref: "#/components/schemas/Error" }] } } }
         "409": { $ref: "#/components/responses/Error" }
         "410": { $ref: "#/components/responses/Error" }

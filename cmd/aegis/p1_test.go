@@ -21,6 +21,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/Bol-F/Aegis/internal/evidence"
+	"github.com/Bol-F/Aegis/internal/ports"
 	"github.com/Bol-F/Aegis/internal/postgres"
 	"github.com/Bol-F/Aegis/tests/integration/pgtest"
 )
@@ -122,6 +123,14 @@ func TestRefusedRequests(t *testing.T) {
 		if got != 1 || l.kinds("request.rejected") != i+1 {
 			t.Errorf("%s: want one event with %s", c.name, c.code)
 		}
+	}
+	for name, code := range map[string]string{"Idempotency-Key": "bad_retry_key", "Aegis-Approval-ID": "bad_approval_id"} {
+		before := l.kinds("request.rejected")
+		want(t, l.call(closeBody, header(name, "not-a-uuid")), 400, "invalid_request")
+		if got := l.count(`SELECT count(*) FROM aegis.events WHERE payload -> 'safe_summary' = jsonb_build_object('validation_code', $1::text)`, code); got != 1 || l.kinds("request.rejected") != before+1 {
+			t.Errorf("%s: %d events with %s", name, got, code)
+		}
+		logged = append(logged, struct{ name, body, code string }{name, "", code})
 	}
 	// The feed says why each request was refused.
 	feed := l.signIn().do("GET", "/api/v1/events?limit=100&agent=triage-bot", "")
@@ -332,6 +341,56 @@ func TestConcurrencyLimit(t *testing.T) {
 	}
 }
 
+// P1-LIM-01. Whoever finds every connection in use is refused at its deadline.
+func TestFullPool(t *testing.T) {
+	l := newLab(t)
+	db, err := l.config.open(t.Context(), roleEnforce, fileEnforcePassword, 1, time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	store := postgres.EnforceStore{DB: db}
+	err = store.InTx(t.Context(), func(context.Context, ports.EnforceTx) error {
+		ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+		defer cancel()
+		started := time.Now()
+		err := store.InTx(ctx, func(context.Context, ports.EnforceTx) error { return nil })
+		if !errors.Is(err, ports.ErrBusy) || time.Since(started) > time.Second {
+			t.Errorf("got %v after %s", err, time.Since(started))
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A pilot starts with an agent key that ends like every other one.
+func TestSeedKeyLifetime(t *testing.T) {
+	t.Parallel()
+	for mode, want := range map[string]string{modeDemo: "never", modePilot: "24"} {
+		db := pgtest.New(t)
+		c := newConfig(t, db)
+		c.Mode = mode
+		if _, err := migrate(t.Context(), c); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := seed(t.Context(), c); err != nil {
+			t.Fatal(err)
+		}
+		var got string
+		if err := db.Admin(t).QueryRow(t.Context(), `SELECT coalesce(round(extract(epoch FROM expires_at - created_at) / 3600)::text, 'never') FROM aegis.credentials WHERE principal_type = 'agent'`).Scan(&got); err != nil {
+			t.Fatal(err)
+		}
+		if got != want {
+			t.Errorf("%s: the key lives %s hours", mode, got)
+		}
+		if created, err := seed(t.Context(), c); err != nil || created {
+			t.Errorf("%s: repeated seed: %v %v", mode, created, err)
+		}
+	}
+}
+
 // P1-BOOT-01, P1-BOOT-02.
 func TestBootstrap(t *testing.T) {
 	l := newLab(t)
@@ -427,6 +486,9 @@ func TestServeRefusesMismatch(t *testing.T) {
 	l.exec(`UPDATE aegis.policies SET content = replace(content, 'deny', 'allow')`)
 	refuse("a changed policy", l.config)
 	l.exec(`UPDATE aegis.policies SET content = replace(content, 'allow', 'deny')`)
+	l.exec(`GRANT EXECUTE ON FUNCTION pg_advisory_lock(bigint) TO aegis_export`)
+	refuse("a role that can stop every decision", l.config)
+	l.exec(`REVOKE EXECUTE ON FUNCTION pg_advisory_lock(bigint) FROM aegis_export`)
 	l.exec(`INSERT INTO aegis.schema_migrations (version, name, checksum) VALUES (9999, 'x', 'x')`)
 	refuse("a newer schema", l.config)
 	if _, err := migrate(t.Context(), l.config); err == nil {
@@ -482,6 +544,18 @@ func TestDatabaseRoles(t *testing.T) {
 			if err := try(role, sql); err != nil {
 				t.Errorf("%s cannot run %s: %v", role, sql, err)
 			}
+		}
+	}
+	// Every advisory lock function that each role may call.
+	for role, want := range map[string]string{"owner": "all", "enforce": "pg_advisory_xact_lock(bigint)", "manage": "", "export": ""} {
+		var got string
+		var all bool
+		if err := l.db.Admin(t).QueryRow(ctx, `SELECT coalesce(string_agg(p.oid::regprocedure::text, ' ') FILTER (WHERE has_function_privilege($1, p.oid, 'EXECUTE')), ''),
+			bool_and(has_function_privilege($1, p.oid, 'EXECUTE')) FROM pg_proc p WHERE p.pronamespace = 'pg_catalog'::regnamespace AND p.proname ~ 'advisory'`, "aegis_"+role).Scan(&got, &all); err != nil {
+			t.Fatal(err)
+		}
+		if want == "all" && !all || want != "all" && got != want {
+			t.Errorf("%s may call %q", role, got)
 		}
 	}
 	everyone := []string{
@@ -627,13 +701,25 @@ func TestTenantIsolation(t *testing.T) {
 func TestExportAndVerify(t *testing.T) {
 	l := newLab(t)
 	marker := "aegis_test_marker_" + strings.Repeat("5e", 8)
-	l.call(closeBody)
-	l.call(strings.Replace(closeBody, "INC-1042", marker, 1))
-	l.call(closeBody, header("Idempotency-Key", marker))
-	l.call(closeBody, header("Authorization", "Bearer "+marker))
-	l.call(closeBody, header("X-Trace", marker))
-	l.manage("POST", "/api/v1/session", `{"reader_token":"`+marker+`"}`)
-	l.manage("GET", "/api/v1/events?agent="+marker, "")
+	b := l.signIn()
+	for i, r := range []reply{
+		l.call(closeBody),
+		l.call(strings.Replace(closeBody, "INC-1042", marker, 1)),
+		l.call(strings.Replace(closeBody, "lab-tickets", marker, 1)),
+		l.call(closeBody, header("Idempotency-Key", marker)),
+		l.call(closeBody, header("Aegis-Approval-ID", marker)),
+		l.call(closeBody, header("Authorization", "Bearer "+marker)),
+		l.call(closeBody, header("X-Trace", marker)),
+		l.manage("POST", "/api/v1/session", `{"reader_token":"`+marker+`"}`),
+		l.manage("GET", "/api/v1/events?agent="+marker, ""),
+		b.do("GET", "/api/v1/calls/"+marker, ""),
+		b.do("GET", "/api/v1/"+marker, ""),
+		b.do("GET", "/api/v1/events?limit=100", ""),
+	} {
+		if strings.Contains(r.body+fmt.Sprint(r.header), marker) {
+			t.Errorf("answer %d repeats the input: %s", i, r.body)
+		}
+	}
 
 	var out bytes.Buffer
 	if err := export(t.Context(), l.config, 0, &out); err != nil {
@@ -691,7 +777,9 @@ func TestManagementReads(t *testing.T) {
 	denied := l.call(closeBody)
 	id := denied.json["call_id"].(string)
 
-	for _, path := range []string{"/api/v1/me", "/api/v1/events", "/api/v1/calls/" + id} {
+	other := uuid.New().String()
+	for _, path := range []string{"/api/v1/me", "/api/v1/events", "/api/v1/calls/" + id, "/api/v1/approvals", "/api/v1/approvals/" + other, "/api/v1/agents", "/api/v1/agents/" + other,
+		"/api/v1/people", "/api/v1/integrations", "/api/v1/policies", "/api/v1/policies/active", "/api/v1/policies/1", "/api/v1/health"} {
 		want(t, l.manage("GET", path, ""), 401, "unauthenticated")
 		want(t, l.manage("GET", path, "", header("Authorization", "Bearer "+l.secret(fileAgentToken))), 401, "unauthenticated")
 		want(t, l.manage("GET", path, "", header("Cookie", "aegis_session="+l.secret(fileReaderToken))), 401, "unauthenticated")
