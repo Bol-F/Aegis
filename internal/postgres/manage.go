@@ -7,6 +7,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/Bol-F/Aegis/internal/model"
 	"github.com/Bol-F/Aegis/internal/ports"
 )
 
@@ -61,19 +62,33 @@ func (s ManageStore) Person(ctx context.Context, id uuid.UUID) (ports.Person, er
 	return p, err
 }
 
-// PersonBySubject resolves a provider identity to a provisioned person.
-func (s ManageStore) PersonBySubject(ctx context.Context, issuer, subject string) (ports.Person, error) {
-	var p ports.Person
-	err := s.query(ctx, one(personFields(&p)...), `SELECT `+personColumns+` FROM aegis.people p WHERE p.oidc_issuer = $1 AND p.oidc_subject = $2`, issuer, subject)
-	return p, err
-}
-
 // InSessionTx runs a session change with its evidence.
 func (s ManageStore) InSessionTx(ctx context.Context, fn func(context.Context, ports.SessionTx) error) error {
-	return s.tx(ctx, func(ctx context.Context, tx pgx.Tx) error { return fn(ctx, &sessionTx{ledger{tx}}) })
+	return s.tx(ctx, func(ctx context.Context, tx pgx.Tx) error { return fn(ctx, &sessionTx{ledger{tx}, s.known}) })
 }
 
-type sessionTx struct{ ledger }
+type sessionTx struct {
+	ledger
+	known int
+}
+
+func (t *sessionTx) LockConfig(ctx context.Context) (model.Config, error) {
+	return lockConfigShared(ctx, t, t.known)
+}
+
+func (t *sessionTx) Person(ctx context.Context, id uuid.UUID) (ports.Person, error) {
+	return t.person(ctx, `p.id = $1`, id)
+}
+
+func (t *sessionTx) PersonBySubject(ctx context.Context, issuer, subject string) (ports.Person, error) {
+	return t.person(ctx, `p.oidc_issuer = $1 AND p.oidc_subject = $2`, issuer, subject)
+}
+
+func (t *sessionTx) person(ctx context.Context, where string, args ...any) (ports.Person, error) {
+	var p ports.Person
+	err := t.QueryRow(ctx, `SELECT `+personColumns+` FROM aegis.people p WHERE `+where, args...).Scan(personFields(&p)...)
+	return p, classify(err)
+}
 
 func (t *sessionTx) InsertSession(ctx context.Context, id, person uuid.UUID, credential *uuid.UUID, mfa bool, digest []byte, lifetime time.Duration) (time.Time, error) {
 	var expires time.Time

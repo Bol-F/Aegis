@@ -75,7 +75,13 @@ func (s *Sessions) SignInWithReaderToken(ctx context.Context, request uuid.UUID,
 	if !sameDigest(c.Digest, token.Digest) || !c.Usable {
 		return "", p, ErrUnauthenticated
 	}
-	return s.Open(ctx, request, c.PersonID, &c.ID, false)
+	cookie, p, err = s.open(ctx, request, &c.ID, false, func(ctx context.Context, tx ports.SessionTx) (ports.Person, error) {
+		return tx.Person(ctx, c.PersonID)
+	})
+	if errors.Is(err, ErrNotProvisioned) || errors.Is(err, ErrMFARequired) {
+		return "", p, ErrUnauthenticated
+	}
+	return cookie, p, err
 }
 
 // ErrMFARequired means that every role of the person needs a second factor.
@@ -86,17 +92,9 @@ var ErrNotProvisioned = errors.New("no membership")
 
 // SignInWithProvider starts a session for a verified provider identity.
 func (s *Sessions) SignInWithProvider(ctx context.Context, request uuid.UUID, subject Subject) (cookie string, p Principal, err error) {
-	who, err := s.store.PersonBySubject(ctx, subject.Issuer, subject.ID)
-	if errors.Is(err, ports.ErrNotFound) || (err == nil && (!who.Active || len(who.Roles) == 0)) {
-		return "", p, ErrNotProvisioned
-	}
-	if err != nil {
-		return "", p, err
-	}
-	if len(effective(who.Roles, subject.MFA)) == 0 {
-		return "", p, ErrMFARequired
-	}
-	return s.Open(ctx, request, who.ID, nil, subject.MFA)
+	return s.open(ctx, request, nil, subject.MFA, func(ctx context.Context, tx ports.SessionTx) (ports.Person, error) {
+		return tx.PersonBySubject(ctx, subject.Issuer, subject.ID)
+	})
 }
 
 // strongRoles need a second factor at the provider.
@@ -110,25 +108,33 @@ func effective(roles []string, mfa bool) []string {
 	return slices.DeleteFunc(slices.Clone(roles), func(r string) bool { return slices.Contains(strongRoles, r) })
 }
 
-// Open starts a session for a verified person who has at least one role.
-// mfa records that the provider confirmed a second factor.
-func (s *Sessions) Open(ctx context.Context, request, person uuid.UUID, credential *uuid.UUID, mfa bool) (cookie string, p Principal, err error) {
-	who, err := s.store.Person(ctx, person)
-	if errors.Is(err, ports.ErrNotFound) || (err == nil && (!who.Active || len(who.Roles) == 0)) {
-		return "", p, ErrUnauthenticated
-	}
-	if err != nil {
-		return "", p, err
-	}
-	who.Roles = effective(who.Roles, mfa)
+// open starts a session for a verified person who has a role to use. mfa
+// records that the provider confirmed a second factor.
+//
+// find runs under the configuration lock. The identity, the status and the
+// roles therefore cannot change before the session exists, and a later change
+// finds it and ends it.
+func (s *Sessions) open(ctx context.Context, request uuid.UUID, credential *uuid.UUID, mfa bool, find func(context.Context, ports.SessionTx) (ports.Person, error)) (cookie string, p Principal, err error) {
 	cookie = random()
-	p = Principal{Person: who, SessionID: uuid.New(), CSRF: csrf(cookie), MFA: mfa}
 	err = s.store.InSessionTx(ctx, func(ctx context.Context, tx ports.SessionTx) error {
-		var err error
-		if p.ExpiresAt, err = tx.InsertSession(ctx, p.SessionID, person, credential, mfa, digest(cookie), SessionLifetime); err != nil {
+		if _, err := tx.LockConfig(ctx); err != nil {
 			return err
 		}
-		return s.ledger.Append(ctx, tx, sessionEvent(model.KindSessionOpened, request, person, credential))
+		who, err := find(ctx, tx)
+		if errors.Is(err, ports.ErrNotFound) || (err == nil && (!who.Active || len(who.Roles) == 0)) {
+			return ErrNotProvisioned
+		}
+		if err != nil {
+			return err
+		}
+		if who.Roles = effective(who.Roles, mfa); len(who.Roles) == 0 {
+			return ErrMFARequired
+		}
+		p = Principal{Person: who, SessionID: uuid.New(), CSRF: csrf(cookie), MFA: mfa}
+		if p.ExpiresAt, err = tx.InsertSession(ctx, p.SessionID, who.ID, credential, mfa, digest(cookie), SessionLifetime); err != nil {
+			return err
+		}
+		return s.ledger.Append(ctx, tx, sessionEvent(model.KindSessionOpened, request, who.ID, credential))
 	})
 	if err != nil {
 		return "", Principal{}, err
@@ -166,6 +172,11 @@ func (s *Sessions) Authenticate(ctx context.Context, cookie string, active bool)
 // Close revokes the current session.
 func (s *Sessions) Close(ctx context.Context, request uuid.UUID, p Principal) error {
 	return s.store.InSessionTx(ctx, func(ctx context.Context, tx ports.SessionTx) error {
+		// A change of people locks the ledger before the sessions. Without this
+		// lock the two could wait for each other.
+		if _, err := tx.LockConfig(ctx); err != nil {
+			return err
+		}
 		revoked, err := tx.RevokeSession(ctx, p.SessionID)
 		if err != nil || !revoked {
 			return err

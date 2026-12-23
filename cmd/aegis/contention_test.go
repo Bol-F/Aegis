@@ -4,6 +4,9 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -139,4 +142,113 @@ func TestOutcomeUnderContention(t *testing.T) {
 		t.Errorf("stored: %s, %d closes", s.body, c.tickets.Stats().Closes)
 	}
 	<-released
+}
+
+// overlap runs an offline change that waits for held locks, starts a request
+// meanwhile and then lets both finish. It fails if the change does.
+func (c *connected) overlap(held, changes string, request func() reply) reply {
+	c.t.Helper()
+	path := filepath.Join(c.t.TempDir(), "changes.json")
+	write(c.t, path, changes)
+	release := c.hold(held)
+	changed, answered := make(chan error, 1), make(chan reply, 1)
+	go func() { _, err := apply(context.Background(), c.config, path); changed <- err }()
+	c.waiting(1)
+	go func() { answered <- request() }()
+	c.waiting(2)
+	release()
+	if err := <-changed; err != nil {
+		c.t.Errorf("the change failed: %v", err)
+	}
+	return <-answered
+}
+
+// live counts the usable sessions of a person.
+func (l *lab) live(slug string) int {
+	l.t.Helper()
+	return l.count(`SELECT count(*) FROM aegis.sessions WHERE person_id = $1 AND revoked_at IS NULL`, l.personID(slug))
+}
+
+// A sign-in that overlaps a change of the same person ends as if it had come
+// after the change.
+func TestIdentityChangeDuringSignIn(t *testing.T) {
+	const ledger = `SELECT 1 FROM aegis.audit_heads FOR UPDATE`
+	callback := func(c *connected, subject string, more ...*http.Cookie) func() reply {
+		location, cookie := c.begin()
+		back, err := c.issuer.SignIn(location, subject)
+		if err != nil {
+			t.Fatal(err)
+		}
+		u, err := url.Parse(back)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return func() reply {
+			return c.manage("GET", u.RequestURI(), "", func(r *http.Request) {
+				for _, k := range append(more, cookie) {
+					r.AddCookie(k)
+				}
+			})
+		}
+	}
+	for _, x := range []struct{ name, subject, status, roles, code string }{
+		{"identity", "lab-stranger", "active", `"analyst"`, "no_membership"},
+		{"disabled", "lab-analyst", "disabled", `"analyst"`, "no_membership"},
+		{"no roles", "lab-analyst", "active", ``, "no_membership"},
+		{"strong role", "lab-analyst", "active", `"reviewer"`, "mfa_required"},
+	} {
+		t.Run(x.name, func(t *testing.T) {
+			c := newConnected(t)
+			if err := c.issuer.SetAMR("lab-analyst", "pwd"); err != nil {
+				t.Fatal(err)
+			}
+			r := c.overlap(ledger, c.person("ana", "Ana Analyst", x.subject, x.status, x.roles), callback(c, "lab-analyst"))
+			if to := r.header.Get("Location"); to != "/?signin_error="+x.code || cookies(r)["aegis_session"] != nil {
+				t.Errorf("answer %d %s", r.status, to)
+			}
+			if n := c.live("ana"); n != 0 || c.kinds("session.opened") != 0 {
+				t.Errorf("%d sessions, %d opened", n, c.kinds("session.opened"))
+			}
+		})
+	}
+	t.Run("reader token", func(t *testing.T) {
+		c := newConnected(t)
+		var slug, name string
+		if err := c.db.Admin(t).QueryRow(t.Context(), `SELECT slug, display_name FROM aegis.people JOIN aegis.credentials c ON c.person_id = people.id`).Scan(&slug, &name); err != nil {
+			t.Fatal(err)
+		}
+		changes := `{"people":[{"slug":"` + slug + `","display_name":"` + name + `","issuer":"","subject":"","status":"disabled","roles":["analyst"]}],"integrations":[]}`
+		token := c.secret(fileReaderToken)
+		want(t, c.overlap(ledger, changes, func() reply { return c.manage("POST", "/api/v1/session", `{"reader_token":"`+token+`"}`) }), 401, "unauthenticated")
+		if n := c.live(slug); n != 0 {
+			t.Errorf("%d sessions", n)
+		}
+	})
+	// The change records Rita first and then reaches Ana. A request that locks
+	// Ana's rows and then waits for the ledger would block it.
+	people := func(c *connected) string {
+		rita, ana := c.person("rita", "Rita R.", "lab-reviewer", "active", `"analyst"`), c.person("ana", "Ana Analyst", "lab-stranger", "active", `"analyst"`)
+		return strings.Replace(rita, `],"integrations"`, `,`+strings.TrimPrefix(strings.TrimSuffix(ana, `],"integrations":[]}`), `{"people":[`)+`],"integrations"`, 1)
+	}
+	const memberships = `SELECT 1 FROM aegis.memberships m JOIN aegis.people p ON p.id = m.person_id WHERE p.slug = 'rita' FOR UPDATE OF m`
+	t.Run("two people, sign-in", func(t *testing.T) {
+		c := newConnected(t)
+		if to := c.overlap(memberships, people(c), callback(c, "lab-analyst")).header.Get("Location"); to != "/?signin_error=no_membership" || c.live("ana") != 0 {
+			t.Errorf("answer %s, %d sessions", to, c.live("ana"))
+		}
+	})
+	t.Run("two people, sign-in again", func(t *testing.T) {
+		c := newConnected(t)
+		again := callback(c, "lab-analyst", c.as("lab-analyst").cookie)
+		if to := c.overlap(memberships, people(c), again).header.Get("Location"); to != "/?signin_error=no_membership" || c.live("ana") != 0 {
+			t.Errorf("answer %s, %d sessions", to, c.live("ana"))
+		}
+	})
+	t.Run("two people, sign-out", func(t *testing.T) {
+		c := newConnected(t)
+		ana := c.as("lab-analyst")
+		if r := c.overlap(memberships, people(c), func() reply { return ana.do("DELETE", "/api/v1/session", "") }); r.status != 204 || c.live("ana") != 0 {
+			t.Errorf("answer %d %s, %d sessions", r.status, r.body, c.live("ana"))
+		}
+	})
 }
