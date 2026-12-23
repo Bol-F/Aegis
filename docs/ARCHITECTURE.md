@@ -410,7 +410,7 @@ The machine-readable schemas in `contracts/rest` are authoritative for fields an
 - Private probes `/livez` and `/readyz` on the management listener return only 200 or 503 with no body and need no session. Liveness checks the process. Readiness checks schema compatibility, database, essential keys and active configuration. One result is shared for a second, so probes cannot occupy the database. An evidence freeze or a missing checkpoint does not change readiness, because denials, sign-in and investigation keep working.
 - P3 `GET /api/v1/evidence?after_seq=N` supplies canonical records to the independent verifier only, with the end of the ledger in the header `Aegis-Ledger-End`. `POST /api/v1/checkpoints` accepts its report with sequence, tag and status. Both exist only on the verifier listener, which requires a client certificate with the configured name. No browser session can reach them. A `verified` report counts only if a stored event has that sequence and tag. A reported mismatch freezes dispatch until offline recovery. The verifier's own saved position remains authoritative.
 - P2 `GET /api/v1/policies/active` and `GET /api/v1/policies/{revision}` return immutable content and digest. `POST /api/v1/policies/preview` validates a candidate and shows per-agent changes on synthetic fixtures without dispatch. `POST /api/v1/policies` validates again, assigns a new revision and atomically publishes the document, generation and event. Reverting publishes a new copy.
-- P3 `GET /api/v1/approvals` and `GET /api/v1/approvals/{id}` expose reviewable safe facts, the deadline and how the call ended. `call_reason` tells `effect_confirmed` from `no_effect` on a reconciled call. `POST /api/v1/approvals/{id}/vote` accepts `vote=approve|reject` and a controlled reason. `POST /api/v1/calls/{id}/reconcile` requires operator role, a verified external receipt reference and `effect_confirmed|no_effect`. Preserve the unknown event and append `call.reconciled`. Receipt references are bounded opaque IDs.
+- P3 `GET /api/v1/approvals` and `GET /api/v1/approvals/{id}` expose reviewable safe facts, the deadline and how the call ended. `call_reason` tells `effect_confirmed` from `no_effect` on a reconciled call. `POST /api/v1/approvals/{id}/vote` accepts `vote=approve|reject` and a controlled reason. `POST /api/v1/calls/{id}/reconcile` requires operator role, the reference of a receipt that the operator found at the target, and `effect_confirmed|no_effect`. Aegis checks only the form of the reference. Preserve the unknown event and append `call.reconciled`. Receipt references are bounded opaque IDs.
 - For management writes use same-origin CSRF protection, require the appropriate role and record the human subject. Existing resources require `If-Match` with the current ETag, including the active policy tag for publication. Missing precondition returns 428, stale 412, already-final state 409 and an expired review 410. A reconciliation needs no `If-Match`, because only an unknown call accepts it, and only once. Creates return 201 and updates 200. A lost secret issuance response requires rotation. Never log a request body.
 
 ### Connector contract
@@ -499,7 +499,7 @@ On 22 December 2026 (UTC) `deploy/lab.ps1 load` ran for ten minutes after a five
 
 The first two rows come from the health page. They cover the latest 2,048 calls of each series and mix reads with denials. An event took 1,965 bytes and a call 914 bytes, both with indexes. Lock waits were not measured. These numbers say nothing about another computer or a customer network.
 
-A first visit to the console transfers about 450 KB. Its largest content was visible after 0.4 s here, and after about 3 s with a simulated 1.6 Mbit/s connection, 150 ms of delay and a four times slower processor (medians of five loads).
+Before U1, a first visit to the console transferred about 450 KB. U2 measures it again. The largest content was visible after 0.4 s here, and after about 3 s with a simulated 1.6 Mbit/s connection, 150 ms of delay and a four times slower processor (medians of five loads).
 
 **10×, 100 calls/s.** Retest with quotas explicitly adjusted. Profile the head row, pool occupancy and feed queries first. If p95 crosses budget or head wait exceeds 5 ms, tune transactions and separate management reads from dispatch resources. Add tenant/time indexes and bounded history. Split listener deployments only for demonstrated contention or a trust requirement. Share database reservations and revocation checks. Make limits cluster-wide before adding replicas. Replicate reads only for stale-tolerant history.
 
@@ -544,7 +544,8 @@ This is the layout through P5. A directory marked P5 does not exist yet. P6 plac
   web/                             UI toolchain and build configuration
     src/                           Browser entry, routes and layout
       api/                         Typed management client only
-      screens/                     Feed, detail, review, agents, policies and status
+      screens/                     Sign-in, overview, events, calls, reviews, agents,
+                                   integrations, policies and health
       components/                  Shared accessible controls and safe field renderers
   tests/                           Cross-module checks and synthetic fixtures
     boundaries/                    Allowed imports and dependency graph checks
@@ -552,6 +553,7 @@ This is the layout through P5. A directory marked P5 does not exist yet. P6 plac
       issuer/                      Identity provider with a console and machine clients
       lab/                         Lab command: services, agents, MCP client, probe, load
       tickets/                     Ticket service with the required write contract
+      call-events.json             What each event says about its call, for both test suites
     integration/pgtest/            Disposable PostgreSQL. The tests are in cmd/aegis.
   deploy/                          Images, Compose files, lab script and configuration
     config/                        Settings of the core installation and of the lab

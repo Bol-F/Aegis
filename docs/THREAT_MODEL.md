@@ -64,7 +64,7 @@ Technique IDs below follow [MITRE ATLAS release v2026.11](https://github.com/mit
 
 **[ASI09 Human-Agent Trust Exploitation](https://genai.owasp.org/agentic-applications-2026/asi09-human-agent-trust-exploitation/), LLM07 Misinformation, AML.T0067.002 Action Summaries.** A plausible summary hides the true action or encourages rubber-stamping.
 
-**P3** derive review facts from normalized arguments, identify the actual target, separate reviewer from owner and publisher, reject stale reviews and avoid bulk approvals. Test two simultaneous votes and a changed resource version. The console shows the operation, never text from the ticket, and links to the ticket at its source. One resource has one open review and an agent at most five. Human error, fatigue and collusion remain possible.
+**P3** derive review facts from normalized arguments, identify the actual target, separate reviewer from owner and publisher, reject stale reviews and avoid bulk approvals. Test two simultaneous votes and a changed resource version. The console shows the operation, never text from the ticket, and links to the ticket at its source. It keeps the change, the target and the time left in view during the decision, except on a screen that is both lower than 26rem and narrower than 40rem, preselects nothing and offers no bulk action. Rows of the queue hold still until ten seconds after the last use of the list by pointer, touch or keyboard. A click on a row only opens the review, which shows its own facts. A call that an operator settled as `no_effect` says that nothing happened. Only a confirmed effect is green. One resource has one open review and an agent at most five. Human error, fatigue and collusion remain possible.
 
 ### C9 · Autonomous misuse and bypass — critical
 
