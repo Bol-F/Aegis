@@ -67,6 +67,22 @@ type StoredEvent struct {
 	AgentLabel *string
 }
 
+// CallFilter selects calls by their state now.
+type CallFilter struct {
+	State  model.CallState
+	Oldest bool
+	Limit  int
+	After  *CallCursor
+	// OwnedBy limits results to calls of agents owned by this person.
+	OwnedBy *uuid.UUID
+}
+
+// CallCursor is the position of the last call on a page.
+type CallCursor struct {
+	CreatedAt time.Time
+	ID        uuid.UUID
+}
+
 // CallRecord is the management view of a call.
 type CallRecord struct {
 	ID, RequestID uuid.UUID
@@ -90,7 +106,16 @@ type CallRecord struct {
 	DispatchedAt        *time.Time
 	ReceiptRef          *string
 	ApprovalID          *uuid.UUID
-	Overdue             bool
+	// Overdue means that the review has run out and the sweep has not stored it.
+	Overdue bool
+}
+
+// Current returns the state that counts now and its reason.
+func (c CallRecord) Current() (state, reason string) {
+	if c.Overdue {
+		return string(model.StateExpired), string(model.ReasonApprovalExpired)
+	}
+	return c.State, c.Reason
 }
 
 // SessionTx changes sessions together with their evidence.
@@ -121,5 +146,7 @@ type SessionStore interface {
 type Investigation interface {
 	Events(ctx context.Context, f EventFilter) (EventPage, error)
 	Call(ctx context.Context, id uuid.UUID) (CallRecord, error)
+	// Calls returns up to Limit calls.
+	Calls(ctx context.Context, f CallFilter) ([]CallRecord, error)
 	TenantLabel(ctx context.Context) (string, error)
 }

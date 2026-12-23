@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"context"
+	"strconv"
 	"time"
 	"uuid"
 
@@ -118,21 +119,58 @@ func (s ManageStore) TenantLabel(ctx context.Context) (string, error) {
 	return slug, err
 }
 
+const callOverdue = `coalesce(c.state IN ('pending', 'approved') AND ap.expires_at <= clock_timestamp(), false)`
+
+const recordSelect = `SELECT c.id, c.request_id, coalesce(c.credential_id, c.workload_id), c.agent_id, a.owner_id, a.slug, p.display_name, c.tool, c.effect, c.resource,
+		i.slug, c.integration_id, c.integration_revision, c.policy_revision, c.state, c.decision, c.reason, c.matched_rules,
+		c.safe_summary, c.created_at, c.completed_at, c.dispatched_at, c.receipt_ref, ap.id, ` + callOverdue + `
+	FROM aegis.calls c
+	LEFT JOIN aegis.approvals ap ON ap.tenant_id = c.tenant_id AND ap.call_id = c.id
+	JOIN aegis.agents a ON a.tenant_id = c.tenant_id AND a.id = c.agent_id
+	JOIN aegis.people p ON p.tenant_id = a.tenant_id AND p.id = a.owner_id
+	JOIN aegis.integrations i ON i.tenant_id = c.tenant_id AND i.id = c.integration_id `
+
+func callRecordFields(c *ports.CallRecord) []any {
+	return []any{&c.ID, &c.RequestID, &c.CredentialID, &c.AgentID, &c.OwnerID, &c.Agent, &c.Owner, &c.Tool, &c.Effect,
+		&c.Resource, &c.Integration, &c.IntegrationID, &c.IntegrationRevision, &c.PolicyRevision, &c.State, &c.Decision,
+		&c.Reason, &c.MatchedRules, &c.SafeSummary, &c.CreatedAt, &c.CompletedAt, &c.DispatchedAt, &c.ReceiptRef, &c.ApprovalID, &c.Overdue}
+}
+
 // Call returns the management view of one call.
 func (s ManageStore) Call(ctx context.Context, id uuid.UUID) (ports.CallRecord, error) {
-	c := ports.CallRecord{ID: id}
-	err := s.query(ctx, one(&c.RequestID, &c.CredentialID, &c.AgentID, &c.OwnerID, &c.Agent, &c.Owner, &c.Tool, &c.Effect,
-		&c.Resource, &c.Integration, &c.IntegrationID, &c.IntegrationRevision, &c.PolicyRevision, &c.State, &c.Decision,
-		&c.Reason, &c.MatchedRules, &c.SafeSummary, &c.CreatedAt, &c.CompletedAt, &c.DispatchedAt, &c.ReceiptRef, &c.ApprovalID, &c.Overdue), `
-		SELECT c.request_id, coalesce(c.credential_id, c.workload_id), c.agent_id, a.owner_id, a.slug, p.display_name, c.tool, c.effect, c.resource,
-			i.slug, c.integration_id, c.integration_revision, c.policy_revision, c.state, c.decision, c.reason, c.matched_rules,
-			c.safe_summary, c.created_at, c.completed_at, c.dispatched_at, c.receipt_ref, ap.id,
-			coalesce(c.state IN ('pending', 'approved') AND ap.expires_at <= clock_timestamp(), false)
-		FROM aegis.calls c
-		LEFT JOIN aegis.approvals ap ON ap.tenant_id = c.tenant_id AND ap.call_id = c.id
-		JOIN aegis.agents a ON a.tenant_id = c.tenant_id AND a.id = c.agent_id
-		JOIN aegis.people p ON p.tenant_id = a.tenant_id AND p.id = a.owner_id
-		JOIN aegis.integrations i ON i.tenant_id = c.tenant_id AND i.id = c.integration_id
-		WHERE c.id = $1`, id)
+	var c ports.CallRecord
+	err := s.query(ctx, one(callRecordFields(&c)...), recordSelect+`WHERE c.id = $1`, id)
 	return c, err
+}
+
+// Calls lists the calls that are in one state now. A call whose review has run
+// out is expired and no longer open, even before the sweep has stored it.
+func (s ManageStore) Calls(ctx context.Context, f ports.CallFilter) ([]ports.CallRecord, error) {
+	order, beyond := "DESC", "<"
+	if f.Oldest {
+		order, beyond = "ASC", ">"
+	}
+	args := []any{f.State, f.Limit}
+	arg := func(v any) string {
+		args = append(args, v)
+		return "$" + strconv.Itoa(len(args))
+	}
+	where := ""
+	if f.OwnedBy != nil {
+		where += ` AND c.agent_id IN (SELECT id FROM aegis.agents WHERE owner_id = ` + arg(*f.OwnedBy) + `)`
+	}
+	if f.After != nil {
+		where += ` AND (c.created_at, c.id) ` + beyond + ` (` + arg(f.After.CreatedAt) + `, ` + arg(f.After.ID) + `)`
+	}
+	sorted := ` ORDER BY c.created_at ` + order + `, c.id ` + order + ` LIMIT $2`
+	// Every part stops after one page, so a long history costs nothing.
+	pick := func(state, overdue string) string {
+		return `(SELECT c.id FROM aegis.calls c LEFT JOIN aegis.approvals ap ON ap.tenant_id = c.tenant_id AND ap.call_id = c.id
+			WHERE ` + state + ` AND ` + overdue + callOverdue + where + sorted + `)`
+	}
+	found := pick(`c.state = $1`, `NOT `)
+	if f.State == model.StateExpired {
+		found += ` UNION ALL ` + pick(`c.state IN ('pending', 'approved')`, ``)
+	}
+	return list(ctx, s.DB, callRecordFields, recordSelect+`WHERE c.id IN (`+found+`)`+sorted, args...)
 }

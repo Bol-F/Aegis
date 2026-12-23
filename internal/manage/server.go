@@ -124,6 +124,7 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("DELETE /api/v1/session", s.signedIn(s.signOut))
 	mux.HandleFunc("GET /api/v1/me", s.signedIn(s.me))
 	mux.HandleFunc("GET /api/v1/events", s.signedIn(s.events, Analyst, Operator, Developer))
+	mux.HandleFunc("GET /api/v1/calls", s.signedIn(s.calls, Analyst, Operator, Developer))
 	mux.HandleFunc("GET /api/v1/calls/{call_id}", s.signedIn(s.call, Analyst, Operator, Developer, Reviewer))
 	mux.HandleFunc("POST /api/v1/calls/{call_id}/reconcile", s.signedIn(s.reconcile, Operator))
 	mux.HandleFunc("GET /api/v1/approvals", s.signedIn(s.approvals, Reviewer, Analyst, Operator))

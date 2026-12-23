@@ -113,6 +113,29 @@ paths:
         "403": { $ref: "#/components/responses/Error" }
         "500": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
+  /api/v1/calls:
+    get:
+      description: >
+        Calls that are in one state now. The feed lists events instead, and an
+        old call.unknown event does not mean that the call is still unknown.
+        Continue with next_cursor while has_more is true. A call that changes
+        its state between two pages can drop out. A call whose review has run
+        out counts as expired at once. The list reads the records of the calls.
+        GET /api/v1/calls/{call_id} compares a record with its signed events.
+        Roles analyst and operator see the tenant. A developer sees calls of
+        owned agents.
+      parameters:
+        - { name: state, in: query, required: true, schema: { $ref: "#/components/schemas/CallState" } }
+        - { name: order, in: query, description: By created_at, schema: { enum: [newest, oldest], default: newest } }
+        - { name: limit, in: query, schema: { type: integer, default: 50, minimum: 1, maximum: 100 } }
+        - { name: cursor, in: query, description: The next_cursor of the page before, schema: { type: string } }
+      responses:
+        "200": { content: { application/json: { schema: { $ref: "#/components/schemas/CallPage" } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "500": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
   /api/v1/calls/{call_id}:
     get:
       description: Analyst and operator. A developer sees calls of owned agents. A reviewer sees calls that have a review. Anything else is 404.
@@ -415,7 +438,32 @@ components:
             request_id: { type: [string, "null"] }
             credential_id: { type: [string, "null"] }
             safe_summary: { type: object, additionalProperties: true }
-            verified: { type: boolean, description: Covered by a verified independent checkpoint, and the stored event still carries its valid signature. }
+            verified: { type: boolean, description: "Covered by a verified independent checkpoint, and the stored event still carries its valid signature." }
+    CallState:
+      enum: [denied, dispatching, succeeded, failed, abandoned, unknown, pending, approved, rejected, expired, invalidated, reconciled]
+    CallPage:
+      type: object
+      properties:
+        items: { type: array, items: { $ref: "#/components/schemas/CallSummary" } }
+        next_cursor: { type: [string, "null"] }
+        has_more: { type: boolean }
+    CallSummary:
+      type: object
+      properties:
+        call_id: { type: string }
+        created_at: { type: string }
+        dispatched_at: { type: [string, "null"], description: When Aegis stored the permit. null means that nothing was sent. }
+        completed_at: { type: [string, "null"] }
+        state: { $ref: "#/components/schemas/CallState" }
+        reason: { type: string }
+        decision: { enum: [deny, allow, require_approval] }
+        agent: { type: string }
+        owner: { type: string }
+        tool: { type: string }
+        effect: { enum: [read, write] }
+        resource: { type: string }
+        integration_id: { type: string }
+        approval_id: { type: [string, "null"] }
     CallDetail:
       type: object
       properties:

@@ -364,9 +364,7 @@ func (s *Server) callDetail(r *http.Request, p identity.Principal, id uuid.UUID)
 		}
 		consistent, c = s.matches(now, page.Items) || now.State != c.State, now
 	}
-	if c.Overdue {
-		c.State, c.Reason = string(model.StateExpired), string(model.ReasonApprovalExpired)
-	}
+	c.State, c.Reason = c.Current()
 	var last int64
 	proven := evidence.Authentic
 	out := callDetail{CallID: c.ID, RequestID: c.RequestID, CredentialID: c.CredentialID, CreatedAt: stamp(c.CreatedAt),

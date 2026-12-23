@@ -280,9 +280,50 @@ func (l *lab) conforms(c *contract, method, path, sent string, r reply) {
 	if err := c.check(method, path, sent, r); err != nil {
 		l.t.Error(err)
 	}
+	if c == manageContract {
+		for _, wrong := range misrecorded(r.json) {
+			l.t.Errorf("%s %s: %s", method, path, wrong)
+		}
+	}
 	if l.answers != nil {
 		*l.answers = append(*l.answers, answered{c, method, path, sent, r})
 	}
+}
+
+// callEvents says what every kind of event tells about its call. The mock server
+// of the console is checked against the same table.
+var callEvents = func() map[string]struct{ State, Decision, Reason, Summary string } {
+	var table map[string]struct{ State, Decision, Reason, Summary string }
+	if err := stdjson.Unmarshal(must(os.ReadFile(filepath.Join("..", "..", "tests", "fixtures", "call-events.json"))), &table); err != nil {
+		panic(err)
+	}
+	return table
+}()
+
+// misrecorded lists the events of an answer that callEvents does not allow.
+func misrecorded(body object) []string {
+	var out []string
+	for _, field := range []string{"items", "events"} {
+		events, _ := body[field].([]any)
+		for _, each := range events {
+			e, _ := each.(object)
+			kind, _ := e["kind"].(string)
+			if kind == "" || e["call_id"] == nil {
+				continue // another record, or an event without a call
+			}
+			known, ok := callEvents[kind]
+			if !ok {
+				out = append(out, "the table has no "+kind)
+				continue
+			}
+			summary, whole := e["safe_summary"].(object)
+			if e["state"] != known.State || e["decision"] != known.Decision || e["reason"] == nil || known.Reason != "" && e["reason"] != known.Reason ||
+				whole && known.Summary != "" && summary[known.Summary] == nil {
+				out = append(out, fmt.Sprintf("%s has %v, %v, %v and %v", kind, e["state"], e["decision"], e["reason"], summary))
+			}
+		}
+	}
+	return out
 }
 
 // fields calls found for each field that a schema names. With all it also visits
@@ -431,6 +472,21 @@ func TestContracts(t *testing.T) {
 			}
 		}
 	}
+	recorded := map[string]bool{"call.abandoned": true} // TestInterruptedRead has it
+	for _, a := range answers {
+		for _, field := range []string{"items", "events"} {
+			events, _ := a.json[field].([]any)
+			for _, e := range events {
+				kind, _ := e.(object)["kind"].(string)
+				recorded[kind] = true
+			}
+		}
+	}
+	for kind := range callEvents {
+		if !recorded[kind] {
+			t.Errorf("no call has the event %s", kind)
+		}
+	}
 	t.Logf("%d answers, %d of the declared kinds, %d fields", len(answers), len(seen), len(named))
 }
 
@@ -543,6 +599,9 @@ func walkManagement(t *testing.T, c *reviewed) {
 	}
 	for _, to := range manageContract.routes {
 		path := parameter.ReplaceAllStringFunc(to.path, func(name string) string { return known[name] })
+		if to.path == "/api/v1/calls" {
+			path += "?state=unknown&limit=1"
+		}
 		b := c.otto
 		if strings.HasPrefix(path, "/api/v1/approvals") {
 			b = c.rita
@@ -599,6 +658,12 @@ func walkManagement(t *testing.T, c *reviewed) {
 	reconcile := "/api/v1/calls/" + known["{call_id}"] + "/reconcile"
 	do(c.otto, "POST", reconcile, `{"effect":"effect_confirmed","receipt_ref":"checked-1"}`, 200)
 	want(t, c.otto.do("POST", reconcile, `{"effect":"effect_confirmed","receipt_ref":"checked-1"}`), 409, "not_unknown")
+	rejected, withdrawn := c.ask(closing("INC-1044", 1)), c.ask(closing("INC-1045", 1))
+	do(c.rita, "POST", "/api/v1/approvals/"+rejected.approval+"/vote", `{"vote":"reject","reason":"wrong_target"}`, 200, tagged("1"))
+	c.approve(withdrawn)
+	c.grant(c.otto, allowRead)
+	want(t, c.resume(withdrawn, closing("INC-1045", 1)), 409, "approval_invalidated")
+	do(c.otto, "GET", "/api/v1/events?limit=100", "", 200)
 
 	do(c.as("lab-analyst"), "DELETE", "/api/v1/session", "", 204)
 	want(t, c.manage("DELETE", "/api/v1/session", ""), 401, "unauthenticated")

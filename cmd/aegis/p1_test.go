@@ -674,17 +674,8 @@ func TestDatabaseRoles(t *testing.T) {
 func TestTenantIsolation(t *testing.T) {
 	l := newLab(t)
 	l.call(closeBody)
-	other := l.config
-	other.TenantID = uuid.New()
-	other.SecretsDir = filepath.Join(t.TempDir(), "other")
-	if _, err := createSecrets(other.SecretsDir); err != nil {
-		t.Fatal(err)
-	}
-	write(t, filepath.Join(other.SecretsDir, fileOwnerPassword), l.db.Password(fileOwnerPassword))
-	other.TenantSlug = "second"
-	if _, err := seed(t.Context(), other); err != nil {
-		t.Fatal(err)
-	}
+	theirs := l.neighbour()
+	other := theirs.config
 	ctx := context.Background()
 	tables := []string{"tenants", "people", "memberships", "agents", "credentials", "integrations", "integration_revisions", "policies", "sessions", "calls", "audit_heads", "events"}
 	missing := l.count(`SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'aegis' AND c.relkind = 'r'
@@ -733,10 +724,6 @@ func TestTenantIsolation(t *testing.T) {
 	mine := l.call(closeBody).json["call_id"].(string)
 	if r := l.status(mine); r.status != 200 || r.json["state"] != "denied" {
 		t.Fatalf("own call: %d %s", r.status, r.body)
-	}
-	theirs := &lab{t: t, db: l.db, config: other, logs: &bytes.Buffer{}}
-	for _, name := range []string{fileEnforcePassword, fileManagePassword, fileExportPassword} {
-		write(t, filepath.Join(other.SecretsDir, name), l.db.Password(name))
 	}
 	theirs.start()
 	want(t, theirs.status(mine), 404, "not_found")
@@ -829,7 +816,7 @@ func TestManagementReads(t *testing.T) {
 	id := denied.json["call_id"].(string)
 
 	other := uuid.New().String()
-	for _, path := range []string{"/api/v1/me", "/api/v1/events", "/api/v1/calls/" + id, "/api/v1/approvals", "/api/v1/approvals/" + other, "/api/v1/agents", "/api/v1/agents/" + other,
+	for _, path := range []string{"/api/v1/me", "/api/v1/events", "/api/v1/calls?state=denied", "/api/v1/calls/" + id, "/api/v1/approvals", "/api/v1/approvals/" + other, "/api/v1/agents", "/api/v1/agents/" + other,
 		"/api/v1/people", "/api/v1/integrations", "/api/v1/policies", "/api/v1/policies/active", "/api/v1/policies/1", "/api/v1/health"} {
 		want(t, l.manage("GET", path, ""), 401, "unauthenticated")
 		want(t, l.manage("GET", path, "", header("Authorization", "Bearer "+l.secret(fileAgentToken))), 401, "unauthenticated")
