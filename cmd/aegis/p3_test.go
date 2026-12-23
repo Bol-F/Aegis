@@ -544,6 +544,35 @@ func TestParallelRequests(t *testing.T) {
 	}
 }
 
+// Equal requests that arrive together all get the one stored call.
+func TestEqualRequests(t *testing.T) {
+	c := newReviewed(t)
+	key := header("Idempotency-Key", uuid.New().String())
+	// Every request finds no stored call and then waits for its turn.
+	release := c.hold(`SELECT pg_advisory_xact_lock(hashtextextended('aegis.reviews:` + c.agentID("triage-bot") + `', 0))`)
+	answers := make([]reply, enforceConns)
+	var group sync.WaitGroup
+	for i := range answers {
+		group.Go(func() { answers[i] = c.call(closeBody, key) })
+	}
+	c.waiting(len(answers))
+	release()
+	group.Wait()
+	for _, r := range answers {
+		if r.status != 202 || r.json["state"] != "pending" || r.json["call_id"] != answers[0].json["call_id"] || r.json["approval_id"] != answers[0].json["approval_id"] {
+			t.Errorf("answer %d %s", r.status, r.body)
+		}
+	}
+	if calls, reviews, rejected := c.calls(), c.kinds("approval.requested"), c.kinds("request.rejected"); calls != 1 || reviews != 1 || rejected != 0 {
+		t.Errorf("%d calls, %d reviews, %d rejections", calls, reviews, rejected)
+	}
+	want(t, c.call(closeBody), 409, "review_pending")
+	want(t, c.call(closing("INC-1042", 8), key), 409, "idempotency_mismatch")
+	if n := c.kinds("request.rejected"); n != 2 {
+		t.Errorf("%d rejections", n)
+	}
+}
+
 // P3: the target refuses a version that the reviewer did not see.
 func TestChangedTarget(t *testing.T) {
 	c := newReviewed(t)

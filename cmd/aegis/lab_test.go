@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 	"uuid"
 
 	"github.com/Bol-F/Aegis/tests/integration/pgtest"
@@ -253,6 +254,32 @@ func (l *lab) personID(slug string) string {
 		l.t.Fatal(err)
 	}
 	return id
+}
+
+// hold keeps the locks of a statement in an open transaction until release.
+func (l *lab) hold(sql string) (release func()) {
+	l.t.Helper()
+	ctx := context.Background()
+	tx, err := l.db.Admin(l.t).Begin(ctx)
+	if err == nil {
+		_, err = tx.Exec(ctx, sql)
+	}
+	if err != nil {
+		l.t.Error(err)
+		return func() {}
+	}
+	return func() { _ = tx.Rollback(ctx) }
+}
+
+// waiting returns when n sessions wait for a lock in this lab's database.
+func (l *lab) waiting(n int) {
+	l.t.Helper()
+	for deadline := time.Now().Add(2 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		if l.count(`SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`) >= n {
+			return
+		}
+	}
+	l.t.Errorf("fewer than %d sessions wait for a lock", n)
 }
 
 func (l *lab) kinds(kind string) int {

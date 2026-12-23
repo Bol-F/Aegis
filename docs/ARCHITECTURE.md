@@ -297,7 +297,7 @@ The PostgreSQL image's initial superuser creates these roles and the database, t
 ### Transaction rules
 
 1. Use Read Committed. Set the tenant locally, then take the shared configuration lock before reading any configuration. Later statements then see every change committed before the lock. Do not use Repeatable Read here because its snapshot can predate the lock. A fair advisory lock comes before the row lock. Row locks alone let new readers pass a waiting writer, so steady traffic could delay a revocation or a freeze without end.
-2. Claim the retry key with an insert that does nothing on conflict. A concurrent duplicate waits for the first transaction. If no row was inserted, read the committed row in a new statement and compare fingerprints.
+2. Claim the retry key with an insert that does nothing on conflict. A concurrent duplicate waits for the first transaction. If no row was inserted, read the committed row in a new statement and compare fingerprints. Do the same before refusing a review request, because the open review may belong to an equal request.
 3. Lock in the order configuration, call, approval, agent, audit head. Bound lock and statement waits inside the 100 ms deadline.
 4. Require `synchronous_commit` to be on. Treat an error, cancellation or lost connection during commit as uncertain and discard that connection.
 5. Take the event time from the head lock routine. Order events by sequence, never by time.

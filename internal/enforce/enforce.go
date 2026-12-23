@@ -212,6 +212,16 @@ func (s *Service) admit(ctx context.Context, tx ports.EnforceTx, caller model.Ca
 			return out, err
 		}
 		if err := s.room(ctx, tx, integration.ID, req.Tool.Resource(req.Args.Summary()), agent.ID); err != nil {
+			if _, refused := errors.AsType[*refusal](err); refused {
+				// An equal request may have stored its call while this one waited.
+				// Its open review is then the answer and not an obstacle.
+				stored, missing := tx.CallByRetryKey(ctx, caller.AgentID, retry)
+				if missing == nil {
+					out.Result, err = s.replay(stored, agent, fingerprint, cfg.DatabaseTime)
+				} else if !errors.Is(missing, ports.ErrNotFound) {
+					err = missing
+				}
+			}
 			return out, err
 		}
 		state, kind, verdict.Reason = model.StatePending, model.KindApprovalRequested, model.ReasonApprovalRequired
