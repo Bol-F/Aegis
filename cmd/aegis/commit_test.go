@@ -2,8 +2,10 @@ package main
 
 import (
 	"bytes"
+	"log/slog"
 	"net"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -17,7 +19,13 @@ type cutter struct {
 	next atomic.Pointer[func(*severed)]
 	// away makes the database unreachable through this cutter.
 	away atomic.Bool
+	// direct is the way around the cutter.
+	direct DatabaseConfig
 }
+
+// commitMessage is the whole message. The start of a connection also contains
+// the word, as part of synchronous_commit.
+var commitMessage = []byte("Q\x00\x00\x00\x0bcommit\x00")
 
 // severed is a connection whose COMMIT was held back. The client hears nothing
 // more from the server.
@@ -90,7 +98,7 @@ func newCutter(t *testing.T, target int) *cutter {
 					if c.away.Load() {
 						return
 					}
-					if n > 0 && bytes.Contains(buf[:n], []byte("commit\x00")) {
+					if n > 0 && bytes.Contains(buf[:n], commitMessage) {
 						if how := c.next.Swap(nil); how != nil {
 							muted.Store(true)
 							(*how)(&severed{client, server, bytes.Clone(buf[:n]), answered})
@@ -130,6 +138,7 @@ func newCutter(t *testing.T, target int) *cutter {
 func behind(t *testing.T, cut **cutter) func(*Config) {
 	return func(c *Config) {
 		*cut = newCutter(t, c.Database.Port)
+		(*cut).direct = c.Database
 		c.Database.Port = (*cut).port
 	}
 }
@@ -256,6 +265,17 @@ func TestLostReservation(t *testing.T) {
 		c.ask(closeBody)
 		c.checkLedger()
 	}
+	// recovered checks that a recovery pass signed the end, and not the agent.
+	recovered := func(c *reviewed, p pending) {
+		c.t.Helper()
+		if n := c.count(`SELECT count(*) FROM aegis.events WHERE kind = 'call.failed' AND payload ->> 'call_id' = $1 AND payload ->> 'actor_type' = 'system'
+			AND payload ->> 'actor_id' IS NULL AND payload ->> 'credential_id' IS NULL AND payload ->> 'request_id' IS NULL`, p.call); n != 1 {
+			c.t.Errorf("%d events of the system", n)
+		}
+	}
+	away := func(cut *cutter) func(*severed) {
+		return func(s *severed) { s.deliver(); cut.away.Store(true) }
+	}
 	for name, how := range map[string]func(*severed){
 		"lost": lost,
 		// The COMMIT reaches the server while the withdrawal already waits.
@@ -291,7 +311,7 @@ func TestLostReservation(t *testing.T) {
 	})
 	t.Run("database away", func(t *testing.T) {
 		c, cut, p := granted(t)
-		done := cut.cut(func(s *severed) { s.deliver(); cut.away.Store(true) })
+		done := cut.cut(away(cut))
 		want(t, c.resume(p, closeBody), 503, "storage_unavailable")
 		finished(t, done)
 		if err := c.app.core.Sweep(t.Context(), time.Hour); err == nil {
@@ -305,6 +325,92 @@ func TestLostReservation(t *testing.T) {
 			t.Fatal(err)
 		}
 		ended(c, p)
+		recovered(c, p)
+	})
+	// One of two remembered reservations cannot be ended for a while. That does
+	// not hold up the other one, and no pass takes either of them for sent.
+	t.Run("two at once", func(t *testing.T) {
+		c, cut, p := granted(t)
+		body := closing("INC-1043", 3)
+		q := c.ask(body)
+		c.approve(q)
+		lose := func(p pending, body string) {
+			done := cut.cut(away(cut))
+			want(t, c.resume(p, body), 503, "storage_unavailable")
+			finished(t, done)
+			cut.away.Store(false)
+		}
+		lose(p, closeBody)
+		lose(q, body)
+		release := c.hold(`SELECT 1 FROM aegis.calls WHERE id = '` + p.call + `' FOR UPDATE`)
+		for range 2 {
+			if err := c.app.core.Sweep(t.Context(), 0); err == nil {
+				t.Error("the blocked reservation was not reported")
+			}
+		}
+		if s := c.status(q.call); s.json["reason"] != "dispatch_expired" {
+			t.Errorf("the other call: %s", s.body)
+		}
+		release()
+		if err := c.app.core.Sweep(t.Context(), 0); err != nil {
+			t.Fatal(err)
+		}
+		ended(c, p)
+		recovered(c, p)
+		recovered(c, q)
+	})
+	// The row of an allowed read is invisible until its COMMIT, which may arrive
+	// after several passes.
+	t.Run("late read", func(t *testing.T) {
+		c, cut := withCutter(t)
+		key := header("Idempotency-Key", uuid.New().String())
+		commit := make(chan struct{})
+		done := cut.cut(func(s *severed) { s.hangUp(); <-commit; s.deliver() })
+		want(t, c.call(getBody, key), 503, "storage_unavailable")
+		sweep := func() {
+			t.Helper()
+			if err := c.app.core.Sweep(t.Context(), time.Hour); err != nil {
+				t.Fatal(err)
+			}
+		}
+		sweep()
+		sweep()
+		close(commit)
+		finished(t, done)
+		sweep()
+		want(t, c.call(getBody, key), 502, "dispatch_expired")
+		if n := c.tickets.Stats().Requests; n != 0 {
+			t.Errorf("the target received %d requests", n)
+		}
+		c.checkLedger()
+	})
+	// Another process cannot know that nothing was sent, so after 30 seconds it
+	// records the write as unknown. The process that knows it says so in its log.
+	t.Run("another process", func(t *testing.T) {
+		c, cut, p := granted(t)
+		direct := c.config
+		direct.Database = cut.direct
+		other, err := build(t.Context(), direct, slog.New(slog.DiscardHandler))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer other.close()
+		done := cut.cut(away(cut))
+		want(t, c.resume(p, closeBody), 503, "storage_unavailable")
+		finished(t, done)
+		if err := other.core.Sweep(t.Context(), 0); err != nil {
+			t.Fatal(err)
+		}
+		cut.away.Store(false)
+		if err := c.app.core.Sweep(t.Context(), time.Hour); err != nil {
+			t.Fatal(err)
+		}
+		if s := c.status(p.call); s.json["state"] != "unknown" || c.tickets.Stats().Requests != 0 {
+			t.Errorf("status %s", s.body)
+		}
+		if logs := c.logs.String(); !strings.Contains(logs, "a write that was never sent is recorded as unknown") || !strings.Contains(logs, p.call) {
+			t.Error("the log does not say that nothing was sent")
+		}
 	})
 	// One reservation that cannot be ended must not hold up the others.
 	t.Run("blocked", func(t *testing.T) {

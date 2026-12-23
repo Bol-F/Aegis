@@ -168,6 +168,27 @@ func (c *connected) overlap(held, changes string, request func() reply) reply {
 	return <-answered
 }
 
+// callback signs in at the provider and returns the last step at Aegis.
+func (c *connected) callback(subject string, more ...*http.Cookie) func() reply {
+	c.t.Helper()
+	location, cookie := c.begin()
+	back, err := c.issuer.SignIn(location, subject)
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	u, err := url.Parse(back)
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	return func() reply {
+		return c.manage("GET", u.RequestURI(), "", func(r *http.Request) {
+			for _, k := range append(more, cookie) {
+				r.AddCookie(k)
+			}
+		})
+	}
+}
+
 // live counts the usable sessions of a person.
 func (l *lab) live(slug string) int {
 	l.t.Helper()
@@ -178,24 +199,6 @@ func (l *lab) live(slug string) int {
 // after the change.
 func TestIdentityChangeDuringSignIn(t *testing.T) {
 	const ledger = `SELECT 1 FROM aegis.audit_heads FOR UPDATE`
-	callback := func(c *connected, subject string, more ...*http.Cookie) func() reply {
-		location, cookie := c.begin()
-		back, err := c.issuer.SignIn(location, subject)
-		if err != nil {
-			t.Fatal(err)
-		}
-		u, err := url.Parse(back)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return func() reply {
-			return c.manage("GET", u.RequestURI(), "", func(r *http.Request) {
-				for _, k := range append(more, cookie) {
-					r.AddCookie(k)
-				}
-			})
-		}
-	}
 	for _, x := range []struct{ name, subject, status, roles, code string }{
 		{"identity", "lab-stranger", "active", `"analyst"`, "no_membership"},
 		{"disabled", "lab-analyst", "disabled", `"analyst"`, "no_membership"},
@@ -207,7 +210,7 @@ func TestIdentityChangeDuringSignIn(t *testing.T) {
 			if err := c.issuer.SetAMR("lab-analyst", "pwd"); err != nil {
 				t.Fatal(err)
 			}
-			r := c.overlap(ledger, c.person("ana", "Ana Analyst", x.subject, x.status, x.roles), callback(c, "lab-analyst"))
+			r := c.overlap(ledger, c.person("ana", "Ana Analyst", x.subject, x.status, x.roles), c.callback("lab-analyst"))
 			if to := r.header.Get("Location"); to != "/?signin_error="+x.code || cookies(r)["aegis_session"] != nil {
 				t.Errorf("answer %d %s", r.status, to)
 			}
@@ -238,13 +241,13 @@ func TestIdentityChangeDuringSignIn(t *testing.T) {
 	const memberships = `SELECT 1 FROM aegis.memberships m JOIN aegis.people p ON p.id = m.person_id WHERE p.slug = 'rita' FOR UPDATE OF m`
 	t.Run("two people, sign-in", func(t *testing.T) {
 		c := newConnected(t)
-		if to := c.overlap(memberships, people(c), callback(c, "lab-analyst")).header.Get("Location"); to != "/?signin_error=no_membership" || c.live("ana") != 0 {
+		if to := c.overlap(memberships, people(c), c.callback("lab-analyst")).header.Get("Location"); to != "/?signin_error=no_membership" || c.live("ana") != 0 {
 			t.Errorf("answer %s, %d sessions", to, c.live("ana"))
 		}
 	})
 	t.Run("two people, sign-in again", func(t *testing.T) {
 		c := newConnected(t)
-		again := callback(c, "lab-analyst", c.as("lab-analyst").cookie)
+		again := c.callback("lab-analyst", c.as("lab-analyst").cookie)
 		if to := c.overlap(memberships, people(c), again).header.Get("Location"); to != "/?signin_error=no_membership" || c.live("ana") != 0 {
 			t.Errorf("answer %s, %d sessions", to, c.live("ana"))
 		}
@@ -256,6 +259,19 @@ func TestIdentityChangeDuringSignIn(t *testing.T) {
 			t.Errorf("answer %d %s, %d sessions", r.status, r.body, c.live("ana"))
 		}
 	})
+}
+
+// Someone whom the provider knows and Aegis does not is refused at once, even
+// while a change of people runs. Waiting would take a connection from the people
+// who are signed in.
+func TestStrangerDuringChange(t *testing.T) {
+	c := newConnected(t)
+	last := c.callback("lab-stranger")
+	defer c.hold(`SELECT pg_advisory_xact_lock(hashtextextended('aegis.configuration:` + c.config.TenantID.String() + `', 0))`)()
+	r := last()
+	if to := r.header.Get("Location"); to != "/?signin_error=no_membership" {
+		t.Errorf("answer %d %s", r.status, to)
+	}
 }
 
 // A process that stalls inside a transaction keeps its locks. The database

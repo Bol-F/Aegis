@@ -100,7 +100,6 @@ type SessionTx interface {
 	// one. It comes before anything else in the transaction.
 	LockConfig(ctx context.Context) (model.Config, error)
 	Person(ctx context.Context, id uuid.UUID) (Person, error)
-	// PersonBySubject resolves a provider identity.
 	PersonBySubject(ctx context.Context, issuer, subject string) (Person, error)
 	InsertSession(ctx context.Context, id, person uuid.UUID, credential *uuid.UUID, mfa bool, digest []byte, lifetime time.Duration) (expiresAt time.Time, err error)
 	RevokeSession(ctx context.Context, id uuid.UUID) (bool, error)
@@ -113,6 +112,8 @@ type SessionStore interface {
 	// refreshes its idle timer if a person was active.
 	LiveSession(ctx context.Context, digest []byte, idle time.Duration, active bool) (Session, error)
 	Person(ctx context.Context, id uuid.UUID) (Person, error)
+	// PersonBySubject resolves a provider identity.
+	PersonBySubject(ctx context.Context, issuer, subject string) (Person, error)
 	InSessionTx(ctx context.Context, fn func(context.Context, SessionTx) error) error
 }
 

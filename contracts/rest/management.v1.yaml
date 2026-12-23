@@ -67,7 +67,7 @@ paths:
         "404": { $ref: "#/components/responses/Error", description: "not in demo mode" }
         "413": { $ref: "#/components/responses/Error" }
         "415": { $ref: "#/components/responses/Error" }
-        "429": { $ref: "#/components/responses/Error", description: "reason rate_limited" }
+        "429": { $ref: "#/components/responses/Error", description: "rate_limited with Retry-After" }
         "500": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
     delete:

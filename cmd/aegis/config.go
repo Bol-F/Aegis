@@ -277,7 +277,7 @@ func (c *Config) open(ctx context.Context, role, passwordFile string, conns int3
 	}
 	stall := stallLimit
 	if role == roleExport {
-		// An export writes a file between its reads and blocks nobody.
+		// An export writes its file inside the transaction, however long that takes.
 		stall = 0
 	}
 	db, err := postgres.Open(ctx, postgres.Options{Host: c.Database.Host, Port: c.Database.Port, Database: c.Database.Name,

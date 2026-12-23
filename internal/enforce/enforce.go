@@ -50,9 +50,9 @@ type Service struct {
 	slots      *slots
 
 	mu sync.Mutex
-	// unsent holds reservations that this process never sent and could not
-	// withdraw yet. A restart leaves them to the sweep.
-	unsent []model.Call
+	// unsent waits for the next recovery pass. A restart leaves these
+	// reservations to the sweep.
+	unsent []unsent
 }
 
 // New returns a Service.

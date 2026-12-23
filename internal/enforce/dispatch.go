@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 	"uuid"
 
@@ -162,29 +163,53 @@ func (s *Service) move(ctx context.Context, from model.CallState, next model.Cal
 		if moved, err = tx.Transition(ctx, next.ID, from, next.State, next.Reason, next.ReceiptRef); err != nil || !moved {
 			return err
 		}
-		e := callEvent(next, kind, next.RequestID)
-		e.ReceiptRef = next.ReceiptRef
-		if next.RequestID == uuid.Nil() {
-			// Recovery acts for the system, not for the agent.
-			e.ActorType, e.ActorID, e.CredentialID = model.ActorSystem, nil, nil
-		}
-		return s.ledger.Append(ctx, tx, e)
+		return s.ledger.Append(ctx, tx, outcomeEvent(next, kind))
 	})
 	return moved && err == nil, err
+}
+
+// outcomeEvent records how a call went on after its reservation.
+func outcomeEvent(next model.Call, kind string) model.Event {
+	e := callEvent(next, kind, next.RequestID)
+	e.ReceiptRef = next.ReceiptRef
+	if next.RequestID == uuid.Nil() {
+		// Recovery acts for the system, not for the agent.
+		e.ActorType, e.ActorID, e.CredentialID = model.ActorSystem, nil, nil
+	}
+	return e
+}
+
+// unsent is a reservation that this process never sent and could not withdraw.
+type unsent struct {
+	call  model.Call
+	since time.Time
 }
 
 // withdraw ends a reservation whose commit was not confirmed. Nothing was sent
 // for it. If that fails, the next recovery pass tries again.
 func (s *Service) withdraw(ctx context.Context, call model.Call) {
 	if ended, err := s.unreserve(ctx, call); err != nil || !ended {
-		s.remember(call)
+		call.RequestID = uuid.Nil()
+		s.remember(unsent{call, time.Now()})
 	}
 }
 
-func (s *Service) remember(calls ...model.Call) {
+func (s *Service) remember(open ...unsent) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.unsent = append(s.unsent, calls...)
+	s.unsent = append(s.unsent, open...)
+}
+
+// neverSent reports whether this very reservation still waits for its
+// withdrawal.
+func (s *Service) neverSent(call model.Call) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.ContainsFunc(s.unsent, func(u unsent) bool { return sameReservation(u.call, call) })
+}
+
+func sameReservation(a, b model.Call) bool {
+	return a.ID == b.ID && a.DispatchedAt != nil && b.DispatchedAt != nil && a.DispatchedAt.Equal(*b.DispatchedAt)
 }
 
 // unreserve ends exactly this reservation. An equal request may have made
@@ -199,7 +224,7 @@ func (s *Service) unreserve(ctx context.Context, call model.Call) (ended bool, e
 		if ended, err = tx.Withdraw(ctx, call.ID, *call.DispatchedAt, next.Reason); err != nil || !ended {
 			return err
 		}
-		return s.ledger.Append(ctx, tx, callEvent(next, model.KindCallFailed, next.RequestID))
+		return s.ledger.Append(ctx, tx, outcomeEvent(next, model.KindCallFailed))
 	})
 	return ended && err == nil, err
 }
@@ -212,11 +237,36 @@ func (s *Service) sweepUnsent(ctx context.Context) error {
 	open := s.unsent
 	s.unsent = nil
 	s.mu.Unlock()
-	for i, call := range open {
-		if _, err := s.unreserve(ctx, call); err != nil {
-			s.remember(append(open[i+1:], call)...)
+	for i, u := range open {
+		ended, err := s.unreserve(ctx, u.call)
+		if err == nil && !ended {
+			err = s.missed(ctx, u)
+		}
+		if err != nil {
+			s.remember(append(open[i+1:], u)...)
 			return err
 		}
+	}
+	return nil
+}
+
+// missed handles a remembered reservation that is not there. That of an allowed
+// read is invisible until its transaction ends, so it is looked for as long as
+// the commit can still arrive.
+func (s *Service) missed(ctx context.Context, u unsent) error {
+	ctx, cancel := context.WithTimeout(ctx, completionTimeout)
+	defer cancel()
+	stored, err := s.store.CallForAgent(ctx, u.call.AgentID, u.call.ID)
+	if err != nil && !errors.Is(err, ports.ErrNotFound) {
+		return err
+	}
+	if stored.State == model.StateUnknown && sameReservation(stored, u.call) {
+		// Another process closed it by its age. Only this one knows better.
+		s.log.Error("a write that was never sent is recorded as unknown", "call_id", u.call.ID)
+		return nil
+	}
+	if time.Since(u.since) < staleAfter {
+		s.remember(u)
 	}
 	return nil
 }
@@ -239,7 +289,8 @@ func (s *Service) Run(ctx context.Context) {
 }
 
 // Sweep ends every reservation older than age that has no recorded outcome. It
-// never sends anything.
+// never sends anything. One that waits for its withdrawal is left to the next
+// pass, because its outcome is known.
 func (s *Service) Sweep(ctx context.Context, age time.Duration) error {
 	failed := s.sweepUnsent(ctx)
 	listCtx, cancel := context.WithTimeout(ctx, completionTimeout)
@@ -249,6 +300,9 @@ func (s *Service) Sweep(ctx context.Context, age time.Duration) error {
 		return errors.Join(failed, err)
 	}
 	for _, call := range stale {
+		if s.neverSent(call) {
+			continue
+		}
 		next, kind := call, model.KindCallAbandoned
 		next.RequestID = uuid.Nil()
 		next.State, next.Reason = model.StateAbandoned, model.ReasonInterrupted

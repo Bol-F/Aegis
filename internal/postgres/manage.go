@@ -62,6 +62,13 @@ func (s ManageStore) Person(ctx context.Context, id uuid.UUID) (ports.Person, er
 	return p, err
 }
 
+// PersonBySubject resolves a provider identity to a provisioned person.
+func (s ManageStore) PersonBySubject(ctx context.Context, issuer, subject string) (ports.Person, error) {
+	var p ports.Person
+	err := s.query(ctx, one(personFields(&p)...), `SELECT `+personColumns+` FROM aegis.people p WHERE p.oidc_issuer = $1 AND p.oidc_subject = $2`, issuer, subject)
+	return p, err
+}
+
 // InSessionTx runs a session change with its evidence.
 func (s ManageStore) InSessionTx(ctx context.Context, fn func(context.Context, ports.SessionTx) error) error {
 	return s.tx(ctx, func(ctx context.Context, tx pgx.Tx) error { return fn(ctx, &sessionTx{ledger{tx}, s.known}) })

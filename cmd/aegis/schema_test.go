@@ -121,6 +121,10 @@ func TestIncompatibleSchema(t *testing.T) {
 			if !strings.Contains(c.logs.String(), "this binary does not fit the database schema") {
 				t.Error("the log does not say why")
 			}
+			// Signing out only takes access away, so it works all the same.
+			if r := c.otto.do("DELETE", "/api/v1/session", ""); r.status != 204 || c.live("otto") != 0 {
+				t.Errorf("sign-out: %d %s, %d sessions", r.status, r.body, c.live("otto"))
+			}
 		})
 	}
 }

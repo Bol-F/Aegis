@@ -3,26 +3,36 @@ info:
   title: Aegis agent API
   version: "1"
   description: |
-    Agents request typed operations here. Every answer is JSON and carries
-    Aegis-Request-ID. Only a request that is not valid HTTP, for example because
-    its header is too large, gets a plain answer without them.
+    Agents request typed operations here. Every answer below /v1 is JSON and
+    carries Aegis-Request-ID. Only a request that is not valid HTTP, for example
+    because its header is too large, gets a plain answer without them. MCP uses
+    the same listener and is not part of this document.
 
     Requests are strict. Clients must tolerate new response fields and treat an
-    unknown state as unavailable. A path that is not listed here is 404
+    unknown state as unavailable. A path below /v1 that is not listed here is 404
     not_found, another method on /v1/calls is 405 method_not_allowed.
 
     An answer with a call_id is a CallResult, whatever its status. The call is
     recorded and this key never sends it a second time. Its state can still change
     while it is pending, approved, dispatching or unknown. An answer without a
-    call_id is an Error. Which of them to repeat:
-    - No answer, 429, 500 or 503: repeat the same key, the same body and, if you
-      sent one, the same Aegis-Approval-ID. The answer is then the stored call or
+    call_id is an Error. The same request, with the same key, the same body and, if
+    you sent one, the same Aegis-Approval-ID, never sends a call twice. When to
+    repeat it:
+    - No answer, 429, 500 or 503: repeat it. The answer is then the stored call or
       the first decision. A 429 rate_limited carries Retry-After.
-    - 401: do the same with a valid token.
-    - 409 review_pending or write_unresolved: the same request may be repeated
-      later, when the open review or write has ended.
-    - Any other: do not repeat it unchanged.
-    Never take a new key for the same intent while its outcome is open.
+    - 401: repeat it with a valid token.
+    - 400 invalid_request: also the answer to a body that did not arrive within a
+      second. Repeat it only for that reason.
+    - 409 review_pending or write_unresolved: repeat it later, when the open review
+      or write has ended.
+    - Any other: repeating it changes nothing.
+
+    A new key is a new intent and may send the operation again. After a request
+    without an answer, or with 500 or 503, the outcome is open until an answer with
+    a call_id shows a final state. No Error closes it. 409 retry_window_elapsed and
+    idempotency_mismatch even prove that a call with this key is recorded, and it
+    may have been sent. Then read it with GET /v1/calls/{call_id}, or ask an
+    operator, before you take a new key.
 servers:
   - url: http://127.0.0.1:8080
 security:
@@ -48,33 +58,43 @@ paths:
           application/json:
             schema: { $ref: "#/components/schemas/CallRequest" }
       responses:
-        "200": { $ref: "#/components/responses/Call", description: The operation completed. }
-        "202": { $ref: "#/components/responses/Call", description: Held for review or still in progress. }
+        "200":
+          description: The operation completed.
+          content: { application/json: { schema: { allOf: [ { $ref: "#/components/schemas/CallResult" }, { properties: { state: { enum: [succeeded, reconciled] }, reason: { enum: [completed, effect_confirmed] } } } ] } } }
+        "202":
+          description: Held for review or still in progress.
+          content: { application/json: { schema: { allOf: [ { $ref: "#/components/schemas/CallResult" }, { properties: { state: { enum: [pending, approved, dispatching] } } } ] } } }
         "400": { $ref: "#/components/responses/Error", description: "invalid_request or invalid_host." }
         "401": { $ref: "#/components/responses/Error", description: unauthenticated. }
         "403":
           description: Denied by policy or rejected by a reviewer. As an Error, agent_inactive when a disabled agent repeats a key.
-          content: { application/json: { schema: { $ref: "#/components/schemas/CallOrError" } } }
+          content: { application/json: { schema: { allOf: [ { $ref: "#/components/schemas/CallOrError" }, { properties: { state: { enum: [denied, rejected] } } } ] } } }
         "409":
           description: >
             The target refused the version or the approval lost its validity. As an
             Error, idempotency_mismatch, retry_window_elapsed, approval_mismatch,
             review_pending or write_unresolved.
-          content: { application/json: { schema: { $ref: "#/components/schemas/CallOrError" } } }
-        "410": { $ref: "#/components/responses/Call", description: The review expired. }
+          content: { application/json: { schema: { allOf: [ { $ref: "#/components/schemas/CallOrError" }, { properties: { state: { enum: [failed, invalidated] } } } ] } } }
+        "410":
+          description: The review expired.
+          content: { application/json: { schema: { allOf: [ { $ref: "#/components/schemas/CallResult" }, { properties: { state: { const: expired } } } ] } } }
         "413": { $ref: "#/components/responses/Error", description: body_too_large. }
         "415": { $ref: "#/components/responses/Error", description: unsupported_media_type. }
         "429": { $ref: "#/components/responses/Error", description: "rate_limited with Retry-After, or too_many_pending." }
         "500": { $ref: "#/components/responses/Error", description: internal. }
-        "502": { $ref: "#/components/responses/Call", description: "A definite failure. Also a write that did not happen, as an operator confirmed." }
+        "502":
+          description: A definite failure. Also a write that did not happen, as an operator confirmed.
+          content: { application/json: { schema: { allOf: [ { $ref: "#/components/schemas/CallResult" }, { properties: { state: { enum: [failed, abandoned, reconciled] } } } ] } } }
         "503":
           description: >
             Never a policy verdict. As a CallResult, the target was called and the
             outcome could not be recorded yet. As an Error, overloaded,
             storage_unavailable, policy_unavailable, dispatch_disabled,
             dispatch_frozen or awaiting_checkpoint.
-          content: { application/json: { schema: { $ref: "#/components/schemas/CallOrError" } } }
-        "504": { $ref: "#/components/responses/Call", description: The target did not answer in time or the outcome of the write is unknown. Never a policy verdict. }
+          content: { application/json: { schema: { allOf: [ { $ref: "#/components/schemas/CallOrError" }, { properties: { state: { const: dispatching } } } ] } } }
+        "504":
+          description: The target did not answer in time or the outcome of the write is unknown. Never a policy verdict.
+          content: { application/json: { schema: { allOf: [ { $ref: "#/components/schemas/CallResult" }, { properties: { state: { enum: [dispatching, failed, unknown] } } } ] } } }
   /v1/calls/{call_id}:
     get:
       operationId: getCall

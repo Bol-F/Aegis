@@ -3,6 +3,7 @@ package main
 import (
 	"cmp"
 	stdjson "encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"mime"
@@ -15,6 +16,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"unicode"
 	"uuid"
 
 	"github.com/google/jsonschema-go/jsonschema"
@@ -75,8 +77,16 @@ func newContract(name string, doc object, complete bool) *contract {
 	return c
 }
 
-// close copies a schema and forbids other fields. A part is a member of allOf.
-// It sees only its own fields, so the schema around it does that.
+// formats are the patterns of the two formats in use. The validator ignores the
+// format itself.
+var formats = map[any]string{
+	"uuid":      `^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$`,
+	"date-time": `^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z$`,
+}
+
+// close copies a schema, forbids other fields and checks the formats. A part is
+// a member of allOf. It sees only its own fields, so the schema around it does
+// that.
 func (c *contract) close(v any, part bool) any {
 	in, ok := v.(object)
 	if !ok {
@@ -90,6 +100,9 @@ func (c *contract) close(v any, part bool) any {
 		return out
 	}
 	out := maps.Clone(in)
+	if format := formats[in["format"]]; format != "" {
+		out["pattern"] = format
+	}
 	for key, value := range in {
 		switch key {
 		case "$ref":
@@ -209,6 +222,16 @@ func (c *contract) check(method, path, sent string, r reply) error {
 	if answer == nil {
 		return fail(fmt.Errorf("the status is not declared, body %.200s", r.body))
 	}
+	if reason, _ := r.json["reason"].(string); r.status >= 400 && r.json["call_id"] == nil {
+		// The agent document names the reasons of every status.
+		text, _ := to.op["responses"].(object)[status].(object)["description"].(string)
+		if !c.complete && !slices.Contains(strings.FieldsFunc(text, func(r rune) bool { return r != '_' && !unicode.IsLetter(r) }), reason) {
+			return fail(fmt.Errorf("the reason %q is not declared", reason))
+		}
+		if reason == "rate_limited" && r.header.Get("Retry-After") == "" {
+			return fail(errors.New("there is no Retry-After"))
+		}
+	}
 	content, _ := answer["content"].(object)
 	if content == nil {
 		if r.body != "" {
@@ -290,6 +313,48 @@ func (c *contract) fields(at string, schema object, value any, all bool, found f
 		if _, ok := in[name]; ok || all {
 			found(at+"."+name, name, in)
 			c.fields(at+"."+name, s.(object), in[name], all, found)
+		}
+	}
+}
+
+// The comparison refuses values that a client would misread. Each pair differs
+// only in that value.
+func TestContractMismatch(t *testing.T) {
+	call := func(state, reason, more string) string {
+		return `{"call_id":"0a0e11f2-2a1d-48ec-a725-e865c2e0a000","decision":"allow","state":"` + state + `","reason":"` + reason + `","policy_revision":"p1"` + more + `}`
+	}
+	review := func(id, at string) string {
+		return call("pending", "approval_required", `,"approval_id":"`+id+`","expires_at":"`+at+`","status_url":"/v1/calls/0a0e11f2-2a1d-48ec-a725-e865c2e0a000"`)
+	}
+	const id, at = "0a0e11f2-2a1d-48ec-a725-e865c2e0a001", "2026-12-23T10:00:00.123456Z"
+	limited, soon := `{"reason":"rate_limited"}`, http.Header{"Retry-After": {"1"}}
+	for _, x := range []struct {
+		name       string
+		status     int
+		good, bad  string
+		with, less http.Header
+	}{
+		{"identifier", 202, review(id, at), review("no-uuid", at), nil, nil},
+		{"time", 202, review(id, at), review(id, "10:00"), nil, nil},
+		{"reason", 409, `{"reason":"review_pending"}`, `{"reason":"review_open"}`, nil, nil},
+		{"no time to wait", 429, limited, limited, soon, nil},
+		{"a write that did not happen", 200, call("reconciled", "effect_confirmed", ""), call("reconciled", "no_effect", ""), nil, nil},
+		{"a denied call as done", 200, call("succeeded", "completed", ""), call("denied", "completed", ""), nil, nil},
+		{"an unknown write in progress", 202, call("dispatching", "test_rule", ""), call("unknown", "test_rule", ""), nil, nil},
+		{"a finished call as unrecorded", 503, call("dispatching", "storage_unavailable", ""), call("succeeded", "storage_unavailable", ""), nil, nil},
+	} {
+		check := func(body string, more http.Header) error {
+			h := http.Header{"Content-Type": {"application/json"}}
+			maps.Copy(h, more)
+			r := reply{status: x.status, body: body, header: h}
+			_ = stdjson.Unmarshal([]byte(body), &r.json)
+			return agentContract.check("POST", "/v1/calls", "", r)
+		}
+		if err := check(x.good, x.with); err != nil {
+			t.Errorf("%s: %v", x.name, err)
+		}
+		if check(x.bad, x.less) == nil {
+			t.Errorf("%s: nobody would notice", x.name)
 		}
 	}
 }

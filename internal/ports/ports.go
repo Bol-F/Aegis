@@ -200,8 +200,9 @@ type EnforceTx interface {
 	// was not approved.
 	Reserve(ctx context.Context, id uuid.UUID, reason model.Reason) (dispatched *time.Time, err error)
 	// Withdraw ends the reservation that was made at the given time as failed.
-	// It waits for the transaction that made it and returns false if there is no
-	// such reservation.
+	// It returns false if there is no such reservation. That of a reviewed call is
+	// waited for if its transaction is still open. That of a new call is not
+	// visible before the commit.
 	Withdraw(ctx context.Context, id uuid.UUID, dispatched time.Time, reason model.Reason) (bool, error)
 }
 
