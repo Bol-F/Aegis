@@ -73,7 +73,7 @@ var (
 	roleNames  = []string{"analyst", "developer", "reviewer", "operator"}
 )
 
-func (f changesFile) check(c Config, catalogDigest string) (postgres.Changes, error) {
+func (f changesFile) check(c Config, catalog *connectors.Catalog) (postgres.Changes, error) {
 	var out postgres.Changes
 	for _, p := range f.People {
 		if !slugFormat.MatchString(p.Slug) || p.DisplayName == "" || len(p.DisplayName) > 80 || (p.Status != "active" && p.Status != "disabled") || (p.Issuer == "") != (p.Subject == "") {
@@ -98,7 +98,7 @@ func (f changesFile) check(c Config, catalogDigest string) (postgres.Changes, er
 			return out, fmt.Errorf("integration %s must use different read and write credentials", i.Slug)
 		}
 		out.Integrations = append(out.Integrations, postgres.IntegrationState{Slug: i.Slug, Connector: i.Connector, TargetRef: i.TargetRef, TargetLabel: i.TargetLabel,
-			ReadCredential: i.ReadCredential, WriteCredential: i.WriteCredential, CatalogDigest: catalogDigest})
+			ReadCredential: i.ReadCredential, WriteCredential: i.WriteCredential, CatalogDigest: catalog.Digest(i.Connector), NoTools: len(catalog.Offers(i.Connector)) == 0})
 	}
 	for _, w := range f.Workloads {
 		if c.MCP == nil || w.Issuer != c.MCP.Issuer {
@@ -144,11 +144,11 @@ func apply(ctx context.Context, c Config, path string) ([]string, error) {
 	if err := strict.Decode(data, &file); err != nil {
 		return nil, fmt.Errorf("changes file: %w", err)
 	}
-	catalog, err := connectors.NewCatalog()
+	catalog, err := c.catalog()
 	if err != nil {
 		return nil, err
 	}
-	changes, err := file.check(c, catalog.Digest())
+	changes, err := file.check(c, catalog)
 	if err != nil {
 		return nil, err
 	}

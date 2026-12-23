@@ -1,7 +1,6 @@
 package manage
 
 import (
-	"context"
 	"net/http"
 	"strconv"
 
@@ -13,22 +12,24 @@ import (
 )
 
 type toolBody struct {
-	Name    string         `json:"name"`
-	Effect  model.Effect   `json:"effect"`
-	Minimum model.Decision `json:"minimum_decision"`
+	Name            string         `json:"name"`
+	Effect          model.Effect   `json:"effect"`
+	Minimum         model.Decision `json:"minimum_decision"`
+	DispatchEnabled bool           `json:"dispatch_enabled"`
 }
 
 type integrationBody struct {
-	ID              string     `json:"id"`
-	UUID            string     `json:"uuid"`
-	Revision        int        `json:"revision"`
-	Connector       string     `json:"connector"`
-	DispatchEnabled bool       `json:"dispatch_enabled"`
-	TargetLabel     string     `json:"target_label"`
-	ReadCredential  string     `json:"read_credential"`
-	WriteCredential string     `json:"write_credential"`
-	Tools           []toolBody `json:"tools"`
-	MCP             *MCPInfo   `json:"mcp"`
+	ID              string        `json:"id"`
+	UUID            string        `json:"uuid"`
+	Revision        int           `json:"revision"`
+	Connector       string        `json:"connector"`
+	DispatchEnabled bool          `json:"dispatch_enabled"`
+	TargetLabel     string        `json:"target_label"`
+	ReadCredential  string        `json:"read_credential"`
+	WriteCredential string        `json:"write_credential"`
+	ToolSet         ports.ToolSet `json:"tool_set"`
+	Tools           []toolBody    `json:"tools"`
+	MCP             *MCPInfo      `json:"mcp"`
 }
 
 // MCPInfo is what a developer needs to connect an MCP client.
@@ -50,9 +51,9 @@ func (s *Server) integrations(w http.ResponseWriter, r *http.Request, _ identity
 	for _, i := range found {
 		status := s.status(i.Integration)
 		out := integrationBody{ID: i.Slug, UUID: i.ID.String(), Revision: i.Revision, Connector: i.Connector, DispatchEnabled: status.DispatchEnabled,
-			TargetLabel: i.TargetLabel, ReadCredential: status.ReadCredential, WriteCredential: status.WriteCredential, Tools: []toolBody{}}
-		for _, t := range s.catalog.Tools() {
-			out.Tools = append(out.Tools, toolBody{t.Name, t.Effect, t.MinimumDecision})
+			TargetLabel: i.TargetLabel, ReadCredential: status.ReadCredential, WriteCredential: status.WriteCredential, ToolSet: status.ToolSet, Tools: []toolBody{}}
+		for _, t := range status.Tools {
+			out.Tools = append(out.Tools, toolBody{t.Name, t.Effect, t.MinimumDecision, t.DispatchEnabled})
 		}
 		if s.cfg.MCP != nil && s.cfg.MCPIntegration == i.Slug {
 			out.MCP = s.cfg.MCP
@@ -68,10 +69,18 @@ type dispatchBody struct {
 	Reason *string `json:"reason"`
 }
 
+// outdatedBody names an integration that an operator should apply again.
+type outdatedBody struct {
+	ID      string        `json:"id"`
+	Label   string        `json:"target_label"`
+	ToolSet ports.ToolSet `json:"tool_set"`
+}
+
 type healthBody struct {
-	Ready     bool         `json:"ready"`
-	StartedAt string       `json:"started_at"`
-	Dispatch  dispatchBody `json:"dispatch"`
+	Ready     bool           `json:"ready"`
+	StartedAt string         `json:"started_at"`
+	Dispatch  dispatchBody   `json:"dispatch"`
+	Outdated  []outdatedBody `json:"outdated_integrations"`
 	Evidence  struct {
 		LastSeq      string           `json:"last_seq"`
 		LastEventAt  *string          `json:"last_event_at"`
@@ -107,9 +116,16 @@ func (s *Server) health(w http.ResponseWriter, r *http.Request, _ identity.Princ
 		s.fail(w, r, err)
 		return
 	}
-	if out.Dispatch, err = s.dispatchStatus(r.Context(), assurance); err != nil {
+	found, err := s.store.Integrations(r.Context())
+	if err != nil {
 		s.fail(w, r, err)
 		return
+	}
+	out.Dispatch, out.Outdated = s.dispatchStatus(assurance, found), []outdatedBody{}
+	for _, i := range found {
+		if set := s.status(i.Integration).ToolSet; set.Outdated() {
+			out.Outdated = append(out.Outdated, outdatedBody{i.Slug, i.TargetLabel, set})
+		}
 	}
 	out.Evidence.LastSeq, out.Evidence.LastEventAt = strconv.FormatInt(seq, 10), at
 	out.Evidence.Verification = verification(assurance, seq)
@@ -119,21 +135,17 @@ func (s *Server) health(w http.ResponseWriter, r *http.Request, _ identity.Princ
 	wire.JSON(w, http.StatusOK, out)
 }
 
-func (s *Server) dispatchStatus(ctx context.Context, a ports.LedgerAssurance) (dispatchBody, error) {
+func (s *Server) dispatchStatus(a ports.LedgerAssurance, found []ports.IntegrationRecord) dispatchBody {
 	switch s.cfg.Gate.Closed(a.Assurance) {
 	case model.ReasonDispatchFrozen:
-		return dispatchBody{Status: "frozen", Since: stampPtr(a.FrozenAt), Reason: a.FrozenReason}, nil
+		return dispatchBody{Status: "frozen", Since: stampPtr(a.FrozenAt), Reason: a.FrozenReason}
 	case model.ReasonAwaitingCheckpoint:
-		return dispatchBody{Status: "awaiting_checkpoint", Since: model.Ptr(stamp(s.cfg.Gate.Since))}, nil
-	}
-	found, err := s.store.Integrations(ctx)
-	if err != nil {
-		return dispatchBody{}, err
+		return dispatchBody{Status: "awaiting_checkpoint", Since: model.Ptr(stamp(s.cfg.Gate.Since()))}
 	}
 	for _, i := range found {
 		if s.status(i.Integration).DispatchEnabled {
-			return dispatchBody{Status: "open"}, nil
+			return dispatchBody{Status: "open"}
 		}
 	}
-	return dispatchBody{Status: "disabled"}, nil
+	return dispatchBody{Status: "disabled"}
 }

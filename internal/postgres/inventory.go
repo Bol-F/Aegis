@@ -155,10 +155,13 @@ func (s ManageStore) LedgerEnd(ctx context.Context) (int64, *string, error) {
 
 // InConfigTx runs a configuration change with its evidence.
 func (s ManageStore) InConfigTx(ctx context.Context, fn func(context.Context, ports.ConfigTx) error) error {
-	return s.tx(ctx, func(ctx context.Context, tx pgx.Tx) error { return fn(ctx, &configTx{ledger{tx}}) })
+	return s.tx(ctx, func(ctx context.Context, tx pgx.Tx) error { return fn(ctx, &configTx{ledger{tx}, s.known}) })
 }
 
-type configTx struct{ ledger }
+type configTx struct {
+	ledger
+	known int
+}
 
 func (t *configTx) LockConfig(ctx context.Context) (model.Config, error) {
 	var c model.Config
@@ -167,6 +170,9 @@ func (t *configTx) LockConfig(ctx context.Context) (model.Config, error) {
 		Scan(&c.Generation, &active, &c.BindingKeyID, &c.DatabaseTime)
 	if active != nil {
 		c.ActiveRevision = *active
+	}
+	if err == nil {
+		err = checkSchema(ctx, t, t.known)
 	}
 	return c, classify(err)
 }

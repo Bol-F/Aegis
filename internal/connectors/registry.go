@@ -4,6 +4,7 @@ import (
 	"crypto/x509"
 	"errors"
 	"net/netip"
+	"slices"
 	"sync"
 
 	"github.com/Bol-F/Aegis/internal/connectors/tickets"
@@ -59,8 +60,9 @@ func (r *Registry) Credential(target, name string) bool {
 func (r *Registry) Enabled(in ports.Integration, tool string) bool {
 	t, known := r.catalog.Tool(tool)
 	_, configured := r.targets[in.TargetRef]
-	// A changed tool set needs a new integration revision.
-	if !known || !configured || in.Connector != tickets.Kind || in.CatalogDigest != r.catalog.Digest() {
+	// A changed or a new tool needs a new integration revision.
+	applied, _ := r.catalog.Applied(in)
+	if !known || !configured || in.Connector != tickets.Kind || !slices.Contains(applied, tool) {
 		return false
 	}
 	if t.Effect == model.Read {

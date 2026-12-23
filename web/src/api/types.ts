@@ -72,7 +72,7 @@ export interface TimelineEvent extends EventRow {
 }
 
 export interface Verification {
-  status: 'none' | 'verified' | 'partial' | 'stale' | 'mismatch';
+  status: 'none' | 'verified' | 'partial' | 'stale' | 'mismatch' | 'unavailable';
   verified_seq: string | null;
   reported_at: string | null;
 }
@@ -171,6 +171,7 @@ export interface IntegrationTool {
   name: string;
   effect: 'read' | 'write';
   minimum_decision: 'allow' | 'require_approval';
+  dispatch_enabled: boolean;
 }
 
 export interface McpProfile {
@@ -190,6 +191,8 @@ export interface Integration {
   target_label: string;
   read_credential: CredentialReference;
   write_credential: CredentialReference;
+  /** current, older, unknown, none, or a value added later. */
+  tool_set: string;
   tools: IntegrationTool[];
   mcp: McpProfile | null;
 }
@@ -281,6 +284,8 @@ export interface Approval {
   agent: string;
   owner: string;
   tool: string;
+  /** null if this release does not know the tool. */
+  resource: string | null;
   integration_id: string;
   integration_revision: number;
   target_label: string;
@@ -310,6 +315,7 @@ export interface Health {
     since: string | null;
     reason: string | null;
   };
+  outdated_integrations: { id: string; target_label: string; tool_set: string }[];
   evidence: {
     last_seq: string;
     last_event_at: string | null;

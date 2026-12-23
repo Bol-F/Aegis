@@ -32,6 +32,9 @@ const (
 	IntegrationChanged Cause = "integration_changed"
 	ReviewerChanged    Cause = "reviewer_changed"
 	BindingChanged     Cause = "binding_changed"
+	// Unconfirmed is a vote from before the process or the database started. A
+	// restored copy can show a used grant as unused.
+	Unconfirmed Cause = "unconfirmed"
 )
 
 // Lapse returns why an open review can no longer be used, or an empty Cause.

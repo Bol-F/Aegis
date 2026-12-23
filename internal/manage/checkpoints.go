@@ -121,6 +121,7 @@ func (s *Server) checkpoint(w http.ResponseWriter, r *http.Request) {
 			if err != nil {
 				return err
 			}
+			s.cfg.Gate.Observe(cfg.Assurance)
 			if cfg.CheckpointAt != nil && report.Seq < cfg.CheckpointSeq {
 				return &refused{http.StatusConflict, "backward_report"}
 			}

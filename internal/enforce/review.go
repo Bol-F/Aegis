@@ -140,6 +140,10 @@ func (s *Service) usable(ctx context.Context, tx ports.EnforceTx, in admitted, c
 	if cause := review.Lapse(r); cause != "" {
 		return "", cause, nil
 	}
+	// A closed gate answers for itself and changes nothing.
+	if open := s.cfg.Gate.Closed(in.cfg.Assurance) == ""; open && r.VotedAt != nil && !r.VotedAt.After(s.cfg.Gate.Since()) {
+		return "", review.Unconfirmed, nil
+	}
 	same, err := s.binding(call, in.agent, in.integration, in.cfg.ActiveRevision, in.req.Args).Matches(s.cfg.BindingKey, r.Binding)
 	if err != nil {
 		return "", "", err

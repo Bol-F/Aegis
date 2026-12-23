@@ -2,6 +2,7 @@ package manage
 
 import (
 	json "encoding/json/v2"
+	"maps"
 	"net/http"
 	"net/url"
 	"reflect"
@@ -68,7 +69,7 @@ type timelineEvent struct {
 	Verified     bool           `json:"verified"`
 }
 
-func project(e ports.StoredEvent) (eventRow, recorded, error) {
+func (s *Server) project(e ports.StoredEvent) (eventRow, recorded, error) {
 	var p recorded
 	if err := json.Unmarshal(e.Payload, &p); err != nil {
 		return eventRow{}, p, err
@@ -78,8 +79,10 @@ func project(e ports.StoredEvent) (eventRow, recorded, error) {
 	if p.PolicyRevision != nil {
 		row.PolicyRevision = model.Ptr(model.RevisionLabel(*p.PolicyRevision))
 	}
-	if id, ok := p.SafeSummary["incident_id"].(string); ok && p.CallID != nil {
-		row.Resource = &id
+	if tool, known := s.catalog.Tool(text(p.Tool)); known && p.CallID != nil {
+		if id := tool.Resource(p.SafeSummary); id != "" {
+			row.Resource = &id
+		}
 	}
 	// A refused request led to no decision, so its record has a fixed code
 	// where others have a reason.
@@ -163,7 +166,7 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request, p identity.Princ
 		HasMore       bool       `json:"has_more"`
 	}{Items: []eventRow{}, NextAfterSeq: strconv.FormatInt(page.Examined, 10), HasMore: page.HasMore}
 	for _, e := range page.Items {
-		row, _, err := project(e)
+		row, _, err := s.project(e)
 		if err != nil {
 			s.fail(w, r, err)
 			return
@@ -277,13 +280,17 @@ func (s *Server) call(w http.ResponseWriter, r *http.Request, p identity.Princip
 // matches reports whether the record of a call says what its signed events
 // say. The record itself carries no signature. Its two times are the only
 // facts that no event repeats.
+//
+// Without its descriptor nobody can say which fact of a tool is the resource,
+// or whether the tool reads or writes. The resource must then at least be one of
+// the signed facts.
 func (s *Server) matches(c ports.CallRecord, events []ports.StoredEvent) bool {
 	var first, last *recorded
 	var lastRow eventRow
 	var receipt string
 	permitted := false
 	for _, e := range events {
-		row, rec, err := project(e)
+		row, rec, err := s.project(e)
 		if err != nil {
 			return false
 		}
@@ -308,14 +315,16 @@ func (s *Server) matches(c ports.CallRecord, events []ports.StoredEvent) bool {
 			return false
 		}
 	}
-	for _, t := range s.catalog.Tools() {
-		if t.Name == c.Tool && string(t.Effect) != c.Effect {
+	if tool, known := s.catalog.Tool(c.Tool); known {
+		if string(tool.Effect) != c.Effect || text(lastRow.Resource) != c.Resource {
 			return false
 		}
+	} else if !slices.Contains(slices.Collect(maps.Values(last.SafeSummary)), any(c.Resource)) {
+		return false
 	}
 	return text(last.State) == c.State && text(last.Decision) == c.Decision && text(last.Reason) == c.Reason &&
 		text(first.RequestID) == c.RequestID.String() && text(first.CredentialID) == c.CredentialID.String() &&
-		text(last.AgentID) == c.AgentID.String() && text(last.Tool) == c.Tool && text(lastRow.Resource) == c.Resource &&
+		text(last.AgentID) == c.AgentID.String() && text(last.Tool) == c.Tool &&
 		text(last.IntegrationID) == c.IntegrationID.String() && number(last.IntegrationRevision) == c.IntegrationRevision &&
 		number(last.PolicyRevision) == c.PolicyRevision && slices.Equal(last.MatchedRules, c.MatchedRules) &&
 		(c.ApprovalID == nil) == (last.ApprovalID == nil) && (c.ApprovalID == nil || *last.ApprovalID == c.ApprovalID.String()) &&
@@ -368,7 +377,7 @@ func (s *Server) callDetail(r *http.Request, p identity.Principal, id uuid.UUID)
 		ApprovalID: c.ApprovalID, CanReconcile: p.Has(Operator) && c.State == string(model.StateUnknown), Events: []timelineEvent{}}
 	for _, e := range page.Items {
 		last = max(last, e.Seq)
-		row, rec, err := project(e)
+		row, rec, err := s.project(e)
 		if err != nil {
 			return callDetail{}, err
 		}
@@ -383,9 +392,12 @@ func (s *Server) callDetail(r *http.Request, p identity.Principal, id uuid.UUID)
 			Verified: signature == evidence.Authentic && covered(assurance, e.Seq)})
 	}
 	out.Verification = verification(assurance, last)
+	_, known := s.catalog.Tool(c.Tool)
 	switch {
 	case proven == evidence.Forged, !consistent:
 		out.Verification.Status = "mismatch"
+	case !known && out.Verification.Status != "mismatch":
+		out.Verification.Status = "unavailable"
 	case proven == evidence.Foreign && out.Verification.Status == "verified":
 		out.Verification.Status = "partial"
 	}

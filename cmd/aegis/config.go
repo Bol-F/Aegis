@@ -13,8 +13,10 @@ import (
 	"time"
 	"uuid"
 
+	"github.com/Bol-F/Aegis/internal/connectors"
 	"github.com/Bol-F/Aegis/internal/postgres"
 	"github.com/Bol-F/Aegis/internal/strict"
+	"github.com/Bol-F/Aegis/migrations"
 )
 
 // Config is the operator-owned process configuration. It names secret files
@@ -42,6 +44,9 @@ type Config struct {
 	// CheckpointsRequired keeps dispatch closed after each start until the
 	// verifier has confirmed the ledger.
 	CheckpointsRequired bool `json:"checkpoints_required"`
+
+	// families replaces the built-in connectors. Only tests set it.
+	families []connectors.Family
 }
 
 // VerifierConfig describes the evidence listener. It always uses mutual TLS.
@@ -262,8 +267,24 @@ func (c *Config) open(ctx context.Context, role, passwordFile string, conns int3
 	if err != nil {
 		return nil, err
 	}
-	return postgres.Open(ctx, postgres.Options{Host: c.Database.Host, Port: c.Database.Port, Database: c.Database.Name,
+	all, err := postgres.LoadMigrations(migrations.Files)
+	if err != nil {
+		return nil, err
+	}
+	db, err := postgres.Open(ctx, postgres.Options{Host: c.Database.Host, Port: c.Database.Port, Database: c.Database.Name,
 		SSLMode: c.Database.SSLMode, RootCert: c.Database.RootCert, User: role, Password: password, MaxConns: conns, Timeout: timeout}, c.TenantID)
+	if err != nil {
+		return nil, err
+	}
+	db.Knows(len(all))
+	return db, nil
+}
+
+func (c *Config) catalog() (*connectors.Catalog, error) {
+	if c.families != nil {
+		return connectors.NewCatalog(c.families)
+	}
+	return connectors.NewCatalog(connectors.BuiltIn())
 }
 
 // flags parses a mode's flags. Every mode that needs configuration shares the

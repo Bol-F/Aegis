@@ -65,6 +65,9 @@ func (s OwnerStore) Seed(ctx context.Context, in Seed, record Append) (created b
 		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, int64(migrationLock)); err != nil {
 			return err
 		}
+		if err := checkSchema(ctx, tx, s.known); err != nil {
+			return err
+		}
 		var exists bool
 		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM aegis.tenants)`).Scan(&exists); err != nil {
 			return err
@@ -218,10 +221,9 @@ func (s OwnerStore) compareSeed(ctx context.Context, tx pgx.Tx, in Seed) error {
 
 // ServingState is what serve compares with its own configuration at startup.
 type ServingState struct {
-	TenantSlug    string
-	BindingKeyID  string
-	SchemaVersion int
-	Policy        model.PolicyRevision
+	TenantSlug   string
+	BindingKeyID string
+	Policy       model.PolicyRevision
 	// FreeLocks counts the advisory lock functions that the management or the
 	// export role may call. deploy/postgres/10-roles.sh leaves none.
 	FreeLocks int
@@ -231,8 +233,8 @@ type ServingState struct {
 func (s ManageStore) ServingState(ctx context.Context) (ServingState, error) {
 	var out ServingState
 	var content string
-	err := s.query(ctx, one(&out.TenantSlug, &out.BindingKeyID, &out.SchemaVersion, &out.Policy.Revision, &out.Policy.Digest, &content, &out.FreeLocks), `
-		SELECT t.slug, t.binding_key_id, (SELECT coalesce(max(version), 0) FROM aegis.schema_migrations), p.revision, p.digest, p.content,
+	err := s.query(ctx, one(&out.TenantSlug, &out.BindingKeyID, &out.Policy.Revision, &out.Policy.Digest, &content, &out.FreeLocks), `
+		SELECT t.slug, t.binding_key_id, p.revision, p.digest, p.content,
 			(SELECT count(*) FROM pg_proc f, pg_roles r WHERE f.pronamespace = 'pg_catalog'::regnamespace AND f.proname ~ '^pg_(try_)?advisory_'
 				AND r.rolname IN ('aegis_manage', 'aegis_export') AND has_function_privilege(r.oid, f.oid, 'EXECUTE'))
 		FROM aegis.tenants t JOIN aegis.policies p ON p.tenant_id = t.id AND p.revision = t.active_policy_revision`)

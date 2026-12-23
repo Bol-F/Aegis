@@ -16,6 +16,7 @@ import (
 
 	"golang.org/x/time/rate"
 
+	"github.com/Bol-F/Aegis/internal/evidence"
 	"github.com/Bol-F/Aegis/internal/identity"
 	"github.com/Bol-F/Aegis/internal/model"
 	"github.com/Bol-F/Aegis/internal/policy/rules"
@@ -50,7 +51,7 @@ type Config struct {
 	MCP            *MCPInfo
 	MCPIntegration string
 	// Gate is nil if independent checkpoints are not required.
-	Gate *model.Gate
+	Gate *evidence.Gate
 	// Verifier is the certificate name that may use the evidence listener.
 	Verifier string
 }
@@ -217,7 +218,9 @@ func (s *Server) fail(w http.ResponseWriter, r *http.Request, err error) {
 		wire.Fail(w, http.StatusServiceUnavailable, model.ReasonOverloaded)
 	default:
 		wire.StorageFailed(r.Context(), s.metrics)
-		if !wire.ClientGone(r.Context()) {
+		if errors.Is(err, ports.ErrSchema) {
+			s.log.Error("this binary does not fit the database schema", "error", err.Error(), "request_id", wire.RequestID(r.Context()))
+		} else if !wire.ClientGone(r.Context()) {
 			s.log.Warn("management storage failure", "request_id", wire.RequestID(r.Context()))
 		}
 		wire.Fail(w, http.StatusServiceUnavailable, model.ReasonStorageUnavailable)

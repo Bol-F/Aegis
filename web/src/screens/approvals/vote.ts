@@ -176,8 +176,7 @@ export function describeChanges(before: Approval, after: Approval): Change[] {
 
 /** Names what the request would change, such as INC-1042. */
 export function resourceOf(approval: Approval): string {
-  const incident = approval.facts['incident_id'];
-  return typeof incident === 'string' ? incident : approval.tool;
+  return approval.resource ?? approval.tool;
 }
 
 /** Only a web address becomes a link. Anything else stays unlinked. */

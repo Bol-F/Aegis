@@ -17,6 +17,8 @@ var (
 	// ErrUnavailable means that storage could not complete the operation.
 	// Nothing was committed.
 	ErrUnavailable = errors.New("storage unavailable")
+	// ErrSchema means that this binary and the database schema do not fit.
+	ErrSchema = errors.New("incompatible schema")
 	// ErrCommitUncertain means that the outcome of a commit is not known.
 	ErrCommitUncertain = errors.New("commit outcome uncertain")
 	// ErrBusy means that no storage connection became free in time.
@@ -45,14 +47,25 @@ type Tool struct {
 	OutputSchema []byte
 	// Decode validates raw arguments. It returns a strict.Invalid error.
 	Decode func(raw []byte) (model.Arguments, error)
+	// Since is the tool set of the connector that introduced this tool. An
+	// integration keeps the set that an operator applied, so a new tool gets the
+	// next number and the others keep theirs.
+	Since int
+	// ResourceField is the required text argument that identifies the object. A
+	// released tool never changes it, because old evidence is read with it.
+	ResourceField string
+}
+
+// Resource names the single object that the operation acts on.
+func (t Tool) Resource(summary map[string]any) string {
+	v, _ := summary[t.ResourceField].(string)
+	return v
 }
 
 // Catalog lists the registered tools.
 type Catalog interface {
 	Tool(name string) (Tool, bool)
 	Tools() []Tool
-	// Digest identifies the exact tool set and schemas.
-	Digest() string
 }
 
 // LedgerTx is the evidence part of a transaction.

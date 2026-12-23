@@ -264,8 +264,10 @@ components:
             covered yet. stale means the last report is over ten minutes old.
             mismatch means the verifier found a contradiction, a shown event no
             longer carries a valid signature, or the call record differs from its
-            events. Only created_at and completed_at are not compared.
-          enum: [none, verified, partial, stale, mismatch]
+            events. Only created_at and completed_at are not compared. unavailable
+            means this release does not know the tool, so it cannot compare the
+            whole record.
+          enum: [none, verified, partial, stale, mismatch, unavailable]
         verified_seq: { type: [string, "null"] }
         reported_at: { type: [string, "null"] }
     Agent:
@@ -312,7 +314,17 @@ components:
         target_label: { type: string }
         read_credential: { enum: [configured, missing, not_required] }
         write_credential: { enum: [configured, missing, not_required] }
-        tools: { type: array, items: { type: object, properties: { name: { type: string }, effect: { enum: [read, write] }, minimum_decision: { enum: [allow, require_approval] } } } }
+        tool_set:
+          description: >
+            current means the operator applied the tools of this release. older
+            means newer tools wait for aegis admin apply and the others work.
+            unknown means an applied tool differs from this release, so nothing is
+            dispatched. none means the connector has no tools.
+          enum: [current, older, unknown, none]
+        tools:
+          type: array
+          description: The tools of the connector. A connector without tools lists every registered tool.
+          items: { type: object, properties: { name: { type: string }, effect: { enum: [read, write] }, minimum_decision: { enum: [allow, require_approval] }, dispatch_enabled: { type: boolean } } }
         mcp:
           type: [object, "null"]
           properties: { url: { type: string }, issuer: { type: string }, scope: { type: string }, protocol_version: { type: string }, tools: { type: array, items: { type: string } } }
@@ -373,6 +385,7 @@ components:
         ticket_url: { type: [string, "null"], description: Operator-configured link to the ticket at its source }
         policy_revision: { type: string }
         matched_rule: { type: string }
+        resource: { type: [string, "null"], description: The object that the operation acts on. null if this release does not know the tool. }
         facts: { type: object, description: Validated arguments, additionalProperties: true }
         reviewer: { type: [string, "null"] }
         vote_reason: { type: [string, "null"] }
@@ -387,6 +400,10 @@ components:
         dispatch:
           type: object
           properties: { status: { enum: [open, awaiting_checkpoint, frozen, disabled] }, since: { type: [string, "null"] }, reason: { type: [string, "null"] } }
+        outdated_integrations:
+          type: array
+          description: Integrations whose tool set is older or unknown. An operator should run aegis admin apply.
+          items: { type: object, properties: { id: { type: string }, target_label: { type: string }, tool_set: { enum: [older, unknown] } } }
         evidence:
           type: object
           properties: { last_seq: { type: string }, last_event_at: { type: [string, "null"] }, verification: { $ref: "#/components/schemas/Verification" } }

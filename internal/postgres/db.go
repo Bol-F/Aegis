@@ -31,7 +31,12 @@ type DB struct {
 	pool    *pgxpool.Pool
 	tenant  string
 	timeout string
+	known   int // the newest migration of this binary
 }
+
+// Knows sets the newest migration that this binary knows. A transaction that
+// decides anything refuses a schema that needs a newer one.
+func (d *DB) Knows(version int) { d.known = version }
 
 // Open configures a pool. It connects lazily.
 func Open(ctx context.Context, o Options, tenant uuid.UUID) (*DB, error) {

@@ -1,8 +1,8 @@
 # Delivery gates
 
-Each phase ends in a runnable demonstration. Phases P1 to P4 are implemented. P5 and P6 need approval before they start. [Architecture](ARCHITECTURE.md) owns contracts and [threat IDs](THREAT_MODEL.md) identify the risks to verify.
+Each phase ends in a runnable demonstration. Phases P1 to P4 and milestone M1 are implemented. P5 and P6 need approval before they start. [Architecture](ARCHITECTURE.md) owns contracts and [threat IDs](THREAT_MODEL.md) identify the risks to verify.
 
-**How to read the registers.** Results are from 23 December 2026, on one Windows machine with Docker Desktop. **Passed** names the automated test or command that shows it. **Open** says what is missing. All tests use synthetic services, so none of them replaces a test in a customer's network. The CI workflow runs the same tests, but it has not run yet because nothing has been pushed.
+**How to read the registers.** Results are from 23 December 2026, on one Windows machine with Docker Desktop. **Passed** names the automated test or command that shows it. **Open** says what is missing. All tests use synthetic services, so none of them replaces a test in a customer's network. The CI workflow runs the same tests on a pull request.
 
 ## P1 — One live denial
 
@@ -126,6 +126,19 @@ Covers C2, C8, C9 and G2–G6. Keep writes off for any integration missing a pre
 | P4-MCP-06 | Another client and the pilot's authorization server work. | **Open.** Tell users to set the issuer in their client. Without it, the SDK can send its secret to the wrong origin |
 
 All P1 to P3 tests ran again with P4 in place. Covers C3–C5, G3–G4. **MVP stops here.**
+
+## M1 — Safe upgrades
+
+**Built.** Four defects at commit `dafdd88` are fixed. Failing tests reproduced each defect on that commit first. [ADR 0009](adr/0009-verifier-and-gate.md) and [ADR 0010](adr/0010-upgrades.md) hold the decisions.
+
+| Check | Pass condition | Result |
+|---|---|---|
+| M1-CAT-01 | Only a change to an integration's own tools affects it, and the console names it. Stored digests stay valid. | Passed: TestNewConnector, TestNewTool, TestChangedTool, TestDiscoveryAfterChange, TestReleasedToolSets |
+| M1-RES-01 | Each tool names its resource. A plain denial raises no alarm and real tampering still does. | Passed: the tests in `cmd/aegis/resource_test.go` |
+| M1-SCH-01 | A compatible older binary keeps serving after a migration. An incompatible one refuses every decision and change and says why. | Passed: TestAdditiveMigration, TestIncompatibleSchema, TestMigrationUnderLoad, TestMigrateDuringBackup |
+| M1-UPG-01 | The real binary of `dafdd88` creates an installation, this release upgrades it, and the old binary serves it again. | Passed: TestPreviousRelease. In a separate lab an installation with 8,588 events was upgraded, rolled back to `dafdd88` and verified after each step. |
+| M1-CHK-01 | With a saved position the first report reads only newer events. The whole ledger is still checked and a mismatch still freezes dispatch. | Passed: TestFirstReport, TestOldTampering, TestLostMismatch, TestUnreadableRange, TestInterruptedCheck, TestCertificate |
+| M1-BAK-01 | A backup restored under a running gateway is caught before anything is dispatched. | Passed: TestRestoreUnderGateway, TestGateHistory |
 
 ## P5 — Optional integrations and signals
 

@@ -87,4 +87,31 @@ type ConnectorStatus struct {
 	DispatchEnabled bool
 	ReadCredential  string // configured, missing or not_required
 	WriteCredential string
+	ToolSet         ToolSet
+	Tools           []ToolStatus
 }
+
+// ToolStatus is one tool that belongs to an integration.
+type ToolStatus struct {
+	Tool
+	DispatchEnabled bool
+}
+
+// ToolSet compares the tools that an operator applied to an integration with
+// the tools of this release.
+type ToolSet string
+
+// Tool sets.
+const (
+	ToolSetCurrent ToolSet = "current"
+	// ToolSetOlder lacks the newest tools. The others work.
+	ToolSetOlder ToolSet = "older"
+	// ToolSetUnknown has a tool that differs from this release, so nothing is
+	// dispatched.
+	ToolSetUnknown ToolSet = "unknown"
+	// ToolSetNone belongs to a connector without tools.
+	ToolSetNone ToolSet = "none"
+)
+
+// Outdated reports whether an operator should apply the integration again.
+func (s ToolSet) Outdated() bool { return s == ToolSetOlder || s == ToolSetUnknown }

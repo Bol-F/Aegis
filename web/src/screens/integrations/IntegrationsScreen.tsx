@@ -4,6 +4,7 @@ import { Fact, Facts } from '../../components/Facts.tsx';
 import { LoadError, Loading, Notice, StaleNotice } from '../../components/Notice.tsx';
 import { Page } from '../../components/Page.tsx';
 import { Code, Text } from '../../components/Text.tsx';
+import { toolSetText } from '../../labels.ts';
 import { useResource } from '../../resource.ts';
 import { useApi, useMe } from '../../session.tsx';
 
@@ -69,6 +70,11 @@ function IntegrationEntry({ integration }: { integration: Integration }) {
             : 'Dispatch disabled. Aegis sends nothing here.'}
         </p>
       </div>
+      {toolSetText(integration.tool_set) === null ? null : (
+        <Notice tone="warn" title="The tools need attention">
+          <p>{toolSetText(integration.tool_set)}</p>
+        </Notice>
+      )}
       <div className="integration-columns">
         <Facts>
           <Fact label="Slug">
@@ -108,6 +114,9 @@ function IntegrationEntry({ integration }: { integration: Integration }) {
               <tr key={tool.name} role="row">
                 <td role="cell" className="cell-name">
                   <Text>{tool.name}</Text>
+                  {integration.dispatch_enabled && !tool.dispatch_enabled ? (
+                    <span className="fact-note">Switched off</span>
+                  ) : null}
                 </td>
                 <td role="cell" className="cell-status">
                   {tool.effect === 'write' ? 'Changes the target' : 'Only reads'}

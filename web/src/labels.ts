@@ -123,7 +123,7 @@ const reasons: Record<string, string> = {
   approval_not_granted: 'The review was not approved.',
   approval_rejected: 'A reviewer rejected it.',
   approval_expired: 'No one used the review in time.',
-  approval_invalidated: 'The policy, agent or destination changed after the request.',
+  approval_invalidated: 'The policy, agent or destination changed after the request, or Aegis restarted after the vote.',
   approval_mismatch: 'The agent came back with a different request.',
   dispatch_disabled: 'Dispatch is switched off for this destination.',
   dispatch_frozen: 'Dispatch is frozen until an operator restores the evidence.',
@@ -290,6 +290,12 @@ export function verificationLabel(verification: Verification): EvidenceLabel {
         badges: ['No checkpoint'],
         explanation: 'No independent checkpoint covers these events.',
       };
+    case 'unavailable':
+      return {
+        tone: 'warn',
+        badges: ['Verification unavailable'],
+        explanation: 'This release does not know the tool, so it cannot compare the whole record.',
+      };
     default:
       return {
         tone: 'warn',
@@ -438,6 +444,18 @@ export function changeText(approval: Approval): string {
   if (approval.tool === 'incident.close') return 'Status to closed';
   if (approval.tool === 'incident.get') return 'None. This only reads';
   return `Run ${approval.tool}`;
+}
+
+const toolSets: Record<string, string> = {
+  older:
+    'This release has newer tools for it. They stay off until someone runs aegis admin apply. The others work.',
+  unknown:
+    'Its tools differ from this release, so Aegis sends nothing there until someone runs aegis admin apply.',
+};
+
+/** Says what an operator must do about the tools of an integration, if anything. */
+export function toolSetText(toolSet: string): string | null {
+  return toolSets[toolSet] ?? null;
 }
 
 const problems: Record<string, string> = {

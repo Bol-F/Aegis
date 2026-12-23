@@ -12,14 +12,12 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/Bol-F/Aegis/internal/connectors"
 	"github.com/Bol-F/Aegis/internal/enforce"
 	"github.com/Bol-F/Aegis/internal/evidence"
 	"github.com/Bol-F/Aegis/internal/gateway"
 	"github.com/Bol-F/Aegis/internal/gateway/mcp"
 	"github.com/Bol-F/Aegis/internal/identity"
 	"github.com/Bol-F/Aegis/internal/manage"
-	"github.com/Bol-F/Aegis/internal/model"
 	"github.com/Bol-F/Aegis/internal/policy"
 	"github.com/Bol-F/Aegis/internal/policy/rules"
 	"github.com/Bol-F/Aegis/internal/postgres"
@@ -106,7 +104,7 @@ func build(ctx context.Context, c Config, log *slog.Logger) (*app, error) {
 	a.closers = append(a.closers, manageDB.Close)
 
 	registry := rules.BuiltIn()
-	catalog, err := connectors.NewCatalog()
+	catalog, err := c.catalog()
 	if err != nil {
 		return nil, err
 	}
@@ -133,13 +131,24 @@ func build(ctx context.Context, c Config, log *slog.Logger) (*app, error) {
 		return nil, errors.New("refusing to start: the audit signing key does not match the ledger")
 	}
 
-	var gate *model.Gate
+	var gate *evidence.Gate
 	if c.CheckpointsRequired {
-		seq, now, err := store.LedgerPosition(startCtx)
+		seq, database, now, err := store.LedgerPosition(startCtx)
 		if err != nil {
 			return nil, fmt.Errorf("refusing to start: %w", err)
 		}
-		gate = &model.Gate{Since: now, Seq: seq}
+		gate = evidence.NewGate(database, now, seq)
+	}
+
+	status := connectorStatus(catalog, targets)
+	found, err := store.Integrations(startCtx)
+	if err != nil {
+		return nil, fmt.Errorf("refusing to start: %w", err)
+	}
+	for _, i := range found {
+		if set := status(i.Integration).ToolSet; set.Outdated() {
+			log.Warn("integration has another tool set than this release, run aegis admin apply", "integration", i.Slug, "tool_set", set)
+		}
 	}
 
 	metrics := telemetry.New()
@@ -173,7 +182,7 @@ func build(ctx context.Context, c Config, log *slog.Logger) (*app, error) {
 		return nil, err
 	}
 	deps := manage.Deps{Sessions: identity.NewSessions(store, writer), Store: store, Ledger: writer, AuditKey: signer.Public(), Catalog: catalog, Registry: registry,
-		Status: connectorStatus(catalog, targets), TicketURL: c.ticketLink, Ready: (&readiness{check: ready}).get, Assets: assets, Metrics: metrics, Log: log}
+		Status: status, TicketURL: c.ticketLink, Ready: (&readiness{check: ready}).get, Assets: assets, Metrics: metrics, Log: log}
 	if provider, err := c.provider(); err != nil {
 		return nil, err
 	} else if provider != nil {
@@ -207,13 +216,14 @@ func build(ctx context.Context, c Config, log *slog.Logger) (*app, error) {
 
 // checkState compares the database with this process. It also serves readyz.
 func checkState(ctx context.Context, c Config, store postgres.ManageStore, enforceDB *postgres.DB, schema int, bindingID string, registry *rules.Registry) error {
+	if err := store.CheckSchema(ctx, schema); err != nil {
+		return err
+	}
 	state, err := store.ServingState(ctx)
 	if err != nil {
 		return errors.New("the database has no usable tenant, schema or active policy")
 	}
 	switch {
-	case state.SchemaVersion != schema:
-		return fmt.Errorf("the database schema is version %d and this binary needs %d", state.SchemaVersion, schema)
 	case state.TenantSlug != c.TenantSlug:
 		return errors.New("the configured tenant does not match the database")
 	case state.BindingKeyID != bindingID:

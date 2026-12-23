@@ -33,7 +33,7 @@ type Config struct {
 	// agent can use half of them.
 	Dispatches int
 	// Gate is nil if independent checkpoints are not required.
-	Gate *model.Gate
+	Gate *evidence.Gate
 }
 
 // Service is the enforcement core.
@@ -211,7 +211,7 @@ func (s *Service) admit(ctx context.Context, tx ports.EnforceTx, caller model.Ca
 		if err := s.dispatchable(cfg, integration, req.Tool); err != nil {
 			return out, err
 		}
-		if err := s.room(ctx, tx, integration.ID, req.Args.Resource(), agent.ID); err != nil {
+		if err := s.room(ctx, tx, integration.ID, req.Tool.Resource(req.Args.Summary()), agent.ID); err != nil {
 			return out, err
 		}
 		state, kind, verdict.Reason = model.StatePending, model.KindApprovalRequested, model.ReasonApprovalRequired
@@ -219,7 +219,7 @@ func (s *Service) admit(ctx context.Context, tx ports.EnforceTx, caller model.Ca
 	call := model.Call{
 		ID: uuid.New(), AgentID: agent.ID, CredentialID: caller.CredentialID, CredentialEpoch: caller.Epoch,
 		RetryDigest: retry, Fingerprint: fingerprint, BindingKeyID: s.bindID,
-		Tool: req.Tool.Name, Effect: req.Tool.Effect, Resource: req.Args.Resource(), Summary: req.Args.Summary(),
+		Tool: req.Tool.Name, Effect: req.Tool.Effect, Resource: req.Tool.Resource(req.Args.Summary()), Summary: req.Args.Summary(),
 		IntegrationID: integration.ID, IntegrationSlug: integration.Slug, IntegrationRevision: integration.Revision,
 		PolicyRevision: revision.Revision, PolicyDigest: revision.Digest, Generation: cfg.Generation,
 		State: state, Decision: verdict.Decision, Reason: verdict.Reason, MatchedRules: orEmpty(verdict.Matched),
@@ -279,7 +279,7 @@ func (s *Service) evaluate(ctx context.Context, tx ports.EnforceTx, cfg model.Co
 	}
 	resource := "" // Discovery asks about a tool, not about one object.
 	if req.Args != nil {
-		resource = req.Args.Resource()
+		resource = req.Tool.Resource(req.Args.Summary())
 	}
 	return revision, compiled.Evaluate(rules.Input{AgentID: agent.ID, IntegrationID: integration.ID, Tool: req.Tool.Name, Resource: resource}, req.Tool.MinimumDecision), nil
 }
@@ -334,6 +334,9 @@ func (s *Service) storageReason(ctx context.Context, request uuid.UUID, err erro
 		s.log.Error("commit outcome uncertain", "request_id", request)
 	case errors.Is(err, ports.ErrUnavailable) && errors.Is(ctx.Err(), context.Canceled):
 		// The caller left before anything was committed. The database is fine.
+	case errors.Is(err, ports.ErrSchema):
+		s.metrics.Count(telemetry.StorageUnavailable)
+		s.log.Error("this binary does not fit the database schema", "error", err.Error(), "request_id", request)
 	case errors.Is(err, ports.ErrUnavailable):
 		s.metrics.Count(telemetry.StorageUnavailable)
 		s.log.Warn("storage unavailable", "request_id", request)
@@ -391,7 +394,7 @@ func (s *Service) Allowed(ctx context.Context, caller model.Caller, integration 
 			if err != nil {
 				return err
 			}
-			if verdict.Decision == model.Allow {
+			if verdict.Decision == model.Allow && s.connectors.Enabled(target, tool.Name) {
 				out = append(out, tool)
 			}
 		}

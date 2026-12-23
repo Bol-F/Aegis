@@ -46,6 +46,8 @@ type IntegrationState struct {
 	Slug, Connector, TargetRef, TargetLabel string
 	ReadCredential, WriteCredential         string
 	CatalogDigest                           string
+	// NoTools marks a connector that offers nothing.
+	NoTools bool
 }
 
 // Apply brings the named records to the desired state in one transaction. It
@@ -53,7 +55,7 @@ type IntegrationState struct {
 func (s OwnerStore) Apply(ctx context.Context, in Changes, record Append) ([]string, error) {
 	var done []string
 	err := s.tx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		if err := lockConfiguration(ctx, tx); err != nil {
+		if err := lockConfiguration(ctx, tx, s.known); err != nil {
 			return err
 		}
 		// Digests under another key could never be compared with earlier ones.
@@ -93,8 +95,11 @@ func (s OwnerStore) Apply(ctx context.Context, in Changes, record Append) ([]str
 }
 
 // lockConfiguration serializes with admissions and online changes.
-func lockConfiguration(ctx context.Context, tx pgx.Tx) error {
+func lockConfiguration(ctx context.Context, tx pgx.Tx, known int) error {
 	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(aegis.configuration_key())`); err != nil {
+		return err
+	}
+	if err := checkSchema(ctx, tx, known); err != nil {
 		return err
 	}
 	tag, err := tx.Exec(ctx, `UPDATE aegis.tenants SET generation = generation + 1`)
@@ -207,6 +212,11 @@ func (a *applier) integration(ctx context.Context, i IntegrationState) error {
 	if err != nil && !fresh {
 		return err
 	}
+	if !fresh && i.NoTools {
+		// Without tools the digest says nothing. A release that calculates another
+		// one must not write a revision for it.
+		now.NoTools, i.CatalogDigest = true, now.CatalogDigest
+	}
 	if !fresh && now == i {
 		return nil
 	}
@@ -269,7 +279,7 @@ func (a *applier) workload(ctx context.Context, w WorkloadState) error {
 // the freeze.
 func (s OwnerStore) Unfreeze(ctx context.Context, record Append) error {
 	return s.tx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		if err := lockConfiguration(ctx, tx); err != nil {
+		if err := lockConfiguration(ctx, tx, s.known); err != nil {
 			return err
 		}
 		var frozen, confirmed bool

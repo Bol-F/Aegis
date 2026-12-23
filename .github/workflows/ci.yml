@@ -31,6 +31,9 @@ jobs:
           test -z "$(gofmt -l cmd internal migrations tests)"
           go mod tidy -diff
           go vet ./...
+      # The rollback test builds this release. It fails if the commit is missing.
+      - name: Fetch the previous release
+        run: git fetch --depth 1 origin dafdd881d2fcb8d151f83e7c3144e5b54aaf3815
       # Includes the import boundaries and the database tests, which start
       # disposable PostgreSQL containers.
       - name: Tests with the race detector

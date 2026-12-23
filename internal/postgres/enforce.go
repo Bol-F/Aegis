@@ -32,21 +32,41 @@ func (s EnforceStore) AgentCredential(ctx context.Context, keyID string) (ports.
 
 // InTx runs an admission transaction.
 func (s EnforceStore) InTx(ctx context.Context, fn func(context.Context, ports.EnforceTx) error) error {
-	return s.tx(ctx, func(ctx context.Context, tx pgx.Tx) error { return fn(ctx, &enforceTx{ledger{tx}}) })
+	return s.tx(ctx, func(ctx context.Context, tx pgx.Tx) error { return fn(ctx, &enforceTx{ledger{tx}, s.known}) })
 }
 
-type enforceTx struct{ ledger }
+type enforceTx struct {
+	ledger
+	known int
+}
 
 func (t *enforceTx) LockConfig(ctx context.Context) (model.Config, error) {
-	return lockConfigShared(ctx, t)
+	return lockConfigShared(ctx, t, t.known)
 }
 
-func lockConfigShared(ctx context.Context, tx pgx.Tx) (model.Config, error) {
+// databaseIdentity changes when the database is restarted, replaced or
+// restored, or when its events are loaded again.
+const databaseIdentity = `concat_ws('/', extract(epoch FROM pg_postmaster_start_time()), (SELECT oid FROM pg_database WHERE datname = current_database()), pg_relation_filenode(to_regclass('aegis.events')))`
+
+// lockConfigShared also refuses a schema that does not fit this binary. That is
+// a statement of its own, because only a later statement sees what was
+// committed while this one waited for the lock.
+func lockConfigShared(ctx context.Context, tx pgx.Tx, known int) (model.Config, error) {
 	var c model.Config
 	var active *int
 	var seq *int64
-	err := tx.QueryRow(ctx, `SELECT generation, active_policy_revision, binding_key_id, database_time, frozen_at, checkpoint_seq, checkpoint_at FROM aegis.lock_config_shared()`).
-		Scan(&c.Generation, &active, &c.BindingKeyID, &c.DatabaseTime, &c.FrozenAt, &seq, &c.CheckpointAt)
+	var have, least int
+	b := &pgx.Batch{}
+	b.Queue(`SELECT generation, active_policy_revision, binding_key_id, database_time, frozen_at, checkpoint_seq, checkpoint_at, ` + databaseIdentity + ` FROM aegis.lock_config_shared()`).
+		QueryRow(func(row pgx.Row) error {
+			return row.Scan(&c.Generation, &active, &c.BindingKeyID, &c.DatabaseTime, &c.FrozenAt, &seq, &c.CheckpointAt, &c.Database)
+		})
+	b.Queue(`SELECT `+schemaState, known).QueryRow(func(row pgx.Row) error { return row.Scan(&have, &least) })
+	err := tx.SendBatch(ctx, b).Close()
+	if err == nil {
+		err = unusable(Supports(known, have, least))
+	}
+	c.At = c.DatabaseTime
 	if active != nil {
 		c.ActiveRevision = *active
 	}

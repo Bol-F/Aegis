@@ -90,9 +90,9 @@ const staleReport = 10 * time.Minute
 func (s ManageStore) Assurance(ctx context.Context) (ports.LedgerAssurance, error) {
 	var out ports.LedgerAssurance
 	var seq *int64
-	err := s.query(ctx, one(&out.FrozenAt, &out.FrozenReason, &out.Mismatch, &out.ReportedAt, &out.Stale, &seq, &out.CheckpointAt), `
+	err := s.query(ctx, one(&out.FrozenAt, &out.FrozenReason, &out.Mismatch, &out.ReportedAt, &out.Stale, &seq, &out.CheckpointAt, &out.Database, &out.At), `
 		SELECT t.frozen_at, t.frozen_reason, coalesce(n.status = 'mismatch', false), n.reported_at,
-			coalesce(n.reported_at < clock_timestamp() - $1::interval, false), v.seq, v.reported_at
+			coalesce(n.reported_at < clock_timestamp() - $1::interval, false), v.seq, v.reported_at, `+databaseIdentity+`, clock_timestamp()
 		FROM aegis.tenants t
 		LEFT JOIN LATERAL (SELECT status, reported_at FROM aegis.checkpoints ORDER BY reported_at DESC LIMIT 1) n ON true
 		LEFT JOIN LATERAL (SELECT seq, reported_at FROM aegis.checkpoints WHERE status = 'verified' ORDER BY reported_at DESC LIMIT 1) v ON true`, staleReport)
@@ -124,20 +124,23 @@ func (s ManageStore) LedgerPage(ctx context.Context, after int64, limit int) (po
 }
 
 // LedgerPosition returns the newest sequence and the database time.
-func (s ManageStore) LedgerPosition(ctx context.Context) (seq int64, now time.Time, err error) {
-	err = s.query(ctx, one(&seq, &now), `SELECT coalesce(max(seq), 0), clock_timestamp() FROM aegis.events`)
-	return seq, now, err
+func (s ManageStore) LedgerPosition(ctx context.Context) (seq int64, database string, now time.Time, err error) {
+	err = s.query(ctx, one(&seq, &database, &now), `SELECT coalesce(max(seq), 0), `+databaseIdentity+`, clock_timestamp() FROM aegis.events`)
+	return seq, database, now, err
 }
 
 // InReviewTx runs a vote, a reconciliation or a checkpoint with its evidence.
 func (s ManageStore) InReviewTx(ctx context.Context, fn func(context.Context, ports.ReviewTx) error) error {
-	return s.tx(ctx, func(ctx context.Context, tx pgx.Tx) error { return fn(ctx, &reviewTx{ledger{tx}}) })
+	return s.tx(ctx, func(ctx context.Context, tx pgx.Tx) error { return fn(ctx, &reviewTx{ledger{tx}, s.known}) })
 }
 
-type reviewTx struct{ ledger }
+type reviewTx struct {
+	ledger
+	known int
+}
 
 func (t *reviewTx) LockConfig(ctx context.Context) (model.Config, error) {
-	return lockConfigShared(ctx, t)
+	return lockConfigShared(ctx, t, t.known)
 }
 
 func (t *reviewTx) LockReview(ctx context.Context, id uuid.UUID) (model.Call, ports.Review, error) {
