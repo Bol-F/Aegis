@@ -129,7 +129,7 @@ paths:
         - { name: state, in: query, required: true, schema: { $ref: "#/components/schemas/CallState" } }
         - { name: order, in: query, description: By created_at, schema: { enum: [newest, oldest], default: newest } }
         - { name: limit, in: query, schema: { type: integer, default: 50, minimum: 1, maximum: 100 } }
-        - { name: cursor, in: query, description: The next_cursor of the page before, schema: { type: string } }
+        - { name: cursor, in: query, description: "The next_cursor of the page before. It works only for the same person, state and order, and only until Aegis restarts. After that the answer is 400. Start again without it.", schema: { type: string } }
       responses:
         "200": { content: { application/json: { schema: { $ref: "#/components/schemas/CallPage" } } } }
         "400": { $ref: "#/components/responses/Error" }

@@ -1,11 +1,15 @@
 package main
 
 import (
+	"encoding/base64"
 	"fmt"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
+	"uuid"
 
 	"github.com/jackc/pgx/v5"
 
@@ -168,7 +172,7 @@ func TestCallPagesWithEqualTimes(t *testing.T) {
 	}
 }
 
-// U1: a second tenant sees none of the calls, even with a cursor of the first.
+// U1: a second tenant sees none of the calls and refuses a cursor of the first.
 func TestCallsOfAnotherTenant(t *testing.T) {
 	l := newLab(t)
 	l.call(closeBody)
@@ -178,8 +182,7 @@ func TestCallsOfAnotherTenant(t *testing.T) {
 	theirs.start()
 	b := theirs.signIn()
 	b.finds("state=denied")
-	b.finds("state=denied&cursor=" + url.QueryEscape(cursor))
-	b.finds("state=denied&order=oldest&cursor=" + url.QueryEscape(cursor))
+	want(t, b.do("GET", "/api/v1/calls?state=denied&cursor="+url.QueryEscape(cursor), ""), 400, "invalid_request")
 	mine := theirs.call(closeBody).json["call_id"].(string)
 	b.finds("state=denied", mine)
 	if got := l.signIn().found("state=denied"); len(got) != 2 || strings.Contains(fmt.Sprint(got), mine) {
@@ -225,6 +228,25 @@ func TestCallsOfAnOwnerInALongHistory(t *testing.T) {
 	page := oona.do("GET", "/api/v1/calls?state=denied", "")
 	if items := page.json["items"].([]any); len(items) != 3 || page.json["has_more"] != true {
 		t.Errorf("the first page examined more than 50,000 calls: %d items, has_more %v", len(items), page.json["has_more"])
+	}
+	// This page ends at a call of somebody else, and its cursor must not say which.
+	cursor := page.json["next_cursor"].(string)
+	var foreign string
+	var at time.Time
+	if err := c.db.Admin(t).QueryRow(t.Context(), `SELECT id::text, created_at FROM aegis.calls WHERE state = 'denied' ORDER BY created_at DESC, id DESC LIMIT 1 OFFSET 49999`).Scan(&foreign, &at); err != nil {
+		t.Fatal(err)
+	}
+	id := uuid.MustParse(foreign)
+	decoded, _ := base64.RawURLEncoding.DecodeString(cursor)
+	for _, form := range []string{cursor, string(decoded)} {
+		if strings.Contains(form, foreign) || strings.Contains(form, string(id[:])) || strings.Contains(form, strconv.FormatInt(at.UnixMicro(), 10)) {
+			t.Errorf("the cursor names a call of another owner: %s", cursor)
+		}
+	}
+	// Nobody chooses a position, and a cursor works only for the list and the person it was made for.
+	forged := strconv.FormatInt(at.UnixMicro(), 10) + "_" + foreign
+	for query, b := range map[string]*browser{"state=denied&cursor=" + forged: oona, "state=denied&order=oldest&cursor=" + cursor: oona, "state=expired&cursor=" + cursor: oona, "state=denied&cursor=" + cursor: c.otto} {
+		want(t, b.do("GET", "/api/v1/calls?"+query, ""), 400, "invalid_request")
 	}
 	// Other people read an index that ends after one page, so theirs is full.
 	if page := c.otto.do("GET", "/api/v1/calls?state=denied", ""); len(page.json["items"].([]any)) != 50 {

@@ -1,11 +1,16 @@
 package manage
 
 import (
+	"crypto/aes"
+	"crypto/cipher"
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/binary"
+	"fmt"
 	"net/http"
 	"net/url"
 	"slices"
 	"strconv"
-	"strings"
 	"time"
 	"uuid"
 
@@ -34,7 +39,7 @@ type callSummary struct {
 
 var callParameters = []string{"state", "order", "limit", "cursor"}
 
-func parseCallFilter(q url.Values) (ports.CallFilter, bool) {
+func (s *Server) parseCallFilter(q url.Values, person uuid.UUID) (ports.CallFilter, bool) {
 	f := ports.CallFilter{State: model.CallState(q.Get("state")), Limit: 50}
 	for name, values := range q {
 		if len(values) != 1 || !slices.Contains(callParameters, name) {
@@ -52,32 +57,56 @@ func parseCallFilter(q url.Values) (ports.CallFilter, bool) {
 		f.Limit = n
 	}
 	if q.Has("cursor") {
-		after, valid := parseCursor(q.Get("cursor"))
+		after, valid := s.cursors.open(q.Get("cursor"), f, person)
 		ok = ok && valid
 		f.After = &after
 	}
 	return f, ok
 }
 
-// A cursor is a position and no permission. The database has microseconds.
-func formatCursor(c ports.CallCursor) string {
-	return strconv.FormatInt(c.CreatedAt.UnixMicro(), 10) + "_" + c.ID.String()
+// callCursors seals positions in a list of calls. A page of an owner can end at
+// a call of somebody else, so a cursor must not say which, and nobody may choose
+// a position. A cursor is no permission: every page checks the owner again.
+type callCursors struct{ seal cipher.AEAD }
+
+func newCallCursors() (callCursors, error) {
+	// A restart ends open lists, so the key never leaves this process.
+	var key [32]byte
+	_, _ = rand.Read(key[:]) // crypto/rand.Read never returns an error.
+	block, err := aes.NewCipher(key[:])
+	if err != nil {
+		return callCursors{}, err
+	}
+	seal, err := cipher.NewGCMWithRandomNonce(block)
+	return callCursors{seal}, err
 }
 
-func parseCursor(v string) (ports.CallCursor, bool) {
-	at, id, _ := strings.Cut(v, "_")
-	micro, err := strconv.ParseInt(at, 10, 64)
-	// The database holds no time outside this range.
-	if err != nil || micro < 0 || micro > time.Date(9999, 12, 31, 0, 0, 0, 0, time.UTC).UnixMicro() {
+// list names the one list and the one person that a cursor belongs to.
+func (callCursors) list(f ports.CallFilter, person uuid.UUID) []byte {
+	return fmt.Appendf(nil, "aegis.calls-cursor.v1 %s %s %t", person, f.State, f.Oldest)
+}
+
+func (c callCursors) format(at ports.CallCursor, f ports.CallFilter, person uuid.UUID) string {
+	// The database has microseconds.
+	position := binary.BigEndian.AppendUint64(nil, uint64(at.CreatedAt.UnixMicro()))
+	return base64.RawURLEncoding.EncodeToString(c.seal.Seal(nil, nil, append(position, at.ID[:]...), c.list(f, person)))
+}
+
+func (c callCursors) open(v string, f ports.CallFilter, person uuid.UUID) (ports.CallCursor, bool) {
+	secret, err := base64.RawURLEncoding.DecodeString(v)
+	if err != nil {
 		return ports.CallCursor{}, false
 	}
-	parsed, err := uuid.Parse(id)
-	return ports.CallCursor{CreatedAt: time.UnixMicro(micro).UTC(), ID: parsed}, err == nil
+	position, err := c.seal.Open(nil, nil, secret, c.list(f, person))
+	if err != nil || len(position) != 8+len(uuid.UUID{}) {
+		return ports.CallCursor{}, false
+	}
+	return ports.CallCursor{CreatedAt: time.UnixMicro(int64(binary.BigEndian.Uint64(position))).UTC(), ID: uuid.UUID(position[8:])}, true
 }
 
 // calls lists the calls that are in one state now.
 func (s *Server) calls(w http.ResponseWriter, r *http.Request, p identity.Principal) {
-	f, ok := parseCallFilter(r.URL.Query())
+	f, ok := s.parseCallFilter(r.URL.Query(), p.Person.ID)
 	if !ok {
 		wire.Fail(w, http.StatusBadRequest, model.ReasonInvalidRequest)
 		return
@@ -103,7 +132,7 @@ func (s *Server) calls(w http.ResponseWriter, r *http.Request, p identity.Princi
 		HasMore    bool          `json:"has_more"`
 	}{Items: []callSummary{}, HasMore: end != nil}
 	if end != nil {
-		out.NextCursor = model.Ptr(formatCursor(*end))
+		out.NextCursor = model.Ptr(s.cursors.format(*end, f, p.Person.ID))
 	}
 	for _, c := range found {
 		state, reason := c.Current()
