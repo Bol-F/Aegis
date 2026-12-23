@@ -246,7 +246,63 @@ const screens: Screen[] = [
   },
   { name: 'health', persona: 'demo-operator', path: '/health' },
   { name: 'unavailable page', persona: 'demo-reviewer', path: '/health' },
+  { name: 'unknown address', persona: 'demo-operator', path: '/nothing' },
+  { name: 'missing call', persona: 'demo-operator', path: call('none'), refusal: 404 },
+  { name: 'no reviews', persona: 'demo-empty', path: '/approvals' },
+  { name: 'no agents', persona: 'demo-empty', path: '/agents' },
+  { name: 'no integrations', persona: 'demo-empty', path: '/integrations' },
+  { name: 'health without an event', persona: 'demo-empty', path: '/health' },
+  {
+    name: 'ended session',
+    persona: 'demo-operator',
+    path: '/agents',
+    act: async (page) => {
+      await world(page, '/session/end');
+      await comeBack(page);
+      await page.getByText('Your session ended').waitFor();
+    },
+  },
 ];
+
+/** Every page that shows data, for the states before and without an answer. */
+const dataPages = [
+  '/overview',
+  '/events',
+  '/calls?state=unknown',
+  call('unknown'),
+  '/approvals',
+  review('pending'),
+  '/agents',
+  agent('triage-bot'),
+  '/integrations',
+  '/policies',
+  '/policies/p4',
+  '/health',
+];
+
+/** Of these, the ones that ask again by themselves. */
+const livePages = [
+  '/overview',
+  '/events',
+  '/calls?state=unknown',
+  call('unknown'),
+  '/approvals',
+  review('pending'),
+  '/health',
+];
+
+const isData = (url: URL) =>
+  url.pathname.startsWith('/api/v1/') && !/\/(me|session)$/.test(url.pathname);
+
+async function expectToFit(page: Page) {
+  for (const width of [360, 768, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    const wide = await page.evaluate(
+      () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+    );
+    expect(wide, `${page.url()} at ${String(width)} px`).toBe(0);
+  }
+}
 
 async function expectNoViolations(page: Page) {
   const { violations } = await new AxeBuilder({ page })
@@ -277,6 +333,54 @@ for (const colorScheme of ['light', 'dark'] as const) {
         await expectNoViolations(page);
       });
     }
+
+    test('axe finds nothing on pages that load', async ({ page }) => {
+      await open(page, 'demo-lead', '/events');
+      await page.route(isData, () => undefined);
+      for (const path of dataPages) {
+        await page.goto(path);
+        await page.locator('main .loading').first().waitFor();
+        await expectNoViolations(page);
+        await expectToFit(page);
+      }
+    });
+
+    test('axe finds nothing on pages that failed', async ({ page, expected }) => {
+      expected.refusals(503);
+      await open(page, 'demo-lead', '/events');
+      await page.route(isData, (route) =>
+        route.fulfill({ json: { reason: 'storage_unavailable' }, status: 503 }),
+      );
+      for (const path of dataPages) {
+        await page.goto(path);
+        const main = page.getByRole('main');
+        await expect(main.getByRole('alert').first()).toBeVisible();
+        await expect(main.getByRole('button', { name: 'Try again' }).first()).toBeVisible();
+        await expectNoViolations(page);
+        await expectToFit(page);
+      }
+    });
+
+    test('axe finds nothing on pages that lost the connection', async ({ page, expected }) => {
+      expected.lostRequests();
+      await open(page, 'demo-lead', '/events');
+      // All at once, because each page notices the loss only with its next request.
+      const pages = await Promise.all(
+        livePages.map(async (path) => {
+          const live = await page.context().newPage();
+          await live.goto(path);
+          await expect(live.locator('.loading')).toHaveCount(0);
+          await live.route(isData, (route) => route.abort());
+          return live;
+        }),
+      );
+      for (const live of pages) {
+        await expect(live.getByRole('banner')).toContainText('No connection', { timeout: 20_000 });
+        await expect(live.getByRole('main')).toContainText('Aegis did not answer');
+        await expectNoViolations(live);
+        await expectToFit(live);
+      }
+    });
   });
 }
 
