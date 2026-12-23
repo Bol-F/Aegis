@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -55,10 +56,16 @@ func root() string {
 	return filepath.Join(filepath.Dir(file), "..", "..", "..")
 }
 
+// docker returns only the standard output. On a fresh machine "run" downloads the
+// image and reports that on the error output, which must not end up in the ID.
 func docker(ctx context.Context, args ...string) (string, error) {
-	out, err := exec.CommandContext(ctx, "docker", args...).CombinedOutput()
+	out, err := exec.CommandContext(ctx, "docker", args...).Output()
 	if err != nil {
-		return "", fmt.Errorf("docker %s: %w: %s", args[0], err, out)
+		var detail []byte
+		if exit, ok := errors.AsType[*exec.ExitError](err); ok {
+			detail = exit.Stderr
+		}
+		return "", fmt.Errorf("docker %s: %w: %s", args[0], err, detail)
 	}
 	return strings.TrimSpace(string(out)), nil
 }
@@ -114,7 +121,8 @@ func start() (*Server, error) {
 		}
 		select {
 		case <-ctx.Done():
-			logs, _ := docker(context.Background(), "logs", s.container)
+			// The server writes its log to both outputs.
+			logs, _ := exec.Command("docker", "logs", s.container).CombinedOutput()
 			s.remove()
 			return nil, fmt.Errorf("the server did not become ready: %w\n%s", err, logs)
 		case <-time.After(150 * time.Millisecond):
