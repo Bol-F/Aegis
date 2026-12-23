@@ -211,7 +211,7 @@ func (s *Service) admit(ctx context.Context, tx ports.EnforceTx, caller model.Ca
 		if err := s.dispatchable(cfg, integration, req.Tool); err != nil {
 			return out, err
 		}
-		if err := s.room(ctx, tx, integration.ID, req.Args.Resource(), agent.ID); err != nil {
+		if err := s.room(ctx, tx, integration.ID, req.Tool.Resource(req.Args.Summary()), agent.ID); err != nil {
 			return out, err
 		}
 		state, kind, verdict.Reason = model.StatePending, model.KindApprovalRequested, model.ReasonApprovalRequired
@@ -219,7 +219,7 @@ func (s *Service) admit(ctx context.Context, tx ports.EnforceTx, caller model.Ca
 	call := model.Call{
 		ID: uuid.New(), AgentID: agent.ID, CredentialID: caller.CredentialID, CredentialEpoch: caller.Epoch,
 		RetryDigest: retry, Fingerprint: fingerprint, BindingKeyID: s.bindID,
-		Tool: req.Tool.Name, Effect: req.Tool.Effect, Resource: req.Args.Resource(), Summary: req.Args.Summary(),
+		Tool: req.Tool.Name, Effect: req.Tool.Effect, Resource: req.Tool.Resource(req.Args.Summary()), Summary: req.Args.Summary(),
 		IntegrationID: integration.ID, IntegrationSlug: integration.Slug, IntegrationRevision: integration.Revision,
 		PolicyRevision: revision.Revision, PolicyDigest: revision.Digest, Generation: cfg.Generation,
 		State: state, Decision: verdict.Decision, Reason: verdict.Reason, MatchedRules: orEmpty(verdict.Matched),
@@ -279,7 +279,7 @@ func (s *Service) evaluate(ctx context.Context, tx ports.EnforceTx, cfg model.Co
 	}
 	resource := "" // Discovery asks about a tool, not about one object.
 	if req.Args != nil {
-		resource = req.Args.Resource()
+		resource = req.Tool.Resource(req.Args.Summary())
 	}
 	return revision, compiled.Evaluate(rules.Input{AgentID: agent.ID, IntegrationID: integration.ID, Tool: req.Tool.Name, Resource: resource}, req.Tool.MinimumDecision), nil
 }

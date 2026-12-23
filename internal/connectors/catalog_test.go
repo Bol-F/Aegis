@@ -38,7 +38,7 @@ func TestReleasedToolSets(t *testing.T) {
 }
 
 func synthetic(name string, since int) ports.Tool {
-	return ports.Tool{Name: name, Effect: model.Read, MinimumDecision: model.Allow, Since: since,
+	return ports.Tool{Name: name, Effect: model.Read, MinimumDecision: model.Allow, Since: since, ResourceField: "id",
 		InputSchema:  []byte(`{"type":"object","required":["id"],"properties":{"id":{"type":"string"}}}`),
 		OutputSchema: []byte(`{"type":"object"}`), Decode: func([]byte) (model.Arguments, error) { return nil, nil }}
 }
@@ -98,7 +98,7 @@ func TestToolSetHistory(t *testing.T) {
 		case 1:
 			changed[victim].MinimumDecision = model.RequireApproval
 		case 2:
-			changed[victim].InputSchema = []byte(`{"type":"object"}`)
+			changed[victim].InputSchema = []byte(`{"type":"object","required":["id"],"properties":{"id":{"type":"string","maxLength":9}}}`)
 		case 3:
 			changed[victim].OutputSchema = []byte(`{"type":"string"}`)
 		}
@@ -113,6 +113,10 @@ func TestCatalogRefusals(t *testing.T) {
 	good := synthetic("a.b", 1)
 	noDecoder := good
 	noDecoder.Decode = nil
+	optional, number, unnamed := good, good, good
+	optional.InputSchema = []byte(`{"properties":{"id":{"type":"string"}}}`)
+	number.InputSchema = []byte(`{"required":["id"],"properties":{"id":{"type":"integer"}}}`)
+	unnamed.ResourceField = ""
 	for name, families := range map[string][]Family{
 		"kind twice":          {{"a@1", nil}, {"a@1", nil}},
 		"no kind":             {{"", nil}},
@@ -121,6 +125,9 @@ func TestCatalogRefusals(t *testing.T) {
 		"no set":              {{"a@1", []ports.Tool{synthetic("a.b", 0)}}},
 		"skipped set":         {{"a@1", []ports.Tool{good, synthetic("a.c", 3)}}},
 		"tool without decode": {{"a@1", []ports.Tool{noDecoder}}},
+		"optional resource":   {{"a@1", []ports.Tool{optional}}},
+		"number as resource":  {{"a@1", []ports.Tool{number}}},
+		"unnamed resource":    {{"a@1", []ports.Tool{unnamed}}},
 	} {
 		if _, err := NewCatalog(families); err == nil {
 			t.Errorf("%s was accepted", name)

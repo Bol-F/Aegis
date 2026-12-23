@@ -290,6 +290,12 @@ export function verificationLabel(verification: Verification): EvidenceLabel {
         badges: ['No checkpoint'],
         explanation: 'No independent checkpoint covers these events.',
       };
+    case 'unavailable':
+      return {
+        tone: 'warn',
+        badges: ['Verification unavailable'],
+        explanation: 'This release does not know the tool, so it cannot compare the whole record.',
+      };
     default:
       return {
         tone: 'warn',

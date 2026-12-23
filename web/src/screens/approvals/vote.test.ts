@@ -33,6 +33,7 @@ const open: Approval = {
   ticket_url: null,
   policy_revision: 'p4',
   matched_rule: 'review-close',
+  resource: 'INC-2048',
   facts: { incident_id: 'INC-2048', expected_version: 7, resolution: 'resolved' },
   reviewer: null,
   vote_reason: null,
@@ -169,7 +170,8 @@ describe('ticketLink', () => {
 describe('resourceOf', () => {
   it('falls back to the tool', () => {
     expect(resourceOf(open)).toBe('INC-2048');
-    expect(resourceOf({ ...open, facts: {} })).toBe('incident.close');
+    expect(resourceOf({ ...open, resource: null })).toBe('incident.close');
+    expect(resourceOf({ ...open, resource: 'CHG-7', facts: { change_id: 'CHG-7' } })).toBe('CHG-7');
   });
 });
 

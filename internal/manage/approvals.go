@@ -38,6 +38,7 @@ type approvalBody struct {
 	Agent               string              `json:"agent"`
 	Owner               string              `json:"owner"`
 	Tool                string              `json:"tool"`
+	Resource            *string             `json:"resource"`
 	IntegrationID       string              `json:"integration_id"`
 	IntegrationRevision int                 `json:"integration_revision"`
 	TargetLabel         string              `json:"target_label"`
@@ -84,6 +85,11 @@ func (s *Server) describeReview(r ports.ReviewRecord, p identity.Principal) appr
 		CreatedAt: stamp(r.CreatedAt), ExpiresAt: stamp(r.ExpiresAt), Agent: r.Agent, Owner: r.Owner, Tool: r.Tool,
 		IntegrationID: r.Integration.Slug, IntegrationRevision: r.Integration.Revision, TargetLabel: r.TargetLabel, TicketURL: s.ticket(r.Integration, r.Resource),
 		PolicyRevision: model.RevisionLabel(r.Bound.PolicyRevision), Facts: r.Facts, Reviewer: r.Reviewer, VoteReason: r.VoteReason, VotedAt: stampPtr(r.VotedAt)}
+	if tool, known := s.catalog.Tool(r.Tool); known {
+		if id := tool.Resource(r.Facts); id != "" {
+			out.Resource = &id
+		}
+	}
 	if len(r.MatchedRules) > 0 {
 		out.MatchedRule = r.MatchedRules[0]
 	}

@@ -264,8 +264,10 @@ components:
             covered yet. stale means the last report is over ten minutes old.
             mismatch means the verifier found a contradiction, a shown event no
             longer carries a valid signature, or the call record differs from its
-            events. Only created_at and completed_at are not compared.
-          enum: [none, verified, partial, stale, mismatch]
+            events. Only created_at and completed_at are not compared. unavailable
+            means this release does not know the tool, so it cannot compare the
+            whole record.
+          enum: [none, verified, partial, stale, mismatch, unavailable]
         verified_seq: { type: [string, "null"] }
         reported_at: { type: [string, "null"] }
     Agent:
@@ -383,6 +385,7 @@ components:
         ticket_url: { type: [string, "null"], description: Operator-configured link to the ticket at its source }
         policy_revision: { type: string }
         matched_rule: { type: string }
+        resource: { type: [string, "null"], description: The object that the operation acts on. null if this release does not know the tool. }
         facts: { type: object, description: Validated arguments, additionalProperties: true }
         reviewer: { type: [string, "null"] }
         vote_reason: { type: [string, "null"] }

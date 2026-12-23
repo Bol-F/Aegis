@@ -756,6 +756,7 @@ export class World {
         ticket_url: `https://tickets.example.test/incidents/${encodeURIComponent(spec.resource)}`,
         policy_revision: 'p4',
         matched_rule: spec.rule ?? '',
+        resource: spec.resource,
         facts: summary,
         vote_reason: null,
         voted_at: reviewer === null ? null : iso(start + (spec.steps[1]?.[1] ?? 0)),

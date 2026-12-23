@@ -154,8 +154,6 @@ type Arguments interface {
 	Fields() map[string]any
 	// Summary returns the fields that may enter evidence and the UI.
 	Summary() map[string]any
-	// Resource names the single object the operation acts on.
-	Resource() string
 }
 
 // Action is one authorized-or-refused operation. Every value comes from

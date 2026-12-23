@@ -6,11 +6,13 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json/jsontext"
+	json "encoding/json/v2"
 	"fmt"
 	"slices"
 	"strings"
 
 	"github.com/Bol-F/Aegis/internal/connectors/tickets"
+	"github.com/Bol-F/Aegis/internal/model"
 	"github.com/Bol-F/Aegis/internal/ports"
 	"github.com/Bol-F/Aegis/internal/strict"
 )
@@ -50,11 +52,11 @@ func NewCatalog(families []Family) (*Catalog, error) {
 		slices.SortFunc(tools, byName)
 		newest := 1
 		for _, t := range tools {
-			if _, taken := c.Tool(t.Name); taken || t.Name == "" || t.Decode == nil || !t.MinimumDecision.Valid() || t.Since < 1 {
+			if _, taken := c.Tool(t.Name); taken || t.Name == "" || t.Decode == nil || !t.MinimumDecision.Valid() || t.Since < 1 || !identifies(t) {
 				return nil, fmt.Errorf("tool %q is incomplete or registered twice", t.Name)
 			}
 			newest = max(newest, t.Since)
-			c.tools = append(c.tools, t)
+			c.tools = append(c.tools, named(t))
 		}
 		for v := 1; v <= newest; v++ {
 			set, err := setOf(tools, v)
@@ -69,6 +71,30 @@ func NewCatalog(families []Family) (*Catalog, error) {
 	}
 	slices.SortFunc(c.tools, byName)
 	return c, nil
+}
+
+// identifies reports whether every accepted request names its resource.
+func identifies(t ports.Tool) bool {
+	var schema struct {
+		Required   []string `json:"required"`
+		Properties map[string]struct {
+			Type string `json:"type"`
+		} `json:"properties"`
+	}
+	return json.Unmarshal(t.InputSchema, &schema) == nil && slices.Contains(schema.Required, t.ResourceField) && schema.Properties[t.ResourceField].Type == "string"
+}
+
+// named refuses a request whose resource is empty before anything is decided.
+func named(t ports.Tool) ports.Tool {
+	decode := t.Decode
+	t.Decode = func(raw []byte) (model.Arguments, error) {
+		args, err := decode(raw)
+		if err == nil && t.Resource(args.Summary()) == "" {
+			return nil, strict.Fail(strict.InvalidValue)
+		}
+		return args, err
+	}
+	return t
 }
 
 func byName(a, b ports.Tool) int { return strings.Compare(a.Name, b.Name) }

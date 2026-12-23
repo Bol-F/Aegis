@@ -49,6 +49,15 @@ type Tool struct {
 	// integration keeps the set that an operator applied, so a new tool gets the
 	// next number and the others keep theirs.
 	Since int
+	// ResourceField is the required text argument that identifies the object. A
+	// released tool never changes it, because old evidence is read with it.
+	ResourceField string
+}
+
+// Resource names the single object that the operation acts on.
+func (t Tool) Resource(summary map[string]any) string {
+	v, _ := summary[t.ResourceField].(string)
+	return v
 }
 
 // Catalog lists the registered tools.

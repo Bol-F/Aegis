@@ -18,10 +18,9 @@ type change struct{ ID string }
 
 func (c change) Fields() map[string]any  { return map[string]any{"change_id": c.ID} }
 func (c change) Summary() map[string]any { return c.Fields() }
-func (c change) Resource() string        { return c.ID }
 
 func changeTool(since int) ports.Tool {
-	return ports.Tool{Name: "change.get", Title: "Read change", Description: "Synthetic.", Effect: model.Read, MinimumDecision: model.Allow, Since: since,
+	return ports.Tool{Name: "change.get", Title: "Read change", Description: "Synthetic.", Effect: model.Read, MinimumDecision: model.Allow, Since: since, ResourceField: "change_id",
 		InputSchema:  []byte(`{"type":"object","additionalProperties":false,"required":["change_id"],"properties":{"change_id":{"type":"string"}}}`),
 		OutputSchema: []byte(`{"type":"object"}`),
 		Decode: func(raw []byte) (model.Arguments, error) {

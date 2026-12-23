@@ -57,7 +57,7 @@ Verification   No independent checkpoint for this range
 
 Load `GET /api/v1/calls/{id}`. Link to the immutable policy record from P2. Keep the recorded verdict separate from any later preview. A `call.permitted` event proves authorization only. For `dispatching` say **Dispatch reserved · completion unconfirmed**. For `unknown` put **Effect unknown · do not retry** above the timeline. Show receipt-based reconciliation only to an operator and never offer a resend action.
 
-Evidence badges distinguish **No checkpoint**, **Verified through sequence N**, **Newer events unverified**, **Verification unavailable** and **Mismatch**. Show verified status only if a trusted verifier report covers the event. Never claim verification from a successful database query. **Mismatch** also appears if a stored event has no valid signature or the call record differs from its events. Such an event is never shown as verified. Do not render raw prompts, markup, credentials or untrusted trace baggage.
+Evidence badges distinguish **No checkpoint**, **Verified through sequence N**, **Newer events unverified**, **Verification unavailable** and **Mismatch**. A call of a tool that this release does not know shows **Verification unavailable**. Show verified status only if a trusted verifier report covers the event. Never claim verification from a successful database query. **Mismatch** also appears if a stored event has no valid signature or the call record differs from its events. Such an event is never shown as verified. Do not render raw prompts, markup, credentials or untrusted trace baggage.
 
 ## 3. Approval detail
 
