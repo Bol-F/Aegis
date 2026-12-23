@@ -2,12 +2,12 @@ import type { Health, Percentiles } from '../../api/types.ts';
 import { Fact, Facts } from '../../components/Facts.tsx';
 import { LoadError, Loading, Notice, StaleNotice } from '../../components/Notice.tsx';
 import { Page, Section } from '../../components/Page.tsx';
-import { Code } from '../../components/Text.tsx';
+import { Code, Text } from '../../components/Text.tsx';
 import { DateTime } from '../../components/Time.tsx';
 import { Verification } from '../../components/Verification.tsx';
 import { visible } from '../../components/visible.ts';
 import { useServerNow } from '../../connection.ts';
-import { reasonText } from '../../labels.ts';
+import { reasonText, toolSetText } from '../../labels.ts';
 import { useResource } from '../../resource.ts';
 import { Link } from '../../router.tsx';
 import { paths } from '../../routes.ts';
@@ -94,6 +94,18 @@ function HealthDetail({ health, reachable }: { health: Health; reachable: boolea
             outcome reads “Effect unknown”. An operator must look up its receipt at the target and
             record the outcome there.
           </p>
+        </Notice>
+      ) : null}
+      {health.outdated_integrations.length > 0 ? (
+        <Notice tone="warn" title="Some integrations need attention">
+          <ul>
+            {health.outdated_integrations.map((each) => (
+              <li key={each.id}>
+                <Text>{each.target_label}</Text> (<Code>{each.id}</Code>).{' '}
+                {toolSetText(each.tool_set)}
+              </li>
+            ))}
+          </ul>
         </Notice>
       ) : null}
       <div className="health-columns">

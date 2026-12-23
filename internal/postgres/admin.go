@@ -46,6 +46,8 @@ type IntegrationState struct {
 	Slug, Connector, TargetRef, TargetLabel string
 	ReadCredential, WriteCredential         string
 	CatalogDigest                           string
+	// NoTools marks a connector that offers nothing.
+	NoTools bool
 }
 
 // Apply brings the named records to the desired state in one transaction. It
@@ -206,6 +208,11 @@ func (a *applier) integration(ctx context.Context, i IntegrationState) error {
 	fresh := errors.Is(err, pgx.ErrNoRows)
 	if err != nil && !fresh {
 		return err
+	}
+	if !fresh && i.NoTools {
+		// Without tools the digest says nothing. A release that calculates another
+		// one must not write a revision for it.
+		now.NoTools, i.CatalogDigest = true, now.CatalogDigest
 	}
 	if !fresh && now == i {
 		return nil

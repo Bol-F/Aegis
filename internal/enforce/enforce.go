@@ -391,7 +391,7 @@ func (s *Service) Allowed(ctx context.Context, caller model.Caller, integration 
 			if err != nil {
 				return err
 			}
-			if verdict.Decision == model.Allow {
+			if verdict.Decision == model.Allow && s.connectors.Enabled(target, tool.Name) {
 				out = append(out, tool)
 			}
 		}

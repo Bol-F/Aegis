@@ -440,6 +440,18 @@ export function changeText(approval: Approval): string {
   return `Run ${approval.tool}`;
 }
 
+const toolSets: Record<string, string> = {
+  older:
+    'This release has newer tools for it. They stay off until someone runs aegis admin apply. The others work.',
+  unknown:
+    'Its tools differ from this release, so Aegis sends nothing there until someone runs aegis admin apply.',
+};
+
+/** Says what an operator must do about the tools of an integration, if anything. */
+export function toolSetText(toolSet: string): string | null {
+  return toolSets[toolSet] ?? null;
+}
+
 const problems: Record<string, string> = {
   below_minimum_decision: 'This tool needs a review. A rule may not allow it directly.',
   unknown_agent: 'This agent does not exist.',

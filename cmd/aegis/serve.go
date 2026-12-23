@@ -12,7 +12,6 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/Bol-F/Aegis/internal/connectors"
 	"github.com/Bol-F/Aegis/internal/enforce"
 	"github.com/Bol-F/Aegis/internal/evidence"
 	"github.com/Bol-F/Aegis/internal/gateway"
@@ -106,7 +105,7 @@ func build(ctx context.Context, c Config, log *slog.Logger) (*app, error) {
 	a.closers = append(a.closers, manageDB.Close)
 
 	registry := rules.BuiltIn()
-	catalog, err := connectors.NewCatalog()
+	catalog, err := c.catalog()
 	if err != nil {
 		return nil, err
 	}
@@ -142,6 +141,17 @@ func build(ctx context.Context, c Config, log *slog.Logger) (*app, error) {
 		gate = &model.Gate{Since: now, Seq: seq}
 	}
 
+	status := connectorStatus(catalog, targets)
+	found, err := store.Integrations(startCtx)
+	if err != nil {
+		return nil, fmt.Errorf("refusing to start: %w", err)
+	}
+	for _, i := range found {
+		if set := status(i.Integration).ToolSet; set.Outdated() {
+			log.Warn("integration has another tool set than this release, run aegis admin apply", "integration", i.Slug, "tool_set", set)
+		}
+	}
+
 	metrics := telemetry.New()
 	writer := evidence.NewWriter(c.TenantID, signer)
 	enforceStore := postgres.EnforceStore{DB: enforceDB}
@@ -173,7 +183,7 @@ func build(ctx context.Context, c Config, log *slog.Logger) (*app, error) {
 		return nil, err
 	}
 	deps := manage.Deps{Sessions: identity.NewSessions(store, writer), Store: store, Ledger: writer, AuditKey: signer.Public(), Catalog: catalog, Registry: registry,
-		Status: connectorStatus(catalog, targets), TicketURL: c.ticketLink, Ready: (&readiness{check: ready}).get, Assets: assets, Metrics: metrics, Log: log}
+		Status: status, TicketURL: c.ticketLink, Ready: (&readiness{check: ready}).get, Assets: assets, Metrics: metrics, Log: log}
 	if provider, err := c.provider(); err != nil {
 		return nil, err
 	} else if provider != nil {

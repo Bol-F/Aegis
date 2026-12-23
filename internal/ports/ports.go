@@ -45,14 +45,16 @@ type Tool struct {
 	OutputSchema []byte
 	// Decode validates raw arguments. It returns a strict.Invalid error.
 	Decode func(raw []byte) (model.Arguments, error)
+	// Since is the tool set of the connector that introduced this tool. An
+	// integration keeps the set that an operator applied, so a new tool gets the
+	// next number and the others keep theirs.
+	Since int
 }
 
 // Catalog lists the registered tools.
 type Catalog interface {
 	Tool(name string) (Tool, bool)
 	Tools() []Tool
-	// Digest identifies the exact tool set and schemas.
-	Digest() string
 }
 
 // LedgerTx is the evidence part of a transaction.

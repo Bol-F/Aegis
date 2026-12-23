@@ -84,13 +84,13 @@ func Tools() []ports.Tool {
 	return []ports.Tool{
 		{
 			Name: GetTool, Title: "Read incident", Description: "Read the status and version of one incident.",
-			Effect: model.Read, MinimumDecision: model.Allow, Decode: decodeGet,
+			Effect: model.Read, MinimumDecision: model.Allow, Decode: decodeGet, Since: 1,
 			InputSchema:  []byte(`{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","additionalProperties":false,"required":["incident_id"],"properties":{"incident_id":{"type":"string","pattern":"^INC-[0-9]{1,10}$","description":"Incident reference, for example INC-1042."}}}`),
 			OutputSchema: []byte(`{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","additionalProperties":false,"required":["incident_id","version","status"],"properties":{"incident_id":{"type":"string"},"version":{"type":"integer","minimum":1},"status":{"type":"string","enum":["open","in_progress","closed"]}}}`),
 		},
 		{
 			Name: CloseTool, Title: "Close incident", Description: "Close one incident at an expected version.",
-			Effect: model.Write, MinimumDecision: model.RequireApproval, Decode: decodeClose,
+			Effect: model.Write, MinimumDecision: model.RequireApproval, Decode: decodeClose, Since: 1,
 			InputSchema:  []byte(`{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","additionalProperties":false,"required":["incident_id","expected_version","resolution"],"properties":{"incident_id":{"type":"string","pattern":"^INC-[0-9]{1,10}$"},"expected_version":{"type":"integer","minimum":1,"maximum":2147483647},"resolution":{"type":"string","enum":["resolved","duplicate"]}}}`),
 			OutputSchema: []byte(`{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","additionalProperties":false,"required":["incident_id","version","status"],"properties":{"incident_id":{"type":"string"},"version":{"type":"integer","minimum":1},"status":{"type":"string","enum":["closed"]}}}`),
 		},

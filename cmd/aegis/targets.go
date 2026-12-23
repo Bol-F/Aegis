@@ -246,8 +246,17 @@ func (c *Config) provider() (*identity.Provider, error) {
 func connectorStatus(catalog *connectors.Catalog, registry *connectors.Registry) func(ports.Integration) ports.ConnectorStatus {
 	return func(in ports.Integration) ports.ConnectorStatus {
 		out := ports.ConnectorStatus{}
+		_, out.ToolSet = catalog.Applied(in)
+		offers := catalog.Offers(in.Connector)
 		for _, t := range catalog.Tools() {
-			out.DispatchEnabled = out.DispatchEnabled || registry.Enabled(in, t.Name)
+			// A connector without tools of its own shows all of them, because rules
+			// may already name them for the time after it is switched on.
+			if len(offers) > 0 && !slices.Contains(offers, t.Name) {
+				continue
+			}
+			enabled := registry.Enabled(in, t.Name)
+			out.Tools = append(out.Tools, ports.ToolStatus{Tool: t, DispatchEnabled: enabled})
+			out.DispatchEnabled = out.DispatchEnabled || enabled
 		}
 		describe := func(name string) string {
 			switch {

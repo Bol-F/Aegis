@@ -1,0 +1,129 @@
+package connectors
+
+import (
+	"fmt"
+	"math/rand/v2"
+	"slices"
+	"testing"
+
+	"github.com/Bol-F/Aegis/internal/connectors/tickets"
+	"github.com/Bol-F/Aegis/internal/model"
+	"github.com/Bol-F/Aegis/internal/ports"
+)
+
+// Installations store these digests, and open approvals are bound to them. A
+// failure here means that an upgrade switches integrations off. A new tool adds
+// a set with its own digest and leaves these lines alone.
+func TestReleasedToolSets(t *testing.T) {
+	c, err := NewCatalog(BuiltIn())
+	if err != nil {
+		t.Fatal(err)
+	}
+	released := map[string][]string{
+		tickets.Kind: {"0a1cf42d9e3a49fa81d7382dae4a9f1b22a5248c6871562c14444e01e1c0e417"},
+		DisabledKind: {"4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"},
+	}
+	for kind, digests := range released {
+		var got []string
+		for _, s := range c.sets[kind] {
+			got = append(got, s.digest)
+		}
+		if !slices.Equal(got, digests) {
+			t.Errorf("%s has the sets %v, released were %v", kind, got, digests)
+		}
+	}
+	if len(c.sets) != len(released) {
+		t.Errorf("%d connectors, %d are pinned here", len(c.sets), len(released))
+	}
+}
+
+func synthetic(name string, since int) ports.Tool {
+	return ports.Tool{Name: name, Effect: model.Read, MinimumDecision: model.Allow, Since: since,
+		InputSchema:  []byte(`{"type":"object","required":["id"],"properties":{"id":{"type":"string"}}}`),
+		OutputSchema: []byte(`{"type":"object"}`), Decode: func([]byte) (model.Arguments, error) { return nil, nil }}
+}
+
+// Properties over random histories of a connector: an integration keeps exactly
+// the tools of the set it was applied with, whatever is added later or belongs
+// to another connector, and loses all of them once one of them changes.
+func TestToolSetHistory(t *testing.T) {
+	const kind, other = "things@1", "others@1"
+	for seed := range uint64(300) {
+		r := rand.New(rand.NewPCG(seed, 1))
+		var tools []ports.Tool
+		releases := 1 + r.IntN(4)
+		for v := 1; v <= releases; v++ {
+			for i := range 1 + r.IntN(3) {
+				tools = append(tools, synthetic(fmt.Sprintf("t%d.%d.%d", r.IntN(1000), v, i), v))
+			}
+		}
+		r.Shuffle(len(tools), func(i, j int) { tools[i], tools[j] = tools[j], tools[i] })
+		until := func(v int) (out []ports.Tool) {
+			for _, tool := range tools {
+				if tool.Since <= v {
+					out = append(out, tool)
+				}
+			}
+			return out
+		}
+		build := func(families ...Family) *Catalog {
+			c, err := NewCatalog(families)
+			if err != nil {
+				t.Fatalf("seed %d: %v", seed, err)
+			}
+			return c
+		}
+		applied := 1 + r.IntN(releases)
+		in := ports.Integration{Connector: kind, CatalogDigest: build(Family{kind, until(applied)}).Digest(kind)}
+		want := []string{}
+		for _, tool := range until(applied) {
+			want = append(want, tool.Name)
+		}
+		slices.Sort(want)
+
+		now := build(Family{other, []ports.Tool{synthetic("x.y", 1)}}, Family{kind, tools})
+		state := ports.ToolSetOlder
+		if applied == releases {
+			state = ports.ToolSetCurrent
+		}
+		if names, got := now.Applied(in); !slices.Equal(names, want) || got != state {
+			t.Fatalf("seed %d: applied %v %s, want %v %s", seed, names, got, want, state)
+		}
+
+		changed := slices.Clone(tools)
+		victim := r.IntN(len(changed))
+		switch r.IntN(4) {
+		case 0:
+			changed[victim].Effect = model.Write
+		case 1:
+			changed[victim].MinimumDecision = model.RequireApproval
+		case 2:
+			changed[victim].InputSchema = []byte(`{"type":"object"}`)
+		case 3:
+			changed[victim].OutputSchema = []byte(`{"type":"string"}`)
+		}
+		names, got := build(Family{kind, changed}).Applied(in)
+		if belongs := tools[victim].Since <= applied; belongs != (got == ports.ToolSetUnknown) || belongs != (len(names) == 0) {
+			t.Fatalf("seed %d: a change of %s gives %v %s", seed, tools[victim].Name, names, got)
+		}
+	}
+}
+
+func TestCatalogRefusals(t *testing.T) {
+	good := synthetic("a.b", 1)
+	noDecoder := good
+	noDecoder.Decode = nil
+	for name, families := range map[string][]Family{
+		"kind twice":          {{"a@1", nil}, {"a@1", nil}},
+		"no kind":             {{"", nil}},
+		"tool twice":          {{"a@1", []ports.Tool{good, good}}},
+		"tool in two kinds":   {{"a@1", []ports.Tool{good}}, {"b@1", []ports.Tool{good}}},
+		"no set":              {{"a@1", []ports.Tool{synthetic("a.b", 0)}}},
+		"skipped set":         {{"a@1", []ports.Tool{good, synthetic("a.c", 3)}}},
+		"tool without decode": {{"a@1", []ports.Tool{noDecoder}}},
+	} {
+		if _, err := NewCatalog(families); err == nil {
+			t.Errorf("%s was accepted", name)
+		}
+	}
+}

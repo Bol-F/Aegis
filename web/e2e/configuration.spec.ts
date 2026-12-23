@@ -421,10 +421,14 @@ async function changeHealth(page: Page, change: (health: Health) => void) {
 
 test('shows a dispatch status that it does not know', async ({ page }) => {
   await changeHealth(page, (health) => {
+    health.outdated_integrations = [
+      { id: 'lab-tickets', target_label: 'Lab ticket service', tool_set: 'unknown' },
+    ];
     health.dispatch.status = 'draining';
   });
   await open(page, 'demo-operator', '/health');
   await expect(page.getByText('draining')).toBeVisible();
+  await expect(page.getByText('Aegis sends nothing there until')).toBeVisible();
   await expect(page.getByText('This page does not know this status.')).toBeVisible();
   await expect(page.getByText('This page reaches Aegis')).toBeVisible();
 });

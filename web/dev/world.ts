@@ -1069,6 +1069,7 @@ export class World {
       ready: this.ready,
       started_at: iso(this.startedAt),
       dispatch: { status: 'open', since: iso(this.startedAt + 40_000), reason: null },
+      outdated_integrations: [],
       evidence: {
         last_seq: last?.seq ?? '0',
         last_event_at: last?.at ?? null,
@@ -1151,9 +1152,20 @@ function integrations(): Integration[] {
       target_label: 'Lab ticket service',
       read_credential: 'configured',
       write_credential: 'configured',
+      tool_set: 'current',
       tools: [
-        { name: 'incident.get', effect: 'read', minimum_decision: 'allow' },
-        { name: 'incident.close', effect: 'write', minimum_decision: 'require_approval' },
+        {
+          name: 'incident.get',
+          effect: 'read',
+          minimum_decision: 'allow',
+          dispatch_enabled: true,
+        },
+        {
+          name: 'incident.close',
+          effect: 'write',
+          minimum_decision: 'require_approval',
+          dispatch_enabled: true,
+        },
       ],
       mcp: {
         url: 'https://aegis.example.test/mcp',
@@ -1172,7 +1184,15 @@ function integrations(): Integration[] {
       target_label: HOSTILE,
       read_credential: 'missing',
       write_credential: 'not_required',
-      tools: [{ name: 'incident.get', effect: 'read', minimum_decision: 'allow' }],
+      tool_set: 'none',
+      tools: [
+        {
+          name: 'incident.get',
+          effect: 'read',
+          minimum_decision: 'allow',
+          dispatch_enabled: false,
+        },
+      ],
       mcp: null,
     },
   ];

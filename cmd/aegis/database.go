@@ -106,7 +106,7 @@ func seed(ctx context.Context, c Config) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	catalog, err := connectors.NewCatalog()
+	catalog, err := c.catalog()
 	if err != nil {
 		return false, err
 	}
@@ -130,7 +130,7 @@ func seed(ctx context.Context, c Config) (bool, error) {
 		Owner:       postgres.SeedPerson{Slug: "triage-owner", DisplayName: "Triage owner", Role: "developer"},
 		AgentSlug:   labAgent, AgentToken: postgres.SeedToken{KeyID: agent.KeyID, Digest: agent.Digest}, AgentTokenLifetime: lifetime,
 		Integration: labIntegration, Connector: connectors.DisabledKind, TargetRef: labTarget, TargetLabel: "Lab ticket service",
-		CatalogDigest: catalog.Digest(),
+		CatalogDigest: catalog.Digest(connectors.DisabledKind),
 		Policy:        labPolicy,
 	}, evidence.NewWriter(c.TenantID, signer).Append)
 }
