@@ -21,6 +21,8 @@ export type FeedRow =
       latest: EventRow;
       /** The last decision recorded. Later events may not repeat it. */
       decision: string | null;
+      /** A person had to decide first. The permit that follows a vote says `allow`. */
+      reviewed: boolean;
     }
   | { kind: 'record'; key: string; latest: EventRow };
 
@@ -31,6 +33,10 @@ export function mergeEvents(known: EventMap, incoming: readonly EventRow[]): Eve
   const merged = new Map(known);
   for (const event of fresh) merged.set(event.event_id, event);
   return merged;
+}
+
+function isReview(event: EventRow): boolean {
+  return event.decision === 'require_approval' || event.kind.startsWith('approval.');
 }
 
 /** One row per call and one per administrative event, newest first. */
@@ -46,6 +52,7 @@ export function groupEvents(events: EventMap): FeedRow[] {
     const row = calls.get(event.call_id);
     if (row) {
       row.decision ??= event.decision;
+      row.reviewed ||= isReview(event);
       continue;
     }
     const created: FeedRow = {
@@ -54,6 +61,7 @@ export function groupEvents(events: EventMap): FeedRow[] {
       callId: event.call_id,
       latest: event,
       decision: event.decision,
+      reviewed: isReview(event),
     };
     calls.set(event.call_id, created);
     rows.push(created);
@@ -94,7 +102,8 @@ export const emptyFeed: FeedState = {
 export type FeedAction =
   | { type: 'first-page'; page: EventPage; at: number }
   | { type: 'first-page-failed'; error: unknown }
-  | { type: 'newer-page'; page: EventPage; at: number }
+  /** Events of the calls in `own` are never held back. */
+  | { type: 'newer-page'; page: EventPage; at: number; own?: ReadonlySet<string> }
   | { type: 'poll-failed'; error: unknown }
   | { type: 'older-started' }
   | { type: 'older-page'; page: EventPage }
@@ -166,7 +175,13 @@ export function feedReducer(state: FeedState, action: FeedAction): FeedState {
       };
       const fresh = action.page.items.filter((event) => !state.shown.has(event.event_id));
       if (fresh.length === 0) return next;
-      next.waiting = mergeEvents(state.waiting, fresh);
+      const own = (event: EventRow) =>
+        event.call_id !== null && action.own?.has(event.call_id) === true;
+      next.shown = mergeEvents(state.shown, fresh.filter(own));
+      next.waiting = mergeEvents(
+        state.waiting,
+        fresh.filter((event) => !own(event)),
+      );
       return state.paused || state.scrolled ? next : release(next);
     }
     case 'poll-failed':

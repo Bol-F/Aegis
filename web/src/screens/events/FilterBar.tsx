@@ -3,13 +3,15 @@ import { Button } from '../../components/Button.tsx';
 import { InputField, SelectField } from '../../components/Field.tsx';
 import { visible } from '../../components/visible.ts';
 import { useResource } from '../../resource.ts';
-import { canOpen } from '../../routes.ts';
+import { Link } from '../../router.tsx';
+import { canOpen, paths } from '../../routes.ts';
 import { useApi, useMe } from '../../session.tsx';
 import { fieldToUtc, utcToField } from '../../time.ts';
 import type { FeedRow } from './feed.ts';
 import { isCallId, ranges, type Filters } from './filters.ts';
 
 interface FilterBarProps {
+  id: string;
   filters: Filters;
   /** Labels seen in the feed complete the lists that a role may not read. */
   rows: FeedRow[];
@@ -21,7 +23,7 @@ function options(...sources: (string | null | undefined)[][]): string[] {
   return [...values].sort((a, b) => a.localeCompare(b));
 }
 
-export function FilterBar({ filters, rows, onChange }: FilterBarProps) {
+export function FilterBar({ id, filters, rows, onChange }: FilterBarProps) {
   const api = useApi();
   const me = useMe();
   const agents = useResource('agents', (read) =>
@@ -43,7 +45,7 @@ export function FilterBar({ filters, rows, onChange }: FilterBarProps) {
   );
 
   return (
-    <div className="filters" role="search" aria-label="Filter events">
+    <div className="filters" id={id} role="search" aria-label="Filter events">
       <CallSearch
         value={filters.callId}
         onSearch={(callId) => {
@@ -106,6 +108,10 @@ export function FilterBar({ filters, rows, onChange }: FilterBarProps) {
         <option value="custom">Choose times</option>
       </SelectField>
       {filters.range === 'custom' ? <CustomRange filters={filters} onChange={onChange} /> : null}
+      <p className="filters-note muted">
+        Events say what happened, and when. To see which calls are in one state now, use{' '}
+        <Link to={paths.calls('unknown')}>calls by state</Link>.
+      </p>
     </div>
   );
 }

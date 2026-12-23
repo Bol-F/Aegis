@@ -75,6 +75,18 @@ describe('groupEvents', () => {
     expect(rows[0]?.latest.state).toBe('unknown');
   });
 
+  it('remembers that a person decided, whatever the last decision says', () => {
+    const asked = event('1', { call_id: 'a', kind: 'approval.requested', state: 'pending' });
+    asked.decision = 'require_approval';
+    const events = [
+      asked,
+      event('2', { call_id: 'a', kind: 'call.permitted', state: 'dispatching', decision: 'allow' }),
+      event('3', { call_id: 'b', kind: 'call.permitted', state: 'dispatching', decision: 'allow' }),
+    ];
+    const rows = groupEvents(mergeEvents(new Map(), events));
+    expect(rows.map((row) => row.kind === 'call' && row.reviewed)).toEqual([false, true]);
+  });
+
   it('gives the same rows whatever order the events arrive in', () => {
     const events = [
       event('3', { call_id: 'a', state: 'succeeded' }),
@@ -119,6 +131,18 @@ describe('feedReducer', () => {
     expect(seqs(state)).toEqual(['1']);
     expect(state.waiting.size).toBe(2);
     expect(seqs(feedReducer(state, release))).toEqual(['3', '2', '1']);
+  });
+
+  it('holds back what others did, but not what this person did', () => {
+    const paused = feedReducer(ready(event('1', { call_id: 'mine' })), { type: 'pause' });
+    const next = feedReducer(paused, {
+      type: 'newer-page',
+      page: page([event('2'), event('3', { call_id: 'mine', state: 'reconciled' })]),
+      at: 2,
+      own: new Set(['mine']),
+    });
+    expect(seqs(next)).toEqual(['3']);
+    expect([...next.waiting.values()].map((each) => each.seq)).toEqual(['2']);
   });
 
   it('stays held when scrolling back up while paused', () => {

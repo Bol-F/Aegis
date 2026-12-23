@@ -37,8 +37,9 @@ test('signs in with a reader token and keeps the address that was opened', async
 test('signs in through the identity provider', async ({ page }) => {
   await page.goto('/');
   await page.getByRole('link', { name: 'Sign in with your organization' }).click();
-  await expect(page).toHaveURL('/events');
-  await expect(page.getByRole('heading', { level: 1, name: 'Events' })).toBeVisible();
+  // The provider of the mock signs in an operator.
+  await expect(page).toHaveURL('/overview');
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('2 things need a person');
 });
 
 test('returns to the page that was asked for after a provider sign-in', async ({ page }) => {
@@ -49,7 +50,7 @@ test('returns to the page that was asked for after a provider sign-in', async ({
   // It is used once. The start page is the start page again.
   expect(await page.evaluate(() => sessionStorage.length)).toBe(0);
   await page.goto('/');
-  await expect(page).toHaveURL('/events');
+  await expect(page).toHaveURL('/overview');
 });
 
 for (const [name, from, to, heading] of [
@@ -58,6 +59,12 @@ for (const [name, from, to, heading] of [
     '/events?agent=triage-bot&decision=deny&note=free+text',
     '/events?agent=triage-bot&decision=deny',
     'Events',
+  ],
+  [
+    'the state of the call list',
+    '/calls?state=denied&note=free+text',
+    '/calls?state=denied',
+    'Calls by state',
   ],
   ['the policy editor', '/policies/p4?mode=edit', '/policies/p4?mode=edit', 'Draft from p4'],
 ] as const) {
@@ -76,7 +83,7 @@ test('returns only to a page of this app', async ({ page }) => {
     sessionStorage.setItem('aegis-return-path', '//evil.example/events');
   });
   await page.getByRole('link', { name: 'Sign in with your organization' }).click();
-  await expect(page).toHaveURL('/events');
+  await expect(page).toHaveURL('/overview');
   expect(await page.evaluate(() => sessionStorage.length)).toBe(0);
 });
 
@@ -91,7 +98,7 @@ test('explains a refused provider sign-in and clears its code', async ({ page })
 test('clears everything when the session ends', async ({ page, expected }) => {
   expected.refusals(401);
   await open(page, 'demo-operator', '/events');
-  await page.getByRole('link', { name: 'incident.close INC-1042' }).first().click();
+  await page.getByRole('link', { name: 'Close INC-1042' }).first().click();
   await expect(page.getByRole('heading', { level: 1 })).toContainText('INC-1042');
   await page.goBack();
   await expect(page.getByRole('table')).toBeVisible();
@@ -404,7 +411,15 @@ test('signs out again after another tab opened a new session', async ({
 
 // The mock starts with four open reviews.
 const reviews = 'Reviews 4 open';
-const everything = ['Events', reviews, 'Agents', 'Integrations', 'Policies', 'Health'];
+const everything = [
+  'Overview',
+  'Events',
+  reviews,
+  'Agents',
+  'Integrations',
+  'Policies',
+  'Health',
+];
 
 for (const [persona, links] of [
   ['demo-analyst', everything],
@@ -412,7 +427,7 @@ for (const [persona, links] of [
   ['demo-reviewer', [reviews]],
   ['demo-developer', ['Events', 'Agents', 'Integrations']],
   ['demo-p1', ['Events']],
-  ['demo-p2', ['Events', 'Agents', 'Integrations', 'Policies', 'Health']],
+  ['demo-p2', ['Overview', 'Events', 'Agents', 'Integrations', 'Policies', 'Health']],
 ] as const) {
   test(`shows ${persona} only the pages of that role`, async ({ page }) => {
     await open(page, persona, '/');

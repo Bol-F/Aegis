@@ -12,13 +12,15 @@ const MAX_PAGES_PER_POLL = 10;
 export class FeedStore {
   readonly #api: ManagementClient;
   readonly #query: EventQuery;
+  readonly #own: ReadonlySet<string>;
   readonly #listeners = new Set<() => void>();
   #state: FeedState = emptyFeed;
   #run: AbortController | null = null;
 
-  constructor(api: ManagementClient, query: EventQuery) {
+  constructor(api: ManagementClient, query: EventQuery, own: ReadonlySet<string> = new Set()) {
     this.#api = api;
     this.#query = query;
+    this.#own = own;
   }
 
   subscribe = (listener: () => void): (() => void) => {
@@ -98,7 +100,7 @@ export class FeedStore {
           { signal, background },
         );
         if (signal.aborted) return;
-        this.dispatch({ type: 'newer-page', page, at: Date.now() });
+        this.dispatch({ type: 'newer-page', page, at: Date.now(), own: this.#own });
         if (!page.has_more) return;
       }
     } catch (error) {

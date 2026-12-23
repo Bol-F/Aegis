@@ -9,13 +9,15 @@ test('answers who asked, for what, what was decided and what happened', async ({
   await expect(row).toHaveCount(1);
   const denied = page.getByRole('row').filter({ hasText: idOf('call:denied').slice(-4) });
   await expect(denied).toContainText('DENY');
-  await expect(denied).toContainText('close_forbidden');
+  await expect(denied).toContainText('A rule forbids it');
+  await expect(denied).toContainText('Nothing sent');
 });
 
 test('keeps filters in the address and restores them with the scroll position', async ({
   page,
 }) => {
   await open(page, 'demo-operator', '/events');
+  await page.getByRole('button', { name: 'Filter', exact: true }).click();
   await page.getByLabel('Agent', { exact: true }).selectOption('triage-bot');
   await page.getByLabel('Decision').focus();
   await page.getByLabel('Decision').selectOption('deny');
@@ -44,11 +46,71 @@ test('keeps filters in the address and restores them with the scroll position', 
   await expect(page.locator(':focus')).toHaveText(name ?? '');
 
   await page.reload();
+  // What is active shows without opening anything.
+  await expect(page.getByRole('group', { name: 'Active filters' })).toContainText('Decision DENY');
+  await page.getByRole('button', { name: 'Filter', exact: true }).click();
   await expect(page.getByLabel('Decision')).toHaveValue('deny');
+});
+
+test('removes one filter at a time, and keeps the keyboard in place', async ({ page }) => {
+  await open(page, 'demo-operator', '/events?agent=triage-bot&decision=deny&range=24h');
+  const active = page.getByRole('group', { name: 'Active filters' });
+  await expect(active.getByRole('button')).toHaveText([
+    'Agent triage-bot, remove',
+    'Decision DENY, remove',
+    'Last 24 hours, remove',
+    'Reset filters',
+  ]);
+  // The start of the last 24 hours lies on another day.
+  await expect(page.getByText(/since \d{1,2} \w{3} \d{4}, \d\d:\d\d:\d\d UTC/)).toBeVisible();
+  await active.getByRole('button', { name: 'Decision DENY' }).click();
+  await expect(page).toHaveURL('/events?agent=triage-bot&range=24h');
+  await expect(page.getByRole('button', { name: 'Filter', exact: true })).toBeFocused();
+  await active.getByRole('button', { name: 'Reset filters' }).click();
+  await expect(page).toHaveURL('/events');
+  await expect(active).toHaveCount(0);
+});
+
+test('shows more events than filters on a phone', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await open(page, 'demo-operator', '/events');
+  const whole = await page
+    .locator('.feed tbody tr')
+    .evaluateAll(
+      (rows) => rows.filter((row) => row.getBoundingClientRect().bottom <= innerHeight).length,
+    );
+  expect(whole).toBeGreaterThanOrEqual(5);
+});
+
+test('shows how far each call got', async ({ page }) => {
+  await open(page, 'demo-operator', '/events');
+  const row = (name: string) =>
+    page.locator('.feed tbody tr[data-kind="call"]').filter({ hasText: name });
+  await expect(row('INC-1987')).toContainText(/REVIEW\s*approved/);
+  await expect(row('INC-1987').locator('.way')).toHaveAttribute('data-track', 'unconfirmed');
+  await expect(row('INC-2048')).toContainText('Waits for a reviewer');
+  await expect(row('INC-2048').locator('.way')).toHaveAttribute('data-track', 'held');
+  await expect(row('INC-1100')).toContainText('Succeeded');
+  await expect(row('INC-1100').locator('.way')).toHaveAttribute('data-track', 'reached');
+});
+
+test('marks where the independent verification ends', async ({ page }) => {
+  await open(page, 'demo-operator', '/events');
+  const mark = page.locator('.feed tbody tr[data-kind="mark"]');
+  await expect(mark).toContainText('up to sequence 188');
+  const below = await mark.locator('xpath=following-sibling::tr[1]/td[1]').textContent();
+  const above = await mark.locator('xpath=preceding-sibling::tr[1]/td[1]').textContent();
+  expect(Number(below)).toBeLessThanOrEqual(188);
+  expect(Number(above)).toBeGreaterThan(188);
+  await world(page, '/verification', { status: 'mismatch' });
+  await page.reload();
+  await expect(page.getByRole('table')).toBeVisible();
+  await expect(mark).toHaveCount(0);
 });
 
 test('finds one call by its full ID', async ({ page }) => {
   await open(page, 'demo-operator', '/events');
+  await page.getByRole('button', { name: 'Filter', exact: true }).click();
   const field = page.getByLabel('Call ID');
   await field.fill('1042');
   await field.press('Enter');
@@ -200,7 +262,7 @@ test('loads older events down to the first one', async ({ page }) => {
 
 test('says of a settled change whether it happened', async ({ page }) => {
   await open(page, 'demo-analyst', `/events?call_id=${idOf('call:reconciled-none')}`);
-  const outcome = page.locator('.feed .cell-outcome');
+  const outcome = page.locator('.feed tbody .cell-outcome');
   await expect(outcome).toContainText(/Did not happen\s*,? by receipt/);
   await expect(outcome.locator('.glyph')).toHaveAttribute('data-form', 'undone');
   await page.goto(`/events?call_id=${idOf('call:reconciled')}`);
@@ -212,6 +274,10 @@ test('says that a filtered outcome may be old', async ({ page }) => {
   await open(page, 'demo-operator', '/events?decision=require_approval');
   await expect(page.getByText('an outcome may have changed since')).toBeVisible();
   await expect(page.getByText(/^as of seq \d+$/).first()).toBeVisible();
+  // INC-1987 is unknown now, which the event with its decision cannot say.
+  const row = page.getByRole('row').filter({ hasText: 'INC-1987' });
+  await expect(row).toContainText('Later events may be hidden');
+  await expect(row).not.toContainText(/Waits for a reviewer|No answer yet/);
   await page.goto(call('unknown'));
   await expect(page.getByText('Effect unknown · do not retry').first()).toBeVisible();
 });

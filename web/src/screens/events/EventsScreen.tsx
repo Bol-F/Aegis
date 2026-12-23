@@ -1,4 +1,13 @@
-import { useEffect, useMemo, useRef, useSyncExternalStore, type RefObject } from 'react';
+import {
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type RefObject,
+} from 'react';
+import { useCheck } from '../../check.ts';
 import { useAnnounce, useAnnounceChange } from '../../components/Announcer.tsx';
 import { Button } from '../../components/Button.tsx';
 import { useFocusRescue } from '../../components/focus.ts';
@@ -6,11 +15,13 @@ import { LoadError, Loading, Notice } from '../../components/Notice.tsx';
 import { Page } from '../../components/Page.tsx';
 import { describeError, isUnavailable } from '../../api/errors.ts';
 import { serverNow, useConnection, useNow, useServerNow } from '../../connection.ts';
+import { useOwnChanges } from '../../ownChanges.ts';
 import { useCache } from '../../resource.ts';
-import { navigate, useLocation } from '../../router.tsx';
-import { paths } from '../../routes.ts';
+import { Link, navigate, useLocation } from '../../router.tsx';
+import { canOpen, paths } from '../../routes.ts';
 import { useApi, useMe } from '../../session.tsx';
-import { age, utcClock, utcDay } from '../../time.ts';
+import { age, utcClock, utcDay, utcParts } from '../../time.ts';
+import { ActiveFilters } from './ActiveFilters.tsx';
 import { groupEvents, searchedDownTo, type FeedRow, type FeedState } from './feed.ts';
 import { FeedStore } from './feedStore.ts';
 import { FeedTable } from './FeedTable.tsx';
@@ -28,13 +39,20 @@ import {
 export function EventsScreen() {
   const api = useApi();
   const cache = useCache();
+  const own = useOwnChanges();
   const { search } = useLocation();
   const filters = useMemo(() => readFilters(search), [search]);
   const feedKey = `feed${writeFilters(filters)}`;
-  const store = cache.entry(feedKey, () => new FeedStore(api, toQuery(filters, serverNow())));
+  const store = cache.entry(feedKey, () => new FeedStore(api, toQuery(filters, serverNow()), own));
   const feed = useSyncExternalStore(store.subscribe, store.snapshot);
   const today = utcDay(useServerNow());
   const table = useRef<HTMLDivElement>(null);
+  // Open again after someone looked at a call and came back.
+  const panel = cache.entry('feed:panel', () => new Map<'open', boolean>());
+  const [open, setOpen] = useState(panel.get('open') ?? false);
+  const filterButton = useRef<HTMLButtonElement>(null);
+  const filterId = useId();
+  const health = useCheck('health', 'health', (read) => api.health(read));
 
   useEffect(() => store.start(), [store]);
 
@@ -74,33 +92,59 @@ export function EventsScreen() {
     navigate(paths.events() + writeFilters(next));
   }
 
+  /** The pressed control goes away with its filter, so focus needs a new place. */
+  function remove(next: Filters) {
+    apply(next);
+    filterButton.current?.focus({ preventScroll: true });
+  }
+
   function showWaiting() {
     store.dispatch({ type: 'show-waiting' });
     window.scrollTo(0, 0);
   }
 
+  const verification = health.data?.evidence.verification;
+  // A filter leaves gaps, and a mismatch makes the mark worthless.
+  const verifiedSeq =
+    filtered || health.error || !verification || verification.status === 'mismatch'
+      ? null
+      : verification.verified_seq;
+  const since = filters.range !== '' && filters.range !== 'custom' ? store.from : undefined;
+
   return (
     <Page
       documentTitle="Events"
       heading="Events"
-      lead={<p>What each agent tried to do, and whether it happened.</p>}
+      actions={
+        <>
+          <Button
+            ref={filterButton}
+            aria-expanded={open}
+            aria-controls={open ? filterId : undefined}
+            onClick={() => {
+              panel.set('open', !open);
+              setOpen(!open);
+            }}
+          >
+            Filter
+          </Button>
+          <Button
+            aria-pressed={feed.paused}
+            onClick={() => {
+              store.dispatch({ type: feed.paused ? 'resume' : 'pause' });
+            }}
+            disabled={feed.phase !== 'ready'}
+          >
+            {feed.paused ? 'Resume updates' : 'Pause updates'}
+          </Button>
+        </>
+      }
     >
-      <FilterBar filters={filters} rows={rows} onChange={apply} />
-      <FeedBar
-        feed={feed}
-        rows={rows}
-        since={filters.range !== '' && filters.range !== 'custom' ? store.from : undefined}
-        onPause={() => {
-          store.dispatch({ type: feed.paused ? 'resume' : 'pause' });
-        }}
-        onReset={
-          filtered
-            ? () => {
-                apply(noFilters);
-              }
-            : undefined
-        }
-      />
+      {open ? <FilterBar id={filterId} filters={filters} rows={rows} onChange={apply} /> : null}
+      <div className="feed-bar">
+        <ActiveFilters filters={filters} onChange={remove} />
+        <Tally feed={feed} rows={rows} since={since} today={today} />
+      </div>
       <Connection feed={feed} />
       {feed.waiting.size > 0 ? (
         <div className="feed-waiting">
@@ -125,7 +169,7 @@ export function EventsScreen() {
             searched={searched}
             end={end}
             onReset={() => {
-              apply(noFilters);
+              remove(noFilters);
             }}
           />
         ) : null}
@@ -136,7 +180,12 @@ export function EventsScreen() {
           </p>
         ) : null}
         {rows.length > 0 ? (
-          <FeedTable rows={rows} today={today} historical={mayHideLaterEvents(filters)} />
+          <FeedTable
+            rows={rows}
+            today={today}
+            historical={mayHideLaterEvents(filters)}
+            verifiedSeq={verifiedSeq}
+          />
         ) : null}
       </div>
       {ready ? (
@@ -152,40 +201,26 @@ export function EventsScreen() {
   );
 }
 
-interface FeedBarProps {
+interface TallyProps {
   feed: FeedState;
   rows: FeedRow[];
   since: string | undefined;
-  onPause: () => void;
-  onReset: (() => void) | undefined;
+  today: string;
 }
 
-function FeedBar({ feed, rows, since, onPause, onReset }: FeedBarProps) {
+function Tally({ feed, rows, since, today }: TallyProps) {
+  if (feed.phase !== 'ready' || rows.length === 0) return null;
   const calls = rows.reduce((count, row) => count + (row.kind === 'call' ? 1 : 0), 0);
   const records = rows.length - calls;
+  const start = since === undefined ? null : utcParts(since);
   return (
-    <div className="feed-bar">
-      <div className="feed-controls">
-        <Button aria-pressed={feed.paused} onClick={onPause} disabled={feed.phase !== 'ready'}>
-          {feed.paused ? 'Resume updates' : 'Pause updates'}
-        </Button>
-        {onReset ? (
-          <Button tone="quiet" onClick={onReset}>
-            Reset filters
-          </Button>
-        ) : null}
-      </div>
-      {feed.phase === 'ready' && rows.length > 0 ? (
-        <p className="feed-count">
-          {calls} {calls === 1 ? 'call' : 'calls'}
-          {records > 0
-            ? ` and ${String(records)} other ${records === 1 ? 'record' : 'records'}`
-            : ''}
-          {feed.nextBeforeSeq === null ? '' : ' so far'}
-          {since ? `, since ${since.slice(11, 19)} UTC` : ''}. Newest first.
-        </p>
-      ) : null}
-    </div>
+    <p className="feed-count">
+      {calls} {calls === 1 ? 'call' : 'calls'}
+      {records > 0 ? ` and ${String(records)} other ${records === 1 ? 'record' : 'records'}` : ''}
+      {feed.nextBeforeSeq === null ? '' : ' so far'}
+      {start ? `, since ${start.day === today ? '' : `${start.date}, `}${start.time} UTC` : ''}.
+      Newest first.
+    </p>
   );
 }
 
@@ -256,6 +291,13 @@ function EmptyFeed({ filtered, searched, end, onReset }: EmptyFeedProps) {
   return (
     <Notice title="No agent has asked for anything yet">
       <p>Aegis records an event as soon as an agent makes a request.</p>
+      {canOpen('overview', me) ? (
+        <p>
+          The overview has the <Link to={paths.overview()}>steps to the first governed call</Link>.
+        </p>
+      ) : (
+        <p>An operator connects a target, registers the agent and publishes a rule for it.</p>
+      )}
       {me.demo ? (
         <p>
           To see one, run the demo agent on the computer that hosts Aegis. The README has the

@@ -1,13 +1,13 @@
-import { memo } from 'react';
+import { Fragment, memo } from 'react';
 import type { EventRow } from '../../api/types.ts';
 import { Decision } from '../../components/Decision.tsx';
-import { Outcome } from '../../components/Outcome.tsx';
+import { AskedTo, AtTarget, InsideAegis } from '../../components/Journey.tsx';
 import { Code, ShortId, Text } from '../../components/Text.tsx';
 import { actorText, eventText, outcomeLabel, reasonText, shortId } from '../../labels.ts';
 import { Link } from '../../router.tsx';
 import { paths } from '../../routes.ts';
 import { utcParts } from '../../time.ts';
-import type { FeedRow } from './feed.ts';
+import { compareSeq, type FeedRow } from './feed.ts';
 
 interface FeedTableProps {
   rows: FeedRow[];
@@ -15,51 +15,75 @@ interface FeedTableProps {
   today: string;
   /** Later events of a call may exist outside the filter. */
   historical: boolean;
+  /** The independent verifier checked everything up to here. */
+  verifiedSeq: string | null;
 }
 
 // The roles repeat what the elements mean because the narrow layout changes
 // their display, which removes table semantics in some browsers.
-export const FeedTable = memo(function FeedTable({ rows, today, historical }: FeedTableProps) {
+export const FeedTable = memo(function FeedTable({
+  rows,
+  today,
+  historical,
+  verifiedSeq,
+}: FeedTableProps) {
+  const mark =
+    verifiedSeq === null
+      ? undefined
+      : rows.find((row) => compareSeq(row.latest.seq, verifiedSeq) <= 0)?.key;
   return (
     <table className="grid feed" role="table">
       <caption className="visually-hidden">Events, newest first</caption>
       <thead role="rowgroup">
         <tr role="row">
-          <th role="columnheader" scope="col" className="num">
+          <th role="columnheader" scope="col" className="cell-seq">
             Seq
           </th>
-          <th role="columnheader" scope="col">
-            Time, UTC
+          <th role="columnheader" scope="col" className="cell-time">
+            Last event, UTC
           </th>
-          <th role="columnheader" scope="col">
+          <th role="columnheader" scope="col" className="cell-agent">
             Agent
           </th>
           <th role="columnheader" scope="col">
-            Tool and resource
+            Asked to
           </th>
-          <th role="columnheader" scope="col">
-            Decision
+          <th role="columnheader" scope="col" className="cell-decision">
+            Inside Aegis
           </th>
-          <th role="columnheader" scope="col">
-            Outcome
+          <th role="columnheader" scope="col" className="cell-outcome">
+            At the target
           </th>
-          <th role="columnheader" scope="col">
+          <th role="columnheader" scope="col" className="cell-id">
             Call ID
           </th>
         </tr>
       </thead>
       <tbody role="rowgroup">
-        {rows.map((row) =>
-          row.kind === 'call' ? (
-            <CallRow key={row.key} row={row} today={today} historical={historical} />
-          ) : (
-            <RecordRow key={row.key} event={row.latest} today={today} />
-          ),
-        )}
+        {rows.map((row) => (
+          <Fragment key={row.key}>
+            {row.key === mark && verifiedSeq !== null ? <VerifiedMark seq={verifiedSeq} /> : null}
+            {row.kind === 'call' ? (
+              <CallRow row={row} today={today} historical={historical} />
+            ) : (
+              <RecordRow event={row.latest} today={today} />
+            )}
+          </Fragment>
+        ))}
       </tbody>
     </table>
   );
 });
+
+function VerifiedMark({ seq }: { seq: string }) {
+  return (
+    <tr role="row" data-kind="mark">
+      <td role="cell" colSpan={7}>
+        From here down, an independent verifier checked everything (up to sequence {seq}).
+      </td>
+    </tr>
+  );
+}
 
 function RowTime({ at, today }: { at: string; today: string }) {
   const parts = utcParts(at);
@@ -72,22 +96,6 @@ function RowTime({ at, today }: { at: string; today: string }) {
   );
 }
 
-/** The code belongs to the fact it explains, so it follows that fact. */
-function Reason({ code }: { code: string | null }) {
-  if (code === null) return null;
-  return (
-    <span className="reason">
-      <Text>{code}</Text>
-    </span>
-  );
-}
-
-function attention(state: string | null): string | undefined {
-  if (state === 'unknown') return 'unknown';
-  if (state === 'pending') return 'review';
-  return undefined;
-}
-
 const CallRow = memo(function CallRow({
   row,
   today,
@@ -98,11 +106,12 @@ const CallRow = memo(function CallRow({
   historical: boolean;
 }) {
   const { latest } = row;
-  const outcome = latest.state === null ? null : outcomeLabel(latest.state, latest.reason);
-  const old = historical && outcome !== null && !outcome.final;
+  const state = latest.state ?? '';
+  // A state that can still change is only true for the sequence it came with.
+  const old = historical && !outcomeLabel(state, latest.reason).final;
   return (
-    <tr role="row" data-kind="call" data-attention={attention(latest.state)}>
-      <td role="cell" className="num cell-seq">
+    <tr role="row" data-kind="call" data-state={old ? undefined : state}>
+      <td role="cell" className="cell-seq">
         {latest.seq}
       </td>
       <td role="cell" className="cell-time">
@@ -113,29 +122,33 @@ const CallRow = memo(function CallRow({
       </td>
       <td role="cell" className="cell-action">
         <Link className="row-link" to={paths.call(row.callId)} focusKey={row.callId}>
-          <Text>{latest.tool ?? latest.kind}</Text>{' '}
-          {latest.resource === null ? null : <Text>{latest.resource}</Text>}
+          <AskedTo tool={latest.tool ?? latest.kind} resource={latest.resource} />
           <span className="visually-hidden">, call {shortId(row.callId)}</span>
         </Link>
       </td>
       <td role="cell" className="cell-decision">
-        {row.decision === null ? (
-          <span className="muted">None</span>
+        {old ? (
+          row.decision === null ? null : (
+            <Decision value={row.reviewed ? 'require_approval' : row.decision} />
+          )
         ) : (
-          <>
-            <Decision value={row.decision} />
-            {latest.state === 'denied' ? <Reason code={latest.reason} /> : null}
-          </>
+          <InsideAegis
+            state={state}
+            reason={latest.reason}
+            decision={row.decision}
+            reviewed={row.reviewed}
+          />
         )}
       </td>
       <td role="cell" className="cell-outcome">
-        {latest.state === null ? (
-          <span className="muted">None</span>
+        {old ? (
+          <div className="journey">
+            <span className="journey-end">Later events may be hidden</span>{' '}
+            <span className="note">as of seq {latest.seq}</span>
+          </div>
         ) : (
-          <Outcome state={latest.state} reason={latest.reason} full={latest.state === 'reconciled'} />
+          <AtTarget state={state} reason={latest.reason} />
         )}
-        {outcome?.form === 'failed' ? <Reason code={latest.reason} /> : null}
-        {old ? <span className="as-of">as of seq {latest.seq}</span> : null}
       </td>
       <td role="cell" className="cell-id">
         <ShortId id={row.callId} />
@@ -151,7 +164,7 @@ const RecordRow = memo(function RecordRow({ event, today }: { event: EventRow; t
     event.kind === 'request.rejected' && event.reason !== null ? reasonText(event.reason) : null;
   return (
     <tr role="row" data-kind="record">
-      <td role="cell" className="num cell-seq">
+      <td role="cell" className="cell-seq">
         {event.seq}
       </td>
       <td role="cell" className="cell-time">
@@ -160,7 +173,7 @@ const RecordRow = memo(function RecordRow({ event, today }: { event: EventRow; t
       <td role="cell" className="cell-agent">
         {event.actor === null ? actorText(event.actor_type) : <Text>{event.actor}</Text>}
       </td>
-      <td role="cell" className="cell-record" colSpan={4}>
+      <td role="cell" className="cell-record" colSpan={2}>
         {text ?? <Code>{event.kind}</Code>}
         {event.kind === 'policy.published' && event.policy_revision !== null ? (
           <>
@@ -173,8 +186,17 @@ const RecordRow = memo(function RecordRow({ event, today }: { event: EventRow; t
           </>
         ) : null}
         {refusal === null ? null : `. ${refusal}`}
-        <Reason code={event.reason} />
+        {event.reason === null ? null : (
+          <>
+            {' '}
+            <span className="note">
+              <Text>{event.reason}</Text>
+            </span>
+          </>
+        )}
       </td>
+      <td role="cell" className="cell-outcome" />
+      <td role="cell" className="cell-id" />
     </tr>
   );
 });
