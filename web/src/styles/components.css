@@ -166,11 +166,6 @@
   text-underline-offset: 0.18em;
 }
 
-.button[aria-pressed='true'] {
-  border-color: var(--ink);
-  box-shadow: inset 0 0 0 1px var(--ink);
-}
-
 .button:disabled,
 .button:disabled:hover,
 .button[aria-disabled='true'],
@@ -519,8 +514,20 @@ fieldset legend {
     display: block;
   }
 
+  /* Nobody sees the headers, but a screen reader still names each column. */
   .grid:not(.latency) thead {
-    display: none;
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .grid:not(.latency) thead :is(tr, th) {
+    display: block;
+    inline-size: auto;
+    padding: 0;
+    border: 0;
   }
 
   .grid:not(.latency) tbody {
@@ -668,8 +675,16 @@ fieldset legend {
     display: none;
   }
 
-  .cell-outcome .journey {
+  .journey {
     flex-wrap: wrap;
+  }
+
+  /* A whole word below the box, instead of pieces of it in what is left beside it. */
+  .journey .decision + .note-kept {
+    flex: 1 0 100%;
+    order: 1;
+    margin-inline: 0;
+    overflow-wrap: normal;
   }
 
   .note-narrow {

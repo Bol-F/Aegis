@@ -413,6 +413,17 @@ test('keeps every page readable with wider letters, words and lines', async ({ p
         () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
       );
       expect.soft(wide, `${path} at ${String(width)} px`).toBe(0);
+      // Text that runs over its neighbour does not make the page wider.
+      const over = await page.evaluate(() =>
+        [...document.querySelectorAll('.ledger-entry')].filter((entry) => {
+          const check = entry.querySelector('.ledger-check')?.getBoundingClientRect();
+          return [...entry.querySelectorAll('.ledger-time > *')].some((part) => {
+            const box = part.getBoundingClientRect();
+            return check !== undefined && box.right > check.left && box.top < check.bottom;
+          });
+        }),
+      );
+      expect.soft(over, `the evidence of ${path} at ${String(width)} px`).toHaveLength(0);
     }
   }
 });

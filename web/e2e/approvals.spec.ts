@@ -549,3 +549,24 @@ test('says what follows if the agent does not come back', async ({ page }) => {
     'If the agent does not come back in time, nothing is sent.',
   );
 });
+
+test('shows the whole target at 400 percent', async ({ page }) => {
+  // 1280 by 1024 pixels at 400 percent, and a narrower window.
+  for (const [width, height] of [
+    [320, 256],
+    [360, 300],
+  ] as const) {
+    await page.setViewportSize({ width, height });
+    if (width === 320) await open(page, 'demo-reviewer', review('pending'));
+    const target = page.locator('.decision-bar-target dd');
+    await expect(target).toHaveText('Lab ticket service');
+    const lines = await target.evaluate((element) => {
+      const range = document.createRange();
+      range.selectNodeContents(element);
+      return new Set([...range.getClientRects()].map((box) => Math.round(box.top))).size;
+    });
+    expect(lines).toBe(1);
+    const bar = await page.locator('.decision-bar').boundingBox();
+    expect(bar?.height).toBeLessThan(height / 2);
+  }
+});

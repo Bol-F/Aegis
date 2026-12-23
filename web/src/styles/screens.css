@@ -1272,9 +1272,9 @@ main {
   }
 
   .ledger-time {
-    grid-auto-flow: column;
-    justify-content: start;
-    gap: var(--space-3);
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 var(--space-3);
     padding-block-end: 0;
   }
 
@@ -1528,7 +1528,7 @@ html:has(.decision-bar) {
 }
 
 /* A phone held sideways is low but wide, so the three facts share one line. */
-@media (height < 26rem) {
+@media (height < 26rem) and (width >= 40rem) {
   .decision-bar {
     grid-template-columns: auto minmax(0, 1fr) auto;
     align-items: center;

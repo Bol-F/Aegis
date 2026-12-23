@@ -368,3 +368,20 @@ test('catches up through many events that do not match', async ({ page }) => {
   await world(page, '/approval/decide', { name: 'pending', vote: 'approve' });
   await expect(page.locator('.feed tbody tr').first()).toContainText('INC-2048');
 });
+
+test('breaks no word of a decision on a phone', async ({ page }) => {
+  for (const width of [320, 360, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    if (width === 320) await open(page, 'demo-operator', '/events');
+    const notes = page.locator('.feed .note-kept').filter({ hasText: /^approved$/ });
+    await expect(notes.first()).toBeVisible();
+    const lines = await notes.evaluateAll((all) =>
+      all.map((element) => {
+        const range = document.createRange();
+        range.selectNodeContents(element);
+        return new Set([...range.getClientRects()].map((box) => Math.round(box.top))).size;
+      }),
+    );
+    expect(lines, `${String(width)} px`).toEqual(lines.map(() => 1));
+  }
+});
