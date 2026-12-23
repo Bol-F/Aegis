@@ -1,0 +1,33 @@
+import { createContext, use } from 'react';
+import type { Approval } from './api/types.ts';
+import { toMillis } from './time.ts';
+
+/** The server lists no more open reviews than this, soonest expiry first. */
+export const OPEN_LIMIT = 100;
+
+/** Shown while the last question got no answer, because an old number may be wrong. */
+export const UNKNOWN_COUNT = '?';
+
+/** The reviews that still wait for a person. */
+export function stillOpen(reviews: readonly Approval[], now: number): Approval[] {
+  return reviews.filter((each) => each.state === 'pending' && toMillis(each.expires_at) > now);
+}
+
+/** Empty if nothing waits. A full list may hide more, so its number has a plus. */
+export function openCount(reviews: readonly Approval[], now: number): string {
+  const open = stillOpen(reviews, now).length;
+  if (reviews.length >= OPEN_LIMIT) return `${String(open)}+`;
+  return open === 0 ? '' : String(open);
+}
+
+/** The text of the browser tab, which is all that a person sees from another tab. */
+export function withCount(title: string, count: string): string {
+  return count === '' ? `${title} · Aegis` : `(${count}) ${title} · Aegis`;
+}
+
+/** How many reviews are open, for everyone who may open the queue. */
+export const ReviewCountContext = createContext('');
+
+export function useReviewCount(): string {
+  return use(ReviewCountContext);
+}

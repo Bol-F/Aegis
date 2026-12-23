@@ -130,7 +130,7 @@ const navigation: NavGroup[] = [
   { label: 'Investigate', items: [{ route: 'events', label: 'Events', path: paths.events() }] },
   {
     label: 'Review',
-    items: [{ route: 'approvals', label: 'Pending reviews', path: paths.approvals() }],
+    items: [{ route: 'approvals', label: 'Reviews', path: paths.approvals() }],
   },
   {
     label: 'Configure',

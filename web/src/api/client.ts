@@ -204,8 +204,8 @@ export class ManagementClient {
 
   // Reviews
 
-  approvals(read?: ReadOptions): Promise<Approval[]> {
-    return this.#items('/api/v1/approvals', read);
+  approvals(state: 'open' | 'decided', read?: ReadOptions): Promise<Approval[]> {
+    return this.#items(`/api/v1/approvals?state=${state}`, read);
   }
 
   approval(approvalId: string, read?: ReadOptions): Promise<Approval> {

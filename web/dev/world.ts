@@ -69,6 +69,12 @@ export const personas: Record<string, Persona> = {
   'demo-developer': { name: 'demo-developer', roles: ['developer'], features: allFeatures },
   'demo-lead': { name: 'demo-lead', roles: ['analyst', 'reviewer'], features: allFeatures },
   'demo-p1': { name: 'demo-analyst', roles: ['analyst'], features: ['events'] },
+  /** An installation without reviews. Its pages ask for no number in the navigation. */
+  'demo-p2': {
+    name: 'demo-operator',
+    roles: ['operator'],
+    features: allFeatures.filter((each) => each !== 'approvals' && each !== 'reconcile'),
+  },
   'demo-empty': { name: 'demo-operator', roles: ['operator'], features: allFeatures, empty: true },
 };
 
@@ -179,9 +185,10 @@ const approved: Step[] = [
   ['approval.granted', 48_000],
 ];
 
+const close = { tool: 'incident.close' as const };
+const review = { ...close, agent: 'resolver-bot', rule: 'review-close' };
+
 function specs(): CallSpec[] {
-  const close = { tool: 'incident.close' as const };
-  const review = { ...close, agent: 'resolver-bot', rule: 'review-close' };
   return [
     {
       ...close,
@@ -909,6 +916,23 @@ export class World {
       this.#addCall(spec, Date.now());
       this.#record('call.denied', Date.now(), idOf(`call:${spec.name}`));
     }
+  }
+
+  /** An agent asks for a change that a person must review. */
+  addReview(name: string): void {
+    const spec: CallSpec = {
+      ...review,
+      name,
+      resource: `INC-${String(7000 + this.approvals.size)}`,
+      agoMs: 0,
+      decision: 'require_approval',
+      state: 'pending',
+      reason: 'approval_required',
+      steps: [['approval.requested', 0]],
+      approval: { state: 'pending' },
+    };
+    this.#addCall(spec, Date.now());
+    this.#record('approval.requested', Date.now(), idOf(`call:${name}`));
   }
 
   touch(record: { etag: string; id: string }): void {

@@ -120,6 +120,17 @@
   font-weight: 700;
 }
 
+/* How many reviews are open. It reads as part of the link. */
+.count {
+  margin-inline-start: 0.4em;
+  padding-inline: 0.45em;
+  border-radius: 1em;
+  background: var(--cover-ink);
+  color: var(--cover);
+  font-size: var(--size-small);
+  font-weight: 700;
+}
+
 .identity {
   display: flex;
   align-items: center;

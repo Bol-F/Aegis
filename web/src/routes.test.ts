@@ -63,10 +63,10 @@ describe('pageOf', () => {
 
 describe('navigation', () => {
   it('follows the role', () => {
-    const all = ['Events', 'Pending reviews', 'Agents', 'Integrations', 'Policies', 'Health'];
+    const all = ['Events', 'Reviews', 'Agents', 'Integrations', 'Policies', 'Health'];
     expect(labels(['analyst'])).toEqual(all);
     expect(labels(['operator'])).toEqual(all);
-    expect(labels(['reviewer'])).toEqual(['Pending reviews']);
+    expect(labels(['reviewer'])).toEqual(['Reviews']);
     expect(labels(['developer'])).toEqual(['Events', 'Agents', 'Integrations']);
     expect(labels([])).toEqual([]);
   });

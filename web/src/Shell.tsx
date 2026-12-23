@@ -4,6 +4,7 @@ import { Button } from './components/Button.tsx';
 import { Text } from './components/Text.tsx';
 import { connectionState, useConnection, useNow } from './connection.ts';
 import { Link } from './router.tsx';
+import { UNKNOWN_COUNT, useReviewCount } from './reviewCount.ts';
 import { navigationFor, type NavItem } from './routes.ts';
 import { useSession } from './session.tsx';
 import { age, utcClock } from './time.ts';
@@ -74,6 +75,7 @@ function Masthead({ me, current }: { me: Me; current: ShellProps['current'] }) {
                     }}
                   >
                     {item.label}
+                    {item.route === 'approvals' ? <ReviewCount /> : null}
                   </Link>
                 </li>
               ))}
@@ -90,6 +92,23 @@ function Masthead({ me, current }: { me: Me; current: ShellProps['current'] }) {
         </div>
       </div>
     </header>
+  );
+}
+
+/** How many requests wait for a person. Nothing is shown if none does. */
+function ReviewCount() {
+  const count = useReviewCount();
+  if (count === '') return null;
+  return (
+    <>
+      {' '}
+      <span className="count">
+        {count}
+        <span className="visually-hidden">
+          {count === UNKNOWN_COUNT ? ', number of open reviews not known' : ' open'}
+        </span>
+      </span>
+    </>
   );
 }
 

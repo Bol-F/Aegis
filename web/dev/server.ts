@@ -2,13 +2,7 @@
 // own world, so browser tests can run side by side without sharing state.
 import { randomUUID } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import type {
-  AgentStatus,
-  EventRow,
-  Health,
-  PolicyDocument,
-  Vote,
-} from '../src/api/types.ts';
+import type { AgentStatus, EventRow, Health, PolicyDocument, Vote } from '../src/api/types.ts';
 import {
   eventRow,
   idOf,
@@ -367,6 +361,9 @@ function control(world: World, path: string, body: Json, endSession: () => void)
       return [204];
     case '/session/end':
       endSession();
+      return [204];
+    case '/approval/request':
+      world.addReview(String(body['name']));
       return [204];
     case '/approval/decide': {
       const vote = body['vote'] as Vote;

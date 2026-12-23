@@ -64,6 +64,11 @@ export class Resource<T> {
     this.#inFlight = null;
   };
 
+  /** Someone stopped using this. Others on the page may still wait for the answer. */
+  release = (): void => {
+    if (this.#listeners.size === 0) this.stop();
+  };
+
   #update(change: Partial<ResourceState<T>>): void {
     this.#state = { ...this.#state, ...change };
     for (const listener of this.#listeners) listener();
@@ -117,7 +122,7 @@ export function useResource<T>(
 
   useEffect(() => {
     void resource.refresh();
-    return resource.stop;
+    return resource.release;
   }, [resource]);
 
   useEffect(() => {

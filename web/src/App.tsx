@@ -20,6 +20,7 @@ import { PoliciesScreen } from './screens/policies/PoliciesScreen.tsx';
 import { PolicyScreen } from './screens/policies/PolicyScreen.tsx';
 import { SignInScreen } from './screens/signin/SignInScreen.tsx';
 import { useSession } from './session.tsx';
+import { ReviewWatch } from './ReviewWatch.tsx';
 import { Shell } from './Shell.tsx';
 
 export function App() {
@@ -46,7 +47,9 @@ export function App() {
       // A new key for each session throws away every piece of component state.
       return (
         <Announcer key={state.id}>
-          <SignedIn me={state.me} draftLost={state.draftLost} />
+          <ReviewWatch>
+            <SignedIn me={state.me} draftLost={state.draftLost} />
+          </ReviewWatch>
         </Announcer>
       );
   }

@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react';
 import type { Approval } from '../../api/types.ts';
 import { LoadError, Loading, Notice, StaleNotice } from '../../components/Notice.tsx';
 import { Outcome } from '../../components/Outcome.tsx';
@@ -6,6 +7,7 @@ import { Text } from '../../components/Text.tsx';
 import { ClockTime, DateTime } from '../../components/Time.tsx';
 import { approvalStateText, toolWords } from '../../labels.ts';
 import { useResource } from '../../resource.ts';
+import { useOpenReviews } from '../../ReviewWatch.tsx';
 import { Link } from '../../router.tsx';
 import { paths } from '../../routes.ts';
 import { useApi, useMe } from '../../session.tsx';
@@ -13,24 +15,43 @@ import { TimeLeft } from './TimeLeft.tsx';
 import { resourceOf } from './vote.ts';
 
 const POLL_MS = 3000;
+const ENDED_POLL_MS = 10_000;
+
+/** The ended reviews, asked again at once when an open one is no longer listed. */
+function useEndedReviews(open: Approval[] | undefined) {
+  const api = useApi();
+  const ended = useResource(
+    'approvals:decided',
+    (read) => api.approvals('decided', read),
+    () => ENDED_POLL_MS,
+  );
+  const known = useRef<Approval[] | undefined>(undefined);
+  const { refresh } = ended;
+  useEffect(() => {
+    const listed = new Set(open?.map((approval) => approval.id));
+    const left = known.current?.some((approval) => !listed.has(approval.id)) ?? false;
+    known.current = open;
+    if (left) void refresh({ background: true });
+  }, [open, refresh]);
+  return ended;
+}
 
 export function ApprovalsScreen() {
-  const api = useApi();
   const me = useMe();
-  const approvals = useResource(
-    'approvals',
-    (read) => api.approvals(read),
-    () => POLL_MS,
-  );
-  const open = approvals.data?.filter((approval) => approval.state === 'pending') ?? [];
-  const decided = approvals.data?.filter((approval) => approval.state !== 'pending') ?? [];
+  const open = useOpenReviews(POLL_MS);
+  const ended = useEndedReviews(open.data);
+  const waiting = open.data?.filter((approval) => approval.state === 'pending') ?? [];
+  // An approval that the agent can still use is decided, but its call goes on.
+  const usable = open.data?.filter((approval) => approval.state !== 'pending') ?? [];
+  const listed = new Set(open.data?.map((approval) => approval.id));
+  const decided = [...usable, ...(ended.data ?? []).filter((approval) => !listed.has(approval.id))];
   const reviewer = me.roles.includes('reviewer');
 
   return (
     <Page
-      documentTitle="Pending reviews"
-      section="Review / Pending"
-      heading="Pending reviews"
+      documentTitle="Reviews"
+      section="Review / Reviews"
+      heading="Reviews"
       lead={
         <p>
           {reviewer
@@ -39,26 +60,33 @@ export function ApprovalsScreen() {
         </p>
       }
     >
-      <StaleNotice error={approvals.data ? approvals.error : null} loadedAt={approvals.loadedAt} />
-      {approvals.data ? (
+      <StaleNotice error={open.data ? open.error : null} loadedAt={open.loadedAt} />
+      {open.data ? (
         <>
-          {open.length === 0 ? (
+          {waiting.length === 0 ? (
             <Notice title="Nothing is waiting for a decision">
               <p>New requests appear here on their own. Each one stays open for a few minutes.</p>
             </Notice>
           ) : (
-            <OpenTable approvals={open} />
+            <OpenTable approvals={waiting} />
           )}
-          {decided.length > 0 ? (
-            <Section title="Ended reviews">
-              <DecidedTable approvals={decided} />
+          {decided.length > 0 || ended.error ? (
+            <Section title="Decided and ended reviews">
+              {ended.error ? (
+                ended.data ? (
+                  <StaleNotice error={ended.error} loadedAt={ended.loadedAt} />
+                ) : (
+                  <LoadError error={ended.error} onRetry={() => void ended.refresh()} />
+                )
+              ) : null}
+              {decided.length > 0 ? <DecidedTable approvals={decided} /> : null}
             </Section>
           ) : null}
         </>
-      ) : approvals.error ? (
-        <LoadError error={approvals.error} onRetry={() => void approvals.refresh()} />
+      ) : open.error ? (
+        <LoadError error={open.error} onRetry={() => void open.refresh()} />
       ) : (
-        <Loading what="pending reviews" />
+        <Loading what="reviews" />
       )}
     </Page>
   );
@@ -146,7 +174,7 @@ function CallOutcome({ approval }: { approval: Approval }) {
 function DecidedTable({ approvals }: { approvals: Approval[] }) {
   return (
     <table className="grid queue decided" role="table">
-      <caption className="visually-hidden">Ended reviews, newest first</caption>
+      <caption className="visually-hidden">Decided and ended reviews, newest first</caption>
       <thead role="rowgroup">
         <tr role="row">
           <th role="columnheader" scope="col">

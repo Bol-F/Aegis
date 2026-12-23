@@ -1,4 +1,5 @@
 import { useEffect, type ReactNode, type Ref } from 'react';
+import { useReviewCount, withCount } from '../reviewCount.ts';
 
 interface PageProps {
   /** Text of the browser tab. Never contains evidence beyond a short ID. */
@@ -20,9 +21,10 @@ export function Page({
   lead,
   children,
 }: PageProps) {
+  const count = useReviewCount();
   useEffect(() => {
-    document.title = `${documentTitle} · Aegis`;
-  }, [documentTitle]);
+    document.title = withCount(documentTitle, count);
+  }, [documentTitle, count]);
 
   return (
     <>

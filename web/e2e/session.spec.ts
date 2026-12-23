@@ -107,6 +107,7 @@ test('clears everything when the session ends', async ({ page, expected }) => {
 });
 
 // These pages do not poll, so nothing else would notice that the session ended.
+// demo-p2 has no reviews, whose number every other operator's page asks for.
 for (const [name, path, text] of [
   ['a finished call', call('denied'), 'INC-1042'],
   ['an agent', agent('triage-bot'), 'triage-bot'],
@@ -114,7 +115,7 @@ for (const [name, path, text] of [
   ['the integrations', '/integrations', 'lab-tickets'],
 ] as const) {
   test(`clears ${name} when the person comes back after the session ended`, async ({ page }) => {
-    await open(page, 'demo-operator', path);
+    await open(page, 'demo-p2', path);
     await expect(page.getByText(text).first()).toBeVisible();
     await world(page, '/session/end');
     await comeBack(page);
@@ -125,7 +126,7 @@ for (const [name, path, text] of [
 
 test('tells the server which requests only a timer caused', async ({ page }) => {
   const sent = record(page);
-  await open(page, 'demo-operator', '/events');
+  await open(page, 'demo-p2', '/events');
   const isPoll = (path: string) => path.includes('after_seq=');
   const polls = () => sent.filter((each) => isPoll(each.path));
   await expect.poll(() => polls().length, { timeout: 10_000 }).toBeGreaterThan(0);
@@ -153,7 +154,7 @@ test('counts opening a page as use, and what its timer asks as none', async ({ p
 
 test('clears a page that does not poll soon after the session ended', async ({ page }) => {
   await page.clock.install();
-  await open(page, 'demo-operator', call('denied'));
+  await open(page, 'demo-p2', call('denied'));
   const sent = record(page);
   await page.clock.fastForward('01:01');
   await expect.poll(() => sent).toEqual([{ path: '/me', background: true }]);
@@ -168,7 +169,7 @@ test('clears a page that does not poll soon after the session ended', async ({ p
 
 test('keeps someone signed in who works on a page that does not poll', async ({ page }) => {
   await page.clock.install();
-  await open(page, 'demo-operator', '/policies/p4?mode=edit');
+  await open(page, 'demo-p2', '/policies/p4?mode=edit');
   await expect(page.getByLabel('Reason code').first()).toBeVisible();
   const sent = record(page);
   const counted = () => sent.filter((each) => !each.background).map((each) => each.path);
@@ -195,7 +196,7 @@ test('keeps someone signed in who works on a page that does not poll', async ({ 
 test('clears the evidence once the session time is over, without a request', async ({ page }) => {
   await page.clock.install();
   await hideServerTime(page);
-  await open(page, 'demo-operator', call('denied'));
+  await open(page, 'demo-p2', call('denied'));
   await page.clock.fastForward('07:55:00');
   await expect(page.getByText('INC-1042').first()).toBeVisible();
   let asked = 0;
@@ -280,7 +281,7 @@ test('clears every tab when one of them learns that the session ended', async ({
   page,
   context,
 }) => {
-  await open(page, 'demo-operator', call('denied'));
+  await open(page, 'demo-p2', call('denied'));
   const other = await context.newPage();
   await other.goto('/events');
   await expect(other.getByRole('table')).toBeVisible();
@@ -324,7 +325,7 @@ test('follows a provider sign-in that replaces the session', async ({ page, cont
 
 test('says "Connected" only while the last answer is recent', async ({ page }) => {
   await page.clock.install();
-  await open(page, 'demo-operator', '/agents');
+  await open(page, 'demo-p2', '/agents');
   const connection = page.locator('.connection');
   await expect(connection).toContainText(/^Connected, last answer \d+ s ago/);
   // The check of the session gets no answer either, as after a long sleep.
@@ -401,14 +402,17 @@ test('signs out again after another tab opened a new session', async ({
   expect((await context.request.get('/api/v1/me')).status()).toBe(401);
 });
 
-const everything = ['Events', 'Pending reviews', 'Agents', 'Integrations', 'Policies', 'Health'];
+// The mock starts with four open reviews.
+const reviews = 'Reviews 4 open';
+const everything = ['Events', reviews, 'Agents', 'Integrations', 'Policies', 'Health'];
 
 for (const [persona, links] of [
   ['demo-analyst', everything],
   ['demo-operator', everything],
-  ['demo-reviewer', ['Pending reviews']],
+  ['demo-reviewer', [reviews]],
   ['demo-developer', ['Events', 'Agents', 'Integrations']],
   ['demo-p1', ['Events']],
+  ['demo-p2', ['Events', 'Agents', 'Integrations', 'Policies', 'Health']],
 ] as const) {
   test(`shows ${persona} only the pages of that role`, async ({ page }) => {
     await open(page, persona, '/');
