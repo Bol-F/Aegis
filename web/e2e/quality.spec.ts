@@ -92,7 +92,10 @@ const screens: Screen[] = [
       await world(page, '/events', { count: 1 });
       await world(page, '/feed/window', { size: 3 });
       await page.goto('/events?decision=deny');
-      await page.locator('.feed-end').getByText(/^Nothing more matched/).waitFor();
+      await page
+        .locator('.feed-end')
+        .getByText(/^Nothing more matched/)
+        .waitFor();
     },
   },
   { name: 'denied call', persona: 'demo-operator', path: call('denied') },
@@ -343,17 +346,22 @@ test('renders hostile labels as text everywhere', async ({ page }) => {
   expect(await page.locator('body').innerText()).not.toContain('\u202E');
 });
 
-test('shows where the keyboard is', async ({ page }) => {
+test('shows where the keyboard is', async ({ page, browserName }) => {
   await open(page, 'demo-operator', '/events');
   await page.keyboard.press('Shift+Tab');
   await page.goto('/events');
   await expect(page.getByRole('table')).toBeVisible();
-  await page.keyboard.press('Tab');
-  await expect(page.getByRole('link', { name: 'Skip to content' })).toBeFocused();
-  await expect(page.getByRole('link', { name: 'Skip to content' })).toBeInViewport();
+  const skip = page.getByRole('link', { name: 'Skip to content' });
+  // Tab stops at no link in WebKit. In Safari that is a setting of the person.
+  if (browserName === 'webkit') await skip.focus();
+  else await page.keyboard.press('Tab');
+  await expect(skip).toBeFocused();
+  await expect(skip).toBeInViewport();
   await page.keyboard.press('Enter');
   await expect(page.locator('#main')).toBeFocused();
-  for (let count = 0; count < 9; count += 1) {
+  // Without links, only the three buttons of the page are left.
+  const stops = browserName === 'webkit' ? 3 : 9;
+  for (let count = 0; count < stops; count += 1) {
     await page.keyboard.press('Tab');
     const visible = await page.evaluate(() => {
       const element = document.activeElement;

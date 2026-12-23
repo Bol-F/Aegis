@@ -125,7 +125,7 @@ test('drops the result of the vote once the agent used the approval', async ({ p
 
 const isFocused = (element: Element) => element === document.activeElement;
 
-test('can be decided with the keyboard alone', async ({ page }) => {
+test('can be decided with the keyboard alone', async ({ page, browserName }) => {
   await open(page, 'demo-reviewer', '/approvals');
   const focused = page.locator(':focus');
   const tabTo = async (text: string | RegExp) => {
@@ -135,7 +135,9 @@ test('can be decided with the keyboard alone', async ({ page }) => {
     }
     throw new Error(`No focus on ${String(text)}`);
   };
-  await tabTo(/INC-2048/);
+  // Tab stops at no link in WebKit. In Safari that is a setting of the person.
+  if (browserName === 'webkit') await page.getByRole('link', { name: 'INC-2048' }).focus();
+  else await tabTo(/INC-2048/);
   await page.keyboard.press('Enter');
   await expect(page.getByRole('heading', { level: 1 })).toBeFocused();
   // Tab enters the group at its first choice, and Space selects it.

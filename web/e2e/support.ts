@@ -3,6 +3,9 @@ import { idOf } from '../dev/world.ts';
 
 export { expect, idOf };
 
+/** What Firefox calls a request that opening another page ended. */
+const FIREFOX_ABORTED = 'status=2152398850';
+
 interface Expected {
   /** Chrome reports each refused request as an error. A test must name them. */
   refusals: (status: number) => void;
@@ -32,7 +35,10 @@ export const test = base.extend<{ expected: Expected }>({
         if (status === '401' && message.location().url.endsWith('/api/v1/me')) return;
         if (status !== undefined && statuses.has(Number(status))) return;
         if (lost && text.includes('net::ERR_')) return;
-        if (broken && text.startsWith('TypeError')) return;
+        // Firefox reports a font that the next page did not wait for.
+        if (text.includes('downloadable font') && text.includes(FIREFOX_ABORTED)) return;
+        // Firefox does not say in the console which error it was.
+        if (broken && /^(TypeError|JSHandle@object)/.test(text)) return;
         problems.push(text);
       });
       await use({
@@ -111,6 +117,14 @@ export function record(page: Page): Sent[] {
     sent.push({ path: pathname.replace('/api/v1', '') + search, background });
   });
   return sent;
+}
+
+/** Moves the pointer. Playwright reports no position on the screen for WebKit, so a key stands in. */
+export async function movePointer(page: Page): Promise<void> {
+  await page.mouse.move(300, 300);
+  await page.mouse.move(340, 320);
+  const webkit = page.context().browser()?.browserType().name() === 'webkit';
+  if (webkit) await page.keyboard.press('Shift');
 }
 
 /** What a person does by switching back to this window. */

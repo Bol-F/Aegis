@@ -196,7 +196,9 @@ test('lists the calls that are in one state now', async ({ page }) => {
     'aria-current',
     'page',
   );
-  const said = await listen(page);
+  const heard = await listen(page);
+  // The first count may still be on its way.
+  const said = async () => (await heard()).filter((text) => text !== '1 call. Oldest first.');
   await world(page, '/call/settle', { name: 'unknown' });
   await expect(page.getByText('No call has an unknown effect')).toBeVisible({ timeout: 10_000 });
   await expect.poll(said).toEqual(['No calls.']);

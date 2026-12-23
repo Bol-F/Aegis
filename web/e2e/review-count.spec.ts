@@ -1,4 +1,4 @@
-import { agent, call, expect, listen, open, record, test, world } from './support.ts';
+import { agent, call, expect, listen, movePointer, open, record, test, world } from './support.ts';
 
 const link = 'nav[aria-label="Main"] a[href="/approvals"]';
 
@@ -18,7 +18,7 @@ test('raises the number when a request arrives while someone is elsewhere', asyn
   await world(page, '/approval/request', { name: 'late' });
   await expect(page).toHaveTitle('(5) Policies · Aegis', { timeout: 10_000 });
   await expect(page.locator(link)).toHaveText('Reviews 5 open');
-  expect(await said()).toEqual(['A new request waits for a review. 5 open.']);
+  await expect.poll(said).toEqual(['A new request waits for a review. 5 open.']);
 
   // A decided review lowers it, and that is nothing to interrupt a person for.
   await world(page, '/approval/decide', { name: 'late', vote: 'reject' });
@@ -72,8 +72,7 @@ test('never counts its own timer as a person', async ({ page }) => {
     asked()
       .slice(1)
       .filter((each) => !each.background).length;
-  await page.mouse.move(300, 300);
-  await page.mouse.move(340, 320);
+  await movePointer(page);
   await expect.poll(counted, { timeout: 10_000 }).toBe(1);
   await expect.poll(() => asked().at(-1)?.background, { timeout: 10_000 }).toBe(true);
 });

@@ -302,9 +302,13 @@
   }
 }
 
+/*
+ * Stacks are flex columns. WebKit measures a grid inside a grid again for each
+ * level, and six levels froze the page of a review.
+ */
 main {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
+  display: flex;
+  flex-direction: column;
   gap: var(--space-5);
   max-inline-size: 104rem;
   padding: var(--space-5) var(--gutter) var(--space-7);
@@ -358,10 +362,9 @@ main {
 }
 
 .section {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
+  display: flex;
+  flex-direction: column;
   gap: var(--space-3);
-  align-content: start;
 }
 
 .section-head {
@@ -643,7 +646,7 @@ main {
   position: sticky;
   inset-block-start: var(--space-2);
   z-index: 1;
-  justify-self: center;
+  align-self: center;
 }
 
 .feed-end {
@@ -849,10 +852,9 @@ main {
 
 .call-columns > div,
 .agent-columns > div {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
+  display: flex;
+  flex-direction: column;
   gap: var(--space-6);
-  align-content: start;
 }
 
 /* Puts the two headings on one line, although only one has a button. */
@@ -1531,10 +1533,9 @@ html:has(.decision-bar) {
 }
 
 .review-columns > div {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
+  display: flex;
+  flex-direction: column;
   gap: var(--space-4);
-  align-content: start;
 }
 
 .facts[data-columns='2'] {
@@ -1916,9 +1917,9 @@ html:has(.decision-bar) {
 }
 
 .health-columns > div {
-  display: grid;
+  display: flex;
+  flex-direction: column;
   gap: var(--space-6);
-  align-content: start;
 }
 
 @media (width >= 48rem) {

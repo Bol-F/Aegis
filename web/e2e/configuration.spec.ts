@@ -43,6 +43,7 @@ test('registers an agent and shows its token once', async ({ page, expected }) =
 test('tells assistive technology inside the dialog that the token was copied', async ({
   page,
   context,
+  browserName,
 }) => {
   // The real clipboard belongs to the person at this computer.
   await page.addInitScript(() => {
@@ -55,6 +56,8 @@ test('tells assistive technology inside the dialog that the token was copied', a
   await expect(page.getByRole('dialog').getByRole('status')).toHaveText('Copied');
 
   // A modal hides everything outside it. The browser's own tree shows the rest.
+  // Only Chromium gives a test that tree.
+  if (browserName !== 'chromium') return;
   const session = await context.newCDPSession(page);
   const { nodes } = await session.send('Accessibility.getFullAXTree');
   const exposed = nodes.filter((node) => !node.ignored);

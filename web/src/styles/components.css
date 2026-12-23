@@ -380,9 +380,8 @@ fieldset legend {
 }
 
 .fact {
-  display: grid;
-  grid-template-columns: var(--fact-label, 10rem) minmax(0, 1fr);
-  gap: var(--space-1) var(--space-3);
+  display: flex;
+  gap: var(--space-3);
   padding-block: 0.45rem;
   border-block-end: 1px solid var(--rule);
 }
@@ -394,12 +393,15 @@ fieldset legend {
 }
 
 .fact dt {
+  flex: none;
+  inline-size: var(--fact-label, 10rem);
   color: var(--ink-soft);
   font-size: var(--size-dense);
   line-height: 1.6;
 }
 
 .fact dd {
+  flex: 1;
   min-inline-size: 0;
 }
 

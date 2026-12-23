@@ -34,3 +34,16 @@ export function useFocusRescue(gone: boolean, target: () => HTMLElement | null) 
     },
   };
 }
+
+/**
+ * Safari does not focus a button or a link that is clicked. Going back and the
+ * rescue above need to know where someone was, so every browser does the same.
+ */
+export function focusWhatIsClicked(): void {
+  const focus = ({ target }: MouseEvent) => {
+    if (!(target instanceof Element)) return;
+    const control = target.closest<HTMLElement>('a[href], button, input, summary');
+    if (control !== document.activeElement) control?.focus({ preventScroll: true });
+  };
+  document.addEventListener('click', focus, { capture: true });
+}

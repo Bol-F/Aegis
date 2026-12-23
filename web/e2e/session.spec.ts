@@ -4,6 +4,7 @@ import {
   comeBack,
   expect,
   hideServerTime,
+  movePointer,
   open,
   record,
   test,
@@ -142,8 +143,7 @@ test('tells the server which requests only a timer caused', async ({ page }) => 
 
   // Someone who reads and moves the pointer uses the session. One poll says so.
   const counted = () => polls().filter((each) => !each.background).length;
-  await page.mouse.move(300, 300);
-  await page.mouse.move(340, 320);
+  await movePointer(page);
   await expect.poll(counted, { timeout: 10_000 }).toBe(1);
   await expect.poll(() => polls().at(-1)?.background, { timeout: 10_000 }).toBe(true);
   await page.keyboard.press('Shift');
@@ -411,15 +411,7 @@ test('signs out again after another tab opened a new session', async ({
 
 // The mock starts with four open reviews.
 const reviews = 'Reviews 4 open';
-const everything = [
-  'Overview',
-  'Events',
-  reviews,
-  'Agents',
-  'Integrations',
-  'Policies',
-  'Health',
-];
+const everything = ['Overview', 'Events', reviews, 'Agents', 'Integrations', 'Policies', 'Health'];
 
 for (const [persona, links] of [
   ['demo-analyst', everything],
