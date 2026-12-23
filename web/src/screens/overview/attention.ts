@@ -3,7 +3,7 @@ import { endsSoon, works } from '../../credentials.ts';
 import { visible } from '../../components/visible.ts';
 import { dispatchText, reasonText, toolSetText, toolWords } from '../../labels.ts';
 import { lookup } from '../../lookup.ts';
-import { OPEN_LIMIT, stillOpen } from '../../reviewCount.ts';
+import { isCut, OPEN_LIMIT, stillOpen } from '../../reviewCount.ts';
 import { paths } from '../../routes.ts';
 import { age, span, toMillis } from '../../time.ts';
 
@@ -102,7 +102,7 @@ export function findNeeds(sources: Sources, me: Person, now: number): Overview {
   ];
   return {
     needs,
-    more: (unknown?.has_more ?? false) || (reviews?.length ?? 0) >= OPEN_LIMIT,
+    more: (unknown?.has_more ?? false) || isCut(reviews ?? []),
     clear: clear.filter((each) => each !== null),
     setup,
   };
@@ -251,11 +251,11 @@ function attempted(call: CallSummary): string {
 function openReviews(all: Approval[], me: Person, now: number): Need[] {
   const open = stillOpen(all, now).sort((a, b) => a.expires_at.localeCompare(b.expires_at));
   const [first] = open;
-  if (!first) return all.length < OPEN_LIMIT ? [] : [cutList(me)];
+  if (!first) return isCut(all) ? [cutList(me)] : [];
   const mine = open.filter((each) => each.can_vote).length;
   const words = toolWords(first.tool);
   const asks = words ? words.verb : `run ${visible(first.tool)} on`;
-  const count = `${String(open.length)}${all.length >= OPEN_LIMIT ? '+' : ''}`;
+  const count = `${String(open.length)}${isCut(all) ? '+' : ''}`;
   return [
     {
       key: 'reviews',
@@ -338,7 +338,7 @@ function credentials(agents: Agent[], me: Person, now: number): Need[] {
         title: `Give ${String(ending.length)} agents a new token`,
         text:
           without === 0
-            ? 'After its token expires, Aegis refuses every call of an agent.'
+            ? 'After a token expires, Aegis refuses every call with it.'
             : `Aegis refuses every call of ${String(without)} of them, because they have no valid credential.`,
         who,
         action: 'List the agents',
@@ -396,13 +396,18 @@ function verifier(health: Health, setup: Setup | null, now: number): Need[] {
 
 function tools({ outdated_integrations: outdated }: Health): Need[] {
   if (outdated.length > MOST_OF_ONE_KIND) {
+    // With an older set the unchanged tools still work.
+    const silent = outdated.filter((each) => each.tool_set !== 'older').length;
     return [
       {
         key: 'integrations',
         tone: 'plain',
         time: { span: 'No limit', words: '' },
         title: `Bring the tools of ${String(outdated.length)} integrations up to date`,
-        text: 'Their new or changed tools stay off until someone runs aegis admin apply.',
+        text:
+          silent === 0
+            ? 'Their new or changed tools stay off until someone runs aegis admin apply.'
+            : `Aegis sends nothing to ${silent === outdated.length ? 'any' : String(silent)} of them until someone runs aegis admin apply.`,
         who: SERVER,
         action: 'List the integrations',
         to: paths.integrations(),

@@ -13,10 +13,15 @@ export function stillOpen(reviews: readonly Approval[], now: number): Approval[]
   return reviews.filter((each) => each.state === 'pending' && toMillis(each.expires_at) > now);
 }
 
+/** True if the server may have more open reviews than it lists. */
+export function isCut(reviews: readonly Approval[]): boolean {
+  return reviews.length >= OPEN_LIMIT;
+}
+
 /** Empty if nothing waits. A full list may hide more, so its number has a plus. */
 export function openCount(reviews: readonly Approval[], now: number): string {
   const open = stillOpen(reviews, now).length;
-  if (reviews.length >= OPEN_LIMIT) return open === 0 ? UNKNOWN_COUNT : `${String(open)}+`;
+  if (isCut(reviews)) return open === 0 ? UNKNOWN_COUNT : `${String(open)}+`;
   return open === 0 ? '' : String(open);
 }
 

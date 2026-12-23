@@ -50,8 +50,9 @@ export function OverviewScreen() {
     me,
     now,
   );
-  // An old answer may still name something to do, but it proves nothing to be fine.
-  const { clear } = findNeeds(
+  // An old answer may still name something to do. It proves nothing to be fine,
+  // and what it names may be settled by now.
+  const { clear, needs: confirmed } = findNeeds(
     {
       health: current(health),
       reviews: current(reviews),
@@ -61,8 +62,9 @@ export function OverviewScreen() {
     me,
     now,
   );
+  const sure = new Set(confirmed.map((need) => need.key));
   const loading = checks.some(({ source }) => source.data === undefined && !source.error);
-  const title = loading ? '' : headline(seen, failed.length === 0);
+  const title = loading ? '' : headline(seen, failed.length > 0 ? sure : null);
   useAnnounceChange(title);
   const place = useListFocus();
 
@@ -76,14 +78,12 @@ export function OverviewScreen() {
   if (checks.every(({ source }) => source.data === undefined || source.data === null)) {
     return (
       <Page documentTitle="Overview" heading="Overview">
-        <div className="focus-region" {...place}>
-          <LoadError
-            error={failed[0]?.source.error}
-            onRetry={() => {
-              for (const { source } of failed) void source.refresh();
-            }}
-          />
-        </div>
+        <LoadError
+          error={failed[0]?.source.error}
+          onRetry={() => {
+            for (const { source } of failed) void source.refresh();
+          }}
+        />
       </Page>
     );
   }
@@ -109,7 +109,7 @@ export function OverviewScreen() {
       {seen.needs.length > 0 ? (
         <ol className="open-items" {...place}>
           {seen.needs.map((need) => (
-            <NeedItem key={need.key} need={need} />
+            <NeedItem key={need.key} need={need} old={!sure.has(need.key)} />
           ))}
         </ol>
       ) : null}
@@ -123,8 +123,10 @@ function current<T>(source: LiveResource<T>): T | undefined {
   return source.error ? undefined : source.data;
 }
 
-function headline({ needs, more, setup }: Overview, complete: boolean): string {
-  const count = needs.length;
+/** `sure` has the lines that a current answer names, if some answer is missing. */
+function headline({ needs, more, setup }: Overview, sure: ReadonlySet<string> | null): string {
+  const complete = sure === null;
+  const count = needs.filter(({ key }) => complete || sure.has(key)).length;
   if (count > 0) {
     const things = count === 1 ? '1 thing needs a person' : `${String(count)} things need a person`;
     return complete && !more ? things : `At least ${things}`;
@@ -153,7 +155,7 @@ function NotChecked({ failed }: { failed: Check[] }) {
 }
 
 /** One line of the open items. The rail on its left carries the time. */
-function NeedItem({ need }: { need: Need }) {
+function NeedItem({ need, old }: { need: Need; old: boolean }) {
   const id = useId();
   return (
     <li data-tone={need.tone}>
@@ -163,6 +165,7 @@ function NeedItem({ need }: { need: Need }) {
       <div className="open-item-body">
         <h2 id={`${id}title`}>{need.title}</h2>
         <p>{need.text}</p>
+        {old ? <p>This could not be checked again. It may be settled by now.</p> : null}
         <p className="open-item-who">{need.who}</p>
       </div>
       <Link

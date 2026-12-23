@@ -37,7 +37,7 @@ export function PublishDialog({
       {changes.length > 0 ? (
         <ChangeEntries changes={changes} />
       ) : (
-        <p>No agent gets a different answer than before.</p>
+        <p>No agent gets a different decision than before.</p>
       )}
       <div className="dialog-actions">
         <Button onClick={onCancel} disabled={busy}>

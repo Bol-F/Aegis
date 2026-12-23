@@ -252,7 +252,7 @@ describe('findNeeds', () => {
     };
     const agents = [
       agent('later', 241),
-      agent('soon', 110),
+      agent('soon', 239),
       agent('never', null),
       agent('ended', -5),
       agent('off', null, { status: 'disabled' }),
@@ -262,7 +262,7 @@ describe('findNeeds', () => {
     expect(found.needs.map((need) => [need.title, need.time.span])).toEqual([
       ['Give never a new token', 'Now'],
       ['Give ended a new token', 'Now'],
-      ['Replace the token of soon', '1 h 50 min'],
+      ['Replace the token of soon', '3 h 59 min'],
     ]);
     expect(found.clear.find((each) => each.label === 'Other credentials')?.text).toBe(
       'The next one expires in 4 h.',
@@ -274,6 +274,11 @@ describe('findNeeds', () => {
     expect(find({ agents }).needs).toMatchObject([
       { title: 'Give 5 agents a new token', time: { span: '1 h' }, to: '/agents' },
     ]);
+    // An MCP client has no such end, so not every call of the agent is refused.
+    const ending = [50, 60, 70, 80, 90].map((left, index) => agent(`b${String(index)}`, left));
+    expect(find({ agents: ending }).needs[0]?.text).toBe(
+      'After a token expires, Aegis refuses every call with it.',
+    );
   });
 
   it('shows how far a new installation is', () => {
@@ -313,18 +318,27 @@ describe('findNeeds', () => {
   });
 
   it('makes one line of many outdated integrations', () => {
-    const outdated = (count: number) =>
+    const outdated = (count: number, unknown = 0) =>
       health({
         outdated_integrations: Array.from({ length: count }, (_, index) => ({
           id: `i${String(index)}`,
           target_label: `Target ${String(index)}`,
-          tool_set: 'older' as const,
+          tool_set: index < unknown ? ('unknown' as const) : ('older' as const),
         })),
       });
     expect(find({ health: outdated(4) }).needs).toHaveLength(4);
     expect(find({ health: outdated(5) }).needs).toMatchObject([
       { title: 'Bring the tools of 5 integrations up to date', to: '/integrations' },
     ]);
+    // With an older set only new tools are off. With an unknown one nothing is sent.
+    const text = (unknown: number) => find({ health: outdated(5, unknown) }).needs[0]?.text;
+    expect(text(0)).toBe(
+      'Their new or changed tools stay off until someone runs aegis admin apply.',
+    );
+    expect(text(2)).toBe('Aegis sends nothing to 2 of them until someone runs aegis admin apply.');
+    expect(text(5)).toBe(
+      'Aegis sends nothing to any of them until someone runs aegis admin apply.',
+    );
   });
 
   it('claims nothing about a source that this person may not read', () => {

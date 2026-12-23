@@ -174,8 +174,9 @@ export function outcomeLabel(state: string, reason: string | null): OutcomeLabel
       lookup(neverSent, reason) ?? {
         form: 'failed',
         track: targetAnswered.includes(reason ?? '') ? 'reached' : 'unconfirmed',
-        short: 'Failed',
-        full: 'Failed',
+        // An unclear write never ends here. It becomes unknown.
+        short: 'Failed, nothing changed',
+        full: 'Failed. Nothing changed.',
         final: true,
       }
     );
@@ -342,7 +343,7 @@ const reasons: Record<string, string> = {
   target_conflict: 'The resource changed after it was reviewed. The target changed nothing.',
   target_response_invalid: 'The target sent an answer that Aegis could not accept.',
   outcome_unknown: 'The request may have reached the target. No reliable answer came back.',
-  interrupted: 'Aegis stopped before the answer arrived.',
+  interrupted: 'Aegis recorded no answer. It stopped, or it could not store the answer.',
   effect_confirmed: 'An operator recorded from a receipt that it happened.',
   no_effect: 'An operator recorded from a receipt that nothing happened.',
   idempotency_mismatch: 'The agent reused a retry key for a different request.',
@@ -473,7 +474,8 @@ export function verificationLabel(verification: Verification): EvidenceLabel {
       };
     case 'partial':
       return {
-        tone: 'warn',
+        // The verifier runs behind by design, so this alone is no warning.
+        tone: 'plain',
         badges: [...through, 'Newer events unverified'],
         explanation: 'The independent verifier has not reached the newest events yet.',
       };

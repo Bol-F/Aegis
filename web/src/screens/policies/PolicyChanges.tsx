@@ -4,14 +4,17 @@ import { Notice } from '../../components/Notice.tsx';
 import { Section } from '../../components/Page.tsx';
 import { Text } from '../../components/Text.tsx';
 
-/** What the draft would change, as the server evaluated it. */
+/** What the draft would change, as the server evaluated it. It compares decisions only. */
 export function PolicyChanges({ preview, revision }: { preview: PolicyPreview; revision: string }) {
   const wider = preview.changes.filter((change) => change.widens).length;
   return (
     <Section title={`What changes from ${revision}`}>
       {preview.changes.length === 0 ? (
         <Notice title="No decision changes">
-          <p>Every agent gets the same answer as before.</p>
+          <p>
+            Every agent gets the same decision as before. A changed reason code may still change
+            what Aegis tells an agent, and this check does not list that.
+          </p>
         </Notice>
       ) : (
         <>

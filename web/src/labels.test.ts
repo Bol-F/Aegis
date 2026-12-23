@@ -81,6 +81,13 @@ describe('the outcome of a call', () => {
     expect(new Set(forms).size).toBe(forms.length);
   });
 
+  it('says of a failed call that nothing changed', () => {
+    for (const reason of ['target_rejected', 'target_conflict', 'target_timeout']) {
+      expect(outcomeLabel('failed', reason).short).toBe('Failed, nothing changed');
+      expect(outcomeLabel('failed', reason).full).toBe('Failed. Nothing changed.');
+    }
+  });
+
   it('does not show a failure at the target for a call that was never sent', () => {
     expect(outcomeLabel('failed', 'dispatch_expired')).toMatchObject({
       form: 'stopped',

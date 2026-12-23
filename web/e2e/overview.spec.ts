@@ -114,6 +114,21 @@ test('keeps an old line but admits that there may be more', async ({ page, expec
   await expect(page.getByText(/^No mismatch/)).toHaveCount(0);
 });
 
+test('counts no line that may be settled by now', async ({ page, expected }) => {
+  expected.lostRequests();
+  await open(page, 'demo-operator', '/overview');
+  await expect(page.locator(items)).toHaveCount(2);
+  await page.route('**/api/v1/calls?*', (route) => route.abort());
+  await world(page, '/call/settle', { name: 'unknown' });
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText(
+    'At least 1 thing needs a person',
+    { timeout: 15_000 },
+  );
+  await expect(page.locator(items).first()).toContainText('INC-1987');
+  await expect(page.locator(items).first()).toContainText('It may be settled by now.');
+  await expect(page.locator(items).last()).not.toContainText('It may be settled by now.');
+});
+
 for (const [what, address, persona] of [
   ['Dispatch, evidence and integrations', '**/api/v1/health', 'demo-p2'],
   ['Unknown effects', '**/api/v1/calls?*', 'demo-p2'],

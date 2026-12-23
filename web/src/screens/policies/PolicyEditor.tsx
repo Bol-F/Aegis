@@ -138,7 +138,7 @@ function EditorForm({ base, intent, agents, integrations }: EditorFormProps) {
   const [confirming, setConfirming] = useState(false);
   const [failure, setFailure] = useState<unknown>(null);
   const [overtaken, setOvertaken] = useState(false);
-  const [lost, setLost] = useState(false);
+  const [lost, setLost] = useState<'not active' | 'not checked' | null>(null);
   /** Counts the results that the person should read next. */
   const [results, setResults] = useState(0);
   const publishButton = useRef<HTMLButtonElement>(null);
@@ -161,7 +161,7 @@ function EditorForm({ base, intent, agents, integrations }: EditorFormProps) {
     setDrafts(next);
     setProblems(null);
     setFailure(null);
-    setLost(false);
+    setLost(null);
     // Leaving the page must not lose the draft, so every change is kept.
     const edited = documentOf(base.document.id, next);
     if (fingerprint(edited) === fingerprint(base.document)) store.discard(base.revision, intent);
@@ -184,7 +184,7 @@ function EditorForm({ base, intent, agents, integrations }: EditorFormProps) {
   async function runPreview() {
     setFailure(null);
     setOvertaken(false);
-    setLost(false);
+    setLost(null);
     const local = localProblems(document);
     if (local.length > 0) {
       setPreview(null);
@@ -250,11 +250,11 @@ function EditorForm({ base, intent, agents, integrations }: EditorFormProps) {
         published(active);
         return;
       }
+      setLost('not active');
     } catch {
-      // Still unknown. The message below says so.
+      setLost('not checked');
     }
     setPreview(null);
-    setLost(true);
   }
 
   return (
@@ -273,8 +273,10 @@ function EditorForm({ base, intent, agents, integrations }: EditorFormProps) {
         {lost ? (
           <Notice tone="warn" title="The answer was lost" role="alert">
             <p>
-              Aegis does not show your draft as active. It may still arrive. Look at the list of
-              policies before you publish again.
+              {lost === 'not active'
+                ? 'Aegis does not show your draft as active. It may still arrive.'
+                : 'Your draft may be active now, and that could not be checked.'}{' '}
+              Look at the list of policies before you publish again.
             </p>
           </Notice>
         ) : null}
