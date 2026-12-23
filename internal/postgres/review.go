@@ -131,13 +131,16 @@ func (s ManageStore) LedgerPosition(ctx context.Context) (seq int64, now time.Ti
 
 // InReviewTx runs a vote, a reconciliation or a checkpoint with its evidence.
 func (s ManageStore) InReviewTx(ctx context.Context, fn func(context.Context, ports.ReviewTx) error) error {
-	return s.tx(ctx, func(ctx context.Context, tx pgx.Tx) error { return fn(ctx, &reviewTx{ledger{tx}}) })
+	return s.tx(ctx, func(ctx context.Context, tx pgx.Tx) error { return fn(ctx, &reviewTx{ledger{tx}, s.known}) })
 }
 
-type reviewTx struct{ ledger }
+type reviewTx struct {
+	ledger
+	known int
+}
 
 func (t *reviewTx) LockConfig(ctx context.Context) (model.Config, error) {
-	return lockConfigShared(ctx, t)
+	return lockConfigShared(ctx, t, t.known)
 }
 
 func (t *reviewTx) LockReview(ctx context.Context, id uuid.UUID) (model.Call, ports.Review, error) {

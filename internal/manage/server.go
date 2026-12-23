@@ -217,7 +217,9 @@ func (s *Server) fail(w http.ResponseWriter, r *http.Request, err error) {
 		wire.Fail(w, http.StatusServiceUnavailable, model.ReasonOverloaded)
 	default:
 		wire.StorageFailed(r.Context(), s.metrics)
-		if !wire.ClientGone(r.Context()) {
+		if errors.Is(err, ports.ErrSchema) {
+			s.log.Error("this binary does not fit the database schema", "error", err.Error(), "request_id", wire.RequestID(r.Context()))
+		} else if !wire.ClientGone(r.Context()) {
 			s.log.Warn("management storage failure", "request_id", wire.RequestID(r.Context()))
 		}
 		wire.Fail(w, http.StatusServiceUnavailable, model.ReasonStorageUnavailable)

@@ -217,13 +217,14 @@ func build(ctx context.Context, c Config, log *slog.Logger) (*app, error) {
 
 // checkState compares the database with this process. It also serves readyz.
 func checkState(ctx context.Context, c Config, store postgres.ManageStore, enforceDB *postgres.DB, schema int, bindingID string, registry *rules.Registry) error {
+	if err := store.CheckSchema(ctx, schema); err != nil {
+		return err
+	}
 	state, err := store.ServingState(ctx)
 	if err != nil {
 		return errors.New("the database has no usable tenant, schema or active policy")
 	}
 	switch {
-	case state.SchemaVersion != schema:
-		return fmt.Errorf("the database schema is version %d and this binary needs %d", state.SchemaVersion, schema)
 	case state.TenantSlug != c.TenantSlug:
 		return errors.New("the configured tenant does not match the database")
 	case state.BindingKeyID != bindingID:

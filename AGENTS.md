@@ -53,4 +53,4 @@ Go 1.27.5, Node 24 with pnpm 12, and Docker with Compose are required. The datab
 - Run locally — `deploy/lab.ps1 up`, then `demo`, `isolation`, `verify`, `load` or `down`. `reset` deletes the lab.
 - Test — `go test ./...`, and in `web/` `pnpm install --frozen-lockfile`, `pnpm run check` and `pnpm run test:e2e`.
 - Boundary checks — `go test ./tests/boundaries`
-- Migrations — add the next numbered file in `migrations/`. `aegis migrate` applies it once. Never edit a released file.
+- Migrations — add the next numbered file in `migrations/`. `aegis migrate` applies it once. State `-- aegis:compatible-from N` if a binary that knows only version N still works afterwards. Never edit a released file.

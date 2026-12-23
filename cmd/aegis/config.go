@@ -16,6 +16,7 @@ import (
 	"github.com/Bol-F/Aegis/internal/connectors"
 	"github.com/Bol-F/Aegis/internal/postgres"
 	"github.com/Bol-F/Aegis/internal/strict"
+	"github.com/Bol-F/Aegis/migrations"
 )
 
 // Config is the operator-owned process configuration. It names secret files
@@ -266,8 +267,17 @@ func (c *Config) open(ctx context.Context, role, passwordFile string, conns int3
 	if err != nil {
 		return nil, err
 	}
-	return postgres.Open(ctx, postgres.Options{Host: c.Database.Host, Port: c.Database.Port, Database: c.Database.Name,
+	all, err := postgres.LoadMigrations(migrations.Files)
+	if err != nil {
+		return nil, err
+	}
+	db, err := postgres.Open(ctx, postgres.Options{Host: c.Database.Host, Port: c.Database.Port, Database: c.Database.Name,
 		SSLMode: c.Database.SSLMode, RootCert: c.Database.RootCert, User: role, Password: password, MaxConns: conns, Timeout: timeout}, c.TenantID)
+	if err != nil {
+		return nil, err
+	}
+	db.Knows(len(all))
+	return db, nil
 }
 
 func (c *Config) catalog() (*connectors.Catalog, error) {

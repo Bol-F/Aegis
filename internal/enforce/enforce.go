@@ -334,6 +334,9 @@ func (s *Service) storageReason(ctx context.Context, request uuid.UUID, err erro
 		s.log.Error("commit outcome uncertain", "request_id", request)
 	case errors.Is(err, ports.ErrUnavailable) && errors.Is(ctx.Err(), context.Canceled):
 		// The caller left before anything was committed. The database is fine.
+	case errors.Is(err, ports.ErrSchema):
+		s.metrics.Count(telemetry.StorageUnavailable)
+		s.log.Error("this binary does not fit the database schema", "error", err.Error(), "request_id", request)
 	case errors.Is(err, ports.ErrUnavailable):
 		s.metrics.Count(telemetry.StorageUnavailable)
 		s.log.Warn("storage unavailable", "request_id", request)

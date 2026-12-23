@@ -17,6 +17,8 @@ var (
 	// ErrUnavailable means that storage could not complete the operation.
 	// Nothing was committed.
 	ErrUnavailable = errors.New("storage unavailable")
+	// ErrSchema means that this binary and the database schema do not fit.
+	ErrSchema = errors.New("incompatible schema")
 	// ErrCommitUncertain means that the outcome of a commit is not known.
 	ErrCommitUncertain = errors.New("commit outcome uncertain")
 	// ErrBusy means that no storage connection became free in time.

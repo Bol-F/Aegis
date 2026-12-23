@@ -32,21 +32,36 @@ func (s EnforceStore) AgentCredential(ctx context.Context, keyID string) (ports.
 
 // InTx runs an admission transaction.
 func (s EnforceStore) InTx(ctx context.Context, fn func(context.Context, ports.EnforceTx) error) error {
-	return s.tx(ctx, func(ctx context.Context, tx pgx.Tx) error { return fn(ctx, &enforceTx{ledger{tx}}) })
+	return s.tx(ctx, func(ctx context.Context, tx pgx.Tx) error { return fn(ctx, &enforceTx{ledger{tx}, s.known}) })
 }
 
-type enforceTx struct{ ledger }
+type enforceTx struct {
+	ledger
+	known int
+}
 
 func (t *enforceTx) LockConfig(ctx context.Context) (model.Config, error) {
-	return lockConfigShared(ctx, t)
+	return lockConfigShared(ctx, t, t.known)
 }
 
-func lockConfigShared(ctx context.Context, tx pgx.Tx) (model.Config, error) {
+// lockConfigShared also refuses a schema that does not fit this binary. That is
+// a statement of its own, because only a later statement sees what was
+// committed while this one waited for the lock.
+func lockConfigShared(ctx context.Context, tx pgx.Tx, known int) (model.Config, error) {
 	var c model.Config
 	var active *int
 	var seq *int64
-	err := tx.QueryRow(ctx, `SELECT generation, active_policy_revision, binding_key_id, database_time, frozen_at, checkpoint_seq, checkpoint_at FROM aegis.lock_config_shared()`).
-		Scan(&c.Generation, &active, &c.BindingKeyID, &c.DatabaseTime, &c.FrozenAt, &seq, &c.CheckpointAt)
+	var have, least int
+	b := &pgx.Batch{}
+	b.Queue(`SELECT generation, active_policy_revision, binding_key_id, database_time, frozen_at, checkpoint_seq, checkpoint_at FROM aegis.lock_config_shared()`).
+		QueryRow(func(row pgx.Row) error {
+			return row.Scan(&c.Generation, &active, &c.BindingKeyID, &c.DatabaseTime, &c.FrozenAt, &seq, &c.CheckpointAt)
+		})
+	b.Queue(`SELECT `+schemaState, known).QueryRow(func(row pgx.Row) error { return row.Scan(&have, &least) })
+	err := tx.SendBatch(ctx, b).Close()
+	if err == nil {
+		err = unusable(Supports(known, have, least))
+	}
 	if active != nil {
 		c.ActiveRevision = *active
 	}
