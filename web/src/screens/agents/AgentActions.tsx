@@ -1,4 +1,4 @@
-import { useState, type RefObject, type SubmitEvent } from 'react';
+import { useEffect, useRef, useState, type RefObject, type SubmitEvent } from 'react';
 import { flushSync } from 'react-dom';
 import { isUncertain, statusOf } from '../../api/errors.ts';
 import type { Agent, IssuedCredential } from '../../api/types.ts';
@@ -6,7 +6,7 @@ import { useAnnounce } from '../../components/Announcer.tsx';
 import { Button } from '../../components/Button.tsx';
 import { Dialog } from '../../components/Dialog.tsx';
 import { InputField, SelectField } from '../../components/Field.tsx';
-import { focusFirstError } from '../../components/focus.ts';
+import { focusFirstError, holdFocus } from '../../components/focus.ts';
 import { ActionError, LoadError, Loading, Notice } from '../../components/Notice.tsx';
 import { Text } from '../../components/Text.tsx';
 import { visible } from '../../components/visible.ts';
@@ -40,21 +40,34 @@ function useAgentChange({ agent, reread }: Pick<ActionProps, 'agent' | 'reread'>
   const [asked, setAsked] = useState(agent);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<Failure | null>(null);
+  /** After a lost answer the change can still arrive, and then the page shows it. */
+  const awaited = useRef<((now: Agent) => boolean) | null>(null);
+
+  useEffect(() => {
+    if (awaited.current?.(agent)) awaited.current = null;
+  }, [agent]);
 
   async function run(
     change: (asked: Agent) => Promise<void>,
     /** Looks for the change in the agent, if it can be seen there. */
     found: (now: Agent) => boolean = () => false,
   ) {
+    const giveBack = holdFocus();
     setBusy(true);
     setFailure(null);
+    awaited.current = null;
     try {
       await change(asked);
     } catch (error) {
       const now = isUncertain(error) || statusOf(error) === 412 ? await reread() : undefined;
       if (now && found(now)) return;
-      if (now) setAsked(now);
-      setFailure({ error, checked: now !== undefined });
+      if (isUncertain(error)) awaited.current = found;
+      flushSync(() => {
+        if (now) setAsked(now);
+        setFailure({ error, checked: now !== undefined });
+        setBusy(false);
+      });
+      giveBack();
     } finally {
       setBusy(false);
     }
@@ -163,15 +176,9 @@ export function RotateCredential({
 
 export function ChangeStatus({ agent, returnFocus, onRecord, reread, onClose }: ActionProps) {
   const api = useApi();
-  const announce = useAnnounce();
   const { asked, busy, failure, run } = useAgentChange({ agent, reread });
   const disabling = asked.status === 'active';
   const wanted = disabling ? 'disabled' : 'active';
-
-  function done() {
-    announce(disabling ? 'Agent disabled.' : 'Agent enabled.');
-    onClose();
-  }
 
   return (
     <Dialog
@@ -204,11 +211,11 @@ export function ChangeStatus({ agent, returnFocus, onRecord, reread, onClose }: 
             void run(
               async ({ id, etag }) => {
                 onRecord(await api.updateAgent(id, etag, { status: wanted }));
-                done();
+                onClose();
               },
               (now) => {
                 if (now.status !== wanted) return false;
-                done();
+                onClose();
                 return true;
               },
             )

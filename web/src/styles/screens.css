@@ -131,13 +131,13 @@
   font-weight: 400;
 }
 
-.connection[data-state='lost'] .connection-state {
+.connection:is([data-state='lost'], [data-state='fault']) .connection-state {
   padding-inline: 0.5em;
   background: var(--alarm);
   color: var(--on-alarm);
 }
 
-.connection[data-state='lost'] .connection-age {
+.connection:is([data-state='lost'], [data-state='fault']) .connection-age {
   color: inherit;
 }
 

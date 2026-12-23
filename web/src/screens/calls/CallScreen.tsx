@@ -17,7 +17,12 @@ import { BackLink, Link } from '../../router.tsx';
 import { canOpen, homePath, paths } from '../../routes.ts';
 import { useApi, useMe } from '../../session.tsx';
 import { PassageView } from './PassageView.tsx';
-import { OwnRecord, ReconcileForm, type OwnAttempt } from './ReconcileForm.tsx';
+import {
+  OwnRecord,
+  ReconcileForm,
+  type OwnAttempt,
+  type ReconcileFormProps,
+} from './ReconcileForm.tsx';
 
 const POLL_MS = 2000;
 
@@ -70,7 +75,7 @@ export function CallScreen({ id }: { id: string }) {
           </p>
         </Notice>
       ) : null}
-      <NextStep call={data} onChanged={call.replace} />
+      <NextStep call={data} onChanged={call.replace} reread={call.reread} />
       <PassageView call={data} />
       <div className="call-columns">
         <EvidenceLedger call={data} />
@@ -92,13 +97,7 @@ function Answer({ call }: { call: CallDetail }) {
 }
 
 /** What someone has to do before this call can go on, and who. */
-function NextStep({
-  call,
-  onChanged,
-}: {
-  call: CallDetail;
-  onChanged: (call: CallDetail) => void;
-}) {
+function NextStep({ call, onChanged, reread }: Omit<ReconcileFormProps, 'onAttempt'>) {
   const me = useMe();
   // Kept here, because the form goes away when someone else settles the call.
   const [attempt, setAttempt] = useState<OwnAttempt | null>(null);
@@ -120,7 +119,12 @@ function NextStep({
             </p>
           </Notice>
           {settle ? (
-            <ReconcileForm call={call} onChanged={onChanged} onSettled={setAttempt} />
+            <ReconcileForm
+              call={call}
+              onChanged={onChanged}
+              reread={reread}
+              onAttempt={setAttempt}
+            />
           ) : (
             <p>
               <strong>Needs an operator.</strong> An operator finds the receipt at the target and

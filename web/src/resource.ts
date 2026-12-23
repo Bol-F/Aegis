@@ -8,7 +8,7 @@ export interface ResourceState<T> {
   loading: boolean;
   /** Browser time of the last success. */
   loadedAt: number | null;
-  /** Browser time when the read that is running started. */
+  /** Browser time since when this waits for an answer, or null if it does not. */
   askedAt: number | null;
 }
 
@@ -43,7 +43,8 @@ export class Resource<T> {
   refresh = ({ background, opening }: Parameters<Refresh>[0] = {}): Promise<T | undefined> => {
     if (this.#inFlight) return this.#inFlight.done;
     const controller = new AbortController();
-    this.#update({ loading: true, askedAt: Date.now() });
+    // A read that starts anew does not make the wait any shorter.
+    this.#update({ loading: true, askedAt: this.#state.askedAt ?? Date.now() });
     const done = this.#load({ signal: controller.signal, background, opening }).then(
       (data) => {
         if (controller.signal.aborted) return undefined;
@@ -67,9 +68,9 @@ export class Resource<T> {
    * What Aegis has from now on, or `undefined` if it did not say. A read that is
    * already running may have seen the time before a change, so it does not count.
    */
-  reread = (): Promise<T | undefined> => {
+  reread = (read?: Parameters<Refresh>[0]): Promise<T | undefined> => {
     this.stop();
-    return this.refresh();
+    return this.refresh(read);
   };
 
   /** Stores a newer value and drops a read that started before it. */
@@ -85,7 +86,9 @@ export class Resource<T> {
 
   /** Someone stopped using this. Others on the page may still wait for the answer. */
   release = (): void => {
-    if (this.#listeners.size === 0) this.stop();
+    if (this.#listeners.size > 0) return;
+    this.stop();
+    this.#update({ askedAt: null });
   };
 
   #loaded(data: T): void {
@@ -132,7 +135,7 @@ export function useCache(): SessionCache {
 
 export interface LiveResource<T> extends ResourceState<T> {
   refresh: Refresh;
-  reread: () => Promise<T | undefined>;
+  reread: (read?: Parameters<Refresh>[0]) => Promise<T | undefined>;
   replace: (data: T) => void;
 }
 

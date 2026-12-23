@@ -51,7 +51,7 @@ describe('time', () => {
 });
 
 describe('connection', () => {
-  const answered = { lastAnswerAt: 100_000, lost: false, clockOffset: 0 };
+  const answered = { lastAnswerAt: 100_000, lost: false, fault: false, clockOffset: 0 };
 
   it('claims a connection only while the last answer is recent', () => {
     expect(connectionState(answered, 100_000)).toBe('connected');
@@ -64,6 +64,10 @@ describe('connection', () => {
   it('says that nothing answers, however short that is', () => {
     expect(connectionState({ ...answered, lost: true }, 100_000)).toBe('lost');
     expect(connectionState({ ...answered, lastAnswerAt: null }, 100_000)).toBe('quiet');
+  });
+
+  it('tells a fault of Aegis from a lost connection', () => {
+    expect(connectionState({ ...answered, fault: true }, 100_000)).toBe('fault');
   });
 });
 

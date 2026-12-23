@@ -194,7 +194,10 @@ for (const [status, reason, title, header] of [
   [400, 'invalid_request', 'Updates stopped', 'Connected'],
   [403, 'forbidden', 'Updates stopped', 'Connected'],
   [429, 'rate_limited', 'Updates stopped', 'Connected'],
-  [503, 'storage_unavailable', 'Connection lost', 'No connection'],
+  // Aegis itself said this, so the connection to it works.
+  [503, 'storage_unavailable', 'Updates stopped', 'Aegis has a fault'],
+  // Something between this page and Aegis said this.
+  [502, null, 'Connection lost', 'No connection'],
 ] as const) {
   test(`says "${title}" when an update is answered with ${String(status)}`, async ({
     page,
@@ -377,7 +380,7 @@ test('claims no recovery when a new filter fails as well', async ({ page, expect
   await page.route('**/api/v1/events?*', (route) =>
     route.fulfill({ json: { reason: 'storage_unavailable' }, status: 503 }),
   );
-  await expect(page.getByText('Connection lost. These rows are frozen.')).toBeVisible();
+  await expect(page.getByText('Updates stopped. These rows are frozen.')).toBeVisible();
   await page.getByLabel('Decision').selectOption('deny');
   await expect(page.getByRole('button', { name: 'Try again' })).toBeVisible();
   expect((await said()).join(' ')).not.toContain('Updates work again');
@@ -422,12 +425,28 @@ test('says that the filter does not know every agent and tool', async ({ page, e
   }
   await page.getByRole('button', { name: 'Filter', exact: true }).click();
   const filter = page.getByRole('search');
-  await expect(filter).toContainText('Not every agent and tool could be listed.');
+  await expect(filter).toContainText(
+    'could not list every agent and tool, so a choice may be missing',
+  );
   await page.unroute('**/api/v1/agents');
   await page.unroute('**/api/v1/integrations');
   await filter.getByRole('button', { name: 'Try again' }).click();
-  await expect(filter).not.toContainText('could be listed');
+  await expect(filter).not.toContainText('could not list');
   await expect(page.locator('body')).not.toBeFocused();
+});
+
+test('says that the choices of the filter may be old', async ({ page, expected }) => {
+  expected.refusals(503);
+  await open(page, 'demo-p2', '/agents');
+  await expect(page.getByText('retired-bot')).toBeVisible();
+  await page.route('**/api/v1/agents', (route) =>
+    route.fulfill({ json: { reason: 'storage_unavailable' }, status: 503 }),
+  );
+  await page.getByRole('link', { name: 'Events' }).click();
+  await page.getByRole('button', { name: 'Filter', exact: true }).click();
+  const filter = page.getByRole('search');
+  await expect(filter.getByLabel('Agent')).toContainText('retired-bot');
+  await expect(filter).toContainText('could not list every agent, so a choice may be missing');
 });
 
 test('leads to a search that it cannot use', async ({ page }) => {

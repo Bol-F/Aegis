@@ -6,6 +6,7 @@ import { useListFocus } from '../../components/focus.ts';
 import { LoadError, Loading, Notice } from '../../components/Notice.tsx';
 import { Page, Section } from '../../components/Page.tsx';
 import { useConnection, useNow, useServerNow } from '../../connection.ts';
+import { isLate, LATE } from '../../late.ts';
 import type { LiveResource, ResourceState } from '../../resource.ts';
 import { Link } from '../../router.tsx';
 import { useApi, useMe } from '../../session.tsx';
@@ -24,6 +25,7 @@ export function OverviewScreen() {
   const api = useApi();
   const me = useMe();
   const now = useServerNow();
+  const localNow = useNow();
   const { clockOffset } = useConnection();
   const health = useCheck('health', 'health', (read) => api.health(read));
   // The number in the navigation asks for these all the time.
@@ -44,7 +46,8 @@ export function OverviewScreen() {
     { what: 'Unknown effects', source: unknown },
     { what: 'Credentials', source: agents },
   ];
-  const failed = checks.filter(({ source }) => source.error);
+  const isCurrent = (source: ResourceState<unknown>) => !source.error && !isLate(source, localNow);
+  const failed = checks.filter(({ source }) => !isCurrent(source));
   const seen = findNeeds(
     { health: health.data, reviews: reviews.data, unknown: unknown.data, agents: agents.data },
     me,
@@ -54,10 +57,10 @@ export function OverviewScreen() {
   // and what it names may be settled by now.
   const { clear, needs: confirmed } = findNeeds(
     {
-      health: current(health),
-      reviews: current(reviews),
-      unknown: current(unknown),
-      agents: current(agents),
+      health: isCurrent(health) ? health.data : undefined,
+      reviews: isCurrent(reviews) ? reviews.data : undefined,
+      unknown: isCurrent(unknown) ? unknown.data : undefined,
+      agents: isCurrent(agents) ? agents.data : undefined,
     },
     me,
     now,
@@ -67,6 +70,7 @@ export function OverviewScreen() {
   const title = loading ? '' : headline(seen, failed.length > 0 ? sure : null);
   useAnnounceChange(title);
   const place = useListFocus();
+  const clearPlace = useListFocus();
 
   if (loading) {
     return (
@@ -89,7 +93,7 @@ export function OverviewScreen() {
   }
 
   const times = checks.flatMap(({ source }) =>
-    source.error || source.data === null || source.loadedAt === null ? [] : [source.loadedAt],
+    !isCurrent(source) || source.data === null || source.loadedAt === null ? [] : [source.loadedAt],
   );
   return (
     <Page
@@ -99,8 +103,8 @@ export function OverviewScreen() {
         times.length === 0 ? null : (
           <p className="muted">
             {seen.needs.length > 1 ? 'Most urgent first. ' : ''}Checked at{' '}
-            {utcClock(Math.min(...times) + clockOffset)} UTC, and again every {CHECK_MS / 1000}{' '}
-            seconds.
+            {utcClock(Math.min(...times) + clockOffset)} UTC
+            {failed.length > 0 ? '.' : `, and again every ${String(CHECK_MS / 1000)} seconds.`}
           </p>
         )
       }
@@ -114,13 +118,11 @@ export function OverviewScreen() {
         </ol>
       ) : null}
       {seen.setup ? <FirstSteps setup={seen.setup} /> : null}
-      {clear.length > 0 ? <ClearList items={clear} /> : null}
+      <div className="focus-region" {...clearPlace}>
+        {clear.length > 0 ? <ClearList items={clear} /> : null}
+      </div>
     </Page>
   );
-}
-
-function current<T>(source: LiveResource<T>): T | undefined {
-  return source.error ? undefined : source.data;
 }
 
 /** `sure` has the lines that a current answer names, if some answer is missing. */
@@ -143,7 +145,7 @@ function NotChecked({ failed }: { failed: Check[] }) {
       <ul className="stack-tight">
         {failed.map(({ what, source }) => (
           <li key={what}>
-            {what}: {describeError(source.error).title}.{' '}
+            {what}: {source.error ? describeError(source.error).title : LATE}.{' '}
             {source.loadedAt === null
               ? 'Not checked yet.'
               : `Last checked at ${utcClock(source.loadedAt + clockOffset)} UTC, ${age(now - source.loadedAt)} ago.`}

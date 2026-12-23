@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import type { Policy, PolicyLabels, PolicyRule } from '../../api/types.ts';
 import { CHECK_MS } from '../../check.ts';
+import { useAnnounceChange } from '../../components/Announcer.tsx';
 import { Decision } from '../../components/Decision.tsx';
 import { Fact, Facts } from '../../components/Facts.tsx';
 import { InputField, SelectField } from '../../components/Field.tsx';
@@ -70,8 +71,8 @@ export function PolicyScreen({ revision }: { revision: string }) {
       }
       lead={
         <p>
-          <strong>{data.active ? 'Active now.' : 'Replaced by a later revision.'}</strong> Published{' '}
-          <DateTime value={data.published_at} /> by <Text>{data.publisher}</Text>.
+          <Standing active={data.active} /> Published <DateTime value={data.published_at} /> by{' '}
+          <Text>{data.publisher}</Text>.
         </p>
       }
       actions={
@@ -230,6 +231,13 @@ function RuleTable({ rules, labels }: { rules: PolicyRule[]; labels: PolicyLabel
       )}
     </>
   );
+}
+
+/** Someone else can publish while this page is open, and then its button changes too. */
+function Standing({ active }: { active: boolean }) {
+  const text = active ? 'Active now.' : 'Replaced by a later revision.';
+  useAnnounceChange(text);
+  return <strong>{text}</strong>;
 }
 
 /** Aegis numbers the revisions from p1 on. `null` if there is none before. */

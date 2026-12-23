@@ -1,5 +1,5 @@
 import { Activity } from '../activity.ts';
-import { ApiError, type ApiFailure } from './errors.ts';
+import { ApiError, foreignReason, wasAnswered, type ApiFailure } from './errors.ts';
 import type {
   Agent,
   AgentStatus,
@@ -56,6 +56,8 @@ export interface ClientHooks {
   onAnswer: (serverTime: number | null) => void;
   /** No usable answer arrived. */
   onSilence: () => void;
+  /** Aegis itself said that it cannot serve this. */
+  onFault: () => void;
 }
 
 /**
@@ -288,16 +290,17 @@ export class ManagementClient {
       return response;
     }
 
-    const failure = await readFailure(response);
-    if (response.status >= 500) this.#hooks.onSilence();
-    else this.#hooks.onAnswer(serverTimeOf(response));
+    const failure = new ApiError(await readFailure(response));
+    if (response.status < 500) this.#hooks.onAnswer(serverTimeOf(response));
+    else if (wasAnswered(failure)) this.#hooks.onFault();
+    else this.#hooks.onSilence();
     // A late refusal of an earlier session says nothing about the current one.
     const current = sentWith === this.#csrfToken;
     if (response.status === 401 && current && !options.ownsUnauthenticated) {
       this.#csrfToken = null;
       this.#hooks.onUnauthenticated();
     }
-    throw new ApiError(failure);
+    throw failure;
   }
 }
 
@@ -341,7 +344,7 @@ async function readFailure(response: Response): Promise<ApiFailure> {
   return {
     kind: 'http',
     status: response.status,
-    reason: typeof reason === 'string' ? reason : `http_${String(response.status)}`,
+    reason: typeof reason === 'string' ? reason : foreignReason(response.status),
     requestId: requestIdOf(response),
     problems: Array.isArray(problems) ? problems.filter(isProblem) : [],
   };

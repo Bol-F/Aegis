@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react';
 import type { Agent, IssuedCredential } from '../../api/types.ts';
 import { CHECK_MS } from '../../check.ts';
+import { useAnnounceChange } from '../../components/Announcer.tsx';
 import { Button } from '../../components/Button.tsx';
 import { Decision } from '../../components/Decision.tsx';
 import { Fact, Facts } from '../../components/Facts.tsx';
@@ -64,6 +65,8 @@ function AgentDetail({ agent, back, stale, onRecord, reread }: AgentDetailProps)
   // The token lives only here. Closing the dialog drops it.
   const [issued, setIssued] = useState<IssuedCredential | null>(null);
   const opener = useRef<HTMLButtonElement | null>(null);
+  // The page also shows what others change, and its buttons follow.
+  useAnnounceChange(agent.status === 'active' ? 'Agent enabled.' : 'Agent disabled.');
   const operator = me.roles.includes('operator');
 
   const shared: ActionProps = {

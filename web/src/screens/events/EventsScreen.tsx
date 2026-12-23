@@ -14,7 +14,7 @@ import { Button } from '../../components/Button.tsx';
 import { useFocusRescue, useLeavingFocus } from '../../components/focus.ts';
 import { LoadError, Loading, Notice } from '../../components/Notice.tsx';
 import { Page } from '../../components/Page.tsx';
-import { describeError, isUnavailable } from '../../api/errors.ts';
+import { describeError, wasAnswered } from '../../api/errors.ts';
 import { serverNow, useConnection, useNow, useServerNow } from '../../connection.ts';
 import { useOwnChanges } from '../../ownChanges.ts';
 import { useCache } from '../../resource.ts';
@@ -114,7 +114,10 @@ export function EventsScreen() {
     });
     window.scrollTo(0, 0);
     const first = table.current?.querySelector<HTMLElement>('tbody a[href]');
-    (first ?? document.querySelector<HTMLElement>('h1'))?.focus({ preventScroll: true });
+    const next = first ?? document.querySelector<HTMLElement>('h1');
+    next?.focus({ preventScroll: true });
+    // On a small screen the filters can fill the page above the rows.
+    next?.scrollIntoView({ block: 'nearest' });
   }
 
   const verification = health.data?.evidence.verification;
@@ -243,12 +246,8 @@ function Connection({ feed }: { feed: FeedState }) {
   const { clockOffset } = useConnection();
   const ready = feed.phase === 'ready';
   const broken = ready && Boolean(feed.error);
-  // A refusal is an answer, so the connection itself works.
-  const problem = !broken
-    ? null
-    : isUnavailable(feed.error)
-      ? 'Connection lost'
-      : 'Updates stopped';
+  // A refusal or a fault that Aegis reports is an answer, so the connection itself works.
+  const problem = !broken ? null : wasAnswered(feed.error) ? 'Updates stopped' : 'Connection lost';
   const waiting = feed.waiting.size > 0;
   const wasBroken = useRef(false);
 
@@ -284,7 +283,6 @@ interface EmptyFeedProps {
 }
 
 function EmptyFeed({ filtered, searched, end, onReset }: EmptyFeedProps) {
-  const me = useMe();
   if (searched !== null) {
     return (
       <Notice title="Nothing matched so far in the newest events">
@@ -294,30 +292,37 @@ function EmptyFeed({ filtered, searched, end, onReset }: EmptyFeedProps) {
       </Notice>
     );
   }
-  if (filtered) {
-    return <NoMatch end={end} onReset={onReset} />;
-  }
+  return filtered ? <NoMatch end={end} onReset={onReset} /> : <NoRequest />;
+}
+
+function NoRequest() {
+  const me = useMe();
+  // It goes away with the first request.
+  const region = useLeavingFocus<HTMLDivElement>();
   const all = seesAllAgents(me);
   return (
-    <Notice
-      title={all ? 'No request is recorded yet' : 'No request of your agents is recorded yet'}
-    >
-      <p>
-        Aegis records every request that it decides.{' '}
-        {all ? null : 'This page shows only those of the agents you own.'}
-      </p>
-      {canOpen('overview', me) ? (
+    <div ref={region}>
+      <Notice
+        title={all ? 'No request is recorded yet' : 'No request of your agents is recorded yet'}
+      >
         <p>
-          The overview has the <Link to={paths.overview()}>steps to the first governed call</Link>.
+          Aegis records every request that it decides.{' '}
+          {all ? null : 'This page shows only those of the agents you own.'}
         </p>
-      ) : null}
-      {me.demo && all ? (
-        <p>
-          To see one, run the demo agent on the computer that hosts Aegis. The README has the
-          command. Its request appears here within a few seconds.
-        </p>
-      ) : null}
-    </Notice>
+        {canOpen('overview', me) ? (
+          <p>
+            The overview has the <Link to={paths.overview()}>steps to the first governed call</Link>
+            .
+          </p>
+        ) : null}
+        {me.demo && all ? (
+          <p>
+            To see one, run the demo agent on the computer that hosts Aegis. The README has the
+            command. Its request appears here within a few seconds.
+          </p>
+        ) : null}
+      </Notice>
+    </div>
   );
 }
 

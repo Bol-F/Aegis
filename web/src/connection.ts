@@ -3,12 +3,15 @@ import { useSyncExternalStore } from 'react';
 export interface Connection {
   /** Local time of the last usable answer. */
   lastAnswerAt: number | null;
+  /** The last request got no usable answer. */
   lost: boolean;
+  /** Aegis answered the last request, but only to say that it could not serve it. */
+  fault: boolean;
   /** Server clock minus browser clock, in milliseconds. */
   clockOffset: number;
 }
 
-let current: Connection = { lastAnswerAt: null, lost: false, clockOffset: 0 };
+let current: Connection = { lastAnswerAt: null, lost: false, fault: false, clockOffset: 0 };
 const listeners = new Set<() => void>();
 
 function publish(next: Connection): void {
@@ -26,11 +29,15 @@ export const connection = {
     publish({
       lastAnswerAt: now,
       lost: false,
+      fault: false,
       clockOffset: drifted ? measured : current.clockOffset,
     });
   },
   silent(): void {
-    if (!current.lost) publish({ ...current, lost: true });
+    if (!current.lost) publish({ ...current, lost: true, fault: false });
+  },
+  failing(): void {
+    if (!current.fault) publish({ ...current, lost: false, fault: true });
   },
 };
 
@@ -39,10 +46,11 @@ export const RECENT_MS = 16_000;
 
 /** One answer says nothing about the time after it, so its age decides. */
 export function connectionState(
-  { lastAnswerAt, lost }: Connection,
+  { lastAnswerAt, lost, fault }: Connection,
   now: number,
-): 'lost' | 'connected' | 'quiet' {
+): 'lost' | 'fault' | 'connected' | 'quiet' {
   if (lost) return 'lost';
+  if (fault) return 'fault';
   return lastAnswerAt !== null && now - lastAnswerAt <= RECENT_MS ? 'connected' : 'quiet';
 }
 

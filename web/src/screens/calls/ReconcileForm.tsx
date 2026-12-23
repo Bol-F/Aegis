@@ -34,22 +34,24 @@ const choices: { effect: ReconcileEffect; form: OutcomeForm; label: string; reco
   },
 ];
 
-/** What this person sent, although Aegis did not confirm it. */
+/** What this person sent, while Aegis did not confirm it. */
 export interface OwnAttempt {
   effect: ReconcileEffect;
   receipt: string;
   lost: boolean;
 }
 
-interface ReconcileFormProps {
+export interface ReconcileFormProps {
   call: CallDetail;
   onChanged: (call: CallDetail) => void;
-  /** The call is settled, but not by an answer to this form. */
-  onSettled: (attempt: OwnAttempt) => void;
+  /** Reads the call again. Answers `undefined` if Aegis did not say what it has. */
+  reread: () => Promise<CallDetail | undefined>;
+  /** Aegis refused the record, or its answer was lost. A later refresh may tell more. */
+  onAttempt: (attempt: OwnAttempt | null) => void;
 }
 
 /** Records what a receipt shows. Nothing here can send the request again. */
-export function ReconcileForm({ call, onChanged, onSettled }: ReconcileFormProps) {
+export function ReconcileForm({ call, onChanged, reread, onAttempt }: ReconcileFormProps) {
   const api = useApi();
   const own = useOwnChanges();
   const integrations = useCheck(
@@ -89,25 +91,16 @@ export function ReconcileForm({ call, onChanged, onSettled }: ReconcileFormProps
   async function record() {
     if (effect === null) return;
     setBusy(true);
+    onAttempt(null);
     own.add(call.call_id);
     try {
       onChanged(await api.reconcile(call.call_id, effect, receipt));
     } catch (error) {
       if (isUncertain(error) || statusOf(error) === 409) {
+        onAttempt({ effect, receipt, lost: isUncertain(error) });
         // The record may have been written. Look before offering the form again.
-        let now: CallDetail | null = null;
-        try {
-          now = await api.call(call.call_id);
-        } catch {
-          // Keep the form values. The next check decides.
-        }
-        if (now !== null) {
-          if (now.reconciliation !== null) {
-            onSettled({ effect, receipt, lost: isUncertain(error) });
-          }
-          onChanged(now);
-        }
-        if (isUncertain(error)) setLost(now === null ? 'not checked' : 'still unknown');
+        const now = await reread();
+        if (isUncertain(error)) setLost(now === undefined ? 'not checked' : 'still unknown');
       }
       setFailure(error);
     } finally {
@@ -217,11 +210,8 @@ export function OwnRecord({
   stored: NonNullable<CallDetail['reconciliation']>;
 }) {
   const me = useMe();
-  const mine =
-    stored.by === me.display_name &&
-    stored.effect === attempt.effect &&
-    stored.receipt_ref === attempt.receipt;
-  if (mine) {
+  const mine = stored.by === me.display_name;
+  if (mine && stored.effect === attempt.effect && stored.receipt_ref === attempt.receipt) {
     return (
       <Notice
         title={
@@ -236,6 +226,17 @@ export function OwnRecord({
     );
   }
   const choice = choices.find((each) => each.effect === attempt.effect);
+  if (mine) {
+    return (
+      <Notice tone="warn" title="Your earlier record is stored" role="alert">
+        <p>
+          It names the receipt <Code>{stored.receipt_ref}</Code>. The later record was not stored:{' '}
+          {choice?.label}, receipt <Code>{attempt.receipt}</Code>. Nobody can change a recorded
+          outcome in this console.
+        </p>
+      </Notice>
+    );
+  }
   return (
     <Notice tone="warn" title="Someone recorded the outcome first" role="alert">
       <p>

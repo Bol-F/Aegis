@@ -2,10 +2,19 @@ import { useEffect, useEffectEvent, useLayoutEffect, useRef, type FocusEvent } f
 
 const nobody = () => document.activeElement === null || document.activeElement === document.body;
 
-const focusTitle = () => {
-  // A modal dialog makes the title of the page unreachable.
-  const title = document.querySelector<HTMLElement>('dialog[open] h2');
-  (title ?? document.querySelector<HTMLElement>('h1'))?.focus();
+/**
+ * Moves focus to the title of what is now in `place`, or of the part around it.
+ * Only a change of the whole page leads to the title of the page.
+ */
+const focusTitle = (place: Element | null) => {
+  const title =
+    (place?.isConnected
+      ? (place.querySelector<HTMLElement>('h1, h2, h3') ??
+        place.closest('section, dialog')?.querySelector<HTMLElement>('h2'))
+      : null) ?? document.querySelector<HTMLElement>('dialog[open] h2, h1');
+  if (!title) return;
+  if (!title.hasAttribute('tabindex')) title.tabIndex = -1;
+  title.focus();
 };
 
 /**
@@ -44,29 +53,38 @@ export function useFocusRescue(gone: boolean, target: () => HTMLElement | null) 
 const CONTROLS = 'a[href], button:not(:disabled)';
 
 /**
- * Keeps the keyboard near its place in a list when an answer removes the row or
- * the button that had focus. It goes to what has that position now, or to the
- * title if nothing is left. Spread the result on an element around the list.
+ * Keeps the keyboard near its place in a list when an answer moves or removes the
+ * row or the button that had focus. It stays with a row that is still there, and
+ * otherwise goes to what has that position now, or to the title if nothing is
+ * left. Spread the result on an element around the list.
  */
 export function useListFocus() {
-  const place = useRef<{ list: HTMLElement; position: number } | null>(null);
+  const place = useRef<{
+    list: HTMLElement;
+    around: Element | null;
+    position: number;
+    key: string | undefined;
+  } | null>(null);
 
   // The component that shows the list calls this, so it runs after each change.
   useEffect(() => {
     if (place.current === null) return;
     if (!nobody()) return;
-    const { list, position } = place.current;
+    const { list, around, position, key } = place.current;
     place.current = null;
     const left = list.isConnected ? [...list.querySelectorAll<HTMLElement>(CONTROLS)] : [];
-    const next = left[position] ?? left.at(-1);
+    const same =
+      key === undefined ? undefined : left.find((each) => each.dataset['focusKey'] === key);
+    const next = same ?? left[position] ?? left.at(-1);
     if (next) next.focus();
-    else focusTitle();
+    else focusTitle(around);
   });
 
   return {
     onFocus: ({ currentTarget: list, target }: FocusEvent<HTMLElement>) => {
       const position = [...list.querySelectorAll(CONTROLS)].indexOf(target);
-      place.current = position === -1 ? null : { list, position };
+      const key = target.dataset['focusKey'];
+      place.current = position === -1 ? null : { list, around: list.parentElement, position, key };
     },
     onBlur: ({ currentTarget: list, relatedTarget }: FocusEvent<HTMLElement>) => {
       // The active element covers a window that loses focus.
@@ -78,21 +96,34 @@ export function useListFocus() {
 
 /**
  * For a part of the page that goes away as a whole, such as an error with its
- * button. Focus that was inside moves to the title. Put the ref on that part.
+ * button. Focus that was inside moves to the title of what comes in its place.
+ * Put the ref on that part.
  */
 export function useLeavingFocus<Region extends HTMLElement>() {
   const region = useRef<Region>(null);
   useLayoutEffect(() => {
     const element = region.current;
+    const place = element?.parentElement ?? null;
     return () => {
       if (!element?.contains(document.activeElement)) return;
       // The rest of the page is in place only after this.
       queueMicrotask(() => {
-        if (nobody()) focusTitle();
+        if (nobody()) focusTitle(place);
       });
     };
   }, []);
   return region;
+}
+
+/**
+ * A control that waits for an answer is disabled, and it drops the focus. Call
+ * this before that, and call the result once the control can be used again.
+ */
+export function holdFocus(): () => void {
+  const control = document.activeElement;
+  return () => {
+    if (nobody() && control instanceof HTMLElement) control.focus();
+  };
 }
 
 /** Leads to what has to be corrected first. The errors must be on the page already. */

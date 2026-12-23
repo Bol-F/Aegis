@@ -1,3 +1,4 @@
+import type { Request } from '@playwright/test';
 import type { CallDetail } from '../src/api/types.ts';
 import { agent, call, expect, listen, open, review, test, world } from './support.ts';
 
@@ -471,6 +472,99 @@ for (const lost of [false, true]) {
   });
 }
 
+test('says that the own record was not stored when someone settles the call later', async ({
+  page,
+  expected,
+}) => {
+  expected.lostRequests();
+  await open(page, 'demo-operator', call('unknown'));
+  await page.route('**/reconcile', (route) => route.abort());
+  await page.getByRole('radio', { name: 'Nothing happened' }).check();
+  await page.getByLabel('Receipt reference').fill('rcpt-of-mine');
+  await page.getByRole('button', { name: 'Record the outcome' }).click();
+  await page
+    .getByRole('dialog')
+    .getByRole('button', { name: /^Record that nothing/ })
+    .click();
+  await expect(page.getByRole('alert')).toContainText('still shows this call as unknown');
+
+  // The next refresh finds the record of someone else.
+  await world(page, '/call/reconcile', { name: 'unknown', effect: 'effect_confirmed' });
+  const notice = page.getByRole('alert').filter({ hasText: 'recorded the outcome first' });
+  await expect(notice).toContainText('Your record was not stored');
+  await expect(notice).toContainText('rcpt-of-mine');
+});
+
+test('knows an earlier record of the same person', async ({ page, expected }) => {
+  expected.lostRequests();
+  expected.refusals(409);
+  await open(page, 'demo-operator', call('unknown'));
+  const record = async (receipt: string) => {
+    await page.getByRole('radio', { name: 'It happened' }).check();
+    await page.getByLabel('Receipt reference').fill(receipt);
+    await page.getByRole('button', { name: 'Record the outcome' }).click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Record that it happened' }).click();
+  };
+  let first: Request | null = null;
+  await page.route('**/reconcile', async (route) => {
+    if (first === null) {
+      first = route.request();
+      await route.abort();
+      return;
+    }
+    // Now the first record arrives, late.
+    const { headers, data } = { headers: first.headers(), data: first.postData() ?? '' };
+    const late = await page.request.post(first.url(), { headers, data });
+    expect(late.status()).toBe(200);
+    await route.continue();
+  });
+  await record('rcpt-with-a-typo');
+  await expect(page.getByRole('alert')).toContainText('still shows this call as unknown');
+  await record('rcpt-corrected');
+  const notice = page.getByRole('alert').filter({ hasText: 'Your earlier record is stored' });
+  await expect(notice).toContainText('rcpt-with-a-typo');
+  await expect(notice).toContainText('rcpt-corrected');
+  await expect(page.getByText('recorded the outcome first')).toHaveCount(0);
+});
+
+test('never puts an unknown effect back over a recorded outcome', async ({ page, expected }) => {
+  expected.lostRequests();
+  await open(page, 'demo-operator', call('unknown'));
+  let slow = false;
+  await page.route(`**/api/v1${call('unknown')}`, async (route) => {
+    if (!slow) return route.continue();
+    slow = false;
+    // This answer was true when Aegis wrote it, and it takes its time.
+    const response = await route.fetch();
+    await world(page, '/call/reconcile', { name: 'unknown', effect: 'effect_confirmed' });
+    await new Promise((resolve) => setTimeout(resolve, 3000));
+    await route.fulfill({ response }).catch(() => undefined);
+  });
+  await page.route('**/reconcile', async (route) => {
+    slow = true;
+    await route.abort();
+  });
+  await page.getByRole('radio', { name: 'It happened' }).check();
+  await page.getByLabel('Receipt reference').fill('rcpt-of-mine');
+  await page.getByRole('button', { name: 'Record the outcome' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Record that it happened' }).click();
+  const answer = page.locator('.answer');
+  await expect(answer).toContainText('It happened.', { timeout: 10_000 });
+  const seen = await answer.evaluate(
+    (element) =>
+      new Promise<string[]>((resolve) => {
+        const texts: string[] = [];
+        const watch = new MutationObserver(() => texts.push(element.textContent));
+        watch.observe(element, { subtree: true, childList: true, characterData: true });
+        setTimeout(() => {
+          watch.disconnect();
+          resolve(texts);
+        }, 3500);
+      }),
+  );
+  expect(seen).toEqual([]);
+});
+
 test('says that the record of someone else agrees with the own one', async ({ page, expected }) => {
   expected.refusals(409);
   await open(page, 'demo-operator', call('unknown'));
@@ -540,6 +634,24 @@ test('does not pass an old list off as the present while Aegis is slow', async (
   await expect(page.getByText('No call has an unknown effect')).toBeVisible();
   await page.clock.runFor(4000);
   await expect(page.locator('.notice').getByText(/^Aegis has not answered yet/)).toBeVisible();
+});
+
+test('does not call an old page current before Aegis has answered', async ({ page }) => {
+  await page.clock.install();
+  await open(page, 'demo-p2', '/agents');
+  await expect(page.getByText('triage-bot').first()).toBeVisible();
+  await page.route('**/api/v1/agents', () => undefined);
+  const said = await listen(page);
+  // A read is running when the person leaves, and Aegis is still silent when they come back.
+  await page.clock.runFor(14_000);
+  await page.getByRole('link', { name: 'Health' }).click();
+  await expect(page.getByText('This page reaches Aegis')).toBeVisible();
+  await page.clock.runFor(20_000);
+  await page.goBack();
+  await expect(page.getByText('triage-bot').first()).toBeVisible();
+  await page.clock.runFor(4000);
+  await expect(page.locator('.notice').getByText(/^Aegis has not answered yet/)).toBeVisible();
+  expect((await said()).join(' ')).not.toContain('current again');
 });
 
 test('puts the call that waits longest on top', async ({ page }) => {

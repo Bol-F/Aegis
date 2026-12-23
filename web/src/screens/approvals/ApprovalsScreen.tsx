@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import type { Approval } from '../../api/types.ts';
 import { Button } from '../../components/Button.tsx';
@@ -9,7 +9,7 @@ import { Page, Section } from '../../components/Page.tsx';
 import { Text } from '../../components/Text.tsx';
 import { ClockTime, DateTime } from '../../components/Time.tsx';
 import { approvalStateText, cannotVoteText, toolWords } from '../../labels.ts';
-import { useResource } from '../../resource.ts';
+import { useResource, type ResourceState } from '../../resource.ts';
 import { isCut, OPEN_LIMIT } from '../../reviewCount.ts';
 import { useOpenReviews } from '../../ReviewWatch.tsx';
 import { Link } from '../../router.tsx';
@@ -24,34 +24,61 @@ const ENDED_POLL_MS = 10_000;
 /** The server lists no more ended reviews than this, the newest requests first. */
 const ENDED_LIMIT = 50;
 
+interface Seen {
+  open: Approval[] | undefined;
+  /** No longer open, and maybe not in the last list of ended reviews. */
+  left: Approval[];
+  /** Browser time of the answer that showed it, or 0. */
+  since: number;
+}
+
 /** The ended reviews, asked again at once when an open one is no longer listed. */
-function useEndedReviews(open: Approval[] | undefined) {
+function useEndedReviews({ data: open, loadedAt }: ResourceState<Approval[]>) {
   const api = useApi();
   const ended = useResource(
     'approvals:decided',
     (read) => api.approvals('decided', read),
     () => ENDED_POLL_MS,
   );
-  const known = useRef<Approval[] | undefined>(undefined);
-  const { refresh } = ended;
-  useEffect(() => {
+  const [seen, setSeen] = useState<Seen>({ open, left: [], since: 0 });
+  const answered = ended.loadedAt !== null && ended.loadedAt > seen.since;
+  if (seen.open !== open) {
     const listed = new Set(open?.map((approval) => approval.id));
-    const left = known.current?.some((approval) => !listed.has(approval.id)) ?? false;
-    known.current = open;
-    if (left) void refresh({ background: true });
-  }, [open, refresh]);
-  return ended;
+    const left = seen.open?.filter((approval) => !listed.has(approval.id)) ?? [];
+    const waiting = answered ? [] : seen.left;
+    setSeen({
+      open,
+      left: [...waiting, ...left],
+      since: left.length > 0 ? (loadedAt ?? 0) : seen.since,
+    });
+  }
+
+  const { reread } = ended;
+  useEffect(() => {
+    // A read that is already running may not have the end of the review yet.
+    if (seen.since > 0) void reread({ background: true });
+  }, [seen.since, reread]);
+
+  return {
+    ended,
+    /** Used approvals that the list of ended reviews does not have yet. */
+    leaving: answered ? [] : seen.left.filter((approval) => approval.state !== 'pending'),
+  };
 }
 
 export function ApprovalsScreen() {
   const me = useMe();
   const open = useOpenReviews(POLL_MS);
-  const ended = useEndedReviews(open.data);
+  const { ended, leaving } = useEndedReviews(open);
   const waiting = open.data?.filter((approval) => approval.state === 'pending') ?? [];
   // An approval that the agent can still use is decided, but its call goes on.
   const usable = open.data?.filter((approval) => approval.state !== 'pending') ?? [];
-  const listed = new Set(open.data?.map((approval) => approval.id));
-  const decided = [...usable, ...(ended.data ?? []).filter((approval) => !listed.has(approval.id))];
+  const listed = new Set([...(open.data ?? []), ...leaving].map((approval) => approval.id));
+  const decided = [
+    ...usable,
+    ...leaving,
+    ...(ended.data ?? []).filter((approval) => !listed.has(approval.id)),
+  ];
   const reviewer = me.roles.includes('reviewer');
 
   return (
@@ -236,7 +263,7 @@ function CallOutcome({ approval }: { approval: Approval }) {
 }
 
 function DecidedTable({ approvals }: { approvals: Approval[] }) {
-  // A row leaves for a moment while an approval is used, or for good.
+  // A row moves when an approval is used, and leaves when newer ones push it out.
   const place = useListFocus();
   return (
     <div className="focus-region" {...place}>

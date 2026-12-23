@@ -1,4 +1,4 @@
-import { wasAnswered } from '../../api/errors.ts';
+import { isLost, wasAnswered } from '../../api/errors.ts';
 import type { Health, Percentiles } from '../../api/types.ts';
 import { Fact, Facts } from '../../components/Facts.tsx';
 import { LoadError, Loading, Notice, StaleNotice } from '../../components/Notice.tsx';
@@ -7,9 +7,10 @@ import { Code, Text } from '../../components/Text.tsx';
 import { DateTime } from '../../components/Time.tsx';
 import { Verification } from '../../components/Verification.tsx';
 import { visible } from '../../components/visible.ts';
-import { useServerNow } from '../../connection.ts';
+import { useNow, useServerNow } from '../../connection.ts';
 import { dispatchText, reasonText, toolSetText } from '../../labels.ts';
-import { useResource } from '../../resource.ts';
+import { isLate } from '../../late.ts';
+import { useResource, type ResourceState } from '../../resource.ts';
 import { Link } from '../../router.tsx';
 import { paths } from '../../routes.ts';
 import { useApi } from '../../session.tsx';
@@ -35,7 +36,7 @@ export function HealthScreen() {
       {/* Unreachable, stale and verified are three different facts. */}
       <StaleNotice of={health} />
       {health.data ? (
-        <HealthDetail health={health.data} error={health.error} />
+        <HealthDetail health={health.data} source={health} />
       ) : health.error ? (
         <LoadError error={health.error} onRetry={() => void health.refresh()} />
       ) : (
@@ -45,7 +46,19 @@ export function HealthScreen() {
   );
 }
 
-function HealthDetail({ health, error }: { health: Health; error: unknown }) {
+/** Whether the last request for this page got its answer. */
+function Reach({ of }: { of: ResourceState<unknown> }) {
+  const now = useNow();
+  if (of.error) {
+    if (wasAnswered(of.error)) {
+      return <strong>Aegis answers, but it could not serve this page</strong>;
+    }
+    return <strong>{isLost(of.error) ? 'Unreachable' : 'No usable answer'}</strong>;
+  }
+  return isLate(of, now) ? <strong>No answer yet</strong> : 'This page reaches Aegis';
+}
+
+function HealthDetail({ health, source }: { health: Health; source: ResourceState<unknown> }) {
   const now = useServerNow();
   const [dispatchTitle, dispatchDetail] = dispatchText(health.dispatch.status);
   const { last_event_at: lastEvent } = health.evidence;
@@ -82,15 +95,7 @@ function HealthDetail({ health, error }: { health: Health; error: unknown }) {
         <Section title="Service">
           <Facts>
             <Fact label="Connection">
-              {!error ? (
-                'This page reaches Aegis'
-              ) : (
-                <strong>
-                  {wasAnswered(error)
-                    ? 'Aegis answers, but it could not serve this page'
-                    : 'Unreachable'}
-                </strong>
-              )}
+              <Reach of={source} />
             </Fact>
             <Fact label="Readiness">
               {health.ready ? 'Ready' : <strong>Not ready. New calls fail.</strong>}

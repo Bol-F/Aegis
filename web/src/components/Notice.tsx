@@ -1,6 +1,7 @@
 import type { ReactNode, Ref } from 'react';
 import { describeError } from '../api/errors.ts';
-import { RECENT_MS, useConnection, useNow } from '../connection.ts';
+import { useConnection, useNow } from '../connection.ts';
+import { isLate, LATE } from '../late.ts';
 import type { ResourceState } from '../resource.ts';
 import { age, utcClock } from '../time.ts';
 import { useAnnounceChange } from './Announcer.tsx';
@@ -26,6 +27,26 @@ export function Notice({ tone = 'plain', title, children, role, ref }: NoticePro
   );
 }
 
+/**
+ * A failure that Aegis can report again and again. The alert has only what a
+ * person must hear, because each answer brings another request ID.
+ */
+function Failure({ error, children }: { error: unknown; children?: ReactNode }) {
+  const text = describeError(error);
+  return (
+    <div className="notice" data-tone="bad">
+      <div className="notice-said" role="alert">
+        <p className="notice-title">{text.title}</p>
+        <p>{text.detail}</p>
+      </div>
+      <div className="notice-body">
+        <RequestId id={text.requestId} />
+        {children}
+      </div>
+    </div>
+  );
+}
+
 function RequestId({ id }: { id: string | null }) {
   if (id === null) return null;
   return (
@@ -37,13 +58,7 @@ function RequestId({ id }: { id: string | null }) {
 
 /** A failure next to the action that caused it. */
 export function ActionError({ error }: { error: unknown }) {
-  const text = describeError(error);
-  return (
-    <Notice tone="bad" title={text.title} role="alert">
-      <p>{text.detail}</p>
-      <RequestId id={text.requestId} />
-    </Notice>
-  );
+  return <Failure error={error} />;
 }
 
 /** Replaces a whole screen that has nothing to show yet. */
@@ -56,15 +71,14 @@ export function LoadError({
   onRetry?: () => void;
   retryLabel?: string;
 }) {
-  const text = describeError(error);
   // The button goes away with the error once Aegis answers.
   const retry = useLeavingFocus<HTMLDivElement>();
   return (
-    <Notice tone="bad" title={text.title} role="alert">
-      <p>{text.detail}</p>
-      <RequestId id={text.requestId} />
-      <div ref={retry}>{onRetry ? <Button onClick={onRetry}>{retryLabel}</Button> : null}</div>
-    </Notice>
+    <div ref={retry}>
+      <Failure error={error}>
+        {onRetry ? <Button onClick={onRetry}>{retryLabel}</Button> : null}
+      </Failure>
+    </div>
   );
 }
 
@@ -75,9 +89,6 @@ export function Loading({ what }: { what: string }) {
     </p>
   );
 }
-
-/** An answer that takes longer than this is worth a word. */
-const SLOW_MS = 2000;
 
 /**
  * Marks kept data as old. It never replaces that data. Render it always, because
@@ -93,10 +104,8 @@ export function StaleNotice({
 }) {
   const now = useNow();
   const { clockOffset } = useConnection();
-  const { data, error, askedAt, loadedAt } = of;
-  const slow =
-    askedAt !== null && now - askedAt > SLOW_MS && loadedAt !== null && now - loadedAt > RECENT_MS;
-  const cause = error ? describeError(error).title : slow ? 'Aegis has not answered yet' : null;
+  const { data, error, loadedAt } = of;
+  const cause = error ? describeError(error).title : isLate(of, now) ? LATE : null;
   // Without data there is nothing to call old, and nothing to call current.
   const title = data === undefined || cause === null ? null : `${cause}. ${what} is not current.`;
   useAnnounceChange(title ?? `${what} is current again.`);

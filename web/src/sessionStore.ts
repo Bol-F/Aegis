@@ -62,6 +62,9 @@ export class SessionStore {
     onSilence: () => {
       connection.silent();
     },
+    onFault: () => {
+      connection.failing();
+    },
   });
   readonly #listeners = new Set<() => void>();
   #state: SessionState = { phase: 'starting' };

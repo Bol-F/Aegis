@@ -114,6 +114,27 @@ test('keeps an old line but admits that there may be more', async ({ page, expec
   await expect(page.getByText(/^No mismatch/)).toHaveCount(0);
 });
 
+test('does not pass old checks off as the present while Aegis is slow', async ({ page }) => {
+  await page.clock.install();
+  await open(page, 'demo-p2', '/overview');
+  const heading = page.getByRole('heading', { level: 1 });
+  await expect(heading).toHaveText('Nothing needs a person');
+  await page.getByRole('link', { name: 'Policies' }).click();
+  await expect(page.getByRole('heading', { level: 1, name: 'Policies' })).toBeVisible();
+  await page.clock.runFor(30_000);
+  for (const source of ['health', 'calls?*', 'agents']) {
+    await page.route(`**/api/v1/${source}`, () => undefined);
+  }
+  await page.getByRole('link', { name: 'Overview' }).click();
+  await page.clock.runFor(4000);
+  await expect(heading).toHaveText('Not everything could be checked');
+  const missing = page.locator('.notice');
+  await expect(missing).toContainText('Unknown effects: Aegis has not answered yet.');
+  await expect(missing).toContainText('Last checked at');
+  await expect(page.getByText('Checked, and nothing to do')).toHaveCount(0);
+  await expect(page.getByText('and again every')).toHaveCount(0);
+});
+
 test('counts no line that may be settled by now', async ({ page, expected }) => {
   expected.lostRequests();
   await open(page, 'demo-operator', '/overview');

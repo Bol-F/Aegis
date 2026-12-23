@@ -150,11 +150,15 @@ function ConnectionStatus() {
     <div className="connection" data-state={state}>
       <span className="connection-state">
         {state === 'lost' ? 'No connection' : null}
+        {state === 'fault' ? 'Aegis has a fault' : null}
         {state === 'connected' ? 'Connected' : null}
         {/* Without a recent answer only its age is a fact. */}
         {lastAnswerAt === null ? null : (
           <span className="connection-age">
-            {state === 'quiet' ? 'Last answer' : ', last answer'} {age(now - lastAnswerAt)} ago
+            {state === 'quiet' ? 'Last answer' : null}
+            {state === 'fault' ? ', last good answer' : null}
+            {state === 'lost' || state === 'connected' ? ', last answer' : null}{' '}
+            {age(now - lastAnswerAt)} ago
           </span>
         )}
       </span>

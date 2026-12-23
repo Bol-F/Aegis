@@ -129,12 +129,12 @@ export function FilterBar({ id, filters, rows, onChange }: FilterBarProps) {
   );
 }
 
-/** Without the lists only the names in the loaded events are offered. */
+/** Then the choices come from the loaded events, or from a list that was read earlier. */
 function NotListed({ what, onRetry }: { what: string; onRetry: () => void }) {
   const region = useLeavingFocus<HTMLDivElement>();
   return (
     <div className="filters-note filters-failed" ref={region}>
-      <p role="alert">Not every {what} could be listed. The choices come from the loaded events.</p>
+      <p role="alert">Aegis could not list every {what}, so a choice may be missing.</p>
       <Button onClick={onRetry}>Try again</Button>
     </div>
   );
@@ -184,10 +184,17 @@ function CallSearch({ value, onSearch }: { value: string; onSearch: (id: string)
   );
 }
 
+const INCOMPLETE = 'Enter a complete date and time.';
+
+interface TimeErrors {
+  from?: string;
+  to?: string;
+}
+
 function CustomRange({ filters, onChange }: Pick<FilterBarProps, 'filters' | 'onChange'>) {
   const [from, setFrom] = useState(utcToField(filters.from));
   const [to, setTo] = useState(utcToField(filters.to));
-  const [error, setError] = useState<string | null>(null);
+  const [errors, setErrors] = useState<TimeErrors>({});
 
   const address = `${filters.from}/${filters.to}`;
   const [applied, setApplied] = useState(address);
@@ -195,27 +202,29 @@ function CustomRange({ filters, onChange }: Pick<FilterBarProps, 'filters' | 'on
     setApplied(address);
     setFrom(utcToField(filters.from));
     setTo(utcToField(filters.to));
-    setError(null);
+    setErrors({});
   }
 
   function submit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
+    // For an incomplete entry the browser gives an empty value and says so here.
+    const [fromBad, toBad] = [...event.currentTarget.querySelectorAll('input')].map(
+      (field) => field.validity.badInput,
+    );
     const start = from === '' ? '' : fieldToUtc(from);
     const end = to === '' ? '' : fieldToUtc(to);
-    const problem =
-      start === null || end === null
-        ? 'Enter a complete date and time.'
-        : start !== '' && end !== '' && start >= end
-          ? 'The end must be later than the start.'
-          : null;
-    if (start === null || end === null || problem !== null) {
+    const found: TimeErrors = {};
+    if (fromBad || start === null) found.from = INCOMPLETE;
+    if (toBad || end === null) found.to = INCOMPLETE;
+    else if (start && end && start >= end) found.to = 'The end must be later than the start.';
+    if (start === null || end === null || found.from || found.to) {
       flushSync(() => {
-        setError(problem);
+        setErrors(found);
       });
       focusFirstError(event.currentTarget);
       return;
     }
-    setError(null);
+    setErrors({});
     onChange({ ...filters, from: start, to: end });
   }
 
@@ -225,6 +234,7 @@ function CustomRange({ filters, onChange }: Pick<FilterBarProps, 'filters' | 'on
         label="From, UTC"
         type="datetime-local"
         value={from}
+        error={errors.from}
         onChange={(event) => {
           setFrom(event.target.value);
         }}
@@ -233,7 +243,7 @@ function CustomRange({ filters, onChange }: Pick<FilterBarProps, 'filters' | 'on
         label="To, UTC"
         type="datetime-local"
         value={to}
-        error={error}
+        error={errors.to}
         onChange={(event) => {
           setTo(event.target.value);
         }}

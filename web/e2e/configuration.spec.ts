@@ -630,7 +630,7 @@ test('follows what other operators change', async ({ page }) => {
   await world(page, '/policy/publish');
   await world(page, '/agent/status', { name: 'report-bot', status: 'disabled' });
   const soon = { timeout: 15_000 };
-  await expect(page.getByText('Replaced by a later revision.')).toBeVisible(soon);
+  await expect(page.getByRole('main').getByText('Replaced by a later revision.')).toBeVisible(soon);
   await expect(one.locator('.page-lead')).toContainText('Disabled', soon);
   await expect(policies.getByRole('link', { name: 'p5' })).toBeVisible(soon);
   const row = agents.locator('tbody tr').filter({ hasText: 'report-bot' });
@@ -662,13 +662,57 @@ test('does not call Aegis unreachable when it answers with an error', async ({
   expected,
 }) => {
   expected.refusals(503);
-  await open(page, 'demo-operator', '/health');
+  await open(page, 'demo-p2', '/health');
   await page.route('**/api/v1/health', (route) =>
     route.fulfill({ json: { reason: 'storage_unavailable' }, status: 503 }),
   );
   const fact = page.locator('.fact').filter({ hasText: /^Connection/ });
   await expect(fact).toContainText('Aegis answers, but', { timeout: 10_000 });
   await expect(fact).not.toContainText('Unreachable');
+  const banner = page.getByRole('banner');
+  await expect(banner).toContainText('Aegis has a fault');
+  await expect(banner).not.toContainText('No connection');
+
+  // An answer that Aegis did not write says nothing about Aegis.
+  await page.route('**/api/v1/health', (route) => route.fulfill({ body: 'gateway', status: 503 }));
+  await expect(fact).toContainText('No usable answer', { timeout: 10_000 });
+  await expect(banner).toContainText('No connection');
+});
+
+test('does not say that a slow page reaches Aegis', async ({ page }) => {
+  await page.clock.install();
+  await open(page, 'demo-p2', '/health');
+  const fact = page.locator('.fact').filter({ hasText: /^Connection/ });
+  await expect(fact).toContainText('This page reaches Aegis');
+  await page.route('**/api/v1/health', () => undefined);
+  await page.clock.runFor(9000);
+  await page.getByRole('link', { name: 'Policies' }).click();
+  await expect(page.getByRole('heading', { level: 1, name: 'Policies' })).toBeVisible();
+  await page.clock.runFor(15_000);
+  await page.goBack();
+  await page.clock.runFor(4000);
+  await expect(fact).toContainText('No answer yet');
+});
+
+test('finishes a question about an agent when the change arrives late', async ({
+  page,
+  expected,
+}) => {
+  expected.lostRequests();
+  await open(page, 'demo-operator', agent('report-bot'));
+  const dialog = page.getByRole('dialog');
+  await page.route('**/api/v1/agents/*', async (route) => {
+    if (route.request().method() === 'PATCH') await route.abort();
+    else await route.continue();
+  });
+  await page.getByRole('button', { name: 'Disable agent' }).click();
+  await dialog.getByRole('button', { name: 'Disable agent' }).click();
+  await expect(dialog.getByRole('alert')).toContainText('It may still arrive.');
+  const said = await listen(page);
+  await world(page, '/agent/status', { name: 'report-bot', status: 'disabled' });
+  await expect(dialog).toHaveCount(0, { timeout: 15_000 });
+  await expect(page.getByRole('button', { name: 'Enable agent' })).toBeVisible();
+  await expect.poll(async () => (await said()).join(' ')).toContain('Agent disabled.');
 });
 
 test('leads to the field that keeps an agent from being registered', async ({ page, expected }) => {

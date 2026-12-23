@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { Resource } from './resource.ts';
 
 /** A server that answers when the test says so. */
@@ -49,5 +49,21 @@ describe('a record that is read again', () => {
     await done;
     expect(resource.snapshot().askedAt).toBeNull();
     expect(asked).toHaveLength(1);
+  });
+
+  it('still waits when it asks anew, and no longer when nobody listens', () => {
+    vi.useFakeTimers();
+    const { load } = later();
+    const resource = new Resource(load);
+    const leave = resource.subscribe(() => undefined);
+    void resource.refresh();
+    const { askedAt } = resource.snapshot();
+    vi.advanceTimersByTime(3000);
+    void resource.reread();
+    expect(resource.snapshot().askedAt).toBe(askedAt);
+    leave();
+    resource.release();
+    expect(resource.snapshot().askedAt).toBeNull();
+    vi.useRealTimers();
   });
 });

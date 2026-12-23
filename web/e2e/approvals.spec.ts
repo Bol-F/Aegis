@@ -613,7 +613,7 @@ test('keeps the keyboard when the next review or a decided one goes away', async
   await link.focus();
   await world(page, '/approval/decide', { name: 'pending-soon', vote: 'reject' });
   await expect(link).toHaveCount(0, { timeout: 10_000 });
-  await expect(page.getByRole('heading', { level: 1 })).toBeFocused();
+  await expect(page.getByRole('heading', { name: 'What happened to this review' })).toBeFocused();
 
   await page.goto('/approvals');
   const row = page.locator('.decided').getByRole('link', { name: /INC-2039/ });

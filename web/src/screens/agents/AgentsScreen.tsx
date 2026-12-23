@@ -2,6 +2,7 @@ import { useRef, useState } from 'react';
 import type { Agent } from '../../api/types.ts';
 import { CHECK_MS } from '../../check.ts';
 import { Button } from '../../components/Button.tsx';
+import { useListFocus } from '../../components/focus.ts';
 import { LoadError, Loading, Notice, StaleNotice } from '../../components/Notice.tsx';
 import { Page } from '../../components/Page.tsx';
 import { Text } from '../../components/Text.tsx';
@@ -27,6 +28,7 @@ export function AgentsScreen() {
   const opener = useRef<HTMLButtonElement>(null);
   const operator = me.roles.includes('operator');
   const everyone = seesAllAgents(me);
+  const place = useListFocus();
 
   return (
     <Page
@@ -55,23 +57,25 @@ export function AgentsScreen() {
     >
       <StaleNotice of={agents} />
       {agents.data ? (
-        agents.data.length === 0 ? (
-          <Notice title={everyone ? 'No agent is registered' : 'You do not own an agent'}>
-            <p>
-              {operator
-                ? 'Register one to give it a credential. It can do nothing until a policy allows it.'
-                : 'An operator can register one and name you as its owner.'}
-            </p>
-            {canOpen('overview', me) ? (
+        <div className="focus-region" {...place}>
+          {agents.data.length === 0 ? (
+            <Notice title={everyone ? 'No agent is registered' : 'You do not own an agent'}>
               <p>
-                The overview has the{' '}
-                <Link to={paths.overview()}>steps to the first governed call</Link>.
+                {operator
+                  ? 'Register one to give it a credential. It can do nothing until a policy allows it.'
+                  : 'An operator can register one and name you as its owner.'}
               </p>
-            ) : null}
-          </Notice>
-        ) : (
-          <AgentTable agents={agents.data} />
-        )
+              {canOpen('overview', me) ? (
+                <p>
+                  The overview has the{' '}
+                  <Link to={paths.overview()}>steps to the first governed call</Link>.
+                </p>
+              ) : null}
+            </Notice>
+          ) : (
+            <AgentTable agents={agents.data} />
+          )}
+        </div>
       ) : agents.error ? (
         <LoadError error={agents.error} onRetry={() => void agents.refresh()} />
       ) : (
