@@ -4,7 +4,6 @@ import { useReviewCount, withCount } from '../reviewCount.ts';
 interface PageProps {
   /** Text of the browser tab. Never contains evidence beyond a short ID. */
   documentTitle: string;
-  section: string;
   heading: ReactNode;
   back?: ReactNode;
   actions?: ReactNode;
@@ -12,15 +11,7 @@ interface PageProps {
   children: ReactNode;
 }
 
-export function Page({
-  documentTitle,
-  section,
-  heading,
-  back,
-  actions,
-  lead,
-  children,
-}: PageProps) {
+export function Page({ documentTitle, heading, back, actions, lead, children }: PageProps) {
   const count = useReviewCount();
   useEffect(() => {
     document.title = withCount(documentTitle, count);
@@ -29,9 +20,11 @@ export function Page({
   return (
     <>
       <div className="page-head">
-        <div className="page-path">{back ?? <span>{section}</span>}</div>
-        <h1 tabIndex={-1}>{heading}</h1>
-        {lead ? <div className="page-lead">{lead}</div> : null}
+        <div className="page-title">
+          {back ? <div className="page-back">{back}</div> : null}
+          <h1 tabIndex={-1}>{heading}</h1>
+          {lead ? <div className="page-lead">{lead}</div> : null}
+        </div>
         {actions ? <div className="page-actions">{actions}</div> : null}
       </div>
       {children}

@@ -82,7 +82,6 @@ export function EventsScreen() {
   return (
     <Page
       documentTitle="Events"
-      section="Investigate / Events"
       heading="Events"
       lead={<p>What each agent tried to do, and whether it happened.</p>}
     >

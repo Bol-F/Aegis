@@ -108,7 +108,6 @@ function Unavailable({ known, home }: { known: boolean; home: string | null }) {
   return (
     <Page
       documentTitle="Not available"
-      section="Aegis"
       heading={known ? 'This page is not available to you' : 'There is no page here'}
     >
       <Notice>

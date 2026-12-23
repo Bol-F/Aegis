@@ -20,7 +20,7 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, { error: unknow
   override render() {
     if (this.state.error === null) return this.props.children;
     return (
-      <Page documentTitle="Page error" section="Aegis" heading="This page cannot be shown">
+      <Page documentTitle="Page error" heading="This page cannot be shown">
         <LoadError
           error={this.state.error}
           retryLabel="Reload the page"

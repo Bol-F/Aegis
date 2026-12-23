@@ -15,99 +15,78 @@
   clip-path: inset(50%);
 }
 
+/*
+ * One row: whose Aegis this is, where to go, and who is looking at how fresh a
+ * page. Small screens keep the first and the last, and one link to the queue.
+ */
+.masthead {
+  display: grid;
+  grid-template-columns: auto auto minmax(0, 1fr);
+  grid-template-areas:
+    'name nav connection'
+    'name nav identity';
+  gap: 0 var(--space-5);
+  min-block-size: 4rem;
+  padding-inline: var(--gutter);
+  background: var(--cover);
+  color: var(--cover-ink);
+  font-size: var(--size-small);
+  --focus: var(--cover-ink);
+}
+
+.masthead-name {
+  grid-area: name;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-content: center;
+  gap: 0 0.6rem;
+  max-inline-size: 16rem;
+}
+
 .brand {
   font-size: 1.375rem;
   font-weight: 800;
   letter-spacing: -0.02em;
-  line-height: 1;
-}
-
-.masthead {
-  background: var(--cover);
-  color: var(--cover-ink);
-  --focus: var(--cover-ink);
-}
-
-.masthead-bar,
-.masthead-menu {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2) var(--space-5);
-  padding-inline: var(--gutter);
-}
-
-.masthead-bar {
-  padding-block: var(--space-3) var(--space-2);
+  line-height: 1.1;
 }
 
 .tenant {
-  padding: 0.05em 0.5em;
+  align-self: center;
+  justify-self: start;
+  padding-inline: 0.45em;
   border: 1px solid var(--cover-edge);
+  font-size: var(--size-dense);
   font-weight: 600;
+  line-height: 1.4;
 }
 
 .demo-label {
+  grid-column: 1 / -1;
   color: var(--cover-soft);
-}
-
-.connection {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0 var(--space-4);
-  margin-inline-start: auto;
-  font-size: var(--size-dense);
-}
-
-.connection-age {
-  color: var(--cover-soft);
-}
-
-.connection[data-lost='true'] .connection-state {
-  padding-inline: 0.5em;
-  background: var(--alarm);
-  color: var(--on-alarm);
-  font-weight: 700;
-}
-
-.connection[data-lost='true'] .connection-age {
-  color: inherit;
-}
-
-.menu-button {
-  display: none;
+  font-size: var(--size-small);
 }
 
 .masthead-menu {
-  justify-content: space-between;
+  display: contents;
 }
 
 .masthead nav {
+  grid-area: nav;
   display: flex;
-  flex-wrap: wrap;
-  margin-inline-start: calc(-1 * var(--space-3));
+  font-size: var(--size-body);
 }
 
 .masthead nav ul {
   display: flex;
 }
 
-/* A line separates investigating, reviewing, configuring and operating. */
-.masthead nav ul + ul::before {
-  content: '';
-  align-self: center;
-  block-size: 1.1rem;
-  border-inline-start: 1px solid var(--cover-edge);
-}
-
 .masthead nav a {
   display: flex;
   align-items: center;
-  min-block-size: 2.75rem;
-  padding-inline: var(--space-3);
-  border-block-end: 4px solid transparent;
-  border-block-start: 4px solid transparent;
-  color: var(--cover-ink);
+  block-size: 100%;
+  padding-inline: 0.5rem;
+  border-block: 4px solid transparent;
+  color: inherit;
   text-decoration: none;
 }
 
@@ -122,27 +101,61 @@
 
 /* How many reviews are open. It reads as part of the link. */
 .count {
+  min-inline-size: 1.6em;
   margin-inline-start: 0.4em;
-  padding-inline: 0.45em;
+  padding-inline: 0.4em;
   border-radius: 1em;
   background: var(--cover-ink);
   color: var(--cover);
-  font-size: var(--size-small);
+  font-size: var(--size-dense);
+  font-weight: 700;
+  line-height: 1.55;
+  text-align: center;
+}
+
+.connection {
+  grid-area: connection;
+  align-self: end;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 0 var(--space-3);
+}
+
+.connection-state {
   font-weight: 700;
 }
 
-.identity {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  font-size: var(--size-dense);
+.connection-age {
+  color: var(--cover-soft);
+  font-weight: 400;
 }
 
-.identity .roles {
+.connection[data-state='lost'] .connection-state {
+  padding-inline: 0.5em;
+  background: var(--alarm);
+  color: var(--on-alarm);
+}
+
+.connection[data-state='lost'] .connection-age {
+  color: inherit;
+}
+
+.identity {
+  grid-area: identity;
+  align-self: start;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0 var(--space-3);
   color: var(--cover-soft);
+  text-align: end;
 }
 
 .identity .button {
+  min-block-size: 1.5rem;
+  padding: 0;
   color: var(--cover-ink);
 }
 
@@ -151,67 +164,124 @@
   text-decoration-thickness: 2px;
 }
 
-@media (width < 56rem) {
-  .masthead-bar {
-    gap: var(--space-1) var(--space-3);
-    padding-block-end: var(--space-3);
+.open-reviews,
+.menu-button {
+  display: none;
+}
+
+@media (width >= 76rem) {
+  .masthead {
+    column-gap: var(--space-6);
+  }
+
+  .masthead nav a {
+    padding-inline: 0.8rem;
+  }
+}
+
+/* A recent answer needs its age only where there is room for it. */
+@media (width < 84rem) {
+  .connection[data-state='connected'] .connection-age {
+    display: none;
+  }
+}
+
+@media (width < 64rem) {
+  .masthead {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.2rem 0.6rem;
+    padding-block: 0.5rem 0.4rem;
+  }
+
+  .masthead-name {
+    display: contents;
+  }
+
+  .tenant {
+    max-inline-size: 30%;
+  }
+
+  .open-reviews,
+  .menu-button {
+    display: flex;
+    align-items: center;
+    min-block-size: var(--target);
+    border-radius: var(--radius-control);
+    font-size: var(--size-body);
+  }
+
+  .open-reviews {
+    margin-inline-start: auto;
+    padding-inline: 0.8rem;
+    background: var(--cover-ink);
+    color: var(--cover);
+    font-weight: 700;
+    text-decoration: none;
+  }
+
+  .open-reviews:hover {
+    color: var(--cover);
+    text-decoration: underline;
   }
 
   .menu-button {
-    display: block;
-    order: 1;
-    margin-inline-start: auto;
-    min-block-size: var(--target);
-    padding-inline: var(--space-4);
+    padding-inline: 0.9rem;
     border: 1px solid var(--cover-edge);
-    border-radius: var(--radius-control);
     background: transparent;
-    color: var(--cover-ink);
     font-weight: 600;
   }
 
-  .masthead .demo-label,
+  .masthead > .menu-button:first-of-type:not(.open-reviews + *) {
+    margin-inline-start: auto;
+  }
+
+  /* Starts the second line, whatever fits on the first. */
+  .masthead::after {
+    content: '';
+    order: 1;
+    inline-size: 100%;
+  }
+
+  .demo-label,
   .connection {
     order: 2;
-    margin: 0;
-    font-size: var(--size-small);
   }
 
   .connection {
-    inline-size: 100%;
-    justify-content: space-between;
-  }
-
-  .masthead .demo-label {
-    inline-size: 100%;
+    margin-inline-start: auto;
   }
 
   .masthead-menu {
+    order: 3;
+    inline-size: 100%;
+  }
+
+  .masthead[data-open='false'] .masthead-menu {
     display: none;
   }
 
   .masthead[data-open='true'] .masthead-menu {
     display: grid;
     gap: var(--space-3);
-    padding-block-end: var(--space-4);
+    margin-block-start: var(--space-2);
+    padding-block: var(--space-2);
     border-block-start: 1px solid var(--cover-edge);
   }
 
   .masthead nav,
   .masthead nav ul {
     display: grid;
-    margin: 0;
   }
 
   .masthead nav ul + ul {
     border-block-start: 1px solid var(--cover-edge);
   }
 
-  .masthead nav ul + ul::before {
-    content: none;
-  }
-
   .masthead nav a {
+    min-block-size: 2.75rem;
+    padding-inline: 0;
     border: 0;
   }
 
@@ -223,7 +293,12 @@
 
   .identity {
     justify-content: space-between;
-    padding-inline-start: var(--space-3);
+    font-size: var(--size-dense);
+    text-align: start;
+  }
+
+  .identity .button {
+    min-block-size: var(--target);
   }
 }
 
@@ -236,12 +311,19 @@ main {
 }
 
 .page-head {
-  display: grid;
-  gap: var(--space-2);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3) var(--space-5);
 }
 
-.page-path {
-  color: var(--ink-soft);
+.page-title {
+  display: grid;
+  gap: 0.35rem;
+}
+
+.page-back {
   font-size: var(--size-dense);
 }
 
@@ -251,25 +333,18 @@ main {
   gap: var(--space-2);
 }
 
-@media (width < 56rem) {
-  .page-actions {
-    margin-block-start: var(--space-2);
-  }
-}
-
 @media (width >= 56rem) {
   .page-head {
-    grid-template-columns: minmax(0, 1fr) auto;
-    column-gap: var(--space-5);
+    flex-wrap: nowrap;
+    align-items: start;
   }
 
-  .page-head > * {
-    grid-column: 1;
+  .page-title {
+    min-inline-size: 0;
   }
 
   .page-actions {
-    grid-area: 2 / 2 / span 2;
-    align-self: start;
+    flex: none;
   }
 }
 
@@ -324,6 +399,176 @@ main {
   color: var(--ink-soft);
 }
 
+/* Overview. Open items in the form of the ledger, with the time on the rail. */
+
+.open-items {
+  border-block: 2px solid var(--ink);
+}
+
+.open-items > li {
+  position: relative;
+  display: grid;
+  grid-template-columns: 11.5rem minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0 var(--space-5);
+  border-block-end: 1px solid var(--rule);
+}
+
+.open-items > li:last-child {
+  border: 0;
+}
+
+.open-items > li:hover {
+  background: var(--band);
+}
+
+.open-item-time {
+  align-self: stretch;
+  display: grid;
+  align-content: center;
+  padding: var(--space-4) 0.9rem var(--space-4) var(--space-2);
+  border-inline-end: 4px solid var(--ink);
+  color: var(--ink-soft);
+  font-size: var(--size-dense);
+  text-align: end;
+}
+
+.open-item-time strong {
+  color: var(--ink);
+  font-size: 1.375rem;
+  letter-spacing: -0.01em;
+  line-height: 1.1;
+}
+
+.open-item-body {
+  display: grid;
+  gap: var(--space-1);
+  max-inline-size: 78ch;
+  padding-block: var(--space-4);
+}
+
+.open-item-who {
+  color: var(--ink-soft);
+  font-size: var(--size-dense);
+}
+
+.open-items .button {
+  min-inline-size: 12.5rem;
+  margin-inline-end: var(--space-4);
+}
+
+.open-items .row-link:hover {
+  background: var(--paper);
+}
+
+.open-items > [data-tone='bad'] h2 {
+  color: var(--failed);
+}
+
+.open-items > [data-tone='alarm'],
+.open-items > [data-tone='alarm']:hover {
+  background: var(--alarm);
+  color: var(--on-alarm);
+  --focus: var(--on-alarm);
+}
+
+.open-items > [data-tone='alarm'] :is(.open-item-time, .open-item-time strong, .open-item-who) {
+  border-color: var(--on-alarm);
+  color: inherit;
+}
+
+.open-items > [data-tone='alarm'] .button {
+  border-color: var(--on-alarm);
+  background: var(--on-alarm);
+  color: #fff;
+}
+
+.first-steps {
+  display: grid;
+  counter-reset: step;
+}
+
+.first-steps > li {
+  position: relative;
+  display: grid;
+  gap: var(--space-1);
+  max-inline-size: 78ch;
+  padding: 0 0 var(--space-5) 3.25rem;
+  counter-increment: step;
+}
+
+.first-steps > li::before {
+  content: counter(step);
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-start: 0;
+  inline-size: 2rem;
+  block-size: 2rem;
+  border: 2px solid var(--ink);
+  border-radius: 50%;
+  background: var(--paper);
+  font-weight: 700;
+  line-height: calc(2rem - 4px);
+  text-align: center;
+}
+
+.first-steps > li:not(:last-child)::after {
+  content: '';
+  position: absolute;
+  inset-block: 2rem 0;
+  inset-inline-start: calc(1rem - 2px);
+  border-inline-start: 4px solid var(--rule);
+}
+
+.first-steps > [data-done='true']::before {
+  background: var(--ink);
+  color: var(--paper);
+}
+
+.first-steps > [data-done='true']::after {
+  border-color: var(--ink);
+}
+
+.first-steps h3 {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-block-size: 2rem;
+}
+
+@media (width < 60rem) {
+  .open-items > li {
+    grid-template-columns: minmax(0, 1fr);
+    padding: 0.85rem var(--space-4);
+    border-inline-start: 4px solid var(--ink);
+  }
+
+  .open-items > li:last-child {
+    border-inline-start: 4px solid var(--ink);
+  }
+
+  .open-item-time {
+    display: block;
+    padding: 0 0 0.35rem;
+    border: 0;
+    text-align: start;
+  }
+
+  .open-item-time strong {
+    margin-inline-end: 0.3rem;
+    font-size: 1.125rem;
+  }
+
+  .open-item-body {
+    padding: 0;
+  }
+
+  .open-items .button {
+    justify-self: start;
+    margin: var(--space-3) 0 0;
+  }
+}
+
 /* Events */
 
 .filters {
@@ -331,6 +576,13 @@ main {
   grid-template-columns: minmax(16rem, 1.5fr) repeat(4, minmax(8rem, 1fr));
   gap: var(--space-3) var(--space-4);
   align-items: start;
+  padding: var(--space-4);
+  border: 1px solid var(--edge);
+}
+
+.filters-note {
+  grid-column: 1 / -1;
+  font-size: var(--size-dense);
 }
 
 .call-search,
@@ -357,19 +609,21 @@ main {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
   gap: var(--space-2) var(--space-4);
 }
 
-.feed-controls {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
+.feed-bar:empty {
+  display: none;
 }
 
 .feed-count {
+  margin-inline-start: auto;
   color: var(--ink-soft);
   font-size: var(--size-dense);
+}
+
+.state-choice {
+  inline-size: min(100%, 18rem);
 }
 
 .feed-note {
@@ -390,13 +644,29 @@ main {
   justify-items: start;
 }
 
-.feed .cell-seq,
-.feed .cell-time {
+@media (width >= 56rem) {
+  .grid.feed tbody td {
+    padding-block: 0.4rem;
+    vertical-align: middle;
+  }
+}
+
+.feed :is(.cell-seq, .cell-time) {
   white-space: nowrap;
 }
 
 .feed .cell-seq {
+  inline-size: 4rem;
   color: var(--ink-soft);
+  text-align: end;
+}
+
+.feed .cell-time {
+  inline-size: 8.5rem;
+}
+
+.feed .cell-agent {
+  inline-size: 13rem;
 }
 
 .row-date {
@@ -405,16 +675,27 @@ main {
 }
 
 .feed .cell-action {
-  inline-size: 24%;
+  font-size: 0.9375rem;
 }
 
-.reason {
-  margin-inline-start: 0.6em;
-  color: var(--ink-soft);
+/* The border between Aegis and the target runs down the whole list. */
+.feed .cell-decision {
+  inline-size: 28%;
+  padding-inline-end: 0;
 }
 
-.as-of {
-  display: block;
+.feed .cell-outcome {
+  inline-size: 21%;
+  padding-inline-start: 0;
+  border-inline-start: 7px double var(--ink);
+}
+
+.feed th.cell-outcome {
+  padding-inline-start: 1.75rem;
+}
+
+.feed .cell-id {
+  inline-size: 7rem;
   color: var(--ink-soft);
 }
 
@@ -422,9 +703,37 @@ main {
   color: var(--ink-soft);
 }
 
+.feed [data-kind='mark'] td {
+  padding-block: 0.3rem;
+  border-block-start: 2px solid var(--ink);
+  background: var(--band);
+  color: var(--ink-soft);
+}
+
+@media (56rem <= width < 76rem) {
+  .feed .cell-id {
+    display: none;
+  }
+
+  .feed .cell-agent {
+    inline-size: 9rem;
+  }
+}
+
+/* An unknown effect is the only thing in the list that shouts. */
+.feed [data-state='unknown'] .cell-outcome {
+  background: var(--alarm);
+  color: var(--on-alarm);
+}
+
+.feed [data-state='unknown'] .cell-outcome :is(.journey-end, .note, .glyph) {
+  color: inherit;
+}
+
 @media (width < 56rem) {
   .filters {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+    padding: var(--space-3);
   }
 
   .filters > .call-search,
@@ -440,53 +749,76 @@ main {
     margin-block-start: 0;
   }
 
-  .feed tbody tr[data-kind='call'] {
-    grid-template-areas:
-      'time decision'
-      'action action'
-      'outcome outcome'
-      'agent id';
+  .feed-count {
+    margin-inline-start: 0;
   }
 
-  .feed tbody tr[data-kind='record'] {
-    grid-template-areas:
-      'time agent'
-      'record record';
+  .grid.feed tbody tr {
+    grid-template-columns: 42% minmax(0, 1fr) auto;
+    gap: 0;
+    padding-block: 0.5rem;
   }
 
-  .feed .cell-seq {
-    display: none;
+  .grid.feed tbody tr[data-kind='call'] {
+    grid-template-areas:
+      'agent agent time'
+      'action action action'
+      'decision outcome outcome';
+  }
+
+  .grid.feed tbody tr[data-kind='record'] {
+    grid-template-areas:
+      'agent agent time'
+      'record record record';
+  }
+
+  .grid.feed tbody tr[data-kind='mark'] {
+    display: block;
+    padding: 0;
+  }
+
+  .grid.feed tbody [data-kind='mark'] td {
+    padding: 0.35rem 0.5rem;
+  }
+
+  .feed :is(.cell-seq, .cell-id),
+  .feed [data-kind='record'] .cell-outcome {
+    display: none !important;
+  }
+
+  .feed :is(.cell-time, .cell-agent, .cell-decision, .cell-outcome) {
+    inline-size: auto;
   }
 
   .feed .cell-time {
     grid-area: time;
+    padding-inline-start: var(--space-3) !important;
+    color: var(--ink-soft);
+  }
+
+  .feed .cell-agent {
+    grid-area: agent;
+    color: var(--ink-soft);
   }
 
   .feed .cell-action {
     grid-area: action;
-    inline-size: auto;
-    font-size: var(--size-body);
+    margin-block: 0.1rem 0.25rem;
+    font-size: 1.0625rem;
   }
 
   .feed .cell-decision {
     grid-area: decision;
-    text-align: end;
-  }
-
-  .feed .cell-decision .reason {
-    display: none;
   }
 
   .feed .cell-outcome {
     grid-area: outcome;
   }
 
-  .feed .cell-agent {
-    grid-area: agent;
-  }
-
-  .feed .cell-id {
-    grid-area: id;
+  .feed .cell-outcome .note {
+    flex-basis: 100%;
+    padding-inline-start: 1.75rem;
+    line-height: 1.3;
   }
 
   .feed .cell-record {
@@ -917,15 +1249,96 @@ main {
   }
 }
 
+/* What needs a person comes right after the answer, in one frame. */
+
+.next-step:empty {
+  display: none;
+}
+
+.now {
+  border: 2px solid var(--ink);
+}
+
+.now > .notice {
+  padding: var(--space-4) 1.25rem;
+}
+
+.now > .section,
+.now > p {
+  padding: 1.25rem;
+}
+
+.reconcile-how {
+  display: grid;
+  gap: var(--space-1);
+}
+
+.reconcile-how p {
+  max-inline-size: 90ch;
+}
+
 .reconcile {
   display: grid;
   gap: var(--space-4);
   justify-items: start;
-  max-inline-size: var(--measure);
+}
+
+.reconcile legend {
+  margin-block-end: var(--space-1);
 }
 
 .reconcile .field {
-  inline-size: min(100%, 26rem);
+  inline-size: min(100%, 27rem);
+}
+
+.reconcile :is(.control, .button) {
+  min-block-size: 3rem;
+}
+
+.choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.choices .choice {
+  min-block-size: 3rem;
+  padding-inline: 0.9rem 1.1rem;
+  border: 1px solid var(--edge);
+  border-radius: var(--radius-control);
+}
+
+.choices .choice:has(:checked) {
+  border-color: var(--ink);
+  background: var(--band);
+  box-shadow: inset 0 0 0 1px var(--ink);
+  font-weight: 700;
+}
+
+@media (width >= 64rem) {
+  .reconcile {
+    grid-template-columns: auto minmax(0, 24rem) auto;
+    justify-content: start;
+    gap: var(--space-2) var(--space-6);
+    align-items: end;
+  }
+
+  .reconcile:has(.field-error) {
+    align-items: start;
+  }
+}
+
+@media (width < 40rem) {
+  .now > .notice,
+  .now > .section,
+  .now > p {
+    padding: var(--space-4);
+  }
+
+  .reconcile fieldset,
+  .choices .choice {
+    inline-size: 100%;
+  }
 }
 
 /* Reviews */
@@ -948,12 +1361,159 @@ main {
   color: var(--on-alarm);
 }
 
-.queue .cell-left {
-  white-space: nowrap;
+/* The time comes first, against the same heavy edge as on the overview. */
+.open-queue .queue .cell-left {
+  inline-size: 9rem;
+  border-inline-end: 4px solid var(--ink);
+  text-align: end;
 }
 
-.queue .time-left {
-  font-size: var(--size-body);
+.open-queue .queue thead .cell-left {
+  border-inline-end-color: transparent;
+}
+
+.open-queue .queue .time-left {
+  font-size: 1.375rem;
+  letter-spacing: -0.01em;
+}
+
+/* The height stays when "No longer open" takes the place of the time. */
+.open-queue .queue tbody td {
+  block-size: 3.75rem;
+  padding-block: var(--space-2);
+  vertical-align: middle;
+}
+
+.queue [data-ended] {
+  color: var(--ink-soft);
+}
+
+.queue-note {
+  color: var(--ink-soft);
+  font-size: var(--size-dense);
+}
+
+/* It has its height before a button is in it, so that nothing below moves. */
+.queue-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-4);
+  min-block-size: 3rem;
+  margin-block-start: calc(-1 * var(--space-4));
+}
+
+.decision-bar {
+  position: sticky;
+  z-index: 1;
+  inset-block-start: 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr)) auto;
+  border-block: 2px solid var(--ink);
+  background: var(--paper);
+}
+
+.decision-bar > div {
+  padding: var(--space-3) var(--space-4);
+}
+
+.decision-bar > div:first-child {
+  padding-inline-start: 0;
+}
+
+.decision-bar > div + div {
+  border-inline-start: 1px solid var(--rule);
+}
+
+.decision-bar dt {
+  color: var(--ink-soft);
+  font-size: var(--size-dense);
+}
+
+.decision-bar dd {
+  font-size: 1.25rem;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+.decision-bar .decision-bar-time {
+  border-inline-start: 4px solid var(--ink);
+}
+
+/* Whatever gets the focus must not end up behind the bar. */
+html:has(.decision-bar) {
+  scroll-padding-block-start: 6.5rem;
+}
+
+@media (width < 48rem) {
+  .decision-bar {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .decision-bar > div,
+  .decision-bar > div:first-child {
+    padding: 0.4rem var(--space-3) 0 0;
+  }
+
+  .decision-bar > .decision-bar-target {
+    grid-area: 2 / 1;
+    padding-block: 0 0.4rem;
+    border: 0;
+  }
+
+  .decision-bar > .decision-bar-time {
+    grid-area: 1 / 2 / span 2;
+    display: grid;
+    align-content: center;
+    padding: 0 0 0 var(--space-3);
+  }
+
+  .decision-bar :is(.decision-bar-change, .decision-bar-target) dt {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .decision-bar-change dd {
+    font-size: 1.125rem;
+  }
+
+  .decision-bar-target dd {
+    font-size: var(--size-dense);
+    font-weight: 400;
+  }
+}
+
+/* On a very low screen, such as a page at 400 percent, it would cover too much. */
+@media (height < 26rem) {
+  .decision-bar {
+    position: static;
+  }
+
+  html:has(.decision-bar) {
+    scroll-padding-block-start: 0;
+  }
+}
+
+.review-evidence {
+  display: grid;
+  gap: var(--space-4);
+  justify-items: start;
+}
+
+.review-evidence > div {
+  display: grid;
+  gap: var(--space-3);
+  inline-size: 100%;
+}
+
+.next-review {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-4);
 }
 
 .review-columns {
@@ -983,12 +1543,6 @@ main {
   .review-columns {
     grid-template-columns: minmax(0, 1fr) minmax(0, 27rem);
   }
-}
-
-.review-links {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2) var(--space-5);
 }
 
 .vote-panel > .section {
@@ -1046,6 +1600,20 @@ main {
       'target owner';
   }
 
+  .open-queue .queue tbody tr {
+    padding-inline-start: var(--space-4);
+    border-inline-start: 4px solid var(--ink);
+  }
+
+  .open-queue .queue tbody td,
+  .open-queue .queue .cell-left {
+    inline-size: auto;
+    block-size: auto;
+    padding-block: 0;
+    border: 0;
+    text-align: start;
+  }
+
   .decided tbody tr {
     grid-template-areas:
       'request request'
@@ -1056,6 +1624,10 @@ main {
 
   .queue .cell-left {
     grid-area: left;
+  }
+
+  .open-queue .queue tbody .cell-left {
+    min-block-size: 2.1rem;
   }
 
   .queue .cell-request {

@@ -50,7 +50,6 @@ export function ApprovalsScreen() {
   return (
     <Page
       documentTitle="Reviews"
-      section="Review / Reviews"
       heading="Reviews"
       lead={
         <p>

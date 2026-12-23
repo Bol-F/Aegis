@@ -70,7 +70,6 @@ export function ApprovalScreen({ id }: { id: string }) {
     return (
       <Page
         documentTitle={documentTitle}
-        section="Review / Pending"
         back={back}
         heading={
           <>
@@ -92,7 +91,6 @@ export function ApprovalScreen({ id }: { id: string }) {
   return (
     <Page
       documentTitle={documentTitle}
-      section="Review / Pending"
       back={back}
       heading={
         <>

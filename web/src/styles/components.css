@@ -267,8 +267,7 @@ fieldset legend {
   display: grid;
   gap: var(--space-2);
   padding: var(--space-3) var(--space-4);
-  border: 1px solid var(--rule);
-  border-inline-start: 6px solid var(--edge);
+  border: 1px solid var(--edge);
 }
 
 .notice > * {
@@ -292,11 +291,11 @@ fieldset legend {
 }
 
 .notice[data-tone='warn'] {
-  border-inline-start-color: var(--unknown);
+  border: 2px solid var(--unknown);
 }
 
 .notice[data-tone='bad'] {
-  border-inline-start-color: var(--failed);
+  border: 2px solid var(--failed);
 }
 
 /* The loudest thing in the product. Only an unknown effect may use it. */
@@ -391,7 +390,46 @@ fieldset legend {
   font-size: var(--size-dense);
 }
 
-/* Tables. Bands count from the oldest row, so new rows do not flip them. */
+/* Lists of what is active or possible, one choice each. */
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  max-inline-size: 100%;
+  min-block-size: 2rem;
+  padding: 0.1rem 0.8rem;
+  border: 1px solid var(--ink);
+  border-radius: 1rem;
+  background: var(--band);
+  font-size: var(--size-dense);
+  font-weight: 600;
+  line-height: 1.3;
+  text-align: start;
+  cursor: pointer;
+}
+
+.chip:hover {
+  background: var(--band-strong);
+}
+
+.chip-cross {
+  flex: none;
+  inline-size: 0.7rem;
+  block-size: 0.7rem;
+  background:
+    linear-gradient(45deg, transparent 44%, currentColor 44% 56%, transparent 56%),
+    linear-gradient(-45deg, transparent 44%, currentColor 44% 56%, transparent 56%);
+}
+
+/* Tables */
 
 .grid {
   font-size: var(--size-dense);
@@ -412,32 +450,21 @@ fieldset legend {
 
 .grid tbody td,
 .grid tbody th {
-  padding: 0.5rem 0.75rem;
+  padding: 0.55rem 0.75rem;
   vertical-align: top;
 }
 
 .grid tbody tr {
   position: relative;
-}
-
-.grid tbody tr:nth-last-child(even) {
-  background: var(--band);
+  border-block-end: 1px solid var(--rule);
 }
 
 .grid tbody tr:has(.row-link):hover {
-  background: var(--band-strong);
+  background: var(--band);
 }
 
 .grid .num {
   text-align: end;
-}
-
-.grid tr[data-attention='unknown'] {
-  box-shadow: inset 6px 0 0 var(--unknown);
-}
-
-.grid tr[data-attention='review'] {
-  box-shadow: inset 6px 0 0 var(--action);
 }
 
 /* The link covers its row, so the whole row can be pressed. */
@@ -484,7 +511,7 @@ fieldset legend {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
     gap: 0.15rem var(--space-3);
-    padding: 0.6rem 0.75rem;
+    padding-block: 0.6rem;
   }
 
   .grid:not(.latency) tbody td {
@@ -494,6 +521,139 @@ fieldset legend {
 
   .grid:not(.latency) tbody .num {
     text-align: start;
+  }
+}
+
+/*
+ * How far a call got, in one row. The double line is where Aegis ends. The way
+ * to it is whole if the target answered, broken if nobody can say, and stops at
+ * a buffer or at two bars if nothing left.
+ */
+
+.journey {
+  display: flex;
+  align-items: center;
+  min-block-size: 1.5rem;
+}
+
+.journey .decision {
+  flex: none;
+  min-inline-size: 4.8em;
+  text-align: center;
+}
+
+.note {
+  color: var(--ink-soft);
+  overflow-wrap: anywhere;
+}
+
+.journey .note {
+  margin-inline: 0.6rem;
+}
+
+.way {
+  flex: 1;
+  min-inline-size: 1.25rem;
+  block-size: 3px;
+}
+
+.way[data-track='reached'] {
+  background: var(--ink);
+}
+
+.way[data-track='unconfirmed'] {
+  background: repeating-linear-gradient(90deg, var(--ink) 0 7px, transparent 7px 12px);
+}
+
+.way[data-track='stopped'],
+.way[data-track='held'] {
+  flex: none;
+  inline-size: 1.6rem;
+  block-size: 1rem;
+}
+
+.way[data-track='stopped'] {
+  background:
+    linear-gradient(var(--ink), var(--ink)) 0 50% / 100% 3px no-repeat,
+    linear-gradient(var(--ink), var(--ink)) 100% 50% / 4px 100% no-repeat;
+}
+
+.way[data-track='held'] {
+  background:
+    linear-gradient(var(--ink), var(--ink)) 0 50% / calc(100% - 10px) 3px no-repeat,
+    linear-gradient(var(--action), var(--action)) 100% 50% / 3px 100% no-repeat,
+    linear-gradient(var(--action), var(--action)) calc(100% - 7px) 50% / 3px 100% no-repeat;
+}
+
+.cell-outcome .journey {
+  gap: 0 0.5rem;
+}
+
+.cell-outcome .journey .note {
+  margin-inline: 0;
+}
+
+.cell-outcome .journey::before {
+  content: '';
+  flex: none;
+  inline-size: 1.25rem;
+  block-size: 3px;
+}
+
+.cell-outcome .journey[data-track='reached']::before {
+  background: var(--ink);
+}
+
+.cell-outcome .journey[data-track='unconfirmed']::before {
+  background: repeating-linear-gradient(90deg, var(--ink) 0 7px, transparent 7px 12px);
+}
+
+.journey-end {
+  color: var(--ink-soft);
+}
+
+.journey-end:is(
+  [data-form='done'],
+  [data-form='undone'],
+  [data-form='attested'],
+  [data-form='failed'],
+  [data-form='unknown'],
+  [data-form='open']
+) {
+  color: var(--ink);
+  font-weight: 700;
+}
+
+.journey .glyph[data-form='done'],
+.journey-end[data-form='done'] {
+  color: var(--done);
+}
+
+.journey .glyph[data-form='failed'],
+.journey-end[data-form='failed'] {
+  color: var(--failed);
+}
+
+.journey .glyph[data-form='unknown'],
+.journey-end[data-form='unknown'] {
+  color: var(--unknown);
+}
+
+.note-narrow {
+  display: none;
+}
+
+@media (width < 56rem) {
+  .cell-decision .journey > .note {
+    display: none;
+  }
+
+  .cell-outcome .journey {
+    flex-wrap: wrap;
+  }
+
+  .note-narrow {
+    display: inline;
   }
 }
 

@@ -25,7 +25,6 @@ export function AgentsScreen() {
   return (
     <Page
       documentTitle="Agents"
-      section="Configure / Agents"
       heading="Agents"
       lead={
         <p>

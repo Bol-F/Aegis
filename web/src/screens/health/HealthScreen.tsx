@@ -26,7 +26,6 @@ export function HealthScreen() {
   return (
     <Page
       documentTitle="Health"
-      section="Operations / Health"
       heading="Health"
       lead={
         <p>Whether Aegis can serve, whether its evidence is current, and what is unresolved.</p>

@@ -74,7 +74,6 @@ export function PolicyEditor({ base, intent }: PolicyEditorProps) {
   return (
     <Page
       documentTitle="Draft policy"
-      section="Configure / Policies"
       back={
         <BackLink
           fallback={paths.policy(base.revision)}

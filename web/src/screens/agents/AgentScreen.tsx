@@ -28,7 +28,7 @@ export function AgentScreen({ id }: { id: string }) {
 
   if (!agent.data) {
     return (
-      <Page documentTitle="Agent" section="Configure / Agents" back={back} heading="Agent">
+      <Page documentTitle="Agent" back={back} heading="Agent">
         {agent.error ? (
           <LoadError error={agent.error} onRetry={() => void agent.refresh()} />
         ) : (
@@ -96,7 +96,6 @@ function AgentDetail({ agent, back, stale, onRecord, onRefresh }: AgentDetailPro
   return (
     <Page
       documentTitle="Agent"
-      section="Configure / Agents"
       back={back}
       heading={<Text>{agent.name}</Text>}
       lead={

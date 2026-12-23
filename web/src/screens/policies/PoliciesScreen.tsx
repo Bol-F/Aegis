@@ -16,7 +16,6 @@ export function PoliciesScreen() {
   return (
     <Page
       documentTitle="Policies"
-      section="Configure / Policies"
       heading="Policies"
       lead={<p>Every published revision, newest first. A revision never changes.</p>}
       actions={

@@ -5,7 +5,7 @@ import { Text } from './components/Text.tsx';
 import { connectionState, useConnection, useNow } from './connection.ts';
 import { Link } from './router.tsx';
 import { UNKNOWN_COUNT, useReviewCount } from './reviewCount.ts';
-import { navigationFor, type NavItem } from './routes.ts';
+import { navigationFor, paths, type NavItem } from './routes.ts';
 import { useSession } from './session.tsx';
 import { age, utcClock } from './time.ts';
 
@@ -39,28 +39,32 @@ export function Shell({ me, current, children }: ShellProps) {
 function Masthead({ me, current }: { me: Me; current: ShellProps['current'] }) {
   const { signOut } = useSession();
   const [open, setOpen] = useState(false);
+  const close = () => {
+    setOpen(false);
+  };
   return (
     <header className="masthead" data-open={open}>
-      <div className="masthead-bar">
+      <div className="masthead-name">
         <p className="brand">Aegis</p>
         <p className="tenant">
           <span className="visually-hidden">Tenant </span>
           <Text>{me.tenant}</Text>
         </p>
         {me.demo ? <p className="demo-label">Local demo · synthetic data</p> : null}
-        <ConnectionStatus />
-        <button
-          type="button"
-          className="menu-button"
-          aria-expanded={open}
-          aria-controls="menu"
-          onClick={() => {
-            setOpen(!open);
-          }}
-        >
-          Menu
-        </button>
       </div>
+      <OpenReviewsLink onClick={close} />
+      <button
+        type="button"
+        className="menu-button"
+        aria-expanded={open}
+        aria-controls="menu"
+        onClick={() => {
+          setOpen(!open);
+        }}
+      >
+        Menu
+      </button>
+      <ConnectionStatus />
       <div className="masthead-menu" id="menu">
         <nav aria-label="Main">
           {navigationFor(me).map((group) => (
@@ -70,9 +74,7 @@ function Masthead({ me, current }: { me: Me; current: ShellProps['current'] }) {
                   <Link
                     to={item.path}
                     aria-current={item.route === current ? 'page' : undefined}
-                    onClick={() => {
-                      setOpen(false);
-                    }}
+                    onClick={close}
                   >
                     {item.label}
                     {item.route === 'approvals' ? <ReviewCount /> : null}
@@ -84,7 +86,7 @@ function Masthead({ me, current }: { me: Me; current: ShellProps['current'] }) {
         </nav>
         <div className="identity">
           <p>
-            <Text>{me.display_name}</Text> <span className="roles">{me.roles.join(', ')}</span>
+            <Text>{me.display_name}</Text>, <span className="roles">{me.roles.join(', ')}</span>
           </p>
           <Button tone="quiet" onClick={() => void signOut()}>
             Sign out
@@ -92,6 +94,19 @@ function Masthead({ me, current }: { me: Me; current: ShellProps['current'] }) {
         </div>
       </div>
     </header>
+  );
+}
+
+/** On a small screen the navigation is closed, and a waiting request must not be. */
+function OpenReviewsLink({ onClick }: { onClick: () => void }) {
+  const count = useReviewCount();
+  if (count === '') return null;
+  return (
+    <Link to={paths.approvals()} className="open-reviews" onClick={onClick}>
+      {count === UNKNOWN_COUNT
+        ? 'Reviews not known'
+        : `${count} open ${count === '1' ? 'review' : 'reviews'}`}
+    </Link>
   );
 }
 
@@ -119,7 +134,7 @@ function ConnectionStatus() {
   const { lastAnswerAt, clockOffset } = connection;
   const state = connectionState(connection, now);
   return (
-    <div className="connection" data-lost={state === 'lost'}>
+    <div className="connection" data-state={state}>
       <span className="connection-state">
         {state === 'lost' ? 'No connection' : null}
         {state === 'connected' ? 'Connected' : null}

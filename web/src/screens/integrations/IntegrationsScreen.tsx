@@ -14,7 +14,6 @@ export function IntegrationsScreen() {
   return (
     <Page
       documentTitle="Integrations"
-      section="Configure / Integrations"
       heading="Integrations"
       lead={
         <p>

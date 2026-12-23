@@ -41,7 +41,6 @@ export function CallScreen({ id }: { id: string }) {
     return (
       <Page
         documentTitle={documentTitle}
-        section="Investigate / Call"
         back={back}
         heading={
           <>
@@ -62,7 +61,6 @@ export function CallScreen({ id }: { id: string }) {
   return (
     <Page
       documentTitle={documentTitle}
-      section="Investigate / Call"
       back={back}
       heading={<Attempt call={data} />}
       actions={<CopyButton value={data.call_id} label="Copy full call ID" />}

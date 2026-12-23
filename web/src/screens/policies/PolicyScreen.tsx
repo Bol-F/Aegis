@@ -36,7 +36,6 @@ export function PolicyScreen({ revision }: { revision: string }) {
     return (
       <Page
         documentTitle={documentTitle}
-        section="Configure / Policies"
         back={back}
         heading={
           <>
@@ -61,7 +60,6 @@ export function PolicyScreen({ revision }: { revision: string }) {
   return (
     <Page
       documentTitle={documentTitle}
-      section="Configure / Policies"
       back={back}
       heading={
         <>
