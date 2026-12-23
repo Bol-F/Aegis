@@ -1,12 +1,12 @@
 import { useState } from 'react';
-import type { CallDetail, TimelineEvent } from '../../api/types.ts';
-import { Button } from '../../components/Button.tsx';
-import { Section } from '../../components/Page.tsx';
-import { Code, Text } from '../../components/Text.tsx';
-import { ClockTime } from '../../components/Time.tsx';
-import { Verification } from '../../components/Verification.tsx';
-import { byActorText, eventText, fieldLabel, fieldValue, reasonText } from '../../labels.ts';
-import { gap } from '../../time.ts';
+import type { CallDetail, TimelineEvent } from '../api/types.ts';
+import { Button } from './Button.tsx';
+import { Section } from './Page.tsx';
+import { Code, Text } from './Text.tsx';
+import { ClockTime } from './Time.tsx';
+import { Verification } from './Verification.tsx';
+import { byActorText, eventText, fieldLabel, fieldValue, reasonText } from '../labels.ts';
+import { gap } from '../time.ts';
 
 export function EvidenceLedger({ call }: { call: CallDetail }) {
   const [open, setOpen] = useState(false);

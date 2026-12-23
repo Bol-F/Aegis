@@ -1,4 +1,4 @@
-import { call, expect, listen, open, test, world } from './support.ts';
+import { call, expect, listen, open, review, test, world } from './support.ts';
 
 test('explains a denied call', async ({ page }) => {
   await open(page, 'demo-analyst', call('denied'));
@@ -41,16 +41,29 @@ test('warns above the timeline about an unknown effect, and never offers a resen
   await expect(page.getByRole('button', { name: /retry|resend|send|again/i })).toHaveCount(0);
   // An analyst may read this but not reconcile it.
   await expect(page.getByText('Record the outcome')).toHaveCount(0);
+  await expect(page.getByText('Needs an operator.')).toBeVisible();
 });
 
 test('lets an operator record the outcome from a receipt', async ({ page }) => {
   await open(page, 'demo-operator', call('unknown'));
   await expect(page.getByRole('radio', { checked: true })).toHaveCount(0);
-  await page.getByRole('button', { name: 'Record outcome' }).click();
+  const record = page.getByRole('button', { name: 'Record the outcome' });
+  await record.click();
   await expect(page.getByLabel('Receipt reference')).toHaveAttribute('aria-invalid', 'true');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
   await page.getByRole('radio', { name: 'It happened' }).check();
   await page.getByLabel('Receipt reference').fill('rcpt-synthetic-1');
-  await page.getByRole('button', { name: 'Record outcome' }).click();
+  await record.click();
+  // It cannot be changed later, so the choice is repeated first.
+  const dialog = page.getByRole('dialog');
+  for (const text of ['INC-1987', 'It happened', 'rcpt-synthetic-1', 'You cannot change this']) {
+    await expect(dialog).toContainText(text);
+  }
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  await expect(record).toBeFocused();
+  await expect(page.getByText('do not retry').first()).toBeVisible();
+  await record.click();
+  await dialog.getByRole('button', { name: 'Record that it happened' }).click();
   await expect(page.locator('.answer')).toContainText(
     'It happened. An operator recorded this from a receipt.',
   );
@@ -108,9 +121,13 @@ test('keeps the receipt when the answer is lost, and checks before asking again'
   });
   await page.getByRole('radio', { name: 'Nothing happened' }).check();
   await page.getByLabel('Receipt reference').fill('rcpt-synthetic-2');
-  await page.getByRole('button', { name: 'Record outcome' }).click();
+  await page.getByRole('button', { name: 'Record the outcome' }).click();
+  await page
+    .getByRole('dialog')
+    .getByRole('button', { name: /^Record that nothing/ })
+    .click();
   await expect(page.locator('.answer')).toContainText('It did not happen.');
-  await expect(page.getByRole('button', { name: 'Record outcome' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Record the outcome' })).toHaveCount(0);
 });
 
 test('keeps the last answer on screen when a refresh fails', async ({ page, expected }) => {
@@ -144,4 +161,81 @@ test('says plainly that a record and its signed evidence do not agree', async ({
   await page.goto(call('denied'));
   await expect(page.getByRole('heading', { level: 1 })).toContainText('INC-1042');
   await expect(warning).toHaveCount(0);
+});
+
+test('says who has to act next', async ({ page }) => {
+  await open(page, 'demo-lead', call('pending'));
+  await expect(page.getByText('Needs a reviewer')).toBeVisible();
+  await page.getByRole('link', { name: 'Open the review' }).click();
+  await expect(page).toHaveURL(review('pending'));
+  await page.goto(call('approved'));
+  await expect(page.getByText('Waits for the agent')).toBeVisible();
+  await page.goto(call('denied'));
+  await expect(page.locator('.next-step')).toBeHidden();
+});
+
+test('puts the form to settle a call on the first screen', async ({ page }) => {
+  for (const [width, height] of [
+    [1440, 900],
+    [390, 844],
+  ] as const) {
+    await page.setViewportSize({ width, height });
+    if (width === 1440) await open(page, 'demo-operator', call('unknown'));
+    await expect(page.getByRole('heading', { name: 'Record the outcome' })).toBeInViewport();
+  }
+});
+
+test('lists the calls that are in one state now', async ({ page }) => {
+  await open(page, 'demo-operator', '/health');
+  await page.getByRole('link', { name: 'List the calls with an unknown effect' }).click();
+  await expect(page).toHaveURL('/calls?state=unknown');
+  const rows = page.locator('.calls tbody tr');
+  await expect(rows).toHaveCount(1);
+  await expect(rows).toContainText('INC-1987');
+  await expect(page.getByRole('link', { name: 'Events', exact: true })).toHaveAttribute(
+    'aria-current',
+    'page',
+  );
+  const said = await listen(page);
+  await world(page, '/call/settle', { name: 'unknown' });
+  await expect(page.getByText('No call has an unknown effect')).toBeVisible({ timeout: 10_000 });
+  await expect.poll(said).toEqual(['No calls.']);
+
+  // The event still says "unknown", but the call is not unknown any more.
+  await page.getByLabel('State now').selectOption('succeeded');
+  await expect(page).toHaveURL('/calls?state=succeeded');
+  await expect(rows.first()).toContainText('Succeeded');
+  await page.goBack();
+  await expect(page).toHaveURL('/calls?state=unknown');
+});
+
+test('loads more calls and reads them all again', async ({ page }) => {
+  await open(page, 'demo-operator', '/events');
+  await world(page, '/events', { count: 70 });
+  const states = await page.request.get('/api/v1/calls?state=denied&limit=1');
+  expect(states.ok()).toBe(true);
+  await page.goto('/calls?state=denied');
+  const rows = page.locator('.calls tbody tr');
+  await expect(rows).toHaveCount(50);
+  await page.getByRole('button', { name: 'More calls' }).click();
+  await expect.poll(() => rows.count()).toBeGreaterThan(50);
+  const links = await rows
+    .getByRole('link')
+    .evaluateAll((all) => all.map((each) => each.getAttribute('href')));
+  expect(new Set(links).size).toBe(links.length);
+});
+
+test('never shows a failed read as an empty list', async ({ page, expected }) => {
+  expected.lostRequests();
+  await open(page, 'demo-operator', '/health');
+  await page.route('**/api/v1/calls?*', (route) => route.abort());
+  await page.goto('/calls?state=unknown');
+  await expect(page.getByText('Aegis did not answer')).toBeVisible();
+  await expect(page.getByText('No call has an unknown effect')).toHaveCount(0);
+  await page.unroute('**/api/v1/calls?*');
+  await page.getByRole('button', { name: 'Try again' }).click();
+  await expect(page.locator('.calls tbody tr')).toHaveCount(1);
+  await page.route('**/api/v1/calls?*', (route) => route.abort());
+  await expect(page.getByText(/This page is not current/)).toBeVisible({ timeout: 10_000 });
+  await expect(page.locator('.calls tbody tr')).toHaveCount(1);
 });

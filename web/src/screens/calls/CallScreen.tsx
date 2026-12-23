@@ -2,6 +2,7 @@ import type { CallDetail } from '../../api/types.ts';
 import { useAnnounceChange } from '../../components/Announcer.tsx';
 import { CopyButton } from '../../components/CopyButton.tsx';
 import { Decision } from '../../components/Decision.tsx';
+import { EvidenceLedger } from '../../components/EvidenceLedger.tsx';
 import { Fact, Facts } from '../../components/Facts.tsx';
 import { useFocusRescue } from '../../components/focus.ts';
 import { LoadError, Loading, Notice, StaleNotice } from '../../components/Notice.tsx';
@@ -13,7 +14,6 @@ import { useResource } from '../../resource.ts';
 import { BackLink, Link } from '../../router.tsx';
 import { canOpen, homePath, paths } from '../../routes.ts';
 import { useApi, useMe } from '../../session.tsx';
-import { EvidenceLedger } from './EvidenceLedger.tsx';
 import { PassageView } from './PassageView.tsx';
 import { ReconcileForm } from './ReconcileForm.tsx';
 
@@ -22,6 +22,8 @@ const POLL_MS = 2000;
 function backLabel(to: string): string {
   if (to.startsWith('/events?')) return 'Back to filtered events';
   if (to.startsWith('/events')) return 'Back to events';
+  if (to.startsWith('/overview')) return 'Back to the overview';
+  if (to.startsWith('/calls?')) return 'Back to calls by state';
   if (to.startsWith('/approvals/')) return 'Back to the review';
   return 'Back';
 }
@@ -63,15 +65,7 @@ export function CallScreen({ id }: { id: string }) {
       documentTitle={documentTitle}
       back={back}
       heading={<Attempt call={data} />}
-      actions={<CopyButton value={data.call_id} label="Copy full call ID" />}
-      lead={
-        <>
-          <Answer call={data} />
-          <p className="muted">
-            Call <Code>{data.call_id}</Code>, received <DateTime value={data.created_at} precise />
-          </p>
-        </>
-      }
+      lead={<Answer call={data} />}
     >
       <StaleNotice error={call.error} loadedAt={call.loadedAt} />
       {data.verification.status === 'mismatch' ? (
@@ -82,18 +76,10 @@ export function CallScreen({ id }: { id: string }) {
           </p>
         </Notice>
       ) : null}
-      {data.state === 'unknown' ? (
-        <Notice tone="alarm" title="Effect unknown · do not retry">
-          <p>
-            Sending this again could repeat the change. Find the receipt at the target first. Aegis
-            blocks new changes to <Text>{data.resource}</Text> until an operator records the
-            outcome.
-          </p>
-        </Notice>
-      ) : null}
+      <NextStep call={data} onChanged={call.replace} />
       <PassageView call={data} />
       <div className="call-columns">
-        <CallRecord call={data} onChanged={call.replace} />
+        <EvidenceLedger call={data} />
         <CallFacts call={data} />
       </div>
     </Page>
@@ -111,7 +97,8 @@ function Answer({ call }: { call: CallDetail }) {
   );
 }
 
-function CallRecord({
+/** What someone has to do before this call can go on, and who. */
+function NextStep({
   call,
   onChanged,
 }: {
@@ -119,13 +106,48 @@ function CallRecord({
   onChanged: (call: CallDetail) => void;
 }) {
   const me = useMe();
-  const reconcile = call.can_reconcile && me.features.includes('reconcile');
+  const settle = call.can_reconcile && me.features.includes('reconcile');
   // The form goes away once the outcome is recorded, here or by someone else.
-  const region = useFocusRescue(!reconcile, () => document.querySelector<HTMLElement>('h1'));
+  const region = useFocusRescue(!settle, () => document.querySelector<HTMLElement>('h1'));
   return (
-    <div {...region}>
-      <EvidenceLedger call={call} />
-      {reconcile ? <ReconcileForm callId={call.call_id} onChanged={onChanged} /> : null}
+    <div className="next-step" {...region}>
+      {call.state === 'unknown' ? (
+        <div className="now">
+          <Notice tone="alarm" title="Effect unknown · do not retry">
+            <p>
+              Sending this again could repeat the change. Aegis blocks new changes to{' '}
+              <Text>{call.resource}</Text> until {settle ? 'you record' : 'an operator records'}{' '}
+              what happened.
+            </p>
+          </Notice>
+          {settle ? (
+            <ReconcileForm call={call} onChanged={onChanged} />
+          ) : (
+            <p>
+              <strong>Needs an operator.</strong> An operator finds the receipt at the target and
+              records here what it shows.
+            </p>
+          )}
+        </div>
+      ) : null}
+      {call.state === 'pending' ? (
+        <Notice title="Needs a reviewer">
+          <p>Aegis sends nothing before someone approves this request.</p>
+          {call.approval_id !== null && canOpen('approval', me) ? (
+            <Link className="button" to={paths.approval(call.approval_id)}>
+              Open the review
+            </Link>
+          ) : null}
+        </Notice>
+      ) : null}
+      {call.state === 'approved' ? (
+        <Notice title="Waits for the agent">
+          <p>
+            Only the agent can use the approval, by sending the same request again before it
+            expires. Nobody else has to act.
+          </p>
+        </Notice>
+      ) : null}
     </div>
   );
 }
@@ -151,6 +173,13 @@ function CallFacts({ call }: { call: CallDetail }) {
   return (
     <Section title="Recorded facts">
       <Facts>
+        <Fact label="Call ID">
+          <Code>{call.call_id}</Code>
+          <CopyButton value={call.call_id} label="Copy full call ID" />
+        </Fact>
+        <Fact label="Received">
+          <DateTime value={call.created_at} precise />
+        </Fact>
         <Fact label="Agent">
           {canOpen('agents', me) ? (
             <Link to={paths.agent(call.agent_id)}>
@@ -213,7 +242,7 @@ function CallFacts({ call }: { call: CallDetail }) {
         {call.approval_id === null ? null : (
           <Fact label="Review">
             {canOpen('approval', me) ? (
-              <Link to={paths.approval(call.approval_id)}>Open the review</Link>
+              <Link to={paths.approval(call.approval_id)}>View the review</Link>
             ) : (
               <Code>{call.approval_id}</Code>
             )}

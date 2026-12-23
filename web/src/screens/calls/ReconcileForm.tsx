@@ -1,45 +1,84 @@
-import { useState, type SubmitEvent } from 'react';
+import { useRef, useState, type RefObject, type SubmitEvent } from 'react';
 import { isUncertain, statusOf } from '../../api/errors.ts';
 import type { CallDetail, ReconcileEffect } from '../../api/types.ts';
+import { useCheck } from '../../check.ts';
 import { Button } from '../../components/Button.tsx';
+import { Dialog } from '../../components/Dialog.tsx';
+import { Fact, Facts } from '../../components/Facts.tsx';
 import { InputField } from '../../components/Field.tsx';
 import { ActionError, Notice } from '../../components/Notice.tsx';
+import { OutcomeGlyph } from '../../components/Outcome.tsx';
 import { Section } from '../../components/Page.tsx';
+import { Code, ShortId, Text } from '../../components/Text.tsx';
+import type { OutcomeForm } from '../../labels.ts';
+import { useOwnChanges } from '../../ownChanges.ts';
 import { useApi } from '../../session.tsx';
 
 const RECEIPT = /^[A-Za-z0-9][A-Za-z0-9._:-]{2,127}$/;
 
+const choices: { effect: ReconcileEffect; form: OutcomeForm; label: string; record: string }[] = [
+  {
+    effect: 'effect_confirmed',
+    form: 'done',
+    label: 'It happened',
+    record: 'Record that it happened',
+  },
+  {
+    effect: 'no_effect',
+    form: 'undone',
+    label: 'Nothing happened',
+    record: 'Record that nothing happened',
+  },
+];
+
 interface ReconcileFormProps {
-  callId: string;
+  call: CallDetail;
   onChanged: (call: CallDetail) => void;
 }
 
 /** Records what a receipt shows. Nothing here can send the request again. */
-export function ReconcileForm({ callId, onChanged }: ReconcileFormProps) {
+export function ReconcileForm({ call, onChanged }: ReconcileFormProps) {
   const api = useApi();
+  const own = useOwnChanges();
+  const integrations = useCheck(
+    'integrations',
+    'integrations',
+    (read) => api.integrations(read),
+    null,
+  );
   const [effect, setEffect] = useState<ReconcileEffect | null>(null);
   const [receipt, setReceipt] = useState('');
   const [tried, setTried] = useState(false);
+  const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<unknown>(null);
   const [unclear, setUnclear] = useState(false);
+  const opener = useRef<HTMLButtonElement>(null);
 
   const receiptOk = RECEIPT.test(receipt);
+  const choice = choices.find((each) => each.effect === effect);
+  const target = integrations.data?.find((each) => each.id === call.integration_id)?.target_label;
 
-  async function submit(event: SubmitEvent) {
+  function submit(event: SubmitEvent) {
     event.preventDefault();
     setTried(true);
     if (effect === null || !receiptOk) return;
-    setBusy(true);
     setFailure(null);
     setUnclear(false);
+    setAsking(true);
+  }
+
+  async function record() {
+    if (effect === null) return;
+    setBusy(true);
+    own.add(call.call_id);
     try {
-      onChanged(await api.reconcile(callId, effect, receipt));
+      onChanged(await api.reconcile(call.call_id, effect, receipt));
     } catch (error) {
       if (isUncertain(error) || statusOf(error) === 409) {
         // The record may have been written. Look before offering the form again.
         try {
-          onChanged(await api.call(callId));
+          onChanged(await api.call(call.call_id));
         } catch {
           // Keep the form values. The next check decides.
         }
@@ -48,49 +87,51 @@ export function ReconcileForm({ callId, onChanged }: ReconcileFormProps) {
       setFailure(error);
     } finally {
       setBusy(false);
+      setAsking(false);
     }
   }
 
   return (
     <Section title="Record the outcome">
-      <form className="reconcile" onSubmit={(event) => void submit(event)} noValidate>
+      <div className="reconcile-how">
         <p>
-          Look up this call at the target and find its receipt. Then record what the receipt shows.
-          This sends nothing to the target.
+          Find the receipt of this call {target === undefined ? 'at the target' : 'at '}
+          {target === undefined ? null : <Text>{target}</Text>}. Its key there is the call ID{' '}
+          <ShortId id={call.call_id} />, in full under “Recorded facts”. Recording the outcome sends
+          nothing to the target.
         </p>
-        <fieldset disabled={busy} data-invalid={tried && effect === null ? true : undefined}>
+        <p className="muted">
+          No receipt? Leave this open. Aegis keeps new changes to <Text>{call.resource}</Text>{' '}
+          blocked.
+        </p>
+      </div>
+      <form className="reconcile" onSubmit={submit} noValidate>
+        <fieldset data-invalid={tried && effect === null ? true : undefined}>
           <legend>What does the receipt show?</legend>
-          <label className="choice">
-            <input
-              type="radio"
-              name="effect"
-              checked={effect === 'effect_confirmed'}
-              onChange={() => {
-                setEffect('effect_confirmed');
-              }}
-            />
-            It happened
-          </label>
-          <label className="choice">
-            <input
-              type="radio"
-              name="effect"
-              checked={effect === 'no_effect'}
-              onChange={() => {
-                setEffect('no_effect');
-              }}
-            />
-            Nothing happened
-          </label>
+          <div className="choices">
+            {choices.map((each) => (
+              <label key={each.effect} className="choice">
+                <input
+                  type="radio"
+                  name="effect"
+                  checked={effect === each.effect}
+                  onChange={() => {
+                    setEffect(each.effect);
+                  }}
+                />
+                <OutcomeGlyph form={each.form} />
+                {each.label}
+              </label>
+            ))}
+          </div>
           {tried && effect === null ? (
             <p className="field-error">Choose what the receipt shows.</p>
           ) : null}
         </fieldset>
         <InputField
           label="Receipt reference"
-          hint="The ID of the receipt at the target. Do not paste receipt content."
+          hint="Its ID at the target, never its content."
           maxLength={128}
-          disabled={busy}
           value={receipt}
           error={
             tried && !receiptOk
@@ -101,20 +142,90 @@ export function ReconcileForm({ callId, onChanged }: ReconcileFormProps) {
             setReceipt(event.target.value);
           }}
         />
-        {unclear ? (
-          <Notice tone="warn" title="The answer was lost" role="alert">
-            <p>
-              The server still shows this call as unknown. Your record may arrive late. Reload
-              before you try again.
-            </p>
-          </Notice>
-        ) : failure ? (
-          <ActionError error={failure} />
-        ) : null}
-        <Button type="submit" tone="primary" busy={busy}>
-          {busy ? 'Recording' : 'Record outcome'}
+        <Button type="submit" tone="primary" ref={opener}>
+          Record the outcome
         </Button>
       </form>
+      {unclear ? (
+        <Notice tone="warn" title="The answer was lost" role="alert">
+          <p>
+            The server still shows this call as unknown. Your record may arrive late. Reload before
+            you try again.
+          </p>
+        </Notice>
+      ) : failure ? (
+        <ActionError error={failure} />
+      ) : null}
+      {asking && choice ? (
+        <ConfirmDialog
+          call={call}
+          choice={choice}
+          receipt={receipt}
+          busy={busy}
+          returnFocus={opener}
+          onCancel={() => {
+            setAsking(false);
+          }}
+          onConfirm={() => void record()}
+        />
+      ) : null}
     </Section>
+  );
+}
+
+function ConfirmDialog({
+  call,
+  choice,
+  receipt,
+  busy,
+  returnFocus,
+  onCancel,
+  onConfirm,
+}: {
+  call: CallDetail;
+  choice: (typeof choices)[number];
+  receipt: string;
+  busy: boolean;
+  returnFocus: RefObject<HTMLElement | null>;
+  onCancel: () => void;
+  onConfirm: () => void;
+}) {
+  return (
+    <Dialog
+      title={`${choice.record}?`}
+      onClose={onCancel}
+      returnFocus={returnFocus}
+      dismissible={!busy}
+    >
+      <Facts>
+        <Fact label="Call">
+          <Code>{call.call_id}</Code>
+        </Fact>
+        <Fact label="Resource">
+          <Text>{call.resource}</Text>
+        </Fact>
+        <Fact label="Receipt shows">
+          <span className="outcome" data-form={choice.form}>
+            <OutcomeGlyph form={choice.form} />
+            {choice.label}
+          </span>
+        </Fact>
+        <Fact label="Receipt">
+          <Code>{receipt}</Code>
+        </Fact>
+      </Facts>
+      <p>
+        You cannot change this later. Aegis then allows new changes to <Text>{call.resource}</Text>{' '}
+        again.
+      </p>
+      <div className="dialog-actions">
+        <Button onClick={onCancel} disabled={busy}>
+          Cancel
+        </Button>
+        <Button tone="primary" onClick={onConfirm} busy={busy}>
+          {busy ? 'Recording' : choice.record}
+        </Button>
+      </div>
+    </Dialog>
   );
 }
