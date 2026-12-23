@@ -53,7 +53,7 @@ func lockReview(ctx context.Context, tx pgx.Tx, call uuid.UUID) (model.Call, por
 
 var _ ports.ReviewStore = ManageStore{}
 
-const recordColumns = reviewColumns + `, a.slug, w.display_name, c.tool, c.resource, c.state, i.id, i.slug, c.integration_revision,
+const recordColumns = reviewColumns + `, a.slug, w.display_name, c.tool, c.resource, c.state, c.reason, i.id, i.slug, c.integration_revision,
 	ir.connector, ir.target_ref, ir.target_label, c.matched_rules, c.safe_summary, v.display_name`
 
 const recordFrom = reviewFrom + `
@@ -62,7 +62,7 @@ const recordFrom = reviewFrom + `
 	LEFT JOIN aegis.people v ON v.tenant_id = ap.tenant_id AND v.id = ap.reviewer_id `
 
 func recordFields(r *ports.ReviewRecord) []any {
-	return append(reviewFields(&r.Review), &r.Agent, &r.Owner, &r.Tool, &r.Resource, &r.CallState, &r.Integration.ID, &r.Integration.Slug, &r.Integration.Revision,
+	return append(reviewFields(&r.Review), &r.Agent, &r.Owner, &r.Tool, &r.Resource, &r.CallState, &r.CallReason, &r.Integration.ID, &r.Integration.Slug, &r.Integration.Revision,
 		&r.Integration.Connector, &r.Integration.TargetRef, &r.TargetLabel, &r.MatchedRules, &r.Facts, &r.Reviewer)
 }
 

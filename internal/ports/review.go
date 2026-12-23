@@ -57,6 +57,7 @@ type ReviewRecord struct {
 	Tool         string
 	Resource     string
 	CallState    model.CallState
+	CallReason   model.Reason
 	Integration  Integration
 	TargetLabel  string
 	MatchedRules []string

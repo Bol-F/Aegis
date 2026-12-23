@@ -98,6 +98,25 @@ func (c *reviewed) history(call string) string {
 	return out
 }
 
+// reviewEnds checks what a review says about its call, alone and in the list.
+func (c *reviewed) reviewEnds(p pending, state, call, reason string) {
+	c.t.Helper()
+	one := c.rita.do("GET", "/api/v1/approvals/"+p.approval, "").json
+	for _, item := range c.rita.do("GET", "/api/v1/approvals", "").json["items"].([]any) {
+		listed := item.(map[string]any)
+		if listed["id"] != p.approval {
+			continue
+		}
+		for name, value := range map[string]any{"state": state, "call_state": call, "call_reason": reason} {
+			if one[name] != value || listed[name] != value {
+				c.t.Errorf("%s is %v in the review and %v in the list, want %v", name, one[name], listed[name], value)
+			}
+		}
+		return
+	}
+	c.t.Errorf("the review %s is not listed", p.approval)
+}
+
 func closing(incident string, version int) string {
 	return fmt.Sprintf(`{"integration_id":"lab-tickets","tool":"incident.close","arguments":{"incident_id":"%s","expected_version":%d,"resolution":"resolved"}}`, incident, version)
 }
@@ -477,6 +496,7 @@ func TestReviewSweep(t *testing.T) {
 	if s := c.status(p.call); s.json["state"] != "expired" {
 		t.Errorf("status before the sweep: %s", s.body)
 	}
+	c.reviewEnds(p, "expired", "expired", "approval_expired")
 	c.ask(closeBody)
 	if c.kinds("approval.expired") != 2 {
 		t.Error("the overdue review was not closed")
@@ -653,6 +673,7 @@ func TestLostWrite(t *testing.T) {
 		if s := c.status(p.call); s.status != 200 || s.json["state"] != "reconciled" {
 			t.Errorf("status %d %s", s.status, s.body)
 		}
+		c.reviewEnds(p, "consumed", "reconciled", "effect_confirmed")
 		want(t, c.call(closeBody, p.key), 200, "effect_confirmed")
 		if n := c.tickets.Stats().Closes; n != 1 {
 			t.Errorf("%d closes", n)
@@ -676,6 +697,8 @@ func TestLostWrite(t *testing.T) {
 			}
 		}
 		want(t, c.status(p.call), 200, "no_effect")
+		// The review says it too. "Reconciled" alone would look like a success.
+		c.reviewEnds(p, "consumed", "reconciled", "no_effect")
 		if s := c.tickets.Stats(); s.Effects != 0 || s.Closes != 1 {
 			t.Errorf("the target saw %+v", s)
 		}

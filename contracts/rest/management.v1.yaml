@@ -567,6 +567,7 @@ components:
         etag: { type: string }
         state: { enum: [pending, approved, rejected, consumed, expired, invalidated] }
         call_state: { type: string }
+        call_reason: { type: string, description: "Why the call is in this state. A reconciled call has effect_confirmed or no_effect, and only the first one means that the change happened." }
         created_at: { type: string }
         expires_at: { type: string }
         agent: { type: string }
