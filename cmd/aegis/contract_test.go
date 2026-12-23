@@ -302,6 +302,9 @@ var callEvents = func() map[string]struct{ State, Decision, Reason, Summary stri
 
 // misrecorded lists the events of an answer that callEvents does not allow.
 func misrecorded(body object) []string {
+	if v, _ := body["verification"].(object); v["status"] == "mismatch" {
+		return nil // the test changed a stored event, and the answer says so
+	}
 	var out []string
 	for _, field := range []string{"items", "events"} {
 		events, _ := body[field].([]any)

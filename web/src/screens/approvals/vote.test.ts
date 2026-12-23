@@ -22,6 +22,7 @@ const open: Approval = {
   etag: 'v1',
   state: 'pending',
   call_state: 'pending',
+  call_reason: 'approval_required',
   created_at: '2026-12-22T11:58:00.000000Z',
   expires_at: '2026-12-22T12:03:00.000000Z',
   agent: 'resolver-bot',

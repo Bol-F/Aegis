@@ -55,6 +55,8 @@ export function EventsScreen() {
   const filtered = hasFilters(filters);
   const ready = feed.phase === 'ready';
   const finished = ready && feed.nextBeforeSeq === null;
+  // Setting Aegis up leaves records of its own, so an empty table is not the test.
+  const unused = finished && !filtered && !rows.some((row) => row.kind === 'call');
 
   const end = useRef<HTMLDivElement>(null);
 
@@ -118,7 +120,7 @@ export function EventsScreen() {
             }}
           />
         ) : null}
-        {ready && rows.length === 0 ? (
+        {unused || (ready && rows.length === 0) ? (
           <EmptyFeed
             filtered={filtered}
             searched={searched}

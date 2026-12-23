@@ -2,10 +2,17 @@
 // own world, so browser tests can run side by side without sharing state.
 import { randomUUID } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import type { AgentStatus, EventRow, PolicyDocument, Vote } from '../src/api/types.ts';
+import type {
+  AgentStatus,
+  EventRow,
+  Health,
+  PolicyDocument,
+  Vote,
+} from '../src/api/types.ts';
 import {
   eventRow,
   idOf,
+  iso,
   NAME,
   personas,
   World,
@@ -148,6 +155,10 @@ async function serve(
       need('analyst', 'operator', 'developer');
       return [200, listEvents(world, query, everyone)];
     }
+    case 'GET calls': {
+      need('analyst', 'operator', 'developer');
+      return [200, listCalls(world, query, everyone)];
+    }
     case 'GET calls/:id': {
       const call = world.calls.get(id ?? '');
       // A reviewer needs the call behind a review, and no other.
@@ -169,16 +180,12 @@ async function serve(
         throw new Refusal(400, 'invalid_request');
       }
       if (call.state !== 'unknown') throw new Refusal(409, 'not_unknown');
-      const at = new Date().toISOString().replace('Z', '000Z');
+      const at = iso(Date.now());
       Object.assign(call, {
         state: 'reconciled',
         reason: effect,
-        target_receipt_ref: receipt,
-        completed_at: at,
         reconciliation: { effect, receipt_ref: receipt, by: world.me.display_name, at },
       });
-      const approval = world.approvals.get(call.approval_id ?? '');
-      if (approval) approval.call_state = 'reconciled';
       world.recordCall(call.call_id, 'call.reconciled', {
         actor: world.me.display_name,
         actor_type: 'person',
@@ -193,11 +200,12 @@ async function serve(
       const body = await readBody(req, ['name', 'owner_id', 'ttl_hours']);
       const { name, owner_id: ownerId, ttl_hours: ttl = 24 } = body;
       const owner = world.people.find((person) => person.id === ownerId);
-      if (typeof name !== 'string' || !NAME.test(name) || !owner) {
+      if (typeof name !== 'string' || !NAME.test(name) || !UUID.test(String(ownerId))) {
         throw new Refusal(400, 'invalid_request');
       }
+      if (!owner) throw new Refusal(422, 'unknown_owner');
       if (world.agents.some((agent) => agent.name === name)) throw new Refusal(409, 'name_taken');
-      const now = new Date().toISOString().replace('Z', '000Z');
+      const now = iso(Date.now());
       const agent = {
         id: idOf(`agent:${name}:${world.me.csrf_token}`),
         name,
@@ -304,13 +312,20 @@ async function serve(
     case 'GET approvals': {
       need('reviewer', 'analyst', 'operator');
       const all = [...world.approvals.values()];
+      // An approval that the agent has not used yet is open as well.
+      const isOpen = (each: StoredApproval) => ['pending', 'approved'].includes(each.state);
       const open = all
-        .filter((each) => each.state === 'pending')
-        .sort((a, b) => a.expires_at.localeCompare(b.expires_at));
+        .filter(isOpen)
+        .sort((a, b) => a.expires_at.localeCompare(b.expires_at))
+        .slice(0, 100);
       const decided = all
-        .filter((each) => each.state !== 'pending')
-        .sort((a, b) => b.created_at.localeCompare(a.created_at));
+        .filter((each) => !isOpen(each))
+        .sort((a, b) => b.created_at.localeCompare(a.created_at))
+        .slice(0, 50);
       const state = query.get('state');
+      if (query.size > 1 || (state !== null && state !== 'open' && state !== 'decided')) {
+        throw new Refusal(400, 'invalid_request');
+      }
       const chosen =
         state === 'open' ? open : state === 'decided' ? decided : [...open, ...decided];
       return [200, { items: chosen.map((each) => world.approvalView(each)) }];
@@ -319,7 +334,8 @@ async function serve(
       need('reviewer', 'analyst', 'operator');
       return [200, world.approvalView(findApproval(world, id))];
     case 'POST approvals/:id/vote': {
-      need('reviewer');
+      need('reviewer', 'operator');
+      if (!roles.includes('reviewer')) throw new Refusal(403, 'operator_cannot_review');
       const approval = findApproval(world, id);
       const { vote, reason } = await readBody(req, ['vote', 'reason']);
       if (vote !== 'approve' && vote !== 'reject') throw new Refusal(400, 'invalid_request');
@@ -364,7 +380,7 @@ function control(world: World, path: string, body: Json, endSession: () => void)
       return [204];
     }
     case '/approval/expire-in':
-      approval().expires_at = new Date(Date.now() + Number(body['ms'])).toISOString();
+      approval().expires_at = iso(Date.now() + Number(body['ms']));
       return [204];
     case '/approval/use':
       world.useApproval(approval());
@@ -393,6 +409,13 @@ function control(world: World, path: string, body: Json, endSession: () => void)
       world.recordCall(call.call_id, 'call.succeeded');
       return [204];
     }
+    case '/health': {
+      const { ready, dispatch, outdated_integrations: outdated } = body as Partial<Health>;
+      if (ready !== undefined) world.ready = ready;
+      if (dispatch) world.dispatch = dispatch;
+      if (outdated) world.outdated = outdated;
+      return [204];
+    }
     case '/verification':
       Object.assign(world.verification, body);
       return [204];
@@ -411,11 +434,41 @@ function decide(
   world.settle(approval, vote === 'approve' ? 'approved' : 'rejected', {
     reviewer,
     vote_reason: reason,
-    voted_at: new Date().toISOString().replace('Z', '000Z'),
+    voted_at: iso(Date.now()),
   });
 }
 
 const LABEL = /^[a-z][a-z0-9._-]{1,62}$/;
+const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+const callQuery: Record<string, RegExp> = {
+  state:
+    /^(denied|dispatching|succeeded|failed|abandoned|unknown|pending|approved|rejected|expired|invalidated|reconciled)$/,
+  order: /^(newest|oldest)$/,
+  limit: /^([1-9]\d?|100)$/,
+  cursor: /^\d+$/,
+};
+
+/** The cursor of the real server looks different. A client only sends it back. */
+function listCalls(world: World, query: URLSearchParams, everyone: boolean) {
+  const known = [...query].every(
+    ([name, value]) => query.getAll(name).length === 1 && callQuery[name]?.test(value),
+  );
+  const state = query.get('state');
+  if (!known || state === null) throw new Refusal(400, 'invalid_request');
+  const found = [...world.calls.values()]
+    .filter((call) => call.state === state && (everyone || world.owns(call.agent)))
+    .sort((a, b) => b.created_at.localeCompare(a.created_at));
+  if (query.get('order') === 'oldest') found.reverse();
+  const start = Number(query.get('cursor') ?? 0);
+  const end = start + Number(query.get('limit') ?? 50);
+  const more = found.length > end;
+  return {
+    items: found.slice(start, end).map((call) => world.callSummary(call)),
+    next_cursor: more ? String(end) : null,
+    has_more: more,
+  };
+}
+
 const eventQuery: Record<string, RegExp> = {
   after_seq: /^\d+$/,
   before_seq: /^\d+$/,
@@ -526,7 +579,7 @@ function issue(world: World, agentId: string, hours: number) {
   for (const credential of agent.credentials) {
     if (credential.kind === 'rest_token') credential.state = 'revoked';
   }
-  const expires = new Date(Date.now() + hours * 3_600_000).toISOString().replace('Z', '000Z');
+  const expires = iso(Date.now() + hours * 3_600_000);
   agent.epoch += 1;
   agent.credentials.unshift({
     id: randomUUID(),

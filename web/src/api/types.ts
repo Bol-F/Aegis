@@ -116,6 +116,52 @@ export interface CallDetail {
   events: TimelineEvent[];
 }
 
+/** The state of a call as it is now. */
+export type CallState =
+  | 'denied'
+  | 'dispatching'
+  | 'succeeded'
+  | 'failed'
+  | 'abandoned'
+  | 'unknown'
+  | 'pending'
+  | 'approved'
+  | 'rejected'
+  | 'expired'
+  | 'invalidated'
+  | 'reconciled';
+
+export interface CallSummary {
+  call_id: string;
+  created_at: string;
+  /** null means that nothing was sent. */
+  dispatched_at: string | null;
+  completed_at: string | null;
+  state: string;
+  reason: string;
+  decision: string;
+  agent: string;
+  owner: string;
+  tool: string;
+  effect: 'read' | 'write';
+  resource: string;
+  integration_id: string;
+  approval_id: string | null;
+}
+
+export interface CallPage {
+  items: CallSummary[];
+  next_cursor: string | null;
+  has_more: boolean;
+}
+
+export interface CallQuery {
+  state: CallState;
+  order?: 'newest' | 'oldest';
+  limit?: number;
+  cursor?: string;
+}
+
 export interface Verdict {
   decision: Decision;
   reason: string;
@@ -279,6 +325,8 @@ export interface Approval {
   etag: string;
   state: ApprovalState;
   call_state: string;
+  /** Only effect_confirmed says that a reconciled change happened. */
+  call_reason: string;
   created_at: string;
   expires_at: string;
   agent: string;

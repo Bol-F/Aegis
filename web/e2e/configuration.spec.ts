@@ -146,7 +146,7 @@ test('does not publish over a policy that someone else published', async ({ page
   await world(page, '/policy/publish');
   await page.getByRole('dialog').getByRole('button', { name: 'Publish' }).click();
   await expect(page.getByText('Another policy was published first')).toBeVisible();
-  await expect(page.getByRole('group')).toHaveCount(3);
+  await expect(page.getByRole('group')).toHaveCount(5);
 });
 
 test('compares and publishes against the policy that the preview names', async ({

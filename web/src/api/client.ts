@@ -5,6 +5,8 @@ import type {
   AgentStatus,
   Approval,
   CallDetail,
+  CallPage,
+  CallQuery,
   EventPage,
   EventQuery,
   Health,
@@ -108,12 +110,12 @@ export class ManagementClient {
   // Evidence
 
   events(query: EventQuery, read?: ReadOptions): Promise<EventPage> {
-    const params = new URLSearchParams();
-    for (const [name, value] of Object.entries(query) as [string, string | number | undefined][]) {
-      if (value !== undefined && value !== '') params.set(name, String(value));
-    }
-    const suffix = params.size > 0 ? `?${params.toString()}` : '';
-    return this.#read(`/api/v1/events${suffix}`, read);
+    return this.#read(`/api/v1/events${queryOf(query)}`, read);
+  }
+
+  /** The calls that are in one state now. The feed only says what happened. */
+  calls(query: CallQuery, read?: ReadOptions): Promise<CallPage> {
+    return this.#read(`/api/v1/calls${queryOf(query)}`, read);
   }
 
   call(callId: string, read?: ReadOptions): Promise<CallDetail> {
@@ -294,6 +296,14 @@ export class ManagementClient {
     }
     throw new ApiError(failure);
   }
+}
+
+function queryOf(query: EventQuery | CallQuery): string {
+  const params = new URLSearchParams();
+  for (const [name, value] of Object.entries(query) as [string, string | number | undefined][]) {
+    if (value !== undefined && value !== '') params.set(name, String(value));
+  }
+  return params.size > 0 ? `?${params.toString()}` : '';
 }
 
 /** The contract sends the etag field bare and wants it in quotes. */
