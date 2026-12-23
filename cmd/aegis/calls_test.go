@@ -109,7 +109,9 @@ func TestCallsByState(t *testing.T) {
 		for _, query := range []string{"", "state=", "state=lost", "state=UNKNOWN", "state=unknown&state=failed", "state=unknown,failed", "state=unknown&limit=0", "state=unknown&limit=101", "state=unknown&limit=x",
 			"state=unknown&limit=", "state=unknown&order=", "state=unknown&order=random", "state=unknown&cursor=", "state=unknown&cursor=1", "state=unknown&cursor=x_" + first.call, "state=unknown&cursor=1_1",
 			"state=unknown&cursor=99999999999999999999_" + first.call, "state=unknown&cursor=9223372036854775807_" + first.call, "state=unknown&cursor=-9223372036854775808_" + first.call,
-			"state=unknown&cursor=" + cursor + "&cursor=" + cursor, "state=unknown&tenant=x", "state=unknown&agent=triage-bot"} {
+			"state=unknown&cursor=" + cursor + "&cursor=" + cursor, "state=unknown&tenant=x", "state=unknown&agent=triage-bot",
+			// Go drops a pair that it cannot read, so the answer would ignore what was asked.
+			"state=unknown&cursor=%zz", "state=unknown&order=oldest;", "state=unknown&tenant=a;b"} {
 			want(t, c.otto.do("GET", "/api/v1/calls?"+query, ""), 400, "invalid_request")
 		}
 	})

@@ -39,8 +39,13 @@ type callSummary struct {
 
 var callParameters = []string{"state", "order", "limit", "cursor"}
 
-func (s *Server) parseCallFilter(q url.Values, person uuid.UUID) (ports.CallFilter, bool) {
+func (s *Server) parseCallFilter(query string, person uuid.UUID) (ports.CallFilter, bool) {
+	// URL.Query drops what it cannot read, and the answer would not say so.
+	q, err := url.ParseQuery(query)
 	f := ports.CallFilter{State: model.CallState(q.Get("state")), Limit: 50}
+	if err != nil {
+		return f, false
+	}
 	for name, values := range q {
 		if len(values) != 1 || !slices.Contains(callParameters, name) {
 			return f, false
@@ -106,7 +111,7 @@ func (c callCursors) open(v string, f ports.CallFilter, person uuid.UUID) (ports
 
 // calls lists the calls that are in one state now.
 func (s *Server) calls(w http.ResponseWriter, r *http.Request, p identity.Principal) {
-	f, ok := s.parseCallFilter(r.URL.Query(), p.Person.ID)
+	f, ok := s.parseCallFilter(r.URL.RawQuery, p.Person.ID)
 	if !ok {
 		wire.Fail(w, http.StatusBadRequest, model.ReasonInvalidRequest)
 		return
