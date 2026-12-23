@@ -319,7 +319,7 @@ export function toolWords(tool: string): ToolWords | null {
 
 const reasons: Record<string, string> = {
   close_forbidden: 'A rule forbids this agent to close incidents.',
-  no_grant: 'No rule allows this, so Aegis denied it.',
+  no_grant: 'No rule allows this, so Aegis denies it.',
   agent_inactive: 'The agent is disabled.',
   below_minimum_decision: 'The policy allowed less checking than this tool requires.',
   approval_required: 'A person must review this first.',
