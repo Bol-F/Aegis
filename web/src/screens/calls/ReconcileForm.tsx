@@ -163,7 +163,7 @@ export function ReconcileForm({ call, onChanged, onSettled }: ReconcileFormProps
         </fieldset>
         <InputField
           label="Receipt reference"
-          hint="Its ID at the target, never its content."
+          hint="The receipt’s own ID at the target, never its content."
           maxLength={128}
           value={receipt}
           error={
@@ -243,8 +243,10 @@ export function OwnRecord({
         receipt <Code>{attempt.receipt}</Code>.
       </p>
       <p>
-        If the two do not agree, talk to that person. Nobody can change a recorded outcome in this
-        console.
+        {stored.effect === attempt.effect
+          ? 'Both records say the same.'
+          : 'The two records do not agree. Compare the receipts with that person.'}{' '}
+        Nobody can change a recorded outcome in this console.
       </p>
     </Notice>
   );

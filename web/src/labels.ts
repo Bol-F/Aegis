@@ -207,7 +207,7 @@ const shortReasons: Record<string, string> = {
   target_unavailable: 'not available',
   target_rejected: 'refused by the target',
   target_not_found: 'no such resource',
-  target_conflict: 'the resource had changed',
+  target_conflict: 'the target had a newer version',
   target_response_invalid: 'unusable answer',
 };
 

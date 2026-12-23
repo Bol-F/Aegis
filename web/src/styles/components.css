@@ -679,6 +679,11 @@ fieldset legend {
     flex-wrap: wrap;
   }
 
+  /* Long words wrap beside the icon and not below the way to it. */
+  .cell-outcome .journey-end {
+    max-inline-size: calc(100% - 3.5rem);
+  }
+
   /* A whole word below the box, instead of pieces of it in what is left beside it. */
   .journey .decision + .note-kept {
     flex: 1 0 100%;

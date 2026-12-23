@@ -443,6 +443,25 @@ test('leads to a search that it cannot use', async ({ page }) => {
   await expect(page.getByLabel('To, UTC')).toBeFocused();
 });
 
+test('keeps every outcome beside its icon on a phone', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 844 });
+  await open(page, 'demo-operator', '/events');
+  await expect(page.getByText('Failed, nothing changed').first()).toBeVisible();
+  for (const width of [320, 360, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    const apart = await page.locator('.cell-outcome .journey').evaluateAll((all) =>
+      all.flatMap((row) => {
+        const icon = row.querySelector('.glyph')?.getBoundingClientRect();
+        const words = row.querySelector('.journey-end');
+        const box = words?.getBoundingClientRect();
+        if (!icon || !box || (box.left >= icon.right && box.top < icon.bottom)) return [];
+        return [words?.textContent];
+      }),
+    );
+    expect(apart, `${String(width)} px`).toEqual([]);
+  }
+});
+
 test('breaks no word of a decision on a phone', async ({ page }) => {
   for (const width of [320, 360, 390]) {
     await page.setViewportSize({ width, height: 844 });

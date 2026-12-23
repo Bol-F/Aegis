@@ -467,8 +467,22 @@ for (const lost of [false, true]) {
     await expect(notice).toContainText('Your record was not stored');
     await expect(notice).toContainText('Nothing happened');
     await expect(notice).toContainText('rcpt-of-mine');
+    await expect(notice).toContainText('The two records do not agree.');
   });
 }
+
+test('says that the record of someone else agrees with the own one', async ({ page, expected }) => {
+  expected.refusals(409);
+  await open(page, 'demo-operator', call('unknown'));
+  await page.getByRole('radio', { name: 'It happened' }).check();
+  await page.getByLabel('Receipt reference').fill('rcpt-of-mine');
+  await page.getByRole('button', { name: 'Record the outcome' }).click();
+  await world(page, '/call/reconcile', { name: 'unknown', effect: 'effect_confirmed' });
+  await page.getByRole('dialog').getByRole('button', { name: 'Record that it happened' }).click();
+  const notice = page.getByRole('alert').filter({ hasText: 'recorded the outcome first' });
+  await expect(notice).toContainText('Both records say the same');
+  await expect(notice).not.toContainText('do not agree');
+});
 
 test('says that the own record is stored although its answer was lost', async ({
   page,

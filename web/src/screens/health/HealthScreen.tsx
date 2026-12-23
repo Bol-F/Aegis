@@ -213,6 +213,9 @@ function Counters({ counters }: { counters: Health['counters'] }) {
             ))}
           </Facts>
         )}
+        {failed.length === 0 ? null : (
+          <p className="muted">Counted since Aegis started, also if it is settled by now.</p>
+        )}
       </Section>
     </>
   );
