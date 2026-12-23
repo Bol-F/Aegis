@@ -17,13 +17,6 @@ import { DraftNotice } from './DraftNotice.tsx';
 import { PolicyEditor } from './PolicyEditor.tsx';
 import { findRules, ruleRows, rulesInWords } from './rules.ts';
 
-function backLabel(to: string): string {
-  if (to.startsWith('/calls/')) return 'Back to the call';
-  if (to.startsWith('/approvals/')) return 'Back to the review';
-  if (to.startsWith('/policies/')) return 'Back to the previous revision';
-  return 'Back to policies';
-}
-
 export function PolicyScreen({ revision }: { revision: string }) {
   const api = useApi();
   const me = useMe();
@@ -31,7 +24,7 @@ export function PolicyScreen({ revision }: { revision: string }) {
   const mode = editorMode(search);
   const policy = useResource(`policy:${revision}`, (read) => api.policy(revision, read));
   const operator = me.roles.includes('operator');
-  const back = <BackLink fallback={paths.policies()} label={backLabel} />;
+  const back = <BackLink fallback={paths.policies()} />;
   const documentTitle = `Policy ${revision}`;
 
   if (!policy.data) {

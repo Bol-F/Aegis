@@ -114,6 +114,45 @@ test('keeps an old line but admits that there may be more', async ({ page, expec
   await expect(page.getByText(/^No mismatch/)).toHaveCount(0);
 });
 
+for (const [what, address, persona] of [
+  ['Dispatch, evidence and integrations', '**/api/v1/health', 'demo-p2'],
+  ['Unknown effects', '**/api/v1/calls?*', 'demo-p2'],
+  ['Credentials', '**/api/v1/agents', 'demo-p2'],
+  ['Open reviews', '**/api/v1/approvals?*', 'demo-operator'],
+] as const) {
+  test(`names what is missing when only this fails: ${what}`, async ({ page, expected }) => {
+    expected.lostRequests();
+    await open(page, persona, '/policies');
+    if (persona === 'demo-operator') await world(page, '/call/settle', { name: 'unknown' });
+    await page.route(address, (route) => route.abort());
+    await page.goto('/overview');
+    await expect(page.getByText(`${what}: Aegis did not answer. Not checked yet.`)).toBeVisible();
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText(
+      'Not everything could be checked',
+    );
+    await expect(page.getByText('Nothing needs a person')).toHaveCount(0);
+  });
+}
+
+test('asks for a verifier that never reported', async ({ page }) => {
+  await open(page, 'demo-p2', '/overview');
+  await world(page, '/verification', { status: 'none', verified_seq: null, reported_at: null });
+  await expect(page.locator(items)).toContainText('Start the independent verifier', {
+    timeout: 15_000,
+  });
+  await expect(page.locator(items).getByRole('link')).toHaveText('See the evidence');
+});
+
+test('keeps the keyboard near its place when a line is settled', async ({ page }) => {
+  await open(page, 'demo-operator', '/overview');
+  const links = page.locator(items).getByRole('link');
+  await links.first().focus();
+  await world(page, '/call/settle', { name: 'unknown' });
+  await expect(page.locator(items)).toHaveCount(1, { timeout: 15_000 });
+  await expect(links.first()).toBeFocused();
+  await expect(links.first()).toHaveText('See the queue');
+});
+
 test('reports one failure when nothing answers', async ({ page, expected }) => {
   expected.lostRequests();
   await open(page, 'demo-operator', '/policies');
@@ -125,16 +164,17 @@ test('reports one failure when nothing answers', async ({ page, expected }) => {
   await expect(page.locator(items)).toHaveCount(0);
   await expect(page.getByText(/Nothing needs|nothing to do/)).toHaveCount(0);
   await page.unroute('**/api/v1/**');
-  await page.getByRole('button', { name: 'Try again' }).click();
+  await page.getByRole('button', { name: 'Try again' }).focus();
+  await page.keyboard.press('Enter');
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('2 things need a person');
+  // The button is gone, so the keyboard continues at the title.
+  await expect(page.getByRole('heading', { level: 1 })).toBeFocused();
 });
 
 test('explains the way to the first governed call', async ({ page }) => {
   await open(page, 'demo-empty', '/');
   await expect(page).toHaveURL('/overview');
-  await expect(page.getByRole('heading', { level: 1 })).toHaveText(
-    'No agent has asked for anything yet',
-  );
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('No governed call yet');
   const steps = page.locator('.first-steps > li');
   await expect(steps.getByRole('heading')).toHaveText([
     'Connect a target',

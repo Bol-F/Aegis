@@ -35,6 +35,8 @@ export interface ReadOptions {
   signal?: AbortSignal | undefined;
   /** A timer caused this read, not a person. */
   background?: boolean | undefined;
+  /** A new part of the page needs this. A person may have opened it, or a timer. */
+  opening?: boolean | undefined;
 }
 
 interface RequestOptions extends ReadOptions {
@@ -224,6 +226,7 @@ export class ManagementClient {
 
   #read<T>(path: string, read: ReadOptions = {}): Promise<T> {
     if (read.background) this.activity.poll();
+    if (read.opening) return this.#json(path, { ...read, background: !this.activity.recent });
     return this.#json(path, read);
   }
 

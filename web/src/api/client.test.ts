@@ -226,6 +226,17 @@ describe('error mapping', () => {
     expect(isUncertain(error)).toBe(false);
   });
 
+  it('has no words for a code that is the name of a property every object has', () => {
+    const odd = new ApiError({
+      kind: 'http',
+      status: 418,
+      reason: 'constructor',
+      requestId: null,
+      problems: [],
+    });
+    expect(describeError(odd).detail).toBe('It answered with the code constructor.');
+  });
+
   it.each([
     [409, 'already_decided', 'This review was already decided'],
     [410, 'approval_expired', 'This review expired'],

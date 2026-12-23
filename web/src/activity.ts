@@ -3,18 +3,27 @@
 
 /** A page that polls asks more often than this. */
 const POLL_GAP_MS = 15_000;
-/** How often a page that does not poll asks whether the session is still open. */
+/** How often every page asks who is signed in, and with which roles. */
 export const CHECK_MS = 60_000;
+/** What the page needs this soon after input is there because of the person. */
+const FOLLOWS_MS = 10_000;
 
 /** Remembers whether a person used this page since the server last heard of it. */
 export class Activity {
   #used = false;
+  #usedAt = 0;
   #countedAt = 0;
   #polledAt = 0;
 
   /** A person moved the pointer, scrolled or pressed a key. */
   use(): void {
     this.#used = true;
+    this.#usedAt = Date.now();
+  }
+
+  /** True shortly after a person did something. */
+  get recent(): boolean {
+    return Date.now() - this.#usedAt < FOLLOWS_MS;
   }
 
   /** A timer asked for something that is on the page. */

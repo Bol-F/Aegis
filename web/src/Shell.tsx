@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from 'react';
 import type { Me } from './api/types.ts';
 import { Button } from './components/Button.tsx';
+import { useFocusRescue } from './components/focus.ts';
 import { Text } from './components/Text.tsx';
 import { connectionState, useConnection, useNow } from './connection.ts';
 import { Link } from './router.tsx';
@@ -100,9 +101,12 @@ function Masthead({ me, current }: { me: Me; current: ShellProps['current'] }) {
 /** On a small screen the navigation is closed, and a waiting request must not be. */
 function OpenReviewsLink({ onClick }: { onClick: () => void }) {
   const count = useReviewCount();
+  const rescue = useFocusRescue(count === '', () =>
+    document.querySelector<HTMLElement>('.menu-button'),
+  );
   if (count === '') return null;
   return (
-    <Link to={paths.approvals()} className="open-reviews" onClick={onClick}>
+    <Link to={paths.approvals()} className="open-reviews" onClick={onClick} {...rescue}>
       {count === UNKNOWN_COUNT ? (
         <>
           <span className="visually-hidden">Number not known, </span>? open reviews

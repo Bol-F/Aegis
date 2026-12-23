@@ -165,7 +165,13 @@ describe('findNeeds', () => {
     expect(both.needs[0]).toMatchObject({ key: 'mismatch', time: { span: '1 h' } });
     expect(both.needs[0]?.text).toContain('No call leaves Aegis');
     // The freeze stays after the verifier is satisfied again.
-    expect(keys({ health: health({ dispatch: frozen }) })).toEqual(['dispatch']);
+    const repaired = find({ health: health({ dispatch: frozen }) });
+    expect(repaired.needs.map((need) => need.key)).toEqual(['dispatch']);
+    expect(repaired.needs[0]?.text).toContain('its newest report finds none');
+    expect(repaired.clear.map((each) => each.label)).not.toContain('Evidence');
+    // A report from before the freeze says nothing about the repair.
+    const before = health({ dispatch: frozen }, { reported_at: at(-95) });
+    expect(find({ health: before }).needs[0]?.text).not.toContain('finds none');
   });
 
   it('never calls a dispatch status open that it does not know', () => {
@@ -174,6 +180,9 @@ describe('findNeeds', () => {
     });
     expect(later.needs[0]?.text).toContain('Do not assume that calls reach their targets');
     expect(later.clear.map((each) => each.label)).not.toContain('Dispatch');
+    // Every object has a property of that name.
+    const odd = health({ dispatch: { status: 'constructor', since: null, reason: null } });
+    expect(find({ health: odd }).needs[0]?.title).toBe('Find out what dispatch does');
   });
 
   it('leads each unknown effect to its call, and names who can settle it', () => {
@@ -219,6 +228,20 @@ describe('findNeeds', () => {
     expect(find({ reviews: [review('3', -1)] }).needs).toEqual([]);
   });
 
+  it('does not say that nothing waits when the list of reviews is full', () => {
+    const decided = (count: number) =>
+      Array.from({ length: count }, (_, index) => ({
+        ...review(String(index), 3),
+        state: 'approved' as const,
+      }));
+    const full = find({ reviews: decided(100) });
+    expect(full.needs).toMatchObject([{ key: 'reviews', to: '/approvals' }]);
+    expect(full.clear.map((each) => each.label)).not.toContain('Reviews');
+    const short = find({ reviews: decided(99) });
+    expect(short.needs).toEqual([]);
+    expect(short.clear.map((each) => each.label)).toContain('Reviews');
+  });
+
   it('lists a token that ends soon and an agent that has none', () => {
     const mcp = {
       id: 'm',
@@ -256,7 +279,7 @@ describe('findNeeds', () => {
   it('shows how far a new installation is', () => {
     const disabled = health(
       { dispatch: { status: 'disabled', since: null, reason: null } },
-      { status: 'none', verified_seq: null },
+      { status: 'none', verified_seq: null, reported_at: null },
     );
     const empty = find({ health: disabled, agents: [] });
     expect(empty.needs).toEqual([]);
@@ -266,8 +289,42 @@ describe('findNeeds', () => {
     const access = [{ integration: 'i', tool: 't', verdict }] as Agent['access'];
     const agents = [agent('first', 900, { last_call_at: null, access })];
     expect(find({ agents }).setup).toEqual({ connected: true, registered: true, permitted: true });
-    // Once an agent has called, a switched-off dispatch is a fault again.
-    expect(keys({ health: disabled })).toEqual(['dispatch']);
+    // Once an agent has called, both are faults: nothing is sent and nobody checks.
+    expect(keys({ health: disabled })).toEqual(['dispatch', 'verifier']);
+  });
+
+  it.each(['frozen', 'awaiting_checkpoint'])(
+    'does not know whether a target is connected while dispatch is %s',
+    (status) => {
+      const closed = health({ dispatch: { status, since: at(-3), reason: null } });
+      const { setup, clear } = find({ health: closed, agents: [] });
+      expect(setup?.connected).toBeNull();
+      expect(clear.map((each) => each.label)).not.toContain('Integrations');
+    },
+  );
+
+  it('says that a verifier never reported', () => {
+    const never = health({}, { status: 'none', verified_seq: null, reported_at: null });
+    const found = find({ health: never });
+    expect(found.needs).toMatchObject([
+      { key: 'verifier', title: 'Start the independent verifier' },
+    ]);
+    expect(found.clear.map((each) => each.label)).not.toContain('Evidence');
+  });
+
+  it('makes one line of many outdated integrations', () => {
+    const outdated = (count: number) =>
+      health({
+        outdated_integrations: Array.from({ length: count }, (_, index) => ({
+          id: `i${String(index)}`,
+          target_label: `Target ${String(index)}`,
+          tool_set: 'older' as const,
+        })),
+      });
+    expect(find({ health: outdated(4) }).needs).toHaveLength(4);
+    expect(find({ health: outdated(5) }).needs).toMatchObject([
+      { title: 'Bring the tools of 5 integrations up to date', to: '/integrations' },
+    ]);
   });
 
   it('claims nothing about a source that this person may not read', () => {

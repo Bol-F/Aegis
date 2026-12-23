@@ -1,17 +1,21 @@
+import { useEffect, useRef } from 'react';
 import type { CallState, CallSummary } from '../../api/types.ts';
-import { useAnnounceChange } from '../../components/Announcer.tsx';
+import { useAnnounce, useAnnounceChange } from '../../components/Announcer.tsx';
 import { Button } from '../../components/Button.tsx';
 import { SelectField } from '../../components/Field.tsx';
+import { useListFocus } from '../../components/focus.ts';
 import { AskedTo, AtTarget, InsideAegis } from '../../components/Journey.tsx';
 import { LoadError, Loading, Notice, StaleNotice } from '../../components/Notice.tsx';
 import { Page } from '../../components/Page.tsx';
 import { ShortId, Text } from '../../components/Text.tsx';
 import { DateTime } from '../../components/Time.tsx';
+import { useConnection } from '../../connection.ts';
 import { callStates, isCallState, shortId } from '../../labels.ts';
 import { useCache, useResource } from '../../resource.ts';
 import { BackLink, Link, navigate, useLocation } from '../../router.tsx';
-import { paths } from '../../routes.ts';
+import { paths, seesAllAgents } from '../../routes.ts';
 import { useApi, useMe } from '../../session.tsx';
+import { utcClock } from '../../time.ts';
 
 const POLL_MS = 5000;
 const PAGE_SIZE = 50;
@@ -69,12 +73,6 @@ function useCalls(state: CallState) {
   };
 }
 
-function backLabel(to: string): string {
-  if (to.startsWith('/overview')) return 'Back to the overview';
-  if (to.startsWith('/health')) return 'Back to health';
-  return 'Back to events';
-}
-
 export function CallsScreen() {
   const { search } = useLocation();
   const asked = new URLSearchParams(search).get('state');
@@ -83,14 +81,23 @@ export function CallsScreen() {
   const calls = useCalls(state);
   const { data } = calls;
   const settles = me.roles.includes('operator') && me.features.includes('reconcile');
+  const all = seesAllAgents(me);
+  const place = useListFocus();
   useAnnounceChange(data ? tally(data, state) : '');
 
   return (
     <Page
       documentTitle="Calls by state"
       heading="Calls by state"
-      back={<BackLink fallback={paths.events()} label={backLabel} />}
-      lead={<p>Where calls stand now. The events also show what they were before.</p>}
+      back={<BackLink fallback={paths.events()} />}
+      lead={
+        <p>
+          {OPEN.includes(state)
+            ? `Where ${all ? 'calls' : 'the calls of your agents'} stand now.`
+            : `Calls${all ? '' : ' of your agents'} that ended in this state.`}{' '}
+          The events also show what they were before.
+        </p>
+      }
     >
       <div className="feed-bar">
         <div className="state-choice">
@@ -109,10 +116,11 @@ export function CallsScreen() {
           </SelectField>
         </div>
         {data ? <p className="feed-count">{tally(data, state)}</p> : null}
+        {data && !OPEN.includes(state) ? <ReadAgain key={state} calls={calls} /> : null}
       </div>
       <StaleNotice error={data ? calls.error : null} loadedAt={calls.loadedAt} />
       {data ? (
-        <>
+        <div className="focus-region" {...place}>
           {state === 'unknown' && data.items.length > 0 ? (
             <p>
               Do not retry these calls. {settles ? 'Open one' : 'An operator can open one'} and
@@ -120,7 +128,7 @@ export function CallsScreen() {
             </p>
           ) : null}
           {data.items.length === 0 ? (
-            <Notice title={emptyTitle(state)}>
+            <Notice title={emptyTitle(state, all)}>
               <p>The events still show the calls that were in this state before.</p>
             </Notice>
           ) : (
@@ -131,7 +139,7 @@ export function CallsScreen() {
               {calls.extending ? 'Loading more calls' : 'More calls'}
             </Button>
           ) : null}
-        </>
+        </div>
       ) : calls.error ? (
         <LoadError error={calls.error} onRetry={() => void calls.refresh()} />
       ) : (
@@ -141,10 +149,42 @@ export function CallsScreen() {
   );
 }
 
-function emptyTitle(state: CallState): string {
-  return state === 'unknown'
-    ? 'No call has an unknown effect'
-    : `No call is in the state “${callStates[state]}”`;
+/** More calls end all the time, and a list of ended calls does not ask again by itself. */
+function ReadAgain({ calls }: { calls: ReturnType<typeof useCalls> }) {
+  const { clockOffset } = useConnection();
+  const announce = useAnnounce();
+  const asked = useRef(false);
+  const { loading, error, loadedAt } = calls;
+  useEffect(() => {
+    if (loading || !asked.current) return;
+    asked.current = false;
+    if (!error) announce('The list was read again.');
+  }, [announce, error, loading]);
+  return (
+    <div className="read-again">
+      {loadedAt === null ? null : <p>Read at {utcClock(loadedAt + clockOffset)} UTC</p>}
+      <Button
+        aria-disabled={loading || undefined}
+        onClick={() => {
+          asked.current = true;
+          void calls.refresh();
+        }}
+      >
+        Read again
+      </Button>
+    </div>
+  );
+}
+
+/** An owner sees only the calls of the own agents, so the page speaks only of those. */
+function emptyTitle(state: CallState, all: boolean): string {
+  if (state === 'unknown') {
+    return all
+      ? 'No call has an unknown effect'
+      : 'None of your agents has a call with an unknown effect';
+  }
+  const which = all ? 'No call is' : 'None of your agents has a call';
+  return `${which} in the state “${callStates[state]}”`;
 }
 
 function tally({ items, more }: Loaded, state: CallState): string {
@@ -199,8 +239,7 @@ function CallTable({ calls }: { calls: CallSummary[] }) {
               <InsideAegis
                 state={call.state}
                 reason={call.reason}
-                decision={call.decision}
-                reviewed={call.approval_id !== null}
+                decision={call.approval_id === null ? call.decision : 'require_approval'}
               />
             </td>
             <td role="cell" className="cell-outcome">

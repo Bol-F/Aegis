@@ -1,6 +1,6 @@
 import type { Page, Request, Route } from '@playwright/test';
 import type { Health, PolicyDocument, PolicyPreview } from '../src/api/types.ts';
-import { agent, comeBack, expect, open, test, world } from './support.ts';
+import { agent, comeBack, expect, hideServerTime, open, test, world } from './support.ts';
 
 test('registers an agent and shows its token once', async ({ page, expected }) => {
   expected.refusals(409);
@@ -481,6 +481,27 @@ test('marks a credential that ends soon', async ({ page }) => {
   await row.getByRole('link').click();
   await expect(page.locator('.credentials')).toContainText('1 h left');
   await expect(page.locator('.credentials')).toContainText('Ends soon');
+});
+
+test('stops calling a token active when its time runs out on an open page', async ({ page }) => {
+  await page.clock.install();
+  await open(page, 'demo-operator', '/policies');
+  const at = new Date(Date.now() + 5 * 60_000).toISOString();
+  await world(page, '/agent/expire', { name: 'report-bot', at });
+  await page.goto(agent('report-bot'));
+  await expect(page.locator('.credentials')).toContainText('left');
+  // Both pages are read before the time passes, and shown after it.
+  await page.getByRole('link', { name: 'Agents', exact: true }).click();
+  const row = page.getByRole('row').filter({ hasText: 'report-bot' });
+  await expect(row).toContainText('left');
+  await hideServerTime(page);
+  await page.route(/\/api\/v1\/agents/, () => undefined);
+  await page.clock.fastForward('06:00');
+  await expect(row).toContainText('None that works');
+  await row.getByRole('link').click();
+  await expect(page.locator('.credentials')).toContainText('Expired');
+  await expect(page.locator('.credentials')).not.toContainText('Active');
+  await expect(page.locator('.credentials')).not.toContainText('left');
 });
 
 test('keeps a policy with 100 rules readable', async ({ page }) => {

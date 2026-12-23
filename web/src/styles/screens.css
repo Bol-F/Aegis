@@ -373,6 +373,11 @@ main {
   max-inline-size: 90ch;
 }
 
+/* It only listens for the focus, so the page lays out what is inside. */
+.focus-region {
+  display: contents;
+}
+
 .section {
   display: flex;
   flex-direction: column;
@@ -649,6 +654,14 @@ main {
   inline-size: min(100%, 18rem);
 }
 
+.read-again {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  color: var(--ink-soft);
+  font-size: var(--size-dense);
+}
+
 .feed-note {
   max-inline-size: var(--measure);
   margin-block-end: var(--space-3);
@@ -817,6 +830,12 @@ main {
     grid-area: time;
     padding-inline-start: var(--space-3) !important;
     color: var(--ink-soft);
+  }
+
+  /* A full date takes two lines at 320 pixels, or with wider letters. */
+  .calls .cell-time {
+    text-align: end;
+    white-space: normal;
   }
 
   .feed .cell-agent {
@@ -1508,8 +1527,56 @@ html:has(.decision-bar) {
   }
 }
 
-/* On a very low screen, such as a page at 400 percent, it would cover too much. */
+/* A phone held sideways is low but wide, so the three facts share one line. */
 @media (height < 26rem) {
+  .decision-bar {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    align-items: center;
+  }
+
+  .decision-bar > div,
+  .decision-bar > div:first-child,
+  .decision-bar > .decision-bar-target,
+  .decision-bar > .decision-bar-time {
+    grid-area: auto;
+    padding: 0.3rem var(--space-3);
+  }
+
+  .decision-bar > div:first-child {
+    padding-inline-start: 0;
+  }
+
+  .decision-bar :is(.decision-bar-change, .decision-bar-target) dt {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .decision-bar .decision-bar-time {
+    display: flex;
+    align-items: baseline;
+    gap: var(--space-2);
+  }
+
+  .decision-bar .decision-bar-change dd,
+  .decision-bar .decision-bar-time dd {
+    font-size: 1.0625rem;
+  }
+
+  .decision-bar .decision-bar-target dd {
+    font-size: var(--size-dense);
+    font-weight: 400;
+  }
+
+  html:has(.decision-bar) {
+    scroll-padding-block-start: 3.5rem;
+  }
+}
+
+/* On a screen that is low and narrow, such as a page at 400 percent, it covers too much. */
+@media (height < 26rem) and (width < 40rem) {
   .decision-bar {
     position: static;
   }
@@ -1963,4 +2030,10 @@ html:has(.decision-bar) {
 
 .latency tbody th {
   font-weight: 400;
+}
+
+@media (width < 40rem) {
+  .latency :is(th, td) {
+    padding-inline: 0.35rem;
+  }
 }

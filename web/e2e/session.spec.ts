@@ -7,6 +7,7 @@ import {
   movePointer,
   open,
   record,
+  review,
   test,
   world,
 } from './support.ts';
@@ -174,6 +175,68 @@ test('clears a page that does not poll soon after the session ended', async ({ p
   expect(sent.every((each) => each.path === '/session' || each.background)).toBe(true);
 });
 
+test('counts nothing that an unattended page asks because something changed', async ({ page }) => {
+  await page.clock.install();
+  await open(page, 'demo-reviewer', review('pending'));
+  await page.clock.runFor(15_000);
+  const sent = record(page);
+  await world(page, '/approval/decide', { name: 'pending', vote: 'approve' });
+  await page.clock.runFor(5000);
+  await expect(page.locator('.review-status')).toContainText('Approved');
+  await world(page, '/approval/use', { name: 'pending' });
+  await page.clock.runFor(5000);
+  await expect(page.locator('.review-status')).toContainText('Approval used');
+  await page.clock.runFor(5000);
+  expect(sent.length).toBeGreaterThan(0);
+  expect(sent.filter((each) => !each.background)).toEqual([]);
+});
+
+test('counts nothing when an unattended call needs a new part of its page', async ({ page }) => {
+  await page.clock.install();
+  await open(page, 'demo-operator', '/events');
+  const later = page.waitForResponse(`**/api/v1${call('unknown')}`);
+  let running = true;
+  await page.route(`**/api/v1${call('unknown')}`, async (route) => {
+    if (!running) return route.continue();
+    const response = await route.fetch();
+    const body = (await response.json()) as object;
+    await route.fulfill({
+      response,
+      json: { ...body, state: 'dispatching', can_reconcile: false },
+    });
+  });
+  await page.goto(call('unknown'));
+  await later;
+  await page.clock.runFor(15_000);
+  const sent = record(page);
+  running = false;
+  await page.clock.runFor(5000);
+  await expect(page.getByRole('heading', { name: 'Record the outcome' })).toBeVisible();
+  await page.clock.runFor(3000);
+  expect(sent.filter((each) => !each.background)).toEqual([]);
+});
+
+test('asks who is signed in on a page that polls, too', async ({ page }) => {
+  await page.clock.install();
+  // The number of open reviews is asked for on every page of this person.
+  await open(page, 'demo-operator', '/policies');
+  const sent = record(page);
+  await page.clock.runFor(61_000);
+  await expect
+    .poll(() => sent.filter((each) => each.path === '/me'))
+    .toEqual([{ path: '/me', background: true }]);
+  await expect(page.getByRole('link', { name: 'Health' })).toBeVisible();
+
+  // An administrator takes a role away, and the page follows within a minute.
+  await page.route('**/api/v1/me', async (route) => {
+    const response = await route.fetch();
+    const me = (await response.json()) as object;
+    await route.fulfill({ response, json: { ...me, roles: ['developer'] } });
+  });
+  await page.clock.runFor(61_000);
+  await expect(page.getByRole('link', { name: 'Health' })).toHaveCount(0);
+});
+
 test('keeps someone signed in who works on a page that does not poll', async ({ page }) => {
   await page.clock.install();
   await open(page, 'demo-p2', '/policies/p4?mode=edit');
@@ -260,7 +323,9 @@ test('tells a tab that opened during a sign-out when the server has answered', a
 test('claims no sign-out in another tab that the server did not confirm', async ({
   page,
   context,
+  expected,
 }) => {
+  expected.lostRequests();
   await open(page, 'demo-operator', call('denied'));
   const leaving = await context.newPage();
   await leaving.goto('/health');
@@ -287,7 +352,9 @@ test('claims no sign-out in another tab that the server did not confirm', async 
 test('clears every tab when one of them learns that the session ended', async ({
   page,
   context,
+  expected,
 }) => {
+  expected.refusals(401);
   await open(page, 'demo-p2', call('denied'));
   const other = await context.newPage();
   await other.goto('/events');

@@ -8,7 +8,7 @@ import { Page, Section } from '../../components/Page.tsx';
 import { Code, Text } from '../../components/Text.tsx';
 import { DateTime } from '../../components/Time.tsx';
 import { useServerNow } from '../../connection.ts';
-import { endsSoon } from '../../credentials.ts';
+import { endsSoon, works } from '../../credentials.ts';
 import { reasonText, toolWords } from '../../labels.ts';
 import { useResource } from '../../resource.ts';
 import { BackLink, Link } from '../../router.tsx';
@@ -24,12 +24,7 @@ type OpenAction = 'rotate' | 'status' | 'owner' | null;
 export function AgentScreen({ id }: { id: string }) {
   const api = useApi();
   const agent = useResource(`agent:${id}`, (read) => api.agent(id, read));
-  const back = (
-    <BackLink
-      fallback={paths.agents()}
-      label={(to) => (to.startsWith('/calls/') ? 'Back to the call' : 'Back to agents')}
-    />
-  );
+  const back = <BackLink fallback={paths.agents()} />;
 
   if (!agent.data) {
     return (
@@ -272,6 +267,11 @@ function Verdict({ verdict }: { verdict: Agent['access'][number]['verdict'] }) {
 const credentialKinds = { rest_token: 'REST token', mcp_client: 'MCP client' };
 const credentialStates = { active: 'Active', expired: 'Expired', revoked: 'Revoked' };
 
+/** This page is not read again when a token runs out. */
+function stateNow(credential: Agent['credentials'][number], now: number) {
+  return credential.state === 'active' && !works(credential, now) ? 'expired' : credential.state;
+}
+
 function CredentialTable({ agent }: { agent: Agent }) {
   const now = useServerNow();
   if (agent.credentials.length === 0) {
@@ -306,7 +306,7 @@ function CredentialTable({ agent }: { agent: Agent }) {
               <Code>{credential.hint}</Code>
             </td>
             <td role="cell" className="cell-status">
-              {credentialStates[credential.state]}
+              {credentialStates[stateNow(credential, now)]}
             </td>
             <td role="cell" className="cell-owner">
               {credential.expires_at === null ? (
@@ -315,7 +315,7 @@ function CredentialTable({ agent }: { agent: Agent }) {
                 <>
                   <span className="narrow-only">Expires </span>
                   <DateTime value={credential.expires_at} />
-                  {credential.state === 'active' ? (
+                  {works(credential, now) ? (
                     <span className="cell-note">
                       {age(toMillis(credential.expires_at) - now)} left
                       {endsSoon(credential.expires_at, now) ? (

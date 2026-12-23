@@ -2,6 +2,7 @@ import { useId } from 'react';
 import { describeError } from '../../api/errors.ts';
 import { CHECK_MS, useCheck } from '../../check.ts';
 import { useAnnounceChange } from '../../components/Announcer.tsx';
+import { useListFocus } from '../../components/focus.ts';
 import { LoadError, Loading, Notice } from '../../components/Notice.tsx';
 import { Page, Section } from '../../components/Page.tsx';
 import { useConnection, useNow, useServerNow } from '../../connection.ts';
@@ -63,6 +64,7 @@ export function OverviewScreen() {
   const loading = checks.some(({ source }) => source.data === undefined && !source.error);
   const title = loading ? '' : headline(seen, failed.length === 0);
   useAnnounceChange(title);
+  const place = useListFocus();
 
   if (loading) {
     return (
@@ -74,12 +76,14 @@ export function OverviewScreen() {
   if (checks.every(({ source }) => source.data === undefined || source.data === null)) {
     return (
       <Page documentTitle="Overview" heading="Overview">
-        <LoadError
-          error={failed[0]?.source.error}
-          onRetry={() => {
-            for (const { source } of failed) void source.refresh();
-          }}
-        />
+        <div className="focus-region" {...place}>
+          <LoadError
+            error={failed[0]?.source.error}
+            onRetry={() => {
+              for (const { source } of failed) void source.refresh();
+            }}
+          />
+        </div>
       </Page>
     );
   }
@@ -103,7 +107,7 @@ export function OverviewScreen() {
     >
       {failed.length > 0 ? <NotChecked failed={failed} /> : null}
       {seen.needs.length > 0 ? (
-        <ol className="open-items">
+        <ol className="open-items" {...place}>
           {seen.needs.map((need) => (
             <NeedItem key={need.key} need={need} />
           ))}
@@ -126,7 +130,7 @@ function headline({ needs, more, setup }: Overview, complete: boolean): string {
     return complete && !more ? things : `At least ${things}`;
   }
   if (!complete) return 'Not everything could be checked';
-  return setup ? 'No agent has asked for anything yet' : 'Nothing needs a person';
+  return setup ? 'No governed call yet' : 'Nothing needs a person';
 }
 
 function NotChecked({ failed }: { failed: Check[] }) {

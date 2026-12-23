@@ -18,6 +18,7 @@ import { Page, Section } from '../../components/Page.tsx';
 import { Code, Text } from '../../components/Text.tsx';
 import { visible } from '../../components/visible.ts';
 import { problemText } from '../../labels.ts';
+import { lookup } from '../../lookup.ts';
 import { useCache, useResource } from '../../resource.ts';
 import { BackLink, navigate } from '../../router.tsx';
 import { paths } from '../../routes.ts';
@@ -74,14 +75,7 @@ export function PolicyEditor({ base, intent }: PolicyEditorProps) {
   return (
     <Page
       documentTitle="Draft policy"
-      back={
-        <BackLink
-          fallback={paths.policy(base.revision)}
-          label={(to) =>
-            to === paths.policies() ? 'Back to policies' : `Back to ${base.revision}`
-          }
-        />
-      }
+      back={<BackLink fallback={paths.policy(base.revision)} />}
       heading={
         intent === 'revert' ? (
           <>
@@ -418,7 +412,7 @@ function ProblemSummary({ problems, drafts }: { problems: PlacedProblem[]; draft
           return (
             <li key={`${problem.path}/${problem.code}`}>
               {problem.rule === null ? (
-                (documentParts[problem.path] ?? <Code>{problem.path}</Code>)
+                (lookup(documentParts, problem.path) ?? <Code>{problem.path}</Code>)
               ) : (
                 <>
                   Rule {problem.rule + 1}
@@ -430,7 +424,7 @@ function ProblemSummary({ problems, drafts }: { problems: PlacedProblem[]; draft
                   ) : null}
                   {problem.field === null
                     ? ''
-                    : `, ${fieldNames[problem.field] ?? visible(problem.field)}`}
+                    : `, ${lookup(fieldNames, problem.field) ?? visible(problem.field)}`}
                 </>
               )}
               : {problemText(problem.code)}

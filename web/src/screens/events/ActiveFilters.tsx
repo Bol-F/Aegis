@@ -24,7 +24,10 @@ export function ActiveFilters({
         >
           <span className="untrusted">{label}</span>
           <span className="visually-hidden">, remove</span>
-          <span className="chip-cross" aria-hidden="true" />
+          {/* A drawing stays visible where the system chooses the colors. */}
+          <svg className="chip-cross" viewBox="0 0 10 10" aria-hidden="true" focusable="false">
+            <path d="M1 1l8 8M9 1l-8 8" />
+          </svg>
         </button>
       ))}
       <Button

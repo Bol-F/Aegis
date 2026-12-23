@@ -126,7 +126,8 @@ const agentOwners: [name: string, owner: string][] = [
   ['report-bot', 'demo-developer'],
   ['retired-bot', 'ticket-team'],
   [HOSTILE, HOSTILE],
-  [REVERSED, 'ticket-team'],
+  // Its review tells this person that owners cannot review.
+  [REVERSED, 'demo-reviewer'],
 ];
 
 function rule(

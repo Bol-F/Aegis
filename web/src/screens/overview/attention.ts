@@ -1,7 +1,8 @@
 import type { Agent, Approval, CallPage, CallSummary, Health, Me } from '../../api/types.ts';
-import { endsSoon } from '../../credentials.ts';
+import { endsSoon, works } from '../../credentials.ts';
 import { visible } from '../../components/visible.ts';
 import { dispatchText, reasonText, toolSetText, toolWords } from '../../labels.ts';
+import { lookup } from '../../lookup.ts';
 import { OPEN_LIMIT, stillOpen } from '../../reviewCount.ts';
 import { paths } from '../../routes.ts';
 import { age, span, toMillis } from '../../time.ts';
@@ -43,7 +44,8 @@ export interface Clear {
 
 /** How far a new installation is on the way to its first governed call. */
 export interface Setup {
-  connected: boolean;
+  /** `null` while closed dispatch hides whether there is a target. */
+  connected: boolean | null;
   registered: boolean;
   permitted: boolean;
 }
@@ -77,7 +79,7 @@ export function findNeeds(sources: Sources, me: Person, now: number): Overview {
     ...effects,
     ...waiting,
     ...tokens,
-    ...(health ? verifier(health, now) : []),
+    ...(health ? verifier(health, setup, now) : []),
     ...(health ? tools(health) : []),
   ];
   const clear: (Clear | null)[] = [
@@ -90,7 +92,7 @@ export function findNeeds(sources: Sources, me: Person, now: number): Overview {
       ? { label: 'Reviews', text: 'No request waits for a reviewer.', to: paths.approvals() }
       : null,
     agents ? clearCredentials(agents, tokens.length > 0, now) : null,
-    health?.outdated_integrations.length === 0 && setup?.connected !== false
+    health?.outdated_integrations.length === 0 && (setup === null || setup.connected === true)
       ? {
           label: 'Integrations',
           text: 'All use the tools of this release.',
@@ -112,9 +114,10 @@ function isOperator(me: Person): boolean {
 
 function setupOf(health: Health, agents: Agent[]): Setup | null {
   if (agents.some((agent) => agent.last_call_at !== null)) return null;
+  const { status } = health.dispatch;
   return {
-    // With no integration set up there is nothing that could send.
-    connected: health.dispatch.status !== 'disabled',
+    // It is only open if something can send, and only then `disabled` if nothing can.
+    connected: status === 'open' ? true : status === 'disabled' ? false : null,
     registered: agents.length > 0,
     permitted: agents.some((agent) =>
       agent.access.some(({ verdict }) => verdict.rule !== null && verdict.decision !== 'deny'),
@@ -171,20 +174,35 @@ function dispatch(health: Health, setup: Setup | null, now: number): Need[] {
   if (status === 'open' || (status === 'frozen' && mismatch)) return [];
   // Before the first call this is a step of the setup and not a fault.
   if (status === 'disabled' && setup) return [];
-  const [title, words] = closed[status] ?? ['Find out what dispatch does', 'since then'];
+  const [title, words] = lookup(closed, status) ?? ['Find out what dispatch does', 'since then'];
   const why = reason === null ? null : reasonText(reason);
+  const what = foundClean(health)
+    ? 'The verifier found a mismatch, but its newest report finds none. No call leaves Aegis until someone clears the freeze offline.'
+    : dispatchText(status)[1];
   return [
     {
       key: 'dispatch',
       tone: 'bad',
       time: since(at, now, words),
       title,
-      text: [dispatchText(status)[1], why].filter((each) => each !== null).join(' '),
+      text: [what, why].filter((each) => each !== null).join(' '),
       who: SERVER,
       action: 'See dispatch',
       to: paths.health(),
     },
   ];
+}
+
+/** Someone repaired the evidence, but the freeze has to be cleared by hand. */
+function foundClean({ dispatch: { status, since: at }, evidence }: Health): boolean {
+  const { status: found, reported_at: reported } = evidence.verification;
+  return (
+    status === 'frozen' &&
+    (found === 'verified' || found === 'partial') &&
+    at !== null &&
+    reported !== null &&
+    toMillis(reported) > toMillis(at)
+  );
 }
 
 function unknownEffects({ items, has_more: more }: CallPage, me: Person, now: number): Need[] {
@@ -233,7 +251,7 @@ function attempted(call: CallSummary): string {
 function openReviews(all: Approval[], me: Person, now: number): Need[] {
   const open = stillOpen(all, now).sort((a, b) => a.expires_at.localeCompare(b.expires_at));
   const [first] = open;
-  if (!first) return [];
+  if (!first) return all.length < OPEN_LIMIT ? [] : [cutList(me)];
   const mine = open.filter((each) => each.can_vote).length;
   const words = toolWords(first.tool);
   const asks = words ? words.verb : `run ${visible(first.tool)} on`;
@@ -258,6 +276,20 @@ function openReviews(all: Approval[], me: Person, now: number): Need[] {
   ];
 }
 
+/** Every listed review is decided, but the server lists no more than this many. */
+function cutList(me: Person): Need {
+  return {
+    key: 'reviews',
+    tone: 'plain',
+    time: NOW,
+    title: 'More requests may wait than Aegis lists',
+    text: `Aegis lists the ${String(OPEN_LIMIT)} reviews that expire first. All of them are decided, and others may wait behind them.`,
+    who: reviewer(0, 0, me),
+    action: 'See the queue',
+    to: paths.approvals(),
+  };
+}
+
 function reviewer(mine: number, open: number, me: Person): string {
   if (mine > 0) {
     if (open === 1) return 'You can decide it';
@@ -277,9 +309,7 @@ interface Token {
 function tokensOf(agents: Agent[], now: number): Token[] {
   return agents.flatMap((agent): Token[] => {
     if (agent.status !== 'active') return [];
-    const working = agent.credentials.filter(
-      ({ state, expires_at: at }) => state === 'active' && (at === null || toMillis(at) > now),
-    );
+    const working = agent.credentials.filter((credential) => works(credential, now));
     if (working.length === 0) return [{ agent, expiresAt: null }];
     const last = working
       .flatMap(({ expires_at: at }) => (at === null ? [] : [at]))
@@ -342,16 +372,21 @@ function credentials(agents: Agent[], me: Person, now: number): Need[] {
   });
 }
 
-function verifier(health: Health, now: number): Need[] {
+function verifier(health: Health, setup: Setup | null, now: number): Need[] {
   const { status, reported_at: at } = health.evidence.verification;
-  if (status !== 'stale' && status !== 'unavailable') return [];
+  if (status === 'verified' || status === 'partial' || status === 'mismatch') return [];
+  const never = at === null;
+  // Before the first call there is nothing yet that anyone relies on.
+  if (never && setup) return [];
   return [
     {
       key: 'verifier',
       tone: 'plain',
       time: since(at, now, 'since its last report'),
-      title: 'Check the independent verifier',
-      text: 'It has not reported in time, so nobody checks the newer events.',
+      title: never ? 'Start the independent verifier' : 'Check the independent verifier',
+      text: never
+        ? 'It has never reported, so nobody has checked the events against their signatures.'
+        : 'It has not reported in time, so nobody checks the newer events.',
       who: SERVER,
       action: 'See the evidence',
       to: paths.health(),
@@ -359,8 +394,22 @@ function verifier(health: Health, now: number): Need[] {
   ];
 }
 
-function tools(health: Health): Need[] {
-  return health.outdated_integrations.map((each) => ({
+function tools({ outdated_integrations: outdated }: Health): Need[] {
+  if (outdated.length > MOST_OF_ONE_KIND) {
+    return [
+      {
+        key: 'integrations',
+        tone: 'plain',
+        time: { span: 'No limit', words: '' },
+        title: `Bring the tools of ${String(outdated.length)} integrations up to date`,
+        text: 'Their new or changed tools stay off until someone runs aegis admin apply.',
+        who: SERVER,
+        action: 'List the integrations',
+        to: paths.integrations(),
+      },
+    ];
+  }
+  return outdated.map((each) => ({
     key: `integration:${each.id}`,
     tone: 'plain',
     time: { span: 'No limit', words: '' },
@@ -386,6 +435,8 @@ function clearDispatch(health: Health): Clear | null {
 function clearEvidence(health: Health, now: number): Clear | null {
   const { status, verified_seq: seq, reported_at: at } = health.evidence.verification;
   if ((status !== 'verified' && status !== 'partial') || seq === null) return null;
+  // The line about the freeze says what the newest report found.
+  if (health.dispatch.status === 'frozen') return null;
   const when = at === null ? '' : `, ${age(now - toMillis(at))} ago`;
   const rest = status === 'partial' ? ' Newer events follow with its next report.' : '';
   return {

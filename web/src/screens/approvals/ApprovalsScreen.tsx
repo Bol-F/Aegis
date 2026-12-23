@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react';
 import { flushSync } from 'react-dom';
 import type { Approval } from '../../api/types.ts';
 import { Button } from '../../components/Button.tsx';
+import { useListFocus } from '../../components/focus.ts';
 import { LoadError, Loading, Notice, StaleNotice } from '../../components/Notice.tsx';
 import { Outcome } from '../../components/Outcome.tsx';
 import { Page, Section } from '../../components/Page.tsx';
@@ -9,6 +10,7 @@ import { Text } from '../../components/Text.tsx';
 import { ClockTime, DateTime } from '../../components/Time.tsx';
 import { approvalStateText, cannotVoteText, toolWords } from '../../labels.ts';
 import { useResource } from '../../resource.ts';
+import { OPEN_LIMIT } from '../../reviewCount.ts';
 import { useOpenReviews } from '../../ReviewWatch.tsx';
 import { Link } from '../../router.tsx';
 import { paths } from '../../routes.ts';
@@ -19,6 +21,8 @@ import { resourceOf } from './vote.ts';
 
 const POLL_MS = 3000;
 const ENDED_POLL_MS = 10_000;
+/** The server lists no more ended reviews than this, the newest requests first. */
+const ENDED_LIMIT = 50;
 
 /** The ended reviews, asked again at once when an open one is no longer listed. */
 function useEndedReviews(open: Approval[] | undefined) {
@@ -65,7 +69,7 @@ export function ApprovalsScreen() {
       <StaleNotice error={open.data ? open.error : null} loadedAt={open.loadedAt} />
       {open.data ? (
         <>
-          <OpenQueue waiting={waiting} />
+          <OpenQueue waiting={waiting} cut={open.data.length >= OPEN_LIMIT} />
           {decided.length > 0 || ended.error ? (
             <Section title="Decided and ended reviews">
               {ended.error ? (
@@ -76,6 +80,11 @@ export function ApprovalsScreen() {
                 )
               ) : null}
               {decided.length > 0 ? <DecidedTable approvals={decided} /> : null}
+              {(ended.data?.length ?? 0) >= ENDED_LIMIT ? (
+                <p className="muted">
+                  Aegis lists the {ENDED_LIMIT} newest ended reviews here. There may be older ones.
+                </p>
+              ) : null}
             </Section>
           ) : null}
         </>
@@ -103,8 +112,16 @@ function RequestLink({ approval }: { approval: Approval }) {
   );
 }
 
-function OpenQueue({ waiting }: { waiting: Approval[] }) {
+function OpenQueue({
+  waiting,
+  cut,
+}: {
+  waiting: Approval[];
+  /** The server may have more open reviews than it lists. */
+  cut: boolean;
+}) {
   const { rows, fresh, use, release } = useSteadyRows(waiting);
+  const place = useListFocus();
   const reviewer = useMe().roles.includes('reviewer');
   const queue = useRef<HTMLDivElement>(null);
 
@@ -118,23 +135,34 @@ function OpenQueue({ waiting }: { waiting: Approval[] }) {
   }
 
   if (rows.length === 0 && fresh.length === 0) {
-    return (
+    return cut ? (
+      <Notice title="None of the listed requests waits for a decision">
+        <p>
+          Aegis lists the {OPEN_LIMIT} reviews that expire first. All of them are decided, and
+          others may wait behind them.
+        </p>
+      </Notice>
+    ) : (
       <Notice title="Nothing is waiting for a decision">
         <p>New requests appear here on their own. Each one stays open for a few minutes.</p>
       </Notice>
     );
   }
   return (
-    <div className="open-queue" ref={queue}>
+    <div className="open-queue" ref={queue} {...place}>
       <div className="queue-bar">
-        <p>{waiting.length} open</p>
+        <p>
+          {cut
+            ? `At least ${String(waiting.length)} open. Aegis lists the ones that expire first.`
+            : `${String(waiting.length)} open`}
+        </p>
         {fresh.length > 0 ? (
           <Button tone="primary" onClick={show}>
             Show {fresh.length} new {fresh.length === 1 ? 'request' : 'requests'}
           </Button>
         ) : null}
       </div>
-      <div onPointerMove={use} onPointerDown={use} onTouchMove={use}>
+      <div onPointerMove={use} onPointerDown={use} onTouchMove={use} onFocus={use} onKeyDown={use}>
         <OpenTable rows={rows} reviewer={reviewer} />
       </div>
     </div>
@@ -211,7 +239,10 @@ function CallOutcome({ approval }: { approval: Approval }) {
 function DecidedTable({ approvals }: { approvals: Approval[] }) {
   return (
     <table className="grid queue decided" role="table">
-      <caption className="visually-hidden">Decided and ended reviews, newest first</caption>
+      <caption className="visually-hidden">
+        Decided and ended reviews. Approvals that the agent can still use come first, then the
+        newest requests.
+      </caption>
       <thead role="rowgroup">
         <tr role="row">
           <th role="columnheader" scope="col">

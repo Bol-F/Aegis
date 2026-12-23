@@ -6,6 +6,7 @@ import type {
   Vote,
   VoteReason,
 } from './api/types.ts';
+import { lookup } from './lookup.ts';
 
 // Decision and outcome are separate facts. A decision is what Aegis ruled. An
 // outcome is what is known about the target. They never share a word or a form.
@@ -26,7 +27,7 @@ const decisions: Record<string, DecisionLabel> = {
 };
 
 export function decisionLabel(decision: string): DecisionLabel {
-  return decisions[decision] ?? { form: 'other', word: decision, long: decision };
+  return lookup(decisions, decision) ?? { form: 'other', word: decision, long: decision };
 }
 
 export type OutcomeForm =
@@ -76,7 +77,7 @@ const outcomes: Record<string, OutcomeLabel> = {
   denied: ended('Denied'),
   rejected: ended('Rejected'),
   expired: ended('Expired'),
-  invalidated: ended('Invalidated'),
+  invalidated: ended('No longer valid'),
   pending: {
     form: 'waiting',
     track: 'held',
@@ -159,7 +160,7 @@ const targetAnswered = [
 export function outcomeLabel(state: string, reason: string | null): OutcomeLabel {
   if (state === 'reconciled') {
     return (
-      settlements[reason ?? ''] ?? {
+      lookup(settlements, reason) ?? {
         form: 'attested',
         track: 'unconfirmed',
         short: 'Settled',
@@ -170,7 +171,7 @@ export function outcomeLabel(state: string, reason: string | null): OutcomeLabel
   }
   if (state === 'failed') {
     return (
-      neverSent[reason ?? ''] ?? {
+      lookup(neverSent, reason) ?? {
         form: 'failed',
         track: targetAnswered.includes(reason ?? '') ? 'reached' : 'unconfirmed',
         short: 'Failed',
@@ -180,7 +181,7 @@ export function outcomeLabel(state: string, reason: string | null): OutcomeLabel
     );
   }
   return (
-    outcomes[state] ?? {
+    lookup(outcomes, state) ?? {
       form: 'unknown',
       track: 'unconfirmed',
       short: state,
@@ -211,7 +212,7 @@ const shortReasons: Record<string, string> = {
 
 /** A reason in a few words, for a row. Rule authors choose some codes themselves. */
 export function shortReason(code: string): string {
-  return shortReasons[code] ?? code;
+  return lookup(shortReasons, code) ?? code;
 }
 
 export interface Journey {
@@ -242,14 +243,14 @@ export function journeyOf(state: string, reason: string | null): Journey {
         inside:
           state === 'denied' && reason !== null
             ? shortReason(reason)
-            : (insideWords[state] ?? outcome.short),
+            : (lookup(insideWords, state) ?? outcome.short),
         target: 'Nothing sent',
         detail: null,
       };
     case 'waiting':
       return {
         outcome,
-        inside: insideWords[state] ?? outcome.short,
+        inside: lookup(insideWords, state) ?? outcome.short,
         target: 'Nothing sent yet',
         detail: null,
       };
@@ -273,7 +274,7 @@ export function journeyOf(state: string, reason: string | null): Journey {
         inside: null,
         target: outcome.short,
         detail:
-          Object.hasOwn(settlements, reason ?? '') && state === 'reconciled' ? 'by receipt' : null,
+          state === 'reconciled' && lookup(settlements, reason) !== undefined ? 'by receipt' : null,
       };
   }
 }
@@ -313,7 +314,7 @@ const tools: Record<string, ToolWords> = {
 };
 
 export function toolWords(tool: string): ToolWords | null {
-  return tools[tool] ?? null;
+  return lookup(tools, tool) ?? null;
 }
 
 const reasons: Record<string, string> = {
@@ -362,7 +363,7 @@ const reasons: Record<string, string> = {
 
 /** Explains a reason code. Rule authors choose some codes, so not all have text. */
 export function reasonText(reason: string): string | null {
-  return reasons[reason] ?? null;
+  return lookup(reasons, reason) ?? null;
 }
 
 const events: Record<string, string> = {
@@ -401,7 +402,7 @@ const events: Record<string, string> = {
 };
 
 export function eventText(kind: string): string | null {
-  return events[kind] ?? null;
+  return lookup(events, kind) ?? null;
 }
 
 const actors: Record<string, string> = {
@@ -413,7 +414,7 @@ const actors: Record<string, string> = {
 };
 
 export function actorText(actorType: string): string {
-  return actors[actorType] ?? actorType;
+  return lookup(actors, actorType) ?? actorType;
 }
 
 const byActors: Record<string, string> = {
@@ -426,7 +427,7 @@ const byActors: Record<string, string> = {
 
 /** call.denied _by agent_ triage-bot */
 export function byActorText(actorType: string): string {
-  return byActors[actorType] ?? `by ${actorType}`;
+  return lookup(byActors, actorType) ?? `by ${actorType}`;
 }
 
 const fields: Record<string, string> = {
@@ -441,7 +442,7 @@ const fields: Record<string, string> = {
 
 /** Unknown fields keep their own name, which is safe to show as text. */
 export function fieldLabel(name: string): string {
-  return fields[name] ?? name;
+  return lookup(fields, name) ?? name;
 }
 
 export function fieldValue(value: unknown): string {
@@ -579,7 +580,9 @@ const cannotVote: Record<string, string> = {
 
 export function cannotVoteText(reason: string | null): string {
   if (reason === null) return 'You cannot decide this review.';
-  return cannotVote[reason] ?? `You cannot decide this review. Aegis gave the code ${reason}.`;
+  return (
+    lookup(cannotVote, reason) ?? `You cannot decide this review. Aegis gave the code ${reason}.`
+  );
 }
 
 /** The server refuses any other pair of vote and reason. */
@@ -618,7 +621,7 @@ export function approvalStateText(approval: Approval): string {
     case 'expired':
       return approval.reviewer === null ? 'Expired' : 'Approved, but not used in time';
     case 'invalidated':
-      return approval.reviewer === null ? 'Invalidated' : 'Approved, then invalidated';
+      return approval.reviewer === null ? 'No longer valid' : 'Approved, then no longer valid';
     default:
       return String(approval.state);
   }
@@ -665,7 +668,7 @@ const toolSets: Record<string, string> = {
 
 /** Says what an operator must do about the tools of an integration, if anything. */
 export function toolSetText(toolSet: string): string | null {
-  return toolSets[toolSet] ?? null;
+  return lookup(toolSets, toolSet) ?? null;
 }
 
 const dispatchStates = new Map<string, [title: string, detail: string]>([
@@ -715,7 +718,7 @@ const problems: Record<string, string> = {
 };
 
 export function problemText(code: string): string {
-  return problems[code] ?? `Aegis gave the code ${code}.`;
+  return lookup(problems, code) ?? `Aegis gave the code ${code}.`;
 }
 
 export function shortId(id: string): string {

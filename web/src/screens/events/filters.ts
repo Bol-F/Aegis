@@ -52,7 +52,7 @@ export function readFilters(search: string): Filters {
     agent: get('agent'),
     tool: get('tool'),
     decision: DECISIONS.includes(decision) ? decision : '',
-    range: custom || range in ranges ? (range as Filters['range']) : '',
+    range: custom || Object.hasOwn(ranges, range) ? (range as Filters['range']) : '',
     from: custom && utcParts(get('from')) ? get('from') : '',
     to: custom && utcParts(get('to')) ? get('to') : '',
   };

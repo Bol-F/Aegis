@@ -20,7 +20,7 @@ const reviewWords: Record<NonNullable<Passage['review']>, string> = {
   approved: 'Approved',
   rejected: 'Rejected',
   expired: 'Expired',
-  invalidated: 'Invalidated',
+  invalidated: 'No longer valid',
 };
 
 /** The whole call at a glance. The heavy line is where Aegis ends. */
@@ -126,7 +126,7 @@ function StationFacts({
           <p className="station-fact">Dispatch reserved</p>
           <p className="muted">
             {passage.outcome === 'stopped'
-              ? 'It came too late or was never confirmed, so Aegis sent nothing.'
+              ? (reasonText(call.reason) ?? 'Aegis stopped here and sent nothing.')
               : 'Permission to send, not proof that it happened.'}
           </p>
         </>

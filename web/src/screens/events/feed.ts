@@ -19,10 +19,11 @@ export type FeedRow =
       callId: string;
       /** The event with the highest sequence known for this call. */
       latest: EventRow;
-      /** The last decision recorded. Later events may not repeat it. */
+      /**
+       * What Aegis decided first. Null if the events that say so are not loaded:
+       * after a vote every later event says `allow`, so those prove nothing.
+       */
       decision: string | null;
-      /** A person had to decide first. The permit that follows a vote says `allow`. */
-      reviewed: boolean;
     }
   | { kind: 'record'; key: string; latest: EventRow };
 
@@ -35,13 +36,22 @@ export function mergeEvents(known: EventMap, incoming: readonly EventRow[]): Eve
   return merged;
 }
 
-function isReview(event: EventRow): boolean {
-  return event.decision === 'require_approval' || event.kind.startsWith('approval.');
+const REVIEW = 'require_approval';
+
+/** What this event proves about the first decision on its call. */
+function firstDecision(event: EventRow, oldest: EventRow | undefined): string | null {
+  if (event.decision === REVIEW || event.kind.startsWith('approval.')) return REVIEW;
+  if (event.kind === 'call.denied') return event.decision;
+  // The use of an approval is recorded right before the permit. If nothing
+  // older is loaded, a permit does not say whether there was one.
+  if (event.kind === 'call.permitted' && event !== oldest) return event.decision;
+  return null;
 }
 
 /** One row per call and one per administrative event, newest first. */
 export function groupEvents(events: EventMap): FeedRow[] {
   const ordered = [...events.values()].sort((a, b) => compareSeq(b.seq, a.seq));
+  const oldest = ordered.at(-1);
   const calls = new Map<string, Extract<FeedRow, { kind: 'call' }>>();
   const rows: FeedRow[] = [];
   for (const event of ordered) {
@@ -49,10 +59,11 @@ export function groupEvents(events: EventMap): FeedRow[] {
       rows.push({ kind: 'record', key: event.event_id, latest: event });
       continue;
     }
+    const decision = firstDecision(event, oldest);
     const row = calls.get(event.call_id);
     if (row) {
-      row.decision ??= event.decision;
-      row.reviewed ||= isReview(event);
+      if (decision === REVIEW) row.decision = decision;
+      else row.decision ??= decision;
       continue;
     }
     const created: FeedRow = {
@@ -60,8 +71,7 @@ export function groupEvents(events: EventMap): FeedRow[] {
       key: event.call_id,
       callId: event.call_id,
       latest: event,
-      decision: event.decision,
-      reviewed: isReview(event),
+      decision,
     };
     calls.set(event.call_id, created);
     rows.push(created);

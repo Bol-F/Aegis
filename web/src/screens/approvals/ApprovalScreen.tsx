@@ -67,7 +67,7 @@ export function ApprovalScreen({ id }: { id: string }) {
         ? null
         : POLL_MS,
   );
-  const back = <BackLink fallback={paths.approvals()} label={backLabel} />;
+  const back = <BackLink fallback={paths.approvals()} />;
   const documentTitle = `Review ${shortId(id)}`;
 
   if (!approval.data) {
@@ -122,12 +122,6 @@ export function ApprovalScreen({ id }: { id: string }) {
       </div>
     </Page>
   );
-}
-
-function backLabel(to: string): string {
-  if (to.startsWith('/calls/')) return 'Back to the call';
-  if (to.startsWith('/overview')) return 'Back to the overview';
-  return 'Back to reviews';
 }
 
 function ReviewStatus({ approval }: { approval: Approval }) {
@@ -455,7 +449,7 @@ function VotePanel({ approval, onRecord, onExpire }: VotePanelProps) {
           <p className="muted">
             {state.step === 'checking'
               ? 'Reading the current record first.'
-              : 'You confirm on the next step. Approval permits one resubmission by the original agent before expiry.'}
+              : 'You confirm on the next step. Approval permits one resubmission by the original agent before expiry. If the agent does not come back in time, nothing is sent.'}
           </p>
         </Section>
       ) : null}

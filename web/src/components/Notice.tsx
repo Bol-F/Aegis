@@ -2,6 +2,7 @@ import type { ReactNode, Ref } from 'react';
 import { describeError } from '../api/errors.ts';
 import { useConnection, useNow } from '../connection.ts';
 import { age, utcClock } from '../time.ts';
+import { useAnnounceChange } from './Announcer.tsx';
 import { Button } from './Button.tsx';
 import { Code } from './Text.tsx';
 
@@ -75,10 +76,11 @@ export function Loading({ what }: { what: string }) {
 export function StaleNotice({ error, loadedAt }: { error: unknown; loadedAt: number | null }) {
   const now = useNow();
   const { clockOffset } = useConnection();
-  if (!error) return null;
-  const text = describeError(error);
+  const title = error ? `${describeError(error).title}. This page is not current.` : null;
+  useAnnounceChange(title ?? 'This page is current again.');
+  if (title === null) return null;
   return (
-    <Notice tone="warn" title={`${text.title}. This page is not current.`}>
+    <Notice tone="warn" title={title}>
       {loadedAt === null ? null : (
         <p>
           It shows what Aegis sent at {utcClock(loadedAt + clockOffset)} UTC, {age(now - loadedAt)}{' '}

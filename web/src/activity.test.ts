@@ -19,6 +19,16 @@ describe('Activity', () => {
     expect(activity.count(true)).toBe(false);
   });
 
+  it('takes what the page needs right after input as caused by the person', () => {
+    const activity = new Activity();
+    expect(activity.recent).toBe(false);
+    activity.use();
+    vi.advanceTimersByTime(9_999);
+    expect(activity.recent).toBe(true);
+    vi.advanceTimersByTime(1);
+    expect(activity.recent).toBe(false);
+  });
+
   it('is due at most once a minute, and only after input', () => {
     const activity = new Activity();
     activity.count(false);

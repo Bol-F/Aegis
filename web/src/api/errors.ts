@@ -1,3 +1,4 @@
+import { lookup } from '../lookup.ts';
 import type { Problem } from './types.ts';
 
 /**
@@ -138,7 +139,7 @@ export function describeError(error: unknown): ErrorText {
       requestId: failure.requestId,
     };
   }
-  const known = reasonText[failure.reason] ?? statusText[failure.status];
+  const known = lookup(reasonText, failure.reason) ?? statusText[failure.status];
   if (known) return { title: known[0], detail: known[1], requestId: failure.requestId };
   if (failure.status >= 500) {
     return {

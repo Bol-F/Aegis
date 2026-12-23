@@ -131,7 +131,12 @@ test('separates no match from no events', async ({ page }) => {
 
 test('explains an empty installation', async ({ page }) => {
   await open(page, 'demo-empty', '/events');
-  await expect(page.getByText('No agent has asked for anything yet')).toBeVisible();
+  const empty = page.getByText('No request is recorded yet');
+  await expect(empty).toBeVisible();
+  // An agent whose request Aegis could not read has asked for something.
+  await world(page, '/rejection', { code: 'malformed_json' });
+  await expect(page.getByText('report-bot').first()).toBeVisible({ timeout: 10_000 });
+  await expect(empty).toHaveCount(0);
 });
 
 test('adds new calls by itself, and holds them while paused', async ({ page }) => {

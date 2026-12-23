@@ -1,4 +1,5 @@
 import type { CallState, Feature, Me, Role } from './api/types.ts';
+import { visible } from './components/visible.ts';
 
 export type Route =
   | { name: 'overview' }
@@ -91,7 +92,50 @@ export function pageOf(path: string, search: string): string {
   return mode === null ? path : `${path}?mode=${mode}`;
 }
 
+/** Names the page at `to` for the link that leads back there from `here`. */
+export function backLabel(to: string, here: string): string {
+  const [path = '', query = ''] = to.split('?');
+  const route = matchRoute(path);
+  switch (route?.name) {
+    case 'overview':
+      return 'Back to the overview';
+    case 'events':
+      return query === '' ? 'Back to events' : 'Back to filtered events';
+    case 'calls':
+      return matchRoute(here)?.name === 'calls'
+        ? 'Back to the previous state'
+        : 'Back to calls by state';
+    case 'call':
+      return 'Back to the call';
+    case 'approvals':
+      return 'Back to reviews';
+    case 'approval':
+      return matchRoute(here)?.name === 'approval'
+        ? 'Back to the previous review'
+        : 'Back to the review';
+    case 'agents':
+      return 'Back to agents';
+    case 'agent':
+      return 'Back to the agent';
+    case 'integrations':
+      return 'Back to integrations';
+    case 'policies':
+      return 'Back to policies';
+    case 'policy':
+      return `Back to ${visible(route.revision)}`;
+    case 'health':
+      return 'Back to health';
+    case undefined:
+      return 'Back';
+  }
+}
+
 type Access = Pick<Me, 'roles' | 'features'>;
+
+/** Others see only the agents they own, and only what those did. */
+export function seesAllAgents({ roles }: Pick<Me, 'roles'>): boolean {
+  return roles.includes('analyst') || roles.includes('operator');
+}
 
 function allows(me: Access, feature: Feature, roles: readonly Role[]): boolean {
   return me.features.includes(feature) && me.roles.some((role) => roles.includes(role));

@@ -12,7 +12,7 @@ export interface ResourceState<T> {
 
 type Load<T> = (read: ReadOptions) => Promise<T>;
 /** Pass `background` when a timer asks, so that it does not count as a person. */
-type Refresh = (read?: Pick<ReadOptions, 'background'>) => Promise<void>;
+type Refresh = (read?: Pick<ReadOptions, 'background' | 'opening'>) => Promise<void>;
 
 export class Resource<T> {
   readonly #load: Load<T>;
@@ -32,11 +32,11 @@ export class Resource<T> {
   snapshot = (): ResourceState<T> => this.#state;
 
   /** Joins a request that is already running. */
-  refresh: Refresh = ({ background } = {}) => {
+  refresh: Refresh = ({ background, opening } = {}) => {
     if (this.#inFlight) return this.#inFlight.done;
     const controller = new AbortController();
     this.#update({ loading: true });
-    const done = this.#load({ signal: controller.signal, background }).then(
+    const done = this.#load({ signal: controller.signal, background, opening }).then(
       (data) => {
         if (controller.signal.aborted) return;
         this.#inFlight = null;
@@ -120,8 +120,9 @@ export function useResource<T>(
   const state = useSyncExternalStore(resource.subscribe, resource.snapshot);
   const interval = pollMs?.(state.data) ?? null;
 
+  // An answer to a timer can bring a new part of the page that reads something too.
   useEffect(() => {
-    void resource.refresh();
+    void resource.refresh({ opening: true });
     return resource.release;
   }, [resource]);
 

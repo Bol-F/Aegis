@@ -5,7 +5,7 @@ import { toMillis } from './time.ts';
 /** The server lists no more open reviews than this, soonest expiry first. */
 export const OPEN_LIMIT = 100;
 
-/** Shown while the last question got no answer, because an old number may be wrong. */
+/** Shown while nobody knows the number, because an old one may be wrong. */
 export const UNKNOWN_COUNT = '?';
 
 /** The reviews that still wait for a person. */
@@ -16,7 +16,7 @@ export function stillOpen(reviews: readonly Approval[], now: number): Approval[]
 /** Empty if nothing waits. A full list may hide more, so its number has a plus. */
 export function openCount(reviews: readonly Approval[], now: number): string {
   const open = stillOpen(reviews, now).length;
-  if (reviews.length >= OPEN_LIMIT) return `${String(open)}+`;
+  if (reviews.length >= OPEN_LIMIT) return open === 0 ? UNKNOWN_COUNT : `${String(open)}+`;
   return open === 0 ? '' : String(open);
 }
 

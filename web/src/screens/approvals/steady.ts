@@ -29,8 +29,8 @@ export function holdRows(
 }
 
 /**
- * No row moves under a pointer or a finger. While the list is in use, and for a
- * moment after, new requests wait behind a button and ended ones keep their place.
+ * No row moves under a pointer, a finger or the keyboard. Until ten seconds after
+ * the last use, new requests wait behind a button and ended ones keep their place.
  */
 export function useSteadyRows(waiting: readonly Approval[]) {
   const [held, setHeld] = useState<readonly Approval[] | null>(null);

@@ -461,7 +461,91 @@ test('leads to the next review after a vote', async ({ page }) => {
   await expect(link).toBeInViewport();
   await link.click();
   await expect(page).toHaveURL(review('pending-soon'));
+  await expect(page.locator('.page-back a')).toHaveText('Back to the previous review');
   // Nothing of the last decision is left.
   await expect(page.getByRole('radio', { checked: true })).toHaveCount(0);
   await expect(page.getByText('Your vote is recorded')).toHaveCount(0);
+});
+
+test('keeps the three facts in view on a phone held sideways', async ({ page }) => {
+  await page.setViewportSize({ width: 844, height: 390 });
+  await open(page, 'demo-reviewer', review('pending'));
+  const bar = page.locator('.decision-bar');
+  await next(page).scrollIntoViewIfNeeded();
+  await next(page).focus();
+  await expect(bar).toBeInViewport({ ratio: 0.99 });
+  for (const text of ['Close INC-2048', 'Lab ticket service', /\d\d:\d\d left/]) {
+    await expect(bar).toContainText(text);
+  }
+  const box = await bar.boundingBox();
+  expect(box?.height).toBeLessThan(390 / 4);
+  const button = await next(page).boundingBox();
+  expect(button?.y).toBeGreaterThanOrEqual((box?.y ?? 0) + (box?.height ?? 0));
+});
+
+test('moves no row while someone uses the queue with the keyboard', async ({ page }) => {
+  await open(page, 'demo-reviewer', '/approvals');
+  const rows = page.locator('.open-queue tbody tr');
+  await expect(rows).toHaveCount(4);
+  await rows.nth(1).getByRole('link').focus();
+  await page.keyboard.press('Shift');
+  await world(page, '/approval/decide', { name: 'pending-soon', vote: 'reject' });
+  await world(page, '/approval/request', { name: 'late' });
+  await expect(page.getByRole('button', { name: 'Show 1 new request' })).toBeVisible();
+  await expect(rows).toHaveCount(4);
+  await expect(rows.nth(1).getByRole('link')).toBeFocused();
+});
+
+test('gives the keyboard the next request when the one it was on is gone', async ({ page }) => {
+  await page.clock.install();
+  await open(page, 'demo-reviewer', '/approvals');
+  const rows = page.locator('.open-queue tbody tr');
+  const first = rows.first().getByRole('link');
+  await first.focus();
+  await expect(first).toContainText('INC-2051');
+  await world(page, '/approval/decide', { name: 'pending-soon', vote: 'reject' });
+  await page.clock.runFor(4000);
+  await expect(rows.first()).toContainText('No longer open');
+  await page.clock.runFor(10_000);
+  await expect(rows).toHaveCount(3);
+  await expect(first).toContainText('INC-2048');
+  await expect(first).toBeFocused();
+});
+
+test('does not call a full list of reviews complete', async ({ page }) => {
+  await open(page, 'demo-lead', '/policies');
+  const answer = await page.request.get('/api/v1/approvals?state=open');
+  const { items } = (await answer.json()) as { items: object[] };
+  const full = Array.from({ length: 100 }, (_, index) => ({
+    ...items[0],
+    id: `00000000-0000-4000-8000-${String(index).padStart(12, '0')}`,
+    state: 'approved',
+  }));
+  await page.route('**/api/v1/approvals?state=open', (route) =>
+    route.fulfill({ json: { items: full } }),
+  );
+  await page.goto('/approvals');
+  await expect(page.getByText('None of the listed requests waits for a decision')).toBeVisible();
+  await expect(page.getByText('Nothing is waiting for a decision')).toHaveCount(0);
+  await page.goto('/overview');
+  await expect(page.getByText('More requests may wait than Aegis lists')).toBeVisible();
+  await expect(page.getByText('No request waits for a reviewer.')).toHaveCount(0);
+});
+
+test('shows in the evidence of a review what happened after it opened', async ({ page }) => {
+  await open(page, 'demo-reviewer', review('approved'));
+  await page.getByRole('button', { name: 'Show safe evidence' }).click();
+  const entries = page.locator('.ledger-entry');
+  await expect(entries.filter({ hasText: 'approval.granted' })).toHaveCount(1);
+  await expect(entries.filter({ hasText: 'call.succeeded' })).toHaveCount(0);
+  await world(page, '/approval/use', { name: 'approved' });
+  await expect(entries.filter({ hasText: 'call.succeeded' })).toHaveCount(1, { timeout: 10_000 });
+});
+
+test('says what follows if the agent does not come back', async ({ page }) => {
+  await open(page, 'demo-reviewer', review('pending'));
+  await page.getByRole('radio', { name: approve }).check();
+  await expect(page.locator('.vote-panel')).toContainText(
+    'If the agent does not come back in time, nothing is sent.',
+  );
 });

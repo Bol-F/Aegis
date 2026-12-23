@@ -1,4 +1,5 @@
 import { useLayoutEffect, useSyncExternalStore, type ComponentProps, type MouseEvent } from 'react';
+import { backLabel } from './routes.ts';
 
 export interface Location {
   path: string;
@@ -135,15 +136,9 @@ export function Link({ to, focusKey, onClick, ...rest }: LinkProps) {
   );
 }
 
-interface BackLinkProps {
-  fallback: string;
-  /** Names the destination, given the address it leads to. */
-  label: (to: string) => string;
-}
-
 /** Goes back in history when it can, so filters and scroll return unchanged. */
-export function BackLink({ fallback, label }: BackLinkProps) {
-  const { key } = useLocation();
+export function BackLink({ fallback }: { fallback: string }) {
+  const { key, path } = useLocation();
   const origin = origins.get(key);
   const to = origin ?? fallback;
   return (
@@ -157,7 +152,7 @@ export function BackLink({ fallback, label }: BackLinkProps) {
         else window.history.back();
       }}
     >
-      {label(to)}
+      {backLabel(to, path)}
     </a>
   );
 }

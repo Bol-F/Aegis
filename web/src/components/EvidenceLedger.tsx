@@ -44,6 +44,8 @@ const saysItAlready = new Set([
   'call.succeeded',
   'call.unknown',
   'approval.requested',
+  // Its reason is the rule that asked for the review, which is over now.
+  'approval.granted',
   'approval.rejected',
   'approval.expired',
 ]);

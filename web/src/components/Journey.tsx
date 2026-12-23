@@ -23,25 +23,25 @@ export function AskedTo({ tool, resource }: { tool: string; resource: string | n
   );
 }
 
+/** What Aegis decided first. `null` if the event that says so is not loaded. */
+export function FirstDecision({ value }: { value: string | null }) {
+  return value === null ? (
+    <span className="note note-kept">Decided earlier</span>
+  ) : (
+    <Decision value={value} />
+  );
+}
+
 /** What Aegis decided, and what holds the call or ended it. */
-export function InsideAegis({
-  state,
-  reason,
-  decision,
-  reviewed,
-}: CallStand & {
-  /** `null` if the event with the decision is not loaded. */
-  decision: string | null;
-  reviewed: boolean;
-}) {
+export function InsideAegis({ state, reason, decision }: CallStand & { decision: string | null }) {
   const { outcome, inside } = journeyOf(state, reason);
-  // Only a vote lets a held call get further than Aegis.
-  const note = inside ?? (reviewed ? 'approved' : null);
-  const first = reviewed ? 'require_approval' : decision;
   return (
     <div className="journey">
-      {first === null ? <span className="note">Decided earlier</span> : <Decision value={first} />}
-      {inside === null && note !== null ? <span className="note">{note}</span> : null}
+      <FirstDecision value={decision} />
+      {/* Only a vote lets a held call get further than Aegis. */}
+      {inside === null && decision === 'require_approval' ? (
+        <span className="note note-kept">approved</span>
+      ) : null}
       <span className="way" data-track={outcome.track} />
       {inside === null ? null : <span className="note">{visible(inside)}</span>}
     </div>

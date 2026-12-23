@@ -17,17 +17,18 @@ interface Expected {
 export const test = base.extend<{ expected: Expected }>({
   // Any script error, policy violation or unexpected refusal fails the test.
   expected: [
-    async ({ page }, use) => {
+    async ({ context }, use) => {
       const statuses = new Set<number>();
       let lost = false;
       let broken = false;
       const problems: string[] = [];
-      page.on('pageerror', (error) => problems.push(`Script error: ${error.message}`));
-      page.on('dialog', (dialog) => {
+      // The context hears every page, also one that a test opens itself.
+      context.on('weberror', (error) => problems.push(`Script error: ${error.error().message}`));
+      context.on('dialog', (dialog) => {
         problems.push(`A script opened a dialog: ${dialog.message()}`);
         void dialog.dismiss();
       });
-      page.on('console', (message) => {
+      context.on('console', (message) => {
         if (message.type() !== 'error' && message.type() !== 'warning') return;
         const text = message.text();
         const status = /server responded with a status of (\d+)/.exec(text)?.[1];

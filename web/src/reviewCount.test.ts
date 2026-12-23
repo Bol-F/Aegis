@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Approval } from './api/types.ts';
-import { OPEN_LIMIT, openCount, withCount } from './reviewCount.ts';
+import { OPEN_LIMIT, openCount, UNKNOWN_COUNT, withCount } from './reviewCount.ts';
 
 const now = Date.UTC(2026, 11, 23, 12, 0, 0);
 
@@ -25,6 +25,8 @@ describe('the number of open reviews', () => {
     const list = Array.from({ length: OPEN_LIMIT }, () => review('pending', 60));
     expect(openCount(list, now)).toBe('100+');
     expect(openCount([review('approved', 60), ...list.slice(1)], now)).toBe('99+');
+    const decided = Array.from({ length: OPEN_LIMIT }, () => review('approved', 60));
+    expect(openCount(decided, now)).toBe(UNKNOWN_COUNT);
   });
 
   it('stands in front of the page title', () => {

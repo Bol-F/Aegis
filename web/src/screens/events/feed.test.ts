@@ -75,16 +75,53 @@ describe('groupEvents', () => {
     expect(rows[0]?.latest.state).toBe('unknown');
   });
 
+  const decisions = (...events: EventRow[]) =>
+    groupEvents(mergeEvents(new Map(), events)).map((row) => row.kind === 'call' && row.decision);
+
   it('remembers that a person decided, whatever the last decision says', () => {
     const asked = event('1', { call_id: 'a', kind: 'approval.requested', state: 'pending' });
     asked.decision = 'require_approval';
-    const events = [
-      asked,
-      event('2', { call_id: 'a', kind: 'call.permitted', state: 'dispatching', decision: 'allow' }),
-      event('3', { call_id: 'b', kind: 'call.permitted', state: 'dispatching', decision: 'allow' }),
-    ];
-    const rows = groupEvents(mergeEvents(new Map(), events));
-    expect(rows.map((row) => row.kind === 'call' && row.reviewed)).toEqual([false, true]);
+    expect(
+      decisions(
+        asked,
+        event('2', {
+          call_id: 'a',
+          kind: 'call.permitted',
+          state: 'dispatching',
+          decision: 'allow',
+        }),
+        event('3', {
+          call_id: 'b',
+          kind: 'call.permitted',
+          state: 'dispatching',
+          decision: 'allow',
+        }),
+      ),
+    ).toEqual(['allow', 'require_approval']);
+  });
+
+  it('does not guess the first decision from what came after it', () => {
+    // Every event after a vote says `allow`, so an outcome alone proves nothing.
+    expect(
+      decisions(
+        event('1', { call_id: 'z', kind: 'call.denied', state: 'denied', decision: 'deny' }),
+        event('2', { call_id: 'a', kind: 'call.succeeded', state: 'succeeded', decision: 'allow' }),
+      ),
+    ).toEqual([null, 'deny']);
+    // The use of an approval comes right before the permit, and may not be loaded.
+    const permit = { kind: 'call.permitted', state: 'dispatching', decision: 'allow' } as const;
+    expect(decisions(event('5', { call_id: 'a', ...permit }))).toEqual([null]);
+    expect(
+      decisions(
+        event('4', {
+          call_id: 'a',
+          kind: 'approval.consumed',
+          state: 'pending',
+          decision: 'allow',
+        }),
+        event('5', { call_id: 'a', ...permit }),
+      ),
+    ).toEqual(['require_approval']);
   });
 
   it('gives the same rows whatever order the events arrive in', () => {

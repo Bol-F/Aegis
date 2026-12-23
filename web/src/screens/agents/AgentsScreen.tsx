@@ -6,10 +6,10 @@ import { Page } from '../../components/Page.tsx';
 import { Text } from '../../components/Text.tsx';
 import { DateTime } from '../../components/Time.tsx';
 import { useServerNow } from '../../connection.ts';
-import { endsSoon } from '../../credentials.ts';
+import { endsSoon, works } from '../../credentials.ts';
 import { useResource } from '../../resource.ts';
 import { Link } from '../../router.tsx';
-import { canOpen, paths } from '../../routes.ts';
+import { canOpen, paths, seesAllAgents } from '../../routes.ts';
 import { useApi, useMe } from '../../session.tsx';
 import { age, toMillis } from '../../time.ts';
 import { RegisterAgent } from './RegisterAgent.tsx';
@@ -21,7 +21,7 @@ export function AgentsScreen() {
   const [registering, setRegistering] = useState(false);
   const opener = useRef<HTMLButtonElement>(null);
   const operator = me.roles.includes('operator');
-  const everyone = operator || me.roles.includes('analyst');
+  const everyone = seesAllAgents(me);
 
   return (
     <Page
@@ -144,7 +144,7 @@ function AgentTable({ agents }: { agents: Agent[] }) {
 
 function CredentialSummary({ agent }: { agent: Agent }) {
   const now = useServerNow();
-  const active = agent.credentials.filter((credential) => credential.state === 'active');
+  const active = agent.credentials.filter((credential) => works(credential, now));
   const token = active.find((credential) => credential.kind === 'rest_token');
   const mcp = active.some((credential) => credential.kind === 'mcp_client');
   if (!token && !mcp) {

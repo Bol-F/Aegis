@@ -4,6 +4,7 @@ import type { SessionInfo } from '../../api/types.ts';
 import { Button } from '../../components/Button.tsx';
 import { InputField } from '../../components/Field.tsx';
 import { ActionError, LoadError, Loading, Notice } from '../../components/Notice.tsx';
+import { lookup } from '../../lookup.ts';
 import { rememberReturnPath } from '../../returnPath.ts';
 import { useApi, useSession } from '../../session.tsx';
 import type { SignedOutNotice } from '../../sessionStore.ts';
@@ -26,7 +27,7 @@ function useSignInError(): string | null {
       window.history.replaceState(window.history.state, '', window.location.pathname);
   }, [code]);
   if (code === null) return null;
-  return providerErrors[code] ?? 'The identity provider could not sign you in. Try again.';
+  return lookup(providerErrors, code) ?? 'The identity provider could not sign you in. Try again.';
 }
 
 interface SignedOutProps {

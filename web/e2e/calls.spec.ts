@@ -1,4 +1,4 @@
-import { call, expect, listen, open, review, test, world } from './support.ts';
+import { agent, call, expect, listen, open, review, test, world } from './support.ts';
 
 test('explains a denied call', async ({ page }) => {
   await open(page, 'demo-analyst', call('denied'));
@@ -134,7 +134,13 @@ test('keeps the last answer on screen when a refresh fails', async ({ page, expe
   expected.lostRequests();
   await open(page, 'demo-analyst', call('pending'));
   await page.route('**/api/v1/calls/*', (route) => route.abort());
-  await expect(page.getByText(/could not be refreshed|not current|out of date/i)).toBeVisible();
+  const said = await listen(page);
+  await expect(
+    page.locator('.notice').getByText(/could not be refreshed|not current|out of date/i),
+  ).toBeVisible();
+  await page.unroute('**/api/v1/calls/*');
+  await expect.poll(said).toContain('This page is current again.');
+  expect((await said())[0]).toMatch(/This page is not current\.$/);
   await expect(page.getByRole('heading', { level: 1 })).toContainText('INC-2048');
 });
 
@@ -238,6 +244,110 @@ test('never shows a failed read as an empty list', async ({ page, expected }) =>
   await page.getByRole('button', { name: 'Try again' }).click();
   await expect(page.locator('.calls tbody tr')).toHaveCount(1);
   await page.route('**/api/v1/calls?*', (route) => route.abort());
-  await expect(page.getByText(/This page is not current/)).toBeVisible({ timeout: 10_000 });
+  await expect(page.locator('.notice').getByText(/This page is not current/)).toBeVisible({
+    timeout: 10_000,
+  });
   await expect(page.locator('.calls tbody tr')).toHaveCount(1);
+
+  // One answer changes two things, and both are said.
+  const said = await listen(page);
+  await world(page, '/call/settle', { name: 'unknown' });
+  await page.unroute('**/api/v1/calls?*');
+  await expect.poll(async () => (await said()).join(' ')).toContain('No calls.');
+  expect((await said()).join(' ')).toContain('This page is current again.');
+});
+
+test('speaks to an owner only of the own agents', async ({ page }) => {
+  await open(page, 'demo-developer', '/calls?state=unknown');
+  await expect(
+    page.getByText('None of your agents has a call with an unknown effect'),
+  ).toBeVisible();
+  await expect(page.getByText('Where the calls of your agents stand now.')).toBeVisible();
+  await expect(page.getByText('No call has an unknown effect')).toHaveCount(0);
+});
+
+test('says when a list of ended calls was read, and reads it again', async ({ page }) => {
+  await open(page, 'demo-operator', '/calls?state=succeeded');
+  const rows = page.locator('.calls tbody tr');
+  const before = await rows.count();
+  await expect(page.getByText(/^Read at \d\d:\d\d:\d\d UTC$/)).toBeVisible();
+  await world(page, '/call/settle', { name: 'unknown' });
+  const said = await listen(page);
+  await page.getByRole('button', { name: 'Read again' }).click();
+  await expect(rows).toHaveCount(before + 1);
+  await expect.poll(async () => (await said()).join(' ')).toContain('The list was read again.');
+  await expect(page.getByRole('button', { name: 'Read again' })).toBeFocused();
+  // A list that asks by itself needs no button.
+  await page.getByLabel('State now').selectOption('unknown');
+  await expect(page.getByText('No call has an unknown effect')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Read again' })).toHaveCount(0);
+});
+
+test('keeps the keyboard in the list when the last page is there', async ({ page }) => {
+  await open(page, 'demo-operator', '/events');
+  await world(page, '/events', { count: 70 });
+  await page.goto('/calls?state=denied');
+  const more = page.getByRole('button', { name: 'More calls' });
+  const rows = page.locator('.calls tbody tr');
+  await more.focus();
+  for (let shown = 50; (await more.count()) > 0; shown = await rows.count()) {
+    await expect(more).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect.poll(() => rows.count()).toBeGreaterThan(shown);
+  }
+  await expect(page.locator('.calls :focus')).toHaveCount(1);
+});
+
+test('does not give the reason for a review as the reason for an approval', async ({ page }) => {
+  await open(page, 'demo-analyst', call('approved'));
+  const granted = page.locator('.ledger-entry').filter({ hasText: 'approval.granted' });
+  await expect(granted).toContainText('Nothing was sent yet.');
+  await expect(granted).not.toContainText('needs');
+  await expect(page.getByText('ALLOW after a review')).toHaveCount(0);
+  await page.goto(call('unknown'));
+  await expect(page.locator('.fact').filter({ hasText: 'Recorded decision' })).toContainText(
+    'after a review',
+  );
+  await expect(page.getByText('Effect became unknown')).toBeVisible();
+});
+
+test('names the page that each way back leads to', async ({ page }) => {
+  await open(page, 'demo-lead', '/overview');
+  const back = page.locator('.page-back a');
+  for (const [from, to, label] of [
+    ['/overview', call('unknown'), 'Back to the overview'],
+    ['/calls?state=unknown', call('unknown'), 'Back to calls by state'],
+    ['/health', '/calls?state=unknown', 'Back to health'],
+    ['/events', call('unknown'), 'Back to events'],
+    ['/approvals', review('pending'), 'Back to reviews'],
+  ] as const) {
+    await page.goto(from);
+    await expect(page.locator('.loading')).toHaveCount(0);
+    await page.locator(`main a[href="${to}"]`).first().click();
+    await expect(page).toHaveURL(to);
+    await expect(back).toHaveText(label);
+    await back.click();
+    await expect(page).toHaveURL(from);
+  }
+  // Another state of the same list, and an agent that the overview names.
+  await page.goto('/calls?state=unknown');
+  await page.getByLabel('State now').selectOption('failed');
+  await expect(back).toHaveText('Back to the previous state');
+  await back.click();
+  await expect(page).toHaveURL('/calls?state=unknown');
+  const at = new Date(Date.now() + 3_600_000).toISOString();
+  await world(page, '/agent/expire', { name: 'report-bot', at });
+  await page.goto('/overview');
+  await page.locator(`main a[href="${agent('report-bot')}"]`).click();
+  await expect(back).toHaveText('Back to the overview');
+  await back.click();
+  await expect(page).toHaveURL('/overview');
+  // From a call to its agent and its policy, and back.
+  await page.goto(call('unknown'));
+  for (const part of ['/agents/', '/policies/']) {
+    await page.locator(`main a[href^="${part}"]`).first().click();
+    await expect(back).toHaveText('Back to the call');
+    await back.click();
+    await expect(page).toHaveURL(call('unknown'));
+  }
 });

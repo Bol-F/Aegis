@@ -35,6 +35,39 @@ export function useFocusRescue(gone: boolean, target: () => HTMLElement | null) 
   };
 }
 
+const CONTROLS = 'a[href], button:not(:disabled)';
+
+/**
+ * Keeps the keyboard near its place in a list when an answer removes the row or
+ * the button that had focus. It goes to what has that position now, or to the
+ * title if nothing is left. Spread the result on an element around the list.
+ */
+export function useListFocus() {
+  const place = useRef<{ list: HTMLElement; position: number } | null>(null);
+
+  // The component that shows the list calls this, so it runs after each change.
+  useEffect(() => {
+    if (place.current === null) return;
+    if (document.activeElement !== null && document.activeElement !== document.body) return;
+    const { list, position } = place.current;
+    place.current = null;
+    const left = list.isConnected ? [...list.querySelectorAll<HTMLElement>(CONTROLS)] : [];
+    (left[position] ?? left.at(-1) ?? document.querySelector<HTMLElement>('h1'))?.focus();
+  });
+
+  return {
+    onFocus: ({ currentTarget: list, target }: FocusEvent<HTMLElement>) => {
+      const position = [...list.querySelectorAll(CONTROLS)].indexOf(target);
+      place.current = position === -1 ? null : { list, position };
+    },
+    onBlur: ({ currentTarget: list, relatedTarget }: FocusEvent<HTMLElement>) => {
+      // The active element covers a window that loses focus.
+      const stays = list.contains(relatedTarget) || list.contains(document.activeElement);
+      if (!stays) place.current = null;
+    },
+  };
+}
+
 /**
  * Safari does not focus a button or a link that is clicked. Going back and the
  * rescue above need to know where someone was, so every browser does the same.

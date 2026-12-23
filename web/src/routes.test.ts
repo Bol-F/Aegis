@@ -1,6 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import type { Feature, Role } from './api/types.ts';
-import { canOpen, homePath, matchRoute, navigationFor, pageOf, paths } from './routes.ts';
+import {
+  backLabel,
+  canOpen,
+  homePath,
+  matchRoute,
+  navigationFor,
+  pageOf,
+  paths,
+} from './routes.ts';
 
 const everything: Feature[] = [
   'events',
@@ -65,6 +73,32 @@ describe('pageOf', () => {
     expect(pageOf('/policies/p4', '?mode=edit')).not.toBe(pageOf('/policies/p4', ''));
     expect(pageOf('/policies/p4', '?mode=other')).toBe('/policies/p4');
     expect(pageOf('/events', '?decision=deny')).toBe(pageOf('/events', '?agent=a'));
+  });
+});
+
+describe('backLabel', () => {
+  it.each([
+    [paths.overview(), 'Back to the overview'],
+    [paths.events(), 'Back to events'],
+    [`${paths.events()}?decision=deny`, 'Back to filtered events'],
+    [paths.calls('unknown'), 'Back to calls by state'],
+    [paths.call('a'), 'Back to the call'],
+    [paths.approvals(), 'Back to reviews'],
+    [paths.approval('a'), 'Back to the review'],
+    [paths.agents(), 'Back to agents'],
+    [paths.agent('a'), 'Back to the agent'],
+    [paths.integrations(), 'Back to integrations'],
+    [paths.policies(), 'Back to policies'],
+    [paths.policy('p4'), 'Back to p4'],
+    [paths.health(), 'Back to health'],
+    ['/nothing', 'Back'],
+  ])('names the page at %s', (to, label) => {
+    expect(backLabel(to, paths.call('b'))).toBe(label);
+  });
+
+  it('tells one review or state from another', () => {
+    expect(backLabel(paths.calls('denied'), '/calls')).toBe('Back to the previous state');
+    expect(backLabel(paths.approval('a'), paths.approval('b'))).toBe('Back to the previous review');
   });
 });
 

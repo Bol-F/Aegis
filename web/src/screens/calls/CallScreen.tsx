@@ -19,15 +19,6 @@ import { ReconcileForm } from './ReconcileForm.tsx';
 
 const POLL_MS = 2000;
 
-function backLabel(to: string): string {
-  if (to.startsWith('/events?')) return 'Back to filtered events';
-  if (to.startsWith('/events')) return 'Back to events';
-  if (to.startsWith('/overview')) return 'Back to the overview';
-  if (to.startsWith('/calls?')) return 'Back to calls by state';
-  if (to.startsWith('/approvals/')) return 'Back to the review';
-  return 'Back';
-}
-
 export function CallScreen({ id }: { id: string }) {
   const api = useApi();
   const me = useMe();
@@ -36,7 +27,7 @@ export function CallScreen({ id }: { id: string }) {
     (read) => api.call(id, read),
     (data) => (data && outcomeLabel(data.state, data.reason).final ? null : POLL_MS),
   );
-  const back = <BackLink fallback={homePath(me) ?? '/'} label={backLabel} />;
+  const back = <BackLink fallback={homePath(me) ?? '/'} />;
   const documentTitle = `Call ${shortId(id)}`;
 
   if (!call.data) {
@@ -210,6 +201,7 @@ function CallFacts({ call }: { call: CallDetail }) {
           ))}
         <Fact label="Recorded decision">
           <Decision value={call.decision} />
+          {call.decision === 'allow' && call.approval_id !== null ? ' after a review' : null}
         </Fact>
         <Fact label="Policy">
           {canOpen('policies', me) ? (
@@ -230,7 +222,7 @@ function CallFacts({ call }: { call: CallDetail }) {
               ))}
         </Fact>
         <Fact label="Dispatches">{call.dispatch_reserved ? '1 reserved' : '0'}</Fact>
-        <Fact label="Target receipt">
+        <Fact label="Receipt in the target’s answer">
           {call.target_receipt_ref === null ? 'None' : <Code>{call.target_receipt_ref}</Code>}
         </Fact>
         {call.reconciliation ? (
@@ -248,7 +240,14 @@ function CallFacts({ call }: { call: CallDetail }) {
             )}
           </Fact>
         )}
-        <Fact label="Finished">
+        {/* An operator settles it later, and that has a time of its own. */}
+        <Fact
+          label={
+            call.state === 'unknown' || call.state === 'reconciled'
+              ? 'Effect became unknown'
+              : 'Finished'
+          }
+        >
           {call.completed_at === null ? (
             'Not finished'
           ) : (

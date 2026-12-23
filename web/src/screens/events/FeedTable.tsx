@@ -1,7 +1,6 @@
 import { Fragment, memo } from 'react';
 import type { EventRow } from '../../api/types.ts';
-import { Decision } from '../../components/Decision.tsx';
-import { AskedTo, AtTarget, InsideAegis } from '../../components/Journey.tsx';
+import { AskedTo, AtTarget, FirstDecision, InsideAegis } from '../../components/Journey.tsx';
 import { Code, ShortId, Text } from '../../components/Text.tsx';
 import { actorText, eventText, outcomeLabel, reasonText, shortId } from '../../labels.ts';
 import { Link } from '../../router.tsx';
@@ -128,16 +127,9 @@ const CallRow = memo(function CallRow({
       </td>
       <td role="cell" className="cell-decision">
         {old ? (
-          row.decision === null ? null : (
-            <Decision value={row.reviewed ? 'require_approval' : row.decision} />
-          )
+          <FirstDecision value={row.decision} />
         ) : (
-          <InsideAegis
-            state={state}
-            reason={latest.reason}
-            decision={row.decision}
-            reviewed={row.reviewed}
-          />
+          <InsideAegis state={state} reason={latest.reason} decision={row.decision} />
         )}
       </td>
       <td role="cell" className="cell-outcome">

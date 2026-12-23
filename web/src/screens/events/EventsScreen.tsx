@@ -18,7 +18,7 @@ import { serverNow, useConnection, useNow, useServerNow } from '../../connection
 import { useOwnChanges } from '../../ownChanges.ts';
 import { useCache } from '../../resource.ts';
 import { Link, navigate, useLocation } from '../../router.tsx';
-import { canOpen, paths } from '../../routes.ts';
+import { canOpen, paths, seesAllAgents } from '../../routes.ts';
 import { useApi, useMe } from '../../session.tsx';
 import { age, utcClock, utcDay, utcParts } from '../../time.ts';
 import { ActiveFilters } from './ActiveFilters.tsx';
@@ -74,7 +74,11 @@ export function EventsScreen() {
   const ready = feed.phase === 'ready';
   const finished = ready && feed.nextBeforeSeq === null;
   // Setting Aegis up leaves records of its own, so an empty table is not the test.
-  const unused = finished && !filtered && !rows.some((row) => row.kind === 'call');
+  // An agent whose request was refused before a decision did ask.
+  const unused =
+    finished &&
+    !filtered &&
+    !rows.some((row) => row.kind === 'call' || row.latest.kind === 'request.rejected');
 
   const end = useRef<HTMLDivElement>(null);
 
@@ -288,17 +292,21 @@ function EmptyFeed({ filtered, searched, end, onReset }: EmptyFeedProps) {
       </Notice>
     );
   }
+  const all = seesAllAgents(me);
   return (
-    <Notice title="No agent has asked for anything yet">
-      <p>Aegis records an event as soon as an agent makes a request.</p>
+    <Notice
+      title={all ? 'No request is recorded yet' : 'No request of your agents is recorded yet'}
+    >
+      <p>
+        Aegis records every request that it decides.{' '}
+        {all ? null : 'This page shows only those of the agents you own.'}
+      </p>
       {canOpen('overview', me) ? (
         <p>
           The overview has the <Link to={paths.overview()}>steps to the first governed call</Link>.
         </p>
-      ) : (
-        <p>An operator connects a target, registers the agent and publishes a rule for it.</p>
-      )}
-      {me.demo ? (
+      ) : null}
+      {me.demo && all ? (
         <p>
           To see one, run the demo agent on the computer that hosts Aegis. The README has the
           command. Its request appears here within a few seconds.

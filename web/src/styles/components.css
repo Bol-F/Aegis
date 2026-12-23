@@ -445,9 +445,8 @@ fieldset legend {
   flex: none;
   inline-size: 0.7rem;
   block-size: 0.7rem;
-  background:
-    linear-gradient(45deg, transparent 44%, currentColor 44% 56%, transparent 56%),
-    linear-gradient(-45deg, transparent 44%, currentColor 44% 56%, transparent 56%);
+  stroke: currentColor;
+  stroke-width: 2;
 }
 
 /* Tables */
@@ -665,7 +664,7 @@ fieldset legend {
 }
 
 @media (width < 56rem) {
-  .cell-decision .journey > .note {
+  .cell-decision .journey > .note:not(.note-kept) {
     display: none;
   }
 

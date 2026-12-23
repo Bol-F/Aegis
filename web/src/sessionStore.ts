@@ -228,9 +228,10 @@ export class SessionStore {
     }
   }
 
-  // A page that polls learns by itself that the session ended. Others ask here.
+  // A poll notices that the session ended, but not that it belongs to someone
+  // else by now or that a role is gone. Only this question tells.
   readonly #check = (): void => {
-    if (this.#state.phase !== 'signed-in' || !this.api.activity.quiet) return;
+    if (this.#state.phase !== 'signed-in') return;
     if (!this.#watchExpiry(this.#state.me)) this.#ask(true);
   };
 
@@ -294,8 +295,6 @@ function samePerson(a: Me, b: Me): boolean {
 
 function sameSession(a: Me, b: Me): boolean {
   return (
-    samePerson(a, b) &&
-    a.csrf_token === b.csrf_token &&
-    a.features.join() === b.features.join()
+    samePerson(a, b) && a.csrf_token === b.csrf_token && a.features.join() === b.features.join()
   );
 }

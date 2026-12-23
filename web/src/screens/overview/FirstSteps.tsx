@@ -28,19 +28,29 @@ export function FirstSteps({ setup }: { setup: Setup }) {
         </Step>
         <Step title="Let the agent ask" done={false}>
           The agent sends its request to Aegis and not to the target. Its call then appears in{' '}
-          <Link to={paths.events()}>Events</Link>, with the decision and what happened.
+          <Link to={paths.events()}>Events</Link>, with the decision and what happened. A request
+          that Aegis cannot read appears there too, with what is wrong with it.
         </Step>
       </ol>
     </Section>
   );
 }
 
-function Step({ title, done, children }: { title: string; done: boolean; children: ReactNode }) {
+function Step({
+  title,
+  done,
+  children,
+}: {
+  title: string;
+  done: boolean | null;
+  children: ReactNode;
+}) {
   return (
-    <li data-done={done}>
+    <li data-done={done === true}>
       <h3>
         {title}
         {done ? <span className="badge">Done</span> : null}
+        {done === null ? <span className="badge">Not known while dispatch is closed</span> : null}
       </h3>
       <p>{children}</p>
     </li>

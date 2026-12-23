@@ -24,6 +24,9 @@ describe('filters', () => {
 
   it('ignores values that make no sense', () => {
     expect(readFilters('?call_id=1&decision=maybe&range=year&from=yesterday')).toEqual(noFilters);
+    // Every object has a property of these names.
+    expect(readFilters('?range=toString')).toEqual(noFilters);
+    expect(readFilters('?range=constructor')).toEqual(noFilters);
     expect(readFilters('?range=custom&from=yesterday')).toEqual({ ...noFilters, range: 'custom' });
     expect(hasFilters(readFilters('?unknown=1'))).toBe(false);
   });

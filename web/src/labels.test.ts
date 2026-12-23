@@ -97,6 +97,14 @@ describe('the outcome of a call', () => {
     expect(outcomeLabel('abandoned', 'interrupted').track).toBe('unconfirmed');
   });
 
+  it('has no words for a name that every object has', () => {
+    for (const name of ['constructor', 'toString', '__proto__', 'hasOwnProperty']) {
+      expect(reasonText(name)).toBeNull();
+      expect(outcomeLabel('failed', name)).toEqual(outcomeLabel('failed', 'other'));
+      expect(outcomeLabel('reconciled', name)).toEqual(outcomeLabel('reconciled', 'other'));
+    }
+  });
+
   it('treats a state from a later release as unknown', () => {
     expect(outcomeLabel('a_new_state', null)).toMatchObject({ form: 'unknown', final: false });
   });

@@ -394,12 +394,36 @@ test('axe finds nothing on a narrow screen with the menu open', async ({ page })
   await expect(page.getByRole('link', { name: 'Health' })).toBeHidden();
 });
 
+test('keeps every page readable with wider letters, words and lines', async ({ page }) => {
+  await open(page, 'demo-lead', '/events');
+  for (const path of [...dataPages, '/calls?state=failed']) {
+    await page.goto(path);
+    await expect(page.locator('.loading')).toHaveCount(0);
+    // The distances of WCAG 1.4.12. A sheet made by a script passes the page policy.
+    await page.evaluate(() => {
+      const sheet = new CSSStyleSheet();
+      sheet.replaceSync(
+        '* { line-height: 1.5 !important; letter-spacing: 0.12em !important; word-spacing: 0.16em !important }',
+      );
+      document.adoptedStyleSheets = [sheet];
+    });
+    for (const width of [320, 390, 768, 1280]) {
+      await page.setViewportSize({ width, height: 900 });
+      const wide = await page.evaluate(
+        () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      );
+      expect.soft(wide, `${path} at ${String(width)} px`).toBe(0);
+    }
+  }
+});
+
 for (const { name, persona, path, refusal, act } of screens) {
   test(`${name} fits every width`, async ({ page, expected }) => {
     if (refusal !== undefined) expected.refusals(refusal);
     await open(page, persona, path);
     await act?.(page);
-    for (const width of [360, 390, 768, 1024, 1440, 1920]) {
+    // At 320 a page of 1280 pixels is read at 400 percent.
+    for (const width of [320, 360, 390, 768, 1024, 1440, 1920]) {
       await page.setViewportSize({ width, height: 900 });
       const wide = await page.evaluate(() => {
         const limit = document.documentElement.clientWidth;
@@ -414,6 +438,27 @@ for (const { name, persona, path, refusal, act } of screens) {
       });
       expect(wide, `${String(width)} px`).toEqual({ page: 0, parts: [] });
     }
+  });
+}
+
+for (const colorScheme of ['light', 'dark'] as const) {
+  test(`colors only a confirmed effect as confirmed in the ${colorScheme} theme`, async ({
+    page,
+  }) => {
+    await page.emulateMedia({ colorScheme });
+    await open(page, 'demo-reviewer', '/approvals');
+    const colorOf = (form: string) =>
+      page
+        .locator(`.decided .glyph[data-form="${form}"]`)
+        .first()
+        .evaluate((glyph) => {
+          const { color, borderColor, backgroundColor, fill, stroke } = getComputedStyle(glyph);
+          return { color, borderColor, backgroundColor, fill, stroke };
+        });
+    const done = await colorOf('done');
+    const undone = await colorOf('undone');
+    expect(Object.values(undone)).not.toContain(done.color);
+    expect(undone.color).not.toBe(done.color);
   });
 }
 

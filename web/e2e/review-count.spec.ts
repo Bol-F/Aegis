@@ -128,3 +128,28 @@ test('lines up the times in the queue whatever the names are', async ({ page }) 
     expect(new Set(starts).size, `${String(width)} px`).toBe(1);
   }
 });
+
+test('shows that the number is not known when the first answer is late', async ({ page }) => {
+  await open(page, 'demo-operator', '/policies');
+  let release: () => void = () => undefined;
+  const held = new Promise<void>((resolve) => (release = resolve));
+  await page.route('**/api/v1/approvals?*', async (route) => {
+    await held;
+    await route.continue();
+  });
+  await page.reload();
+  await expect(page).toHaveTitle('(?) Policies · Aegis', { timeout: 8000 });
+  release();
+  await expect(page).toHaveTitle('(4) Policies · Aegis');
+});
+
+test('moves the keyboard to the menu when no review is left', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await open(page, 'demo-reviewer', '/approvals');
+  const queue = page.getByRole('banner').getByRole('link', { name: '4 open reviews' });
+  await queue.focus();
+  for (const name of ['pending', 'pending-soon', 'pending-own', 'pending-hostile']) {
+    await world(page, '/approval/decide', { name, vote: 'reject' });
+  }
+  await expect(page.getByRole('button', { name: 'Menu' })).toBeFocused({ timeout: 10_000 });
+});
