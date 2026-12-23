@@ -7,6 +7,7 @@ import { Decision } from '../../components/Decision.tsx';
 import { Fact, Facts } from '../../components/Facts.tsx';
 import { SelectField } from '../../components/Field.tsx';
 import { useFocusRescue } from '../../components/focus.ts';
+import { AskedTo } from '../../components/Journey.tsx';
 import { ActionError, LoadError, Loading, Notice, StaleNotice } from '../../components/Notice.tsx';
 import { Outcome } from '../../components/Outcome.tsx';
 import { Page, Section } from '../../components/Page.tsx';
@@ -26,11 +27,14 @@ import {
   toolWords,
   voteReasonText,
 } from '../../labels.ts';
+import { useOwnChanges } from '../../ownChanges.ts';
 import { useResource } from '../../resource.ts';
+import { useOpenReviews } from '../../ReviewWatch.tsx';
 import { BackLink, Link } from '../../router.tsx';
 import { canOpen, paths } from '../../routes.ts';
 import { useApi, useMe } from '../../session.tsx';
 import { toMillis } from '../../time.ts';
+import { CallEvidence } from './CallEvidence.tsx';
 import { ChangeList } from './ChangeList.tsx';
 import { TimeLeft } from './TimeLeft.tsx';
 import {
@@ -107,6 +111,7 @@ export function ApprovalScreen({ id }: { id: string }) {
       lead={<ReviewStatus approval={data} />}
     >
       <StaleNotice error={approval.error} loadedAt={approval.loadedAt} />
+      {data.state === 'pending' ? <DecisionBar approval={data} /> : null}
       <div className="review-columns">
         <ReviewFacts approval={data} />
         <VotePanel
@@ -121,6 +126,7 @@ export function ApprovalScreen({ id }: { id: string }) {
 
 function backLabel(to: string): string {
   if (to.startsWith('/calls/')) return 'Back to the call';
+  if (to.startsWith('/overview')) return 'Back to the overview';
   return 'Back to reviews';
 }
 
@@ -145,10 +151,35 @@ function ReviewStatus({ approval }: { approval: Approval }) {
       <Decision value="require_approval" long />
       <strong>No action sent</strong>
       <span>
-        Expires <ClockTime value={approval.expires_at} /> UTC,{' '}
-        <TimeLeft expiresAt={approval.expires_at} spelled />
+        Expires <ClockTime value={approval.expires_at} /> UTC
       </span>
     </p>
+  );
+}
+
+/** What is changed, where, and how long is left. It stays in view while someone decides. */
+function DecisionBar({ approval }: { approval: Approval }) {
+  return (
+    <dl className="decision-bar">
+      <div className="decision-bar-change">
+        <dt>Change</dt>
+        <dd>
+          <AskedTo tool={approval.tool} resource={approval.resource} />
+        </dd>
+      </div>
+      <div className="decision-bar-target">
+        <dt>Target</dt>
+        <dd>
+          <Text>{approval.target_label}</Text>
+        </dd>
+      </div>
+      <div className="decision-bar-time">
+        <dt>Time left</dt>
+        <dd>
+          <TimeLeft expiresAt={approval.expires_at} />
+        </dd>
+      </div>
+    </dl>
   );
 }
 
@@ -197,19 +228,17 @@ function ReviewFacts({ approval }: { approval: Approval }) {
           </Fact>
         </Facts>
       </Section>
-      <p className="review-links">
-        {canOpen('call', me) ? (
-          <Link to={paths.call(approval.call_id)}>View safe evidence</Link>
-        ) : null}
-        {ticket === null ? null : (
+      {ticket === null ? null : (
+        <p>
           <a href={ticket} target="_blank" rel="noopener noreferrer">
             Open the ticket at its source (new tab)
           </a>
-        )}
-      </p>
+        </p>
+      )}
       <p className="muted">
         Aegis checked these values itself. It does not show ticket text or anything the agent wrote.
       </p>
+      {canOpen('call', me) ? <CallEvidence callId={approval.call_id} /> : null}
     </div>
   );
 }
@@ -223,6 +252,7 @@ interface VotePanelProps {
 function VotePanel({ approval, onRecord, onExpire }: VotePanelProps) {
   const api = useApi();
   const me = useMe();
+  const own = useOwnChanges();
   const now = useServerNow();
   const [state, dispatch] = useReducer(voteReducer, idle);
   const [vote, setVote] = useState<Vote | null>(null);
@@ -290,6 +320,7 @@ function VotePanel({ approval, onRecord, onExpire }: VotePanelProps) {
     if (state.step !== 'confirming') return;
     const { record } = state;
     dispatch({ type: 'send' });
+    own.add(record.call_id);
     try {
       onRecord(await api.vote(record.id, record.etag, state.vote, state.reason));
       dispatch({ type: 'accepted' });
@@ -341,7 +372,12 @@ function VotePanel({ approval, onRecord, onExpire }: VotePanelProps) {
           )}
         </Notice>
       ) : null}
-      {approval.state === 'pending' ? null : <Decided approval={approval} headingRef={ending} />}
+      {approval.state === 'pending' ? null : (
+        <>
+          <NextReview after={approval.id} />
+          <Decided approval={approval} headingRef={ending} />
+        </>
+      )}
       {expiredHere && state.step !== 'resolving' ? (
         <Notice tone="warn" title="The time to decide is over" role="status">
           <p>Aegis is confirming that this review expired. The agent must ask again.</p>
@@ -439,6 +475,28 @@ function VotePanel({ approval, onRecord, onExpire }: VotePanelProps) {
         />
       ) : null}
     </div>
+  );
+}
+
+/** The way on for a reviewer. Nobody else decides anything after this. */
+function NextReview({ after }: { after: string }) {
+  const reviewer = useMe().roles.includes('reviewer');
+  const reviews = useOpenReviews();
+  const now = useServerNow();
+  if (!reviewer || reviews.data === undefined) return null;
+  const next = reviews.data.find(
+    (each) => each.id !== after && isOpen(each) && toMillis(each.expires_at) > now,
+  );
+  if (next === undefined) {
+    return reviews.error ? null : <p>No other request waits for your decision.</p>;
+  }
+  return (
+    <p className="next-review">
+      <Link className="button" to={paths.approval(next.id)}>
+        Next review: <AskedTo tool={next.tool} resource={next.resource} />
+      </Link>
+      <TimeLeft expiresAt={next.expires_at} spelled />
+    </p>
   );
 }
 

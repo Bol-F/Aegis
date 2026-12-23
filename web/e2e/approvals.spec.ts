@@ -303,11 +303,11 @@ test('says once that someone else decided, and keeps the keyboard in place', asy
 
 test('does not take the focus from another part of the page', async ({ page }) => {
   await open(page, 'demo-reviewer', review('pending'));
-  const link = page.getByRole('link', { name: 'View safe evidence' });
-  await link.focus();
+  const evidence = page.getByRole('button', { name: 'Show safe evidence' });
+  await evidence.focus();
   await world(page, '/approval/decide', { name: 'pending', vote: 'approve' });
   await expect(page.locator('.review-status')).toContainText('Approved');
-  await expect(link).toBeFocused();
+  await expect(evidence).toBeFocused();
 });
 
 test('shows until when an approval can be used', async ({ page }) => {
@@ -324,7 +324,17 @@ test('opens the call behind a review for a reviewer, and no other call', async (
 }) => {
   expected.refusals(404);
   await open(page, 'demo-reviewer', review('pending'));
-  await page.getByRole('link', { name: 'View safe evidence' }).click();
+  await page.getByRole('radio', { name: approve }).check();
+  await page.getByLabel('Review reason').selectOption('matches_ticket');
+  await page.getByRole('button', { name: 'Show safe evidence' }).click();
+  await expect(page.locator('.ledger-entry').first()).toBeVisible();
+  // It opens beside the clock and the form, which keep what the person chose.
+  await expect(page).toHaveURL(review('pending'));
+  await expect(page.locator('.decision-bar .time-left')).toBeVisible();
+  await expect(page.getByRole('radio', { name: approve })).toBeChecked();
+  await expect(page.getByLabel('Review reason')).toHaveValue('matches_ticket');
+
+  await page.getByRole('link', { name: 'Open the page of this call' }).click();
   await expect(page).toHaveURL(call('pending'));
   await expect(page.getByText('It has not happened.')).toBeVisible();
   await page.getByRole('link', { name: 'Back to the review' }).click();
@@ -372,4 +382,84 @@ test('links a ticket safely, and only a web address', async ({ page }) => {
   await expect(page.getByRole('heading', { level: 1 })).toContainText('<img');
   await expect(link).toHaveCount(0);
   await expect(page.locator('a[href^="javascript"]')).toHaveCount(0);
+});
+
+test('moves no row while someone uses the queue', async ({ page }) => {
+  await open(page, 'demo-reviewer', '/approvals');
+  const rows = page.locator('.open-queue tbody tr');
+  await expect(rows).toHaveCount(4);
+  const second = rows.nth(1);
+  await second.hover();
+  const before = await second.boundingBox();
+  await world(page, '/approval/decide', { name: 'pending-soon', vote: 'reject' });
+  await world(page, '/approval/request', { name: 'late' });
+  const fresh = page.getByRole('button', { name: 'Show 1 new request' });
+  await expect(fresh).toBeVisible();
+  await expect(rows.first()).toContainText('No longer open');
+  await expect(rows).toHaveCount(4);
+  expect(await second.boundingBox()).toEqual(before);
+
+  await fresh.click();
+  await expect(fresh).toHaveCount(0);
+  await expect(rows).toHaveCount(4);
+  await expect(rows.filter({ hasText: 'No longer open' })).toHaveCount(0);
+  await expect(page.locator(':focus')).toContainText(/INC-70\d\d/);
+});
+
+test('shows new requests by itself once the queue is left alone', async ({ page }) => {
+  await page.clock.install();
+  await open(page, 'demo-reviewer', '/approvals');
+  const rows = page.locator('.open-queue tbody tr');
+  await rows.nth(1).hover();
+  await world(page, '/approval/request', { name: 'late' });
+  await page.clock.runFor(4000);
+  await expect(page.getByRole('button', { name: 'Show 1 new request' })).toBeVisible();
+  await page.clock.runFor(10_000);
+  await expect(rows).toHaveCount(5);
+  await expect(page.getByRole('button', { name: 'Show 1 new request' })).toHaveCount(0);
+});
+
+test('says in the queue which request this person cannot decide', async ({ page }) => {
+  await open(page, 'demo-reviewer', '/approvals');
+  const note = page.locator('.open-queue .queue-note');
+  await expect(note).toHaveCount(1);
+  await expect(note).toContainText('You own this agent');
+});
+
+test('keeps the target, the change and the time in view on a phone', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await open(page, 'demo-reviewer', review('pending'));
+  const bar = page.locator('.decision-bar');
+  for (const step of [
+    page.getByRole('radio', { name: approve }),
+    page.getByLabel('Review reason'),
+    next(page),
+  ]) {
+    await step.scrollIntoViewIfNeeded();
+    await step.focus();
+    await expect(bar).toBeInViewport({ ratio: 0.99 });
+    await expect(bar).toContainText('Close INC-2048');
+    await expect(bar).toContainText('Lab ticket service');
+    await expect(bar).toContainText(/\d\d:\d\d left/);
+    // The bar covers nothing that has the focus.
+    const [top, bottom] = await Promise.all([
+      step.evaluate((element) => element.getBoundingClientRect().top),
+      bar.evaluate((element) => element.getBoundingClientRect().bottom),
+    ]);
+    expect(top).toBeGreaterThanOrEqual(bottom);
+  }
+});
+
+test('leads to the next review after a vote', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await open(page, 'demo-reviewer', review('pending'));
+  await chooseAndAsk(page);
+  await confirm(page);
+  const link = page.getByRole('link', { name: 'Next review: Close INC-2051' });
+  await expect(link).toBeInViewport();
+  await link.click();
+  await expect(page).toHaveURL(review('pending-soon'));
+  // Nothing of the last decision is left.
+  await expect(page.getByRole('radio', { checked: true })).toHaveCount(0);
+  await expect(page.getByText('Your vote is recorded')).toHaveCount(0);
 });

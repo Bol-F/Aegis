@@ -7,12 +7,56 @@ interface Screen {
   name: string;
   persona: string;
   path: string;
+  /** What the browser reports as an error, because the test asked for it. */
+  refusal?: number;
   act?: (page: Page) => Promise<void>;
 }
 
 const screens: Screen[] = [
+  { name: 'overview', persona: 'demo-operator', path: '/overview' },
+  {
+    name: 'overview with everything',
+    persona: 'demo-analyst',
+    path: '/overview',
+    act: async (page) => {
+      await world(page, '/verification', { status: 'mismatch' });
+      await world(page, '/health', {
+        ready: false,
+        dispatch: { status: 'awaiting_checkpoint', since: new Date().toISOString(), reason: null },
+        outdated_integrations: [
+          { id: 'lab-tickets', target_label: 'Lab ticket service', tool_set: 'older' },
+        ],
+      });
+      const at = new Date(Date.now() + 3_600_000).toISOString();
+      await world(page, '/agent/expire', { name: 'report-bot', at });
+      await page.reload();
+      await page.getByRole('heading', { name: '7 things need a person' }).waitFor();
+    },
+  },
+  {
+    name: 'overview that is not complete',
+    persona: 'demo-p2',
+    path: '/overview',
+    refusal: 503,
+    act: async (page) => {
+      await page.route('**/api/v1/health', (route) =>
+        route.fulfill({ json: { reason: 'storage_unavailable' }, status: 503 }),
+      );
+      await page.reload();
+      await page.getByText('Something that needs a person may be missing here').waitFor();
+    },
+  },
+  { name: 'first steps', persona: 'demo-empty', path: '/overview' },
+  { name: 'calls by state', persona: 'demo-operator', path: '/calls?state=unknown' },
+  { name: 'calls that ended', persona: 'demo-operator', path: '/calls?state=denied' },
+  { name: 'no call in a state', persona: 'demo-empty', path: '/calls' },
   { name: 'events', persona: 'demo-operator', path: '/events' },
-  { name: 'events with a time range', persona: 'demo-operator', path: '/events?range=custom' },
+  {
+    name: 'events with a time range',
+    persona: 'demo-operator',
+    path: '/events?range=custom',
+    act: (page) => page.getByRole('button', { name: 'Filter', exact: true }).click(),
+  },
   { name: 'no events', persona: 'demo-empty', path: '/events' },
   {
     name: 'no match so far',
@@ -41,6 +85,17 @@ const screens: Screen[] = [
     persona: 'demo-operator',
     path: call('unknown'),
     act: (page) => page.getByRole('button', { name: 'Show safe event fields' }).click(),
+  },
+  {
+    name: 'settle dialog',
+    persona: 'demo-operator',
+    path: call('unknown'),
+    act: async (page) => {
+      await page.getByRole('radio', { name: 'Nothing happened' }).check();
+      await page.getByLabel('Receipt reference').fill('rcpt-synthetic-1');
+      await page.getByRole('button', { name: 'Record the outcome' }).click();
+      await page.getByRole('dialog').waitFor();
+    },
   },
   {
     name: 'call with changed evidence',
@@ -195,8 +250,9 @@ for (const colorScheme of ['light', 'dark'] as const) {
       await expectNoViolations(page);
     });
 
-    for (const { name, persona, path, act } of screens) {
-      test(`axe finds nothing on ${name}`, async ({ page }) => {
+    for (const { name, persona, path, refusal, act } of screens) {
+      test(`axe finds nothing on ${name}`, async ({ page, expected }) => {
+        if (refusal !== undefined) expected.refusals(refusal);
         await open(page, persona, path);
         await act?.(page);
         await expectNoViolations(page);
@@ -215,8 +271,9 @@ test('axe finds nothing on a narrow screen with the menu open', async ({ page })
   await expect(page.getByRole('link', { name: 'Health' })).toBeHidden();
 });
 
-for (const { name, persona, path, act } of screens) {
-  test(`${name} fits every width`, async ({ page }) => {
+for (const { name, persona, path, refusal, act } of screens) {
+  test(`${name} fits every width`, async ({ page, expected }) => {
+    if (refusal !== undefined) expected.refusals(refusal);
     await open(page, persona, path);
     await act?.(page);
     for (const width of [360, 390, 768, 1024, 1440, 1920]) {
@@ -242,6 +299,7 @@ test('renders hostile labels as text everywhere', async ({ page }) => {
   const literal = '<img src=x onerror=alert(1)>';
   for (const path of [
     '/events',
+    '/calls?state=pending',
     call('hostile'),
     '/approvals',
     review('pending-hostile'),
@@ -255,6 +313,13 @@ test('renders hostile labels as text everywhere', async ({ page }) => {
     ).toBeVisible();
     await expect(page.locator('img, script:not([src]), [onerror]')).toHaveCount(0);
   }
+  // The overview names the request that expires first, so make it the hostile one.
+  for (const name of ['pending', 'pending-soon', 'pending-own']) {
+    await world(page, '/approval/decide', { name, vote: 'reject' });
+  }
+  await page.goto('/overview');
+  await expect(page.locator('.open-items').getByText(literal).first()).toBeVisible();
+  await expect(page.locator('img, script:not([src]), [onerror]')).toHaveCount(0);
   await page.goto('/events');
   await expect(
     page.getByRole('main').getByText('ops\\u{202E}txt.exe').filter({ visible: true }).first(),

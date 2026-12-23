@@ -1,16 +1,19 @@
 import { useEffect, useRef } from 'react';
+import { flushSync } from 'react-dom';
 import type { Approval } from '../../api/types.ts';
+import { Button } from '../../components/Button.tsx';
 import { LoadError, Loading, Notice, StaleNotice } from '../../components/Notice.tsx';
 import { Outcome } from '../../components/Outcome.tsx';
 import { Page, Section } from '../../components/Page.tsx';
 import { Text } from '../../components/Text.tsx';
 import { ClockTime, DateTime } from '../../components/Time.tsx';
-import { approvalStateText, toolWords } from '../../labels.ts';
+import { approvalStateText, cannotVoteText, toolWords } from '../../labels.ts';
 import { useResource } from '../../resource.ts';
 import { useOpenReviews } from '../../ReviewWatch.tsx';
 import { Link } from '../../router.tsx';
 import { paths } from '../../routes.ts';
 import { useApi, useMe } from '../../session.tsx';
+import { useSteadyRows, type SteadyRow } from './steady.ts';
 import { TimeLeft } from './TimeLeft.tsx';
 import { resourceOf } from './vote.ts';
 
@@ -62,13 +65,7 @@ export function ApprovalsScreen() {
       <StaleNotice error={open.data ? open.error : null} loadedAt={open.loadedAt} />
       {open.data ? (
         <>
-          {waiting.length === 0 ? (
-            <Notice title="Nothing is waiting for a decision">
-              <p>New requests appear here on their own. Each one stays open for a few minutes.</p>
-            </Notice>
-          ) : (
-            <OpenTable approvals={waiting} />
-          )}
+          <OpenQueue waiting={waiting} />
           {decided.length > 0 || ended.error ? (
             <Section title="Decided and ended reviews">
               {ended.error ? (
@@ -106,13 +103,51 @@ function RequestLink({ approval }: { approval: Approval }) {
   );
 }
 
-function OpenTable({ approvals }: { approvals: Approval[] }) {
+function OpenQueue({ waiting }: { waiting: Approval[] }) {
+  const { rows, fresh, use, release } = useSteadyRows(waiting);
+  const reviewer = useMe().roles.includes('reviewer');
+  const queue = useRef<HTMLDivElement>(null);
+
+  function show() {
+    const first = fresh[0]?.id;
+    // The button goes away, so focus moves on to what it showed.
+    flushSync(release);
+    queue.current
+      ?.querySelector<HTMLElement>(`[data-focus-key="${CSS.escape(first ?? '')}"]`)
+      ?.focus();
+  }
+
+  if (rows.length === 0 && fresh.length === 0) {
+    return (
+      <Notice title="Nothing is waiting for a decision">
+        <p>New requests appear here on their own. Each one stays open for a few minutes.</p>
+      </Notice>
+    );
+  }
+  return (
+    <div className="open-queue" ref={queue}>
+      <div className="queue-bar">
+        <p>{waiting.length} open</p>
+        {fresh.length > 0 ? (
+          <Button tone="primary" onClick={show}>
+            Show {fresh.length} new {fresh.length === 1 ? 'request' : 'requests'}
+          </Button>
+        ) : null}
+      </div>
+      <div onPointerMove={use} onPointerDown={use} onTouchMove={use}>
+        <OpenTable rows={rows} reviewer={reviewer} />
+      </div>
+    </div>
+  );
+}
+
+function OpenTable({ rows, reviewer }: { rows: SteadyRow[]; reviewer: boolean }) {
   return (
     <table className="grid queue" role="table">
       <caption className="visually-hidden">Open reviews, soonest expiry first</caption>
       <thead role="rowgroup">
         <tr role="row">
-          <th role="columnheader" scope="col">
+          <th role="columnheader" scope="col" className="cell-left">
             Time left
           </th>
           <th role="columnheader" scope="col">
@@ -130,13 +165,16 @@ function OpenTable({ approvals }: { approvals: Approval[] }) {
         </tr>
       </thead>
       <tbody role="rowgroup">
-        {approvals.map((approval) => (
-          <tr key={approval.id} role="row" data-attention="review">
+        {rows.map(({ approval, ended }) => (
+          <tr key={approval.id} role="row" data-ended={ended ? true : undefined}>
             <td role="cell" className="cell-left">
-              <TimeLeft expiresAt={approval.expires_at} />
+              {ended ? 'No longer open' : <TimeLeft expiresAt={approval.expires_at} />}
             </td>
             <td role="cell" className="cell-request">
               <RequestLink approval={approval} />
+              {reviewer && !approval.can_vote ? (
+                <p className="queue-note">{cannotVoteText(approval.cannot_vote_reason)}</p>
+              ) : null}
             </td>
             <td role="cell" className="cell-target">
               <Text>{approval.target_label}</Text>
