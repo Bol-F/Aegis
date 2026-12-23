@@ -29,68 +29,153 @@ export type OutcomeForm =
   | 'waiting'
   /** Reserved, with no result yet. */
   | 'open'
+  /** The target or a receipt confirmed the effect. Nothing else may use it. */
   | 'done'
+  /** A receipt shows that nothing happened. */
+  | 'undone'
   | 'failed'
   | 'unknown'
-  /** A person recorded the result from a receipt. */
+  /** A person settled it, but this page does not know how. */
   | 'attested';
+
+/** How far a call got on the way to its target. */
+export type Track =
+  /** The target answered, or a receipt shows the effect. */
+  | 'reached'
+  /** It was sent, or may have been, and no answer proves that it arrived. */
+  | 'unconfirmed'
+  /** Aegis ended it and sent nothing. */
+  | 'stopped'
+  /** Aegis holds it and has sent nothing so far. */
+  | 'held';
 
 export interface OutcomeLabel {
   form: OutcomeForm;
+  track: Track;
   short: string;
   full: string;
   final: boolean;
 }
 
+const ended = (short: string): OutcomeLabel => ({
+  form: 'stopped',
+  track: 'stopped',
+  short,
+  full: `${short}. Nothing was sent.`,
+  final: true,
+});
+
 const outcomes: Record<string, OutcomeLabel> = {
-  denied: { form: 'stopped', short: 'Denied', full: 'Denied. Nothing was sent.', final: true },
+  denied: ended('Denied'),
+  rejected: ended('Rejected'),
+  expired: ended('Expired'),
+  invalidated: ended('Invalidated'),
   pending: {
     form: 'waiting',
+    track: 'held',
     short: 'Waiting for review',
     full: 'Waiting for review. Nothing was sent.',
     final: false,
   },
   approved: {
     form: 'waiting',
+    track: 'held',
     short: 'Approved · waiting for agent',
     full: 'Approved · waiting for agent',
     final: false,
   },
-  rejected: {
-    form: 'stopped',
-    short: 'Rejected',
-    full: 'Rejected. Nothing was sent.',
-    final: true,
-  },
-  expired: { form: 'stopped', short: 'Expired', full: 'Expired. Nothing was sent.', final: true },
-  invalidated: {
-    form: 'stopped',
-    short: 'Invalidated',
-    full: 'Invalidated. Nothing was sent.',
-    final: true,
-  },
   dispatching: {
     form: 'open',
+    track: 'unconfirmed',
     short: 'Dispatch reserved',
     full: 'Dispatch reserved · completion unconfirmed',
     final: false,
   },
-  succeeded: { form: 'done', short: 'Succeeded', full: 'Succeeded', final: true },
-  failed: { form: 'failed', short: 'Failed', full: 'Failed', final: true },
-  abandoned: { form: 'failed', short: 'Abandoned', full: 'Abandoned', final: true },
+  succeeded: {
+    form: 'done',
+    track: 'reached',
+    short: 'Succeeded',
+    full: 'Succeeded',
+    final: true,
+  },
+  abandoned: {
+    form: 'failed',
+    track: 'unconfirmed',
+    short: 'Interrupted',
+    full: 'Interrupted. A read changes nothing.',
+    final: true,
+  },
   unknown: {
     form: 'unknown',
+    track: 'unconfirmed',
     short: 'Effect unknown',
     full: 'Effect unknown · do not retry',
     final: false,
   },
-  reconciled: { form: 'attested', short: 'Reconciled', full: 'Reconciled', final: true },
 };
 
-export function outcomeLabel(state: string): OutcomeLabel {
+/** An operator settled the call. The reason says what the receipt showed. */
+const settlements: Record<string, OutcomeLabel> = {
+  effect_confirmed: {
+    form: 'done',
+    track: 'reached',
+    short: 'Happened',
+    full: 'Happened, by receipt',
+    final: true,
+  },
+  no_effect: {
+    form: 'undone',
+    // Nobody knows whether the request arrived, only that it changed nothing.
+    track: 'unconfirmed',
+    short: 'Did not happen',
+    full: 'Did not happen, by receipt',
+    final: true,
+  },
+};
+
+/** Aegis ended these itself, after the permit and before anything left it. */
+const neverSent: Record<string, OutcomeLabel> = {
+  dispatch_expired: ended('Too late to send'),
+  dispatch_disabled: ended('Failed inside Aegis'),
+  internal: ended('Failed inside Aegis'),
+};
+
+/** With any other reason nothing proves that the request arrived. */
+const targetAnswered = [
+  'target_rejected',
+  'target_not_found',
+  'target_conflict',
+  'target_response_invalid',
+];
+
+/** The state alone does not say whether a settled or a failed call reached the target. */
+export function outcomeLabel(state: string, reason: string | null): OutcomeLabel {
+  if (state === 'reconciled') {
+    return (
+      settlements[reason ?? ''] ?? {
+        form: 'attested',
+        track: 'unconfirmed',
+        short: 'Settled',
+        full: 'Settled by an operator. This page does not know whether it happened.',
+        final: true,
+      }
+    );
+  }
+  if (state === 'failed') {
+    return (
+      neverSent[reason ?? ''] ?? {
+        form: 'failed',
+        track: targetAnswered.includes(reason ?? '') ? 'reached' : 'unconfirmed',
+        short: 'Failed',
+        full: 'Failed',
+        final: true,
+      }
+    );
+  }
   return (
     outcomes[state] ?? {
       form: 'unknown',
+      track: 'unconfirmed',
       short: state,
       full: `This page does not know the state ${state}. Treat the effect as unknown.`,
       final: false,
@@ -132,15 +217,15 @@ const reasons: Record<string, string> = {
   completed: 'The target confirmed the operation.',
   in_progress: 'The target has not answered yet.',
   target_timeout: 'The target did not answer in time.',
-  target_unavailable: 'The target could not be reached.',
+  target_unavailable: 'The target was not available.',
   target_rejected: 'The target refused the operation.',
   target_not_found: 'The target does not have this resource.',
   target_conflict: 'The resource changed after it was reviewed. The target changed nothing.',
   target_response_invalid: 'The target sent an answer that Aegis could not accept.',
   outcome_unknown: 'The request may have reached the target. No reliable answer came back.',
   interrupted: 'Aegis stopped before the answer arrived.',
-  effect_confirmed: 'An operator confirmed from a receipt that it happened.',
-  no_effect: 'An operator confirmed from a receipt that nothing happened.',
+  effect_confirmed: 'An operator recorded from a receipt that it happened.',
+  no_effect: 'An operator recorded from a receipt that nothing happened.',
   idempotency_mismatch: 'The agent reused a retry key for a different request.',
   retry_window_elapsed: 'The agent reused a retry key after its result had expired.',
   too_many_pending: 'This agent has too many requests waiting for review.',
@@ -176,7 +261,7 @@ const events: Record<string, string> = {
   'call.failed': 'The operation did not complete.',
   'call.abandoned': 'The read was interrupted. A read changes nothing.',
   'call.unknown': 'No reliable answer came back. The effect is unknown.',
-  'call.reconciled': 'An operator recorded what the target receipt shows.',
+  'call.reconciled': 'An operator settled the call from a receipt.',
   'system.bootstrapped': 'Installation set up',
   'schema.migrated': 'Database upgraded',
   'agent.created': 'Agent registered',
@@ -334,7 +419,7 @@ export function answer(call: CallDetail): { short: string; detail: string } {
     case 'succeeded':
       return { short: 'It happened.', detail: 'The target confirmed it.' };
     case 'failed':
-      return call.reason === 'dispatch_expired'
+      return outcomeLabel(call.state, call.reason).track === 'stopped'
         ? { short: 'It did not happen.', detail: 'Aegis sent nothing.' }
         : { short: 'It did not happen.', detail: 'The attempt failed with no effect.' };
     case 'abandoned':
@@ -347,14 +432,15 @@ export function answer(call: CallDetail): { short: string; detail: string } {
         short: 'Nobody can say yet.',
         detail: 'The request may have reached the target, and no reliable answer came back.',
       };
-    case 'reconciled':
-      if (call.reconciliation?.effect === 'effect_confirmed') {
-        return { short: 'It happened.', detail: 'An operator confirmed it from a receipt.' };
-      }
-      if (call.reconciliation?.effect === 'no_effect') {
-        return { short: 'It did not happen.', detail: 'An operator confirmed it from a receipt.' };
-      }
-      return { short: 'Its outcome was recorded.', detail: 'See the reconciliation below.' };
+    case 'reconciled': {
+      const recorded = 'An operator recorded this from a receipt.';
+      if (call.reason === 'effect_confirmed') return { short: 'It happened.', detail: recorded };
+      if (call.reason === 'no_effect') return { short: 'It did not happen.', detail: recorded };
+      return {
+        short: 'Not known here.',
+        detail: 'An operator settled it, but this page does not know the result.',
+      };
+    }
     default:
       return {
         short: 'Not known.',
@@ -408,11 +494,12 @@ export function approvalStateText(approval: Approval): string {
     case 'rejected':
       return 'Rejected';
     case 'consumed':
-      return `Approval used · ${outcomeLabel(approval.call_state).short}`;
+      return `Approval used · ${outcomeLabel(approval.call_state, approval.call_reason).full}`;
+    // Someone may have approved it before it ended.
     case 'expired':
-      return 'Expired';
+      return approval.reviewer === null ? 'Expired' : 'Approved, but not used in time';
     case 'invalidated':
-      return 'Invalidated';
+      return approval.reviewer === null ? 'Invalidated' : 'Approved, then invalidated';
     default:
       return String(approval.state);
   }
@@ -428,10 +515,14 @@ export function reviewEndText(approval: Approval): string {
       return `${reviewer} approved this request. It waits for the agent.`;
     case 'rejected':
       return `${reviewer} rejected this request. Nothing was sent.`;
-    case 'consumed':
-      return `The agent used its approval. Outcome: ${outcomeLabel(approval.call_state).short}.`;
+    case 'consumed': {
+      const { full } = outcomeLabel(approval.call_state, approval.call_reason);
+      return `The agent used its approval. Outcome: ${full}${full.endsWith('.') ? '' : '.'}`;
+    }
     case 'expired':
-      return 'This review expired. Nothing was sent.';
+      return approval.reviewer === null
+        ? 'This review expired. Nothing was sent.'
+        : `${reviewer} approved this request, but the agent did not use it in time. Nothing was sent.`;
     case 'invalidated':
       return 'This review stopped being valid. Nothing was sent.';
     default:

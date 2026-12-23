@@ -59,7 +59,7 @@ export function ApprovalScreen({ id }: { id: string }) {
       data &&
       data.state !== 'pending' &&
       data.state !== 'approved' &&
-      outcomeLabel(data.call_state).final
+      outcomeLabel(data.call_state, data.call_reason).final
         ? null
         : POLL_MS,
   );
@@ -123,7 +123,7 @@ export function ApprovalScreen({ id }: { id: string }) {
 
 function backLabel(to: string): string {
   if (to.startsWith('/calls/')) return 'Back to the call';
-  return 'Back to pending reviews';
+  return 'Back to reviews';
 }
 
 function ReviewStatus({ approval }: { approval: Approval }) {
@@ -448,7 +448,7 @@ function VoteResult({ note, approval }: { note: VoteNote; approval: Approval }) 
   switch (note.kind) {
     case 'recorded':
       return (
-        <Notice tone="good" title="Your vote is recorded">
+        <Notice title="Your vote is recorded">
           <p>
             {approval.state === 'rejected'
               ? 'The request ended. Nothing was sent.'
@@ -458,7 +458,7 @@ function VoteResult({ note, approval }: { note: VoteNote; approval: Approval }) 
       );
     case 'lost-recorded':
       return (
-        <Notice tone="good" title="The answer was lost, but your vote is recorded">
+        <Notice title="The answer was lost, but your vote is recorded">
           <p>Aegis shows your vote below.</p>
         </Notice>
       );
@@ -523,7 +523,7 @@ function Decided({
           </Fact>
         )}
         <Fact label="Call">
-          <Outcome state={approval.call_state} full />
+          <Outcome state={approval.call_state} reason={approval.call_reason} full />
         </Fact>
       </Facts>
     </Section>

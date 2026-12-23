@@ -603,8 +603,7 @@ main {
   block-size: 100%;
 }
 
-.station-mark .glyph[data-form='done'],
-.station-mark .glyph[data-form='attested'] {
+.station-mark .glyph[data-form='done'] {
   color: var(--done);
 }
 

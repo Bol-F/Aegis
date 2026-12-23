@@ -51,10 +51,37 @@ test('lets an operator record the outcome from a receipt', async ({ page }) => {
   await page.getByRole('radio', { name: 'It happened' }).check();
   await page.getByLabel('Receipt reference').fill('rcpt-synthetic-1');
   await page.getByRole('button', { name: 'Record outcome' }).click();
-  await expect(page.locator('.answer')).toContainText('An operator confirmed it from a receipt.');
+  await expect(page.locator('.answer')).toContainText(
+    'It happened. An operator recorded this from a receipt.',
+  );
   await expect(page.getByText('do not retry')).toHaveCount(0);
   // The form is gone, so focus goes to the title above the new answer.
   await expect(page.getByRole('heading', { level: 1 })).toBeFocused();
+});
+
+test('shows in words and in shape whether a settled change happened', async ({ page }) => {
+  await open(page, 'demo-analyst', call('reconciled-none'));
+  const outside = page.locator('.passage-side[data-side="outside"]');
+  await expect(page.locator('.answer')).toHaveText(
+    'It did not happen. An operator recorded this from a receipt.',
+  );
+  await expect(outside).toContainText('Did not happen, by receipt');
+  await expect(outside.locator('.glyph').first()).toHaveAttribute('data-form', 'undone');
+  // No solid line, because nobody knows whether the request arrived.
+  await expect(outside).toHaveAttribute('data-arrival', 'unconfirmed');
+
+  await page.goto(call('reconciled'));
+  await expect(page.locator('.answer')).toContainText('It happened.');
+  await expect(outside).toContainText('Happened, by receipt');
+  await expect(outside.locator('.glyph').first()).toHaveAttribute('data-form', 'done');
+  await expect(outside).toHaveAttribute('data-arrival', 'reached');
+});
+
+test('does not mark the target for a call that was never sent', async ({ page }) => {
+  await open(page, 'demo-analyst', call('late'));
+  const outside = page.locator('.passage-side[data-side="outside"]');
+  await expect(outside).toContainText('Nothing was sent');
+  await expect(outside.locator('.glyph')).toHaveCount(0);
 });
 
 test('says once that a call finished, and leaves the focus alone', async ({ page }) => {
@@ -82,7 +109,7 @@ test('keeps the receipt when the answer is lost, and checks before asking again'
   await page.getByRole('radio', { name: 'Nothing happened' }).check();
   await page.getByLabel('Receipt reference').fill('rcpt-synthetic-2');
   await page.getByRole('button', { name: 'Record outcome' }).click();
-  await expect(page.getByText('Reconciled').first()).toBeVisible();
+  await expect(page.locator('.answer')).toContainText('It did not happen.');
   await expect(page.getByRole('button', { name: 'Record outcome' })).toHaveCount(0);
 });
 

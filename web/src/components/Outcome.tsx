@@ -41,10 +41,16 @@ const shapes: Record<OutcomeForm, React.ReactNode> = {
       />
     </>
   ),
+  undone: (
+    <>
+      <circle cx="8" cy="8" r="6.2" className="glyph-line" />
+      <path d="M3.6 12.4l8.8-8.8" className="glyph-line" />
+    </>
+  ),
   attested: (
     <>
-      <circle cx="8" cy="8" r="6.4" className="glyph-line" />
-      <path d="M5.2 8.2l2 2 3.6-4.2" className="glyph-line" />
+      <circle cx="8" cy="8" r="6.2" className="glyph-line" />
+      <circle cx="8" cy="8" r="1.6" className="glyph-fill" />
     </>
   ),
 };
@@ -64,8 +70,16 @@ export function OutcomeGlyph({ form }: { form: OutcomeForm }) {
 }
 
 /** What is known about the target. Never boxed, always with a shape. */
-export function Outcome({ state, full = false }: { state: string; full?: boolean }) {
-  const label = outcomeLabel(state);
+export function Outcome({
+  state,
+  reason,
+  full = false,
+}: {
+  state: string;
+  reason: string | null;
+  full?: boolean;
+}) {
+  const label = outcomeLabel(state, reason);
   return (
     <span className="outcome" data-form={label.form}>
       <OutcomeGlyph form={label.form} />

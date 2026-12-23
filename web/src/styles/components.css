@@ -65,9 +65,13 @@
   margin-block-start: 0.16em;
 }
 
-.outcome[data-form='done'],
-.outcome[data-form='attested'] {
+.outcome[data-form='done'] {
   color: var(--done);
+}
+
+.outcome[data-form='undone'],
+.outcome[data-form='attested'] {
+  color: var(--ink);
 }
 
 .outcome[data-form='failed'] {
@@ -295,10 +299,6 @@ fieldset legend {
   border-inline-start-color: var(--failed);
 }
 
-.notice[data-tone='good'] {
-  border-inline-start-color: var(--done);
-}
-
 /* The loudest thing in the product. Only an unknown effect may use it. */
 .notice[data-tone='alarm'] {
   border: 0;
@@ -329,8 +329,7 @@ fieldset legend {
 }
 
 .badge[data-tone='good'] {
-  border-color: var(--done);
-  color: var(--done);
+  border-color: var(--ink);
 }
 
 .badge[data-tone='warn'] {

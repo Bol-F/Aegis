@@ -6,7 +6,7 @@ import { Button } from './Button.tsx';
 import { Code } from './Text.tsx';
 
 interface NoticeProps {
-  tone?: 'plain' | 'warn' | 'bad' | 'good' | 'alarm';
+  tone?: 'plain' | 'warn' | 'bad' | 'alarm';
   title?: string;
   children?: ReactNode;
   /** `alert` for a failed action, `status` for a result. Omit for static text. */

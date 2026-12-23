@@ -32,7 +32,7 @@ export function CallScreen({ id }: { id: string }) {
   const call = useResource(
     `call:${id}`,
     (read) => api.call(id, read),
-    (data) => (data && outcomeLabel(data.state).final ? null : POLL_MS),
+    (data) => (data && outcomeLabel(data.state, data.reason).final ? null : POLL_MS),
   );
   const back = <BackLink fallback={homePath(me) ?? '/'} label={backLabel} />;
   const documentTitle = `Call ${shortId(id)}`;
@@ -107,7 +107,7 @@ function Answer({ call }: { call: CallDetail }) {
   const { short, detail } = answer(call);
   useAnnounceChange(`${short} ${detail}`);
   return (
-    <p className="answer" data-form={outcomeLabel(call.state).form}>
+    <p className="answer" data-form={outcomeLabel(call.state, call.reason).form}>
       <strong>{short}</strong> {detail}
     </p>
   );
@@ -207,7 +207,7 @@ function CallFacts({ call }: { call: CallDetail }) {
           {call.target_receipt_ref === null ? 'None' : <Code>{call.target_receipt_ref}</Code>}
         </Fact>
         {call.reconciliation ? (
-          <Fact label="Reconciled by">
+          <Fact label="Settled by">
             <Text>{call.reconciliation.by}</Text>, <DateTime value={call.reconciliation.at} />,
             receipt <Code>{call.reconciliation.receipt_ref}</Code>
           </Fact>

@@ -26,6 +26,19 @@ test('orders the queue by expiry', async ({ page }) => {
   );
 });
 
+test('says in ended reviews whether the change happened', async ({ page }) => {
+  await open(page, 'demo-reviewer', '/approvals');
+  const row = (name: string) => page.locator('.decided tbody tr', { hasText: name });
+  await expect(row('INC-1949')).toContainText('Did not happen, by receipt');
+  await expect(row('INC-1949').locator('.glyph')).toHaveAttribute('data-form', 'undone');
+  await expect(row('INC-1950')).toContainText('Happened, by receipt');
+  await expect(row('INC-1950').locator('.glyph')).toHaveAttribute('data-form', 'done');
+  await page.goto(review('reconciled-none'));
+  await expect(page.locator('.review-status')).toHaveText(
+    'Approval used · Did not happen, by receipt',
+  );
+});
+
 test('needs a decision and then a reason, and preselects neither', async ({ page }) => {
   await open(page, 'demo-reviewer', review('pending'));
   const reason = page.getByLabel('Review reason');
@@ -302,7 +315,7 @@ test('shows until when an approval can be used', async ({ page }) => {
   const status = page.locator('.review-status');
   await expect(status).toContainText(/Can be used until \d\d:\d\d:\d\d UTC, \d\d:\d\d left/);
   await world(page, '/approval/expire-in', { name: 'approved', ms: 500 });
-  await expect(status).toHaveText('Expired', { timeout: 8000 });
+  await expect(status).toHaveText('Approved, but not used in time', { timeout: 8000 });
 });
 
 test('opens the call behind a review for a reviewer, and no other call', async ({

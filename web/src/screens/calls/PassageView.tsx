@@ -125,7 +125,7 @@ function StationFacts({
         <>
           <p className="station-fact">Dispatch reserved</p>
           <p className="muted">
-            {call.reason === 'dispatch_expired'
+            {passage.outcome === 'stopped'
               ? 'It came too late or was never confirmed, so Aegis sent nothing.'
               : 'Permission to send, not proof that it happened.'}
           </p>
@@ -159,7 +159,7 @@ function Reason({ code }: { code: string | null }) {
 }
 
 function OutcomeFacts({ call, passage }: { call: CallDetail; passage: Passage }) {
-  if (!call.dispatch_reserved || call.reason === 'dispatch_expired') {
+  if (!call.dispatch_reserved || passage.outcome === 'stopped') {
     return (
       <>
         <p className="station-fact">
@@ -173,25 +173,16 @@ function OutcomeFacts({ call, passage }: { call: CallDetail; passage: Passage })
       </>
     );
   }
+  const receipt = call.reconciliation?.receipt_ref ?? call.target_receipt_ref;
   return (
     <>
       <p className="station-fact">
-        <Outcome state={call.state} full />
+        <Outcome state={call.state} reason={call.reason} full />
       </p>
-      {call.reconciliation === null ? (
-        <p className="muted">{reasonText(call.reason) ?? <Code>{call.reason}</Code>}</p>
-      ) : (
-        <p className="muted">
-          {call.reconciliation.effect === 'effect_confirmed'
-            ? 'A receipt shows that it happened.'
-            : call.reconciliation.effect === 'no_effect'
-              ? 'A receipt shows that nothing happened.'
-              : 'An operator recorded the outcome.'}
-        </p>
-      )}
-      {call.target_receipt_ref === null ? null : (
+      <p className="muted">{reasonText(call.reason) ?? <Code>{call.reason}</Code>}</p>
+      {receipt === null ? null : (
         <p>
-          Receipt <Code>{call.target_receipt_ref}</Code>
+          Receipt <Code>{receipt}</Code>
         </p>
       )}
     </>

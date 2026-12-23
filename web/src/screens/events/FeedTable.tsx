@@ -98,7 +98,7 @@ const CallRow = memo(function CallRow({
   historical: boolean;
 }) {
   const { latest } = row;
-  const outcome = latest.state === null ? null : outcomeLabel(latest.state);
+  const outcome = latest.state === null ? null : outcomeLabel(latest.state, latest.reason);
   const old = historical && outcome !== null && !outcome.final;
   return (
     <tr role="row" data-kind="call" data-attention={attention(latest.state)}>
@@ -132,7 +132,7 @@ const CallRow = memo(function CallRow({
         {latest.state === null ? (
           <span className="muted">None</span>
         ) : (
-          <Outcome state={latest.state} />
+          <Outcome state={latest.state} reason={latest.reason} full={latest.state === 'reconciled'} />
         )}
         {outcome?.form === 'failed' ? <Reason code={latest.reason} /> : null}
         {old ? <span className="as-of">as of seq {latest.seq}</span> : null}

@@ -69,7 +69,7 @@ describe('untrusted text', () => {
 
 describe('labels', () => {
   it('treats a state it does not know as unknown', () => {
-    expect(outcomeLabel('brand_new')).toMatchObject({ form: 'unknown', final: false });
+    expect(outcomeLabel('brand_new', null)).toMatchObject({ form: 'unknown', final: false });
   });
 
   it('does not call a refused request malformed, and explains its code', () => {

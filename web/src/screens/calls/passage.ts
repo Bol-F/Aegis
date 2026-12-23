@@ -1,21 +1,9 @@
 import type { CallDetail, TimelineEvent } from '../../api/types.ts';
-import { outcomeLabel, type OutcomeForm } from '../../labels.ts';
+import { outcomeLabel, type OutcomeForm, type Track } from '../../labels.ts';
 
 // Derives the four or five stations between a request and its outcome. The
 // last station lies outside Aegis. Reaching it needs evidence from the target,
 // so a permit alone never gets further than the boundary.
-
-export type Track =
-  /** The next station was reached. */
-  | 'reached'
-  /** It was sent, or may have been, and nothing came back. */
-  | 'unconfirmed'
-  /** The chain ends here for good. */
-  | 'stopped'
-  /** The chain ends here for now. */
-  | 'held'
-  /** This station was never reached. */
-  | 'none';
 
 export type StationName = 'request' | 'decision' | 'review' | 'dispatch' | 'outcome';
 
@@ -23,8 +11,8 @@ export interface Station {
   name: StationName;
   reached: boolean;
   at: string | null;
-  /** What connects this station to the next one. */
-  onward: Track;
+  /** What connects this station to the next one, if anything does. */
+  onward: Track | 'none';
 }
 
 export interface Passage {
@@ -61,9 +49,8 @@ export function describePassage(call: CallDetail): Passage {
   const denied = find(events, 'call.denied');
   const result =
     find(events, 'call.reconciled') ?? events.find((event) => resultKinds.includes(event.kind));
-  const outcome = outcomeLabel(call.state).form;
+  const { form: outcome, track } = outcomeLabel(call.state, call.reason);
   const sent = call.dispatch_reserved;
-  const neverSent = sent && call.reason === 'dispatch_expired';
 
   const stations: Station[] = [
     { name: 'request', reached: true, at: call.created_at, onward: 'reached' },
@@ -86,15 +73,18 @@ export function describePassage(call: CallDetail): Passage {
     });
   }
 
-  let onward: Track = 'none';
-  if (neverSent) onward = 'stopped';
-  else if (sent) onward = outcome === 'open' || outcome === 'unknown' ? 'unconfirmed' : 'reached';
-  stations.push({ name: 'dispatch', reached: sent, at: permitted?.at ?? null, onward });
+  stations.push({
+    name: 'dispatch',
+    reached: sent,
+    at: permitted?.at ?? null,
+    onward: sent ? track : 'none',
+  });
 
   stations.push({
     name: 'outcome',
-    reached: sent && !neverSent && outcome !== 'open' && outcome !== 'unknown',
-    at: sent ? (result?.at ?? call.completed_at) : null,
+    // Known, which is not the same as confirmed.
+    reached: sent && track !== 'stopped' && outcome !== 'open' && outcome !== 'unknown',
+    at: sent && track !== 'stopped' ? (result?.at ?? call.completed_at) : null,
     onward: 'none',
   });
 

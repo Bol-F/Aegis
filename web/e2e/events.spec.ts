@@ -198,6 +198,16 @@ test('loads older events down to the first one', async ({ page }) => {
   expect(new Set(numbers).size).toBe(numbers.length);
 });
 
+test('says of a settled change whether it happened', async ({ page }) => {
+  await open(page, 'demo-analyst', `/events?call_id=${idOf('call:reconciled-none')}`);
+  const outcome = page.locator('.feed .cell-outcome');
+  await expect(outcome).toContainText(/Did not happen\s*,? by receipt/);
+  await expect(outcome.locator('.glyph')).toHaveAttribute('data-form', 'undone');
+  await page.goto(`/events?call_id=${idOf('call:reconciled')}`);
+  await expect(outcome).toContainText(/^Happened\s*,? by receipt/);
+  await expect(outcome.locator('.glyph')).toHaveAttribute('data-form', 'done');
+});
+
 test('says that a filtered outcome may be old', async ({ page }) => {
   await open(page, 'demo-operator', '/events?decision=require_approval');
   await expect(page.getByText('an outcome may have changed since')).toBeVisible();

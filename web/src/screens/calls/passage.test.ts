@@ -91,6 +91,22 @@ describe('describePassage', () => {
     expect(stations.at(-1)?.reached).toBe(false);
   });
 
+  it('does not mark the target for a call that Aegis never sent', () => {
+    const late = call('failed', ['call.permitted', 'call.failed'], { reason: 'dispatch_expired' });
+    expect(describePassage(late).outcome).toBe('stopped');
+  });
+
+  it('draws no solid line to a change that did not happen', () => {
+    const kinds = ['call.permitted', 'call.unknown', 'call.reconciled'];
+    const none = describePassage(call('reconciled', kinds, { reason: 'no_effect' }));
+    expect(none.outcome).toBe('undone');
+    expect(none.stations.at(-2)?.onward).toBe('unconfirmed');
+    expect(none.stations.at(-1)?.reached).toBe(true);
+    const happened = describePassage(call('reconciled', kinds, { reason: 'effect_confirmed' }));
+    expect(happened.outcome).toBe('done');
+    expect(happened.stations.at(-2)?.onward).toBe('reached');
+  });
+
   it('holds a call at the review, and ends it there when the review ends', () => {
     const review = { approval_id: 'r', decision: 'require_approval' as const };
     const waiting = describePassage(call('pending', ['approval.requested'], review));

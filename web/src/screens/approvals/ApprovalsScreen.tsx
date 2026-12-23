@@ -50,7 +50,7 @@ export function ApprovalsScreen() {
             <OpenTable approvals={open} />
           )}
           {decided.length > 0 ? (
-            <Section title="Recently decided">
+            <Section title="Ended reviews">
               <DecidedTable approvals={decided} />
             </Section>
           ) : null}
@@ -130,8 +130,8 @@ function OpenTable({ approvals }: { approvals: Approval[] }) {
 }
 
 /** Without an approval nothing was sent, so there is no outcome to repeat. */
-function CallOutcome({ state }: { state: string }) {
-  switch (state) {
+function CallOutcome({ approval }: { approval: Approval }) {
+  switch (approval.call_state) {
     case 'approved':
       return <span className="muted">Nothing sent yet</span>;
     case 'rejected':
@@ -139,14 +139,14 @@ function CallOutcome({ state }: { state: string }) {
     case 'invalidated':
       return <span className="muted">Nothing sent</span>;
     default:
-      return <Outcome state={state} />;
+      return <Outcome state={approval.call_state} reason={approval.call_reason} full />;
   }
 }
 
 function DecidedTable({ approvals }: { approvals: Approval[] }) {
   return (
     <table className="grid queue decided" role="table">
-      <caption className="visually-hidden">Recently decided reviews</caption>
+      <caption className="visually-hidden">Ended reviews, newest first</caption>
       <thead role="rowgroup">
         <tr role="row">
           <th role="columnheader" scope="col">
@@ -176,7 +176,7 @@ function DecidedTable({ approvals }: { approvals: Approval[] }) {
               <RequestLink approval={approval} />
             </td>
             <td role="cell" className="cell-target">
-              <CallOutcome state={approval.call_state} />
+              <CallOutcome approval={approval} />
             </td>
             <td role="cell" className="cell-owner">
               {approval.reviewer === null ? (
