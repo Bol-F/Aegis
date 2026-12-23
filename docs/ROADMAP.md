@@ -1,6 +1,6 @@
 # Delivery gates
 
-Each phase ends in a runnable demonstration. Phases P1 to P4 and milestone M1 are implemented. P5 and P6 need approval before they start. [Architecture](ARCHITECTURE.md) owns contracts and [threat IDs](THREAT_MODEL.md) identify the risks to verify.
+Each phase ends in a runnable demonstration. Phases P1 to P4 and the milestones M1 and M1.5 are implemented. P5 and P6 need approval before they start. [Architecture](ARCHITECTURE.md) owns contracts and [threat IDs](THREAT_MODEL.md) identify the risks to verify.
 
 **How to read the registers.** Results are from 23 December 2026, on one Windows machine with Docker Desktop. **Passed** names the automated test or command that shows it. **Open** says what is missing. All tests use synthetic services, so none of them replaces a test in a customer's network. The CI workflow runs the same tests on a pull request.
 
@@ -139,6 +139,21 @@ All P1 to P3 tests ran again with P4 in place. Covers C3–C5, G3–G4. **MVP st
 | M1-UPG-01 | The real binary of `dafdd88` creates an installation, this release upgrades it, and the old binary serves it again. | Passed: TestPreviousRelease. In a separate lab an installation with 8,588 events was upgraded, rolled back to `dafdd88` and verified after each step. |
 | M1-CHK-01 | With a saved position the first report reads only newer events. The whole ledger is still checked and a mismatch still freezes dispatch. | Passed: TestFirstReport, TestOldTampering, TestLostMismatch, TestUnreadableRange, TestInterruptedCheck, TestCertificate |
 | M1-BAK-01 | A backup restored under a running gateway is caught before anything is dispatched. | Passed: TestRestoreUnderGateway, TestGateHistory |
+
+## M1.5 — Exact answers
+
+**Built.** Each answer says what happened, also after a duplicate, a lost confirmation, a change of people or a stalled process. [ADR 0008](adr/0008-mvp-contracts.md) and [ADR 0011](adr/0011-sign-in-and-stalls.md) hold the decisions, and the [report](reports/M1.5.md) says which tests failed before the fix.
+
+| Check | Pass condition | Result |
+|---|---|---|
+| M15-BAK-01 | The restore check does not depend on how long the restore takes, and bounds the calls that a dead connection may cost. | Passed: TestRestoreUnderGateway |
+| M15-KEY-01 | Equal requests that arrive together all get the one stored call, with one review and no rejection event. Another key is still refused. | Passed: TestEqualRequests |
+| M15-RSV-01 | A reservation whose confirmation is lost ends as `failed` with `dispatch_expired` and frees its resource, also after an outage. One that an equal request made and sent stays. | Passed: TestLostReservation, TestForgottenReservation |
+| M15-REC-01 | After an operator records `no_effect`, a repeated write gets 502. `effect_confirmed` and a status request keep 200. | Passed: TestLostWrite |
+| M15-SES-01 | A sign-in or sign-out that overlaps a change of identity, status or roles leaves no session that the change would have refused or ended, and ends without a deadlock. An account without access does not wait for the change. Signing out works on a schema that does not fit. | Passed: TestIdentityChangeDuringSignIn, TestStrangerDuringChange, TestIncompatibleSchema |
+| M15-STL-01 | A process that stalls inside a transaction as `aegis_enforce`, `aegis_manage` or `aegis_owner` loses its locks after five seconds, and decisions recover. An export has no such limit. | Passed: TestStalledTransaction, TestSlowExport |
+| M15-API-01 | Every answer in the integration tests matches its published contract, and every declared answer occurs except those that need a full server or a fault in the program. A renamed field, a wrong state or reason for a status, a malformed identifier or time and a missing `Retry-After` are noticed. | Passed: TestContracts, TestContractMismatch and the shared test helpers |
+| M15-CUT-01 | A lost confirmation of a denial, a permitted read, a review request, a vote or a publication sends nothing, and the repeated request settles it. | Passed: TestInterruptedCommit |
 
 ## P5 — Optional integrations and signals
 
