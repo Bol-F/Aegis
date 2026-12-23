@@ -8,17 +8,25 @@ export interface ResourceState<T> {
   loading: boolean;
   /** Browser time of the last success. */
   loadedAt: number | null;
+  /** Browser time when the read that is running started. */
+  askedAt: number | null;
 }
 
 type Load<T> = (read: ReadOptions) => Promise<T>;
 /** Pass `background` when a timer asks, so that it does not count as a person. */
-type Refresh = (read?: Pick<ReadOptions, 'background' | 'opening'>) => Promise<void>;
+type Refresh = (read?: Pick<ReadOptions, 'background' | 'opening'>) => Promise<unknown>;
 
 export class Resource<T> {
   readonly #load: Load<T>;
   readonly #listeners = new Set<() => void>();
-  #state: ResourceState<T> = { data: undefined, error: undefined, loading: true, loadedAt: null };
-  #inFlight: { controller: AbortController; done: Promise<void> } | null = null;
+  #state: ResourceState<T> = {
+    data: undefined,
+    error: undefined,
+    loading: true,
+    loadedAt: null,
+    askedAt: null,
+  };
+  #inFlight: { controller: AbortController; done: Promise<T | undefined> } | null = null;
 
   constructor(load: Load<T>) {
     this.#load = load;
@@ -31,32 +39,43 @@ export class Resource<T> {
 
   snapshot = (): ResourceState<T> => this.#state;
 
-  /** Joins a request that is already running. */
-  refresh: Refresh = ({ background, opening } = {}) => {
+  /** Joins a request that is already running. Never rejects, the state has the error. */
+  refresh = ({ background, opening }: Parameters<Refresh>[0] = {}): Promise<T | undefined> => {
     if (this.#inFlight) return this.#inFlight.done;
     const controller = new AbortController();
-    this.#update({ loading: true });
+    this.#update({ loading: true, askedAt: Date.now() });
     const done = this.#load({ signal: controller.signal, background, opening }).then(
       (data) => {
-        if (controller.signal.aborted) return;
+        if (controller.signal.aborted) return undefined;
         this.#inFlight = null;
-        this.#update({ data, error: undefined, loading: false, loadedAt: Date.now() });
+        this.#loaded(data);
+        return data;
       },
       (error: unknown) => {
-        if (controller.signal.aborted || isAbort(error)) return;
+        if (controller.signal.aborted || isAbort(error)) return undefined;
         this.#inFlight = null;
         // Keep the last good data. A failed read never looks like an empty one.
-        this.#update({ error, loading: false });
+        this.#update({ error, loading: false, askedAt: null });
+        return undefined;
       },
     );
     this.#inFlight = { controller, done };
     return done;
   };
 
+  /**
+   * What Aegis has from now on, or `undefined` if it did not say. A read that is
+   * already running may have seen the time before a change, so it does not count.
+   */
+  reread = (): Promise<T | undefined> => {
+    this.stop();
+    return this.refresh();
+  };
+
   /** Stores a newer value and drops a read that started before it. */
   replace = (data: T): void => {
     this.stop();
-    this.#update({ data, error: undefined, loading: false, loadedAt: Date.now() });
+    this.#loaded(data);
   };
 
   stop = (): void => {
@@ -68,6 +87,16 @@ export class Resource<T> {
   release = (): void => {
     if (this.#listeners.size === 0) this.stop();
   };
+
+  #loaded(data: T): void {
+    this.#update({
+      data,
+      error: undefined,
+      loading: false,
+      loadedAt: Date.now(),
+      askedAt: null,
+    });
+  }
 
   #update(change: Partial<ResourceState<T>>): void {
     this.#state = { ...this.#state, ...change };
@@ -103,6 +132,7 @@ export function useCache(): SessionCache {
 
 export interface LiveResource<T> extends ResourceState<T> {
   refresh: Refresh;
+  reread: () => Promise<T | undefined>;
   replace: (data: T) => void;
 }
 
@@ -135,7 +165,12 @@ export function useResource<T>(
   }, [resource, interval]);
 
   return useMemo(
-    () => ({ ...state, refresh: resource.refresh, replace: resource.replace }),
+    () => ({
+      ...state,
+      refresh: resource.refresh,
+      reread: resource.reread,
+      replace: resource.replace,
+    }),
     [resource, state],
   );
 }

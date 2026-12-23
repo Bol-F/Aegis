@@ -1,4 +1,12 @@
-import { useEffect, useEffectEvent, useRef, type FocusEvent } from 'react';
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, type FocusEvent } from 'react';
+
+const nobody = () => document.activeElement === null || document.activeElement === document.body;
+
+const focusTitle = () => {
+  // A modal dialog makes the title of the page unreachable.
+  const title = document.querySelector<HTMLElement>('dialog[open] h2');
+  (title ?? document.querySelector<HTMLElement>('h1'))?.focus();
+};
 
 /**
  * Keeps the keyboard in place when a poll or an answer removes the control that
@@ -13,9 +21,7 @@ export function useFocusRescue(gone: boolean, target: () => HTMLElement | null) 
     if (!gone || !inside.current) return;
     inside.current = false;
     // Never take focus from something the person moved to in the meantime.
-    if (document.activeElement === null || document.activeElement === document.body) {
-      find()?.focus();
-    }
+    if (nobody()) find()?.focus();
   }, [gone]);
 
   return {
@@ -48,11 +54,13 @@ export function useListFocus() {
   // The component that shows the list calls this, so it runs after each change.
   useEffect(() => {
     if (place.current === null) return;
-    if (document.activeElement !== null && document.activeElement !== document.body) return;
+    if (!nobody()) return;
     const { list, position } = place.current;
     place.current = null;
     const left = list.isConnected ? [...list.querySelectorAll<HTMLElement>(CONTROLS)] : [];
-    (left[position] ?? left.at(-1) ?? document.querySelector<HTMLElement>('h1'))?.focus();
+    const next = left[position] ?? left.at(-1);
+    if (next) next.focus();
+    else focusTitle();
   });
 
   return {
@@ -66,6 +74,32 @@ export function useListFocus() {
       if (!stays) place.current = null;
     },
   };
+}
+
+/**
+ * For a part of the page that goes away as a whole, such as an error with its
+ * button. Focus that was inside moves to the title. Put the ref on that part.
+ */
+export function useLeavingFocus<Region extends HTMLElement>() {
+  const region = useRef<Region>(null);
+  useLayoutEffect(() => {
+    const element = region.current;
+    return () => {
+      if (!element?.contains(document.activeElement)) return;
+      // The rest of the page is in place only after this.
+      queueMicrotask(() => {
+        if (nobody()) focusTitle();
+      });
+    };
+  }, []);
+  return region;
+}
+
+/** Leads to what has to be corrected first. The errors must be on the page already. */
+export function focusFirstError(form: HTMLElement): void {
+  form.querySelector<HTMLElement>('[aria-invalid="true"], [data-invalid] input')?.focus();
+  // A form that waits for an answer disables its fields, and they drop the focus.
+  if (nobody()) form.querySelector<HTMLElement>('button[type="submit"]')?.focus();
 }
 
 /**

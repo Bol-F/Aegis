@@ -613,6 +613,13 @@ main {
   font-size: var(--size-dense);
 }
 
+.filters-failed {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-4);
+}
+
 .call-search,
 .time-range {
   display: grid;
@@ -654,7 +661,7 @@ main {
   inline-size: min(100%, 18rem);
 }
 
-.read-again {
+.load-again {
   display: flex;
   align-items: center;
   gap: var(--space-3);
@@ -1316,6 +1323,16 @@ main {
 
 .reconcile-how p {
   max-inline-size: 90ch;
+}
+
+.reconcile-how .reconcile-key {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-4);
+  max-inline-size: none;
+  margin-block: var(--space-1);
+  font-weight: 700;
 }
 
 .reconcile {

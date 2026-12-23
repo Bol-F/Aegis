@@ -1,3 +1,4 @@
+import type { CallDetail } from '../src/api/types.ts';
 import { agent, call, expect, listen, open, review, test, world } from './support.ts';
 
 test('explains a denied call', async ({ page }) => {
@@ -11,7 +12,7 @@ test('explains a denied call', async ({ page }) => {
   await expect(passage).toContainText('close_forbidden');
   await expect(passage).toContainText('No dispatch reserved');
   await expect(passage).toContainText('Nothing was sent');
-  await expect(page.getByText('Newer events unverified')).toBeVisible();
+  await expect(page.getByText('Newer events unverified')).toHaveAttribute('data-tone', 'plain');
   await expect(page.getByRole('link', { name: 'View policy revision p4' })).toHaveAttribute(
     'href',
     '/policies/p4',
@@ -80,6 +81,7 @@ test('shows in words and in shape whether a settled change happened', async ({ p
   );
   await expect(outside).toContainText('Did not happen, by receipt');
   await expect(outside.locator('.glyph').first()).toHaveAttribute('data-form', 'undone');
+  const undone = await outside.locator('.glyph').first().innerHTML();
   // No solid line, because nobody knows whether the request arrived.
   await expect(outside).toHaveAttribute('data-arrival', 'unconfirmed');
 
@@ -87,6 +89,8 @@ test('shows in words and in shape whether a settled change happened', async ({ p
   await expect(page.locator('.answer')).toContainText('It happened.');
   await expect(outside).toContainText('Happened, by receipt');
   await expect(outside.locator('.glyph').first()).toHaveAttribute('data-form', 'done');
+  // A name for the shape is not enough. What is drawn must differ too.
+  expect(await outside.locator('.glyph').first().innerHTML()).not.toBe(undone);
   await expect(outside).toHaveAttribute('data-arrival', 'reached');
 });
 
@@ -205,6 +209,7 @@ test('says who has to act next', async ({ page }) => {
   await page.goto(call('approved'));
   await expect(page.getByText('Waits for the agent')).toBeVisible();
   await page.goto(call('denied'));
+  await expect(page.locator('.answer')).toContainText('It did not happen.');
   await expect(page.locator('.next-step')).toBeHidden();
 });
 
@@ -259,6 +264,10 @@ test('loads more calls and reads them all again', async ({ page }) => {
     .getByRole('link')
     .evaluateAll((all) => all.map((each) => each.getAttribute('href')));
   expect(new Set(links).size).toBe(links.length);
+  // Loading the list again keeps the pages that someone opened.
+  await page.getByRole('button', { name: 'Load again' }).click();
+  await expect(page.getByRole('status').getByText('The list was loaded again.')).toHaveCount(1);
+  await expect(rows).toHaveCount(links.length);
 });
 
 test('never shows a failed read as an empty list', async ({ page, expected }) => {
@@ -296,21 +305,21 @@ test('speaks to an owner only of the own agents', async ({ page }) => {
   await expect(page.getByText('No call has an unknown effect')).toHaveCount(0);
 });
 
-test('says when a list of ended calls was read, and reads it again', async ({ page }) => {
+test('says when a list of ended calls was loaded, and loads it again', async ({ page }) => {
   await open(page, 'demo-operator', '/calls?state=succeeded');
   const rows = page.locator('.calls tbody tr');
   const before = await rows.count();
-  await expect(page.getByText(/^Read at \d\d:\d\d:\d\d UTC$/)).toBeVisible();
+  await expect(page.getByText(/^Loaded at \d\d:\d\d:\d\d UTC$/)).toBeVisible();
   await world(page, '/call/settle', { name: 'unknown' });
   const said = await listen(page);
-  await page.getByRole('button', { name: 'Read again' }).click();
+  await page.getByRole('button', { name: 'Load again' }).click();
   await expect(rows).toHaveCount(before + 1);
-  await expect.poll(async () => (await said()).join(' ')).toContain('The list was read again.');
-  await expect(page.getByRole('button', { name: 'Read again' })).toBeFocused();
+  await expect.poll(async () => (await said()).join(' ')).toContain('The list was loaded again.');
+  await expect(page.getByRole('button', { name: 'Load again' })).toBeFocused();
   // A list that asks by itself needs no button.
   await page.getByLabel('State now').selectOption('unknown');
   await expect(page.getByText('No call has an unknown effect')).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Read again' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Load again' })).toHaveCount(0);
 });
 
 test('keeps the keyboard in the list when the last page is there', async ({ page }) => {
@@ -397,4 +406,144 @@ test('does not call a part of the history all of it', async ({ page }) => {
     await expect(page.getByRole('button', { name: 'Loading more calls' })).toHaveCount(0);
   }
   await expect(page.getByText(/^None of your agents has a call in the state/)).toBeVisible();
+});
+
+test('says when an effect became unknown, and when someone settled it', async ({ page }) => {
+  await open(page, 'demo-analyst', '/events');
+  for (const name of ['unknown', 'reconciled', 'reconciled-none']) {
+    const answer = await page.request.get(`/api/v1${call(name)}`);
+    const { events, reconciliation } = (await answer.json()) as CallDetail;
+    const lost = events.find((event) => event.kind === 'call.unknown')?.at.slice(11, 23) ?? '';
+    await page.goto(call(name));
+    const fact = page.locator('.fact').filter({ hasText: 'Effect became unknown' });
+    await expect(fact).toContainText(`${lost} UTC`);
+    if (reconciliation === null) continue;
+    expect(reconciliation.at.slice(11, 23)).not.toBe(lost);
+    await expect(page.locator('.fact').filter({ hasText: 'Settled by' })).toContainText(
+      `${reconciliation.at.slice(11, 19)} UTC`,
+    );
+  }
+  await page.goto(call('dispatching'));
+  await expect(page.locator('.fact').filter({ hasText: 'Finished' })).toContainText('Not finished');
+});
+
+test('leads to the first missing answer, and connects its error', async ({ page }) => {
+  await open(page, 'demo-operator', call('unknown'));
+  const record = page.getByRole('button', { name: 'Record the outcome' });
+  await record.focus();
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('radio', { name: 'It happened' })).toBeFocused();
+  await expect(
+    page.getByRole('group', { name: 'What does the receipt show?' }),
+  ).toHaveAccessibleDescription('Choose what the receipt shows.');
+  await page.getByRole('radio', { name: 'It happened' }).check();
+  await page.getByLabel('Receipt reference').fill('no');
+  await record.focus();
+  await page.keyboard.press('Enter');
+  await expect(page.getByLabel('Receipt reference')).toBeFocused();
+});
+
+for (const lost of [false, true]) {
+  const how = lost ? 'and the own answer is lost' : 'and the own record is refused';
+  test(`says that someone else settled the call first, ${how}`, async ({ page, expected }) => {
+    if (lost) expected.lostRequests();
+    else expected.refusals(409);
+    await open(page, 'demo-operator', call('unknown'));
+    await page.getByRole('radio', { name: 'Nothing happened' }).check();
+    await page.getByLabel('Receipt reference').fill('rcpt-of-mine');
+    await page.getByRole('button', { name: 'Record the outcome' }).click();
+    await page.route('**/reconcile', async (route) => {
+      await world(page, '/call/reconcile', { name: 'unknown', effect: 'effect_confirmed' });
+      if (lost) await route.abort();
+      else await route.continue();
+    });
+    await page
+      .getByRole('dialog')
+      .getByRole('button', { name: /^Record that nothing/ })
+      .click();
+    await expect(page.locator('.answer')).toContainText('It happened.');
+    const notice = page.getByRole('alert').filter({ hasText: 'recorded the outcome first' });
+    await expect(notice).toContainText('other-operator');
+    await expect(notice).toContainText('Your record was not stored');
+    await expect(notice).toContainText('Nothing happened');
+    await expect(notice).toContainText('rcpt-of-mine');
+  });
+}
+
+test('says that the own record is stored although its answer was lost', async ({
+  page,
+  expected,
+}) => {
+  expected.lostRequests();
+  await open(page, 'demo-operator', call('unknown'));
+  await page.route('**/reconcile', async (route) => {
+    await route.fetch();
+    await route.abort();
+  });
+  await page.getByRole('radio', { name: 'It happened' }).check();
+  await page.getByLabel('Receipt reference').fill('rcpt-synthetic-4');
+  await page.getByRole('button', { name: 'Record the outcome' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Record that it happened' }).click();
+  await expect(page.getByRole('alert')).toContainText('your record is stored');
+  await expect(page.getByText('recorded the outcome first')).toHaveCount(0);
+});
+
+test('notices on a finished call what the verifier finds later', async ({ page }) => {
+  await open(page, 'demo-analyst', call('closed'));
+  const warning = page.getByText('This record and its signed evidence do not agree', {
+    exact: true,
+  });
+  await expect(page.locator('.verification')).toContainText('Verified through sequence');
+  await expect(warning).toHaveCount(0);
+  await world(page, '/verification', { status: 'mismatch' });
+  await expect(warning).toBeVisible({ timeout: 15_000 });
+});
+
+test('claims no recovery when another state fails as well', async ({ page, expected }) => {
+  expected.refusals(503);
+  await open(page, 'demo-operator', '/calls?state=unknown');
+  const said = await listen(page);
+  await page.route('**/api/v1/calls?*', (route) =>
+    route.fulfill({ json: { reason: 'storage_unavailable' }, status: 503 }),
+  );
+  await expect(page.locator('.notice').getByText(/This page is not current/)).toBeVisible({
+    timeout: 10_000,
+  });
+  await page.getByLabel('State now').selectOption('pending');
+  await expect(page.getByRole('button', { name: 'Try again' })).toBeVisible();
+  expect((await said()).join(' ')).not.toContain('current again');
+});
+
+test('does not pass an old list off as the present while Aegis is slow', async ({ page }) => {
+  await page.clock.install();
+  await open(page, 'demo-p2', '/calls?state=unknown');
+  await expect(page.getByText('No call has an unknown effect')).toBeVisible();
+  await page.getByRole('link', { name: 'Health' }).click();
+  await expect(page.getByText('This page reaches Aegis')).toBeVisible();
+  await page.clock.runFor(30_000);
+  await page.route('**/api/v1/calls?*', () => undefined);
+  await page.goBack();
+  await expect(page.getByText('No call has an unknown effect')).toBeVisible();
+  await page.clock.runFor(4000);
+  await expect(page.locator('.notice').getByText(/^Aegis has not answered yet/)).toBeVisible();
+});
+
+test('puts the call that waits longest on top', async ({ page }) => {
+  await open(page, 'demo-operator', '/calls?state=pending');
+  const times = await page
+    .locator('.calls tbody time')
+    .evaluateAll((all) => all.map((each) => each.getAttribute('datetime') ?? ''));
+  expect(times.length).toBeGreaterThan(2);
+  expect(times).toEqual([...times].sort());
+  const asked = page.waitForRequest(/\/calls\?state=unknown/);
+  await page.goto('/overview');
+  expect((await asked).url()).toContain('order=oldest');
+});
+
+test('keeps the keyboard on the page when someone else decides a review', async ({ page }) => {
+  await open(page, 'demo-lead', call('pending'));
+  await page.getByRole('link', { name: 'Open the review' }).focus();
+  await world(page, '/approval/decide', { name: 'pending', vote: 'approve' });
+  await expect(page.getByText('Waits for the agent')).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1 })).toBeFocused();
 });

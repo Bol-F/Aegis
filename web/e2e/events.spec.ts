@@ -369,6 +369,80 @@ test('catches up through many events that do not match', async ({ page }) => {
   await expect(page.locator('.feed tbody tr').first()).toContainText('INC-2048');
 });
 
+test('claims no recovery when a new filter fails as well', async ({ page, expected }) => {
+  expected.refusals(503);
+  await open(page, 'demo-operator', '/events');
+  await page.getByRole('button', { name: 'Filter', exact: true }).click();
+  const said = await listen(page);
+  await page.route('**/api/v1/events?*', (route) =>
+    route.fulfill({ json: { reason: 'storage_unavailable' }, status: 503 }),
+  );
+  await expect(page.getByText('Connection lost. These rows are frozen.')).toBeVisible();
+  await page.getByLabel('Decision').selectOption('deny');
+  await expect(page.getByRole('button', { name: 'Try again' })).toBeVisible();
+  expect((await said()).join(' ')).not.toContain('Updates work again');
+});
+
+test('leads the keyboard to the first new row', async ({ page }) => {
+  await open(page, 'demo-operator', '/events');
+  await page.getByRole('button', { name: 'Pause updates' }).click();
+  await world(page, '/events', { count: 2 });
+  const show = page.getByRole('button', { name: 'Show 2 new events' });
+  await show.focus();
+  await page.keyboard.press('Enter');
+  await expect(show).toHaveCount(0);
+  await expect(page.locator('.feed tbody tr').first().getByRole('link')).toBeFocused();
+});
+
+test('says once whether updates are paused', async ({ page }) => {
+  await open(page, 'demo-operator', '/events');
+  await page.getByRole('button', { name: 'Pause updates' }).click();
+  // The name says what a press does, so a pressed state would say the opposite.
+  const resume = page.getByRole('button', { name: 'Resume updates' });
+  await expect(resume).toBeVisible();
+  await expect(resume).not.toHaveAttribute('aria-pressed');
+});
+
+test('denies no request while the first one waits', async ({ page }) => {
+  await open(page, 'demo-empty', '/events');
+  await expect(page.getByText('No request is recorded yet')).toBeVisible();
+  await page.getByRole('button', { name: 'Pause updates' }).click();
+  await world(page, '/events', { count: 1 });
+  await expect(page.getByRole('button', { name: 'Show 1 new event' })).toBeVisible();
+  await expect(page.getByText('No request is recorded yet')).toHaveCount(0);
+});
+
+test('says that the filter does not know every agent and tool', async ({ page, expected }) => {
+  expected.refusals(503);
+  await open(page, 'demo-p2', '/events');
+  for (const list of ['agents', 'integrations']) {
+    await page.route(`**/api/v1/${list}`, (route) =>
+      route.fulfill({ json: { reason: 'storage_unavailable' }, status: 503 }),
+    );
+  }
+  await page.getByRole('button', { name: 'Filter', exact: true }).click();
+  const filter = page.getByRole('search');
+  await expect(filter).toContainText('Not every agent and tool could be listed.');
+  await page.unroute('**/api/v1/agents');
+  await page.unroute('**/api/v1/integrations');
+  await filter.getByRole('button', { name: 'Try again' }).click();
+  await expect(filter).not.toContainText('could be listed');
+  await expect(page.locator('body')).not.toBeFocused();
+});
+
+test('leads to a search that it cannot use', async ({ page }) => {
+  await open(page, 'demo-operator', '/events?range=custom');
+  await page.getByRole('button', { name: 'Filter', exact: true }).click();
+  await page.getByLabel('Call ID').fill('a93c');
+  await page.getByRole('button', { name: 'Find' }).click();
+  await expect(page.getByLabel('Call ID')).toBeFocused();
+  await expect(page.getByLabel('Call ID')).toHaveAccessibleDescription(/^Enter the full call ID/);
+  await page.getByLabel('From, UTC').fill('2026-12-23T12:00');
+  await page.getByLabel('To, UTC').fill('2026-12-23T11:00');
+  await page.getByRole('button', { name: 'Apply times' }).click();
+  await expect(page.getByLabel('To, UTC')).toBeFocused();
+});
+
 test('breaks no word of a decision on a phone', async ({ page }) => {
   for (const width of [320, 360, 390]) {
     await page.setViewportSize({ width, height: 844 });

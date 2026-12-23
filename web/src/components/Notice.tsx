@@ -1,9 +1,11 @@
 import type { ReactNode, Ref } from 'react';
 import { describeError } from '../api/errors.ts';
-import { useConnection, useNow } from '../connection.ts';
+import { RECENT_MS, useConnection, useNow } from '../connection.ts';
+import type { ResourceState } from '../resource.ts';
 import { age, utcClock } from '../time.ts';
 import { useAnnounceChange } from './Announcer.tsx';
 import { Button } from './Button.tsx';
+import { useLeavingFocus } from './focus.ts';
 import { Code } from './Text.tsx';
 
 interface NoticeProps {
@@ -55,11 +57,13 @@ export function LoadError({
   retryLabel?: string;
 }) {
   const text = describeError(error);
+  // The button goes away with the error once Aegis answers.
+  const retry = useLeavingFocus<HTMLDivElement>();
   return (
     <Notice tone="bad" title={text.title} role="alert">
       <p>{text.detail}</p>
       <RequestId id={text.requestId} />
-      {onRetry ? <Button onClick={onRetry}>{retryLabel}</Button> : null}
+      <div ref={retry}>{onRetry ? <Button onClick={onRetry}>{retryLabel}</Button> : null}</div>
     </Notice>
   );
 }
@@ -72,12 +76,30 @@ export function Loading({ what }: { what: string }) {
   );
 }
 
-/** Marks kept data as old. It never replaces that data. */
-export function StaleNotice({ error, loadedAt }: { error: unknown; loadedAt: number | null }) {
+/** An answer that takes longer than this is worth a word. */
+const SLOW_MS = 2000;
+
+/**
+ * Marks kept data as old. It never replaces that data. Render it always, because
+ * it also says when the data is current again. Give it a key if `of` can change.
+ */
+export function StaleNotice({
+  of,
+  what = 'This page',
+}: {
+  of: ResourceState<unknown>;
+  /** The part that is old, if the rest of the page is not. */
+  what?: string;
+}) {
   const now = useNow();
   const { clockOffset } = useConnection();
-  const title = error ? `${describeError(error).title}. This page is not current.` : null;
-  useAnnounceChange(title ?? 'This page is current again.');
+  const { data, error, askedAt, loadedAt } = of;
+  const slow =
+    askedAt !== null && now - askedAt > SLOW_MS && loadedAt !== null && now - loadedAt > RECENT_MS;
+  const cause = error ? describeError(error).title : slow ? 'Aegis has not answered yet' : null;
+  // Without data there is nothing to call old, and nothing to call current.
+  const title = data === undefined || cause === null ? null : `${cause}. ${what} is not current.`;
+  useAnnounceChange(title ?? `${what} is current again.`);
   if (title === null) return null;
   return (
     <Notice tone="warn" title={title}>

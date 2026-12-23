@@ -1,3 +1,4 @@
+import { wasAnswered } from '../../api/errors.ts';
 import type { Health, Percentiles } from '../../api/types.ts';
 import { Fact, Facts } from '../../components/Facts.tsx';
 import { LoadError, Loading, Notice, StaleNotice } from '../../components/Notice.tsx';
@@ -32,9 +33,9 @@ export function HealthScreen() {
       }
     >
       {/* Unreachable, stale and verified are three different facts. */}
-      <StaleNotice error={health.data ? health.error : null} loadedAt={health.loadedAt} />
+      <StaleNotice of={health} />
       {health.data ? (
-        <HealthDetail health={health.data} reachable={!health.error} />
+        <HealthDetail health={health.data} error={health.error} />
       ) : health.error ? (
         <LoadError error={health.error} onRetry={() => void health.refresh()} />
       ) : (
@@ -44,7 +45,7 @@ export function HealthScreen() {
   );
 }
 
-function HealthDetail({ health, reachable }: { health: Health; reachable: boolean }) {
+function HealthDetail({ health, error }: { health: Health; error: unknown }) {
   const now = useServerNow();
   const [dispatchTitle, dispatchDetail] = dispatchText(health.dispatch.status);
   const { last_event_at: lastEvent } = health.evidence;
@@ -81,7 +82,15 @@ function HealthDetail({ health, reachable }: { health: Health; reachable: boolea
         <Section title="Service">
           <Facts>
             <Fact label="Connection">
-              {reachable ? 'This page reaches Aegis' : <strong>Unreachable</strong>}
+              {!error ? (
+                'This page reaches Aegis'
+              ) : (
+                <strong>
+                  {wasAnswered(error)
+                    ? 'Aegis answers, but it could not serve this page'
+                    : 'Unreachable'}
+                </strong>
+              )}
             </Fact>
             <Fact label="Readiness">
               {health.ready ? 'Ready' : <strong>Not ready. New calls fail.</strong>}

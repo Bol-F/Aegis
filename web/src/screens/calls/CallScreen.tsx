@@ -1,10 +1,12 @@
+import { useState } from 'react';
 import type { CallDetail } from '../../api/types.ts';
+import { CHECK_MS } from '../../check.ts';
 import { useAnnounceChange } from '../../components/Announcer.tsx';
 import { CopyButton } from '../../components/CopyButton.tsx';
 import { Decision } from '../../components/Decision.tsx';
 import { EvidenceLedger } from '../../components/EvidenceLedger.tsx';
 import { Fact, Facts } from '../../components/Facts.tsx';
-import { useFocusRescue } from '../../components/focus.ts';
+import { useFocusRescue, useLeavingFocus } from '../../components/focus.ts';
 import { LoadError, Loading, Notice, StaleNotice } from '../../components/Notice.tsx';
 import { Page, Section } from '../../components/Page.tsx';
 import { Code, Text } from '../../components/Text.tsx';
@@ -15,7 +17,7 @@ import { BackLink, Link } from '../../router.tsx';
 import { canOpen, homePath, paths } from '../../routes.ts';
 import { useApi, useMe } from '../../session.tsx';
 import { PassageView } from './PassageView.tsx';
-import { ReconcileForm } from './ReconcileForm.tsx';
+import { OwnRecord, ReconcileForm, type OwnAttempt } from './ReconcileForm.tsx';
 
 const POLL_MS = 2000;
 
@@ -25,7 +27,8 @@ export function CallScreen({ id }: { id: string }) {
   const call = useResource(
     `call:${id}`,
     (read) => api.call(id, read),
-    (data) => (data && outcomeLabel(data.state, data.reason).final ? null : POLL_MS),
+    // The verifier can still find something about a call that ended.
+    (data) => (data && outcomeLabel(data.state, data.reason).final ? CHECK_MS : POLL_MS),
   );
   const back = <BackLink fallback={homePath(me) ?? '/'} />;
   const documentTitle = `Call ${shortId(id)}`;
@@ -58,7 +61,7 @@ export function CallScreen({ id }: { id: string }) {
       heading={<Attempt call={data} />}
       lead={<Answer call={data} />}
     >
-      <StaleNotice error={call.error} loadedAt={call.loadedAt} />
+      <StaleNotice of={call} />
       {data.verification.status === 'mismatch' ? (
         <Notice tone="bad" title="This record and its signed evidence do not agree">
           <p>
@@ -97,11 +100,16 @@ function NextStep({
   onChanged: (call: CallDetail) => void;
 }) {
   const me = useMe();
+  // Kept here, because the form goes away when someone else settles the call.
+  const [attempt, setAttempt] = useState<OwnAttempt | null>(null);
   const settle = call.can_reconcile && me.features.includes('reconcile');
   // The form goes away once the outcome is recorded, here or by someone else.
   const region = useFocusRescue(!settle, () => document.querySelector<HTMLElement>('h1'));
   return (
     <div className="next-step" {...region}>
+      {attempt !== null && call.reconciliation !== null ? (
+        <OwnRecord attempt={attempt} stored={call.reconciliation} />
+      ) : null}
       {call.state === 'unknown' ? (
         <div className="now">
           <Notice tone="alarm" title="Effect unknown · do not retry">
@@ -112,7 +120,7 @@ function NextStep({
             </p>
           </Notice>
           {settle ? (
-            <ReconcileForm call={call} onChanged={onChanged} />
+            <ReconcileForm call={call} onChanged={onChanged} onSettled={setAttempt} />
           ) : (
             <p>
               <strong>Needs an operator.</strong> An operator finds the receipt at the target and
@@ -121,16 +129,7 @@ function NextStep({
           )}
         </div>
       ) : null}
-      {call.state === 'pending' ? (
-        <Notice title="Needs a reviewer">
-          <p>Aegis sends nothing before someone approves this request.</p>
-          {call.approval_id !== null && canOpen('approval', me) ? (
-            <Link className="button" to={paths.approval(call.approval_id)}>
-              Open the review
-            </Link>
-          ) : null}
-        </Notice>
-      ) : null}
+      {call.state === 'pending' ? <NeedsReviewer approvalId={call.approval_id} /> : null}
       {call.state === 'approved' ? (
         <Notice title="Waits for the agent">
           <p>
@@ -139,6 +138,24 @@ function NextStep({
           </p>
         </Notice>
       ) : null}
+    </div>
+  );
+}
+
+function NeedsReviewer({ approvalId }: { approvalId: string | null }) {
+  const me = useMe();
+  // It goes away when someone decides, wherever the keyboard is then.
+  const region = useLeavingFocus<HTMLDivElement>();
+  return (
+    <div ref={region}>
+      <Notice title="Needs a reviewer">
+        <p>Aegis sends nothing before someone approves this request.</p>
+        {approvalId !== null && canOpen('approval', me) ? (
+          <Link className="button" to={paths.approval(approvalId)}>
+            Open the review
+          </Link>
+        ) : null}
+      </Notice>
     </div>
   );
 }
@@ -240,20 +257,7 @@ function CallFacts({ call }: { call: CallDetail }) {
             )}
           </Fact>
         )}
-        {/* An operator settles it later, and that has a time of its own. */}
-        <Fact
-          label={
-            call.state === 'unknown' || call.state === 'reconciled'
-              ? 'Effect became unknown'
-              : 'Finished'
-          }
-        >
-          {call.completed_at === null ? (
-            'Not finished'
-          ) : (
-            <DateTime value={call.completed_at} precise />
-          )}
-        </Fact>
+        <End call={call} />
         <Fact label="Request ID">
           <Code>{call.request_id}</Code>
         </Fact>
@@ -262,5 +266,29 @@ function CallFacts({ call }: { call: CallDetail }) {
         </Fact>
       </Facts>
     </Section>
+  );
+}
+
+/** When the call ended. For a settled call that is the time of the record, shown with it. */
+function End({ call }: { call: CallDetail }) {
+  if (call.state === 'unknown' || call.state === 'reconciled') {
+    const lost = call.events.find((event) => event.kind === 'call.unknown');
+    return (
+      <Fact label="Effect became unknown">
+        {lost === undefined ? 'Not recorded' : <DateTime value={lost.at} precise />}
+      </Fact>
+    );
+  }
+  return (
+    <Fact label="Finished">
+      {call.completed_at !== null ? (
+        <DateTime value={call.completed_at} precise />
+      ) : outcomeLabel(call.state, call.reason).final ? (
+        // Aegis stores the end of a review that ran out a few seconds later.
+        'Not recorded yet'
+      ) : (
+        'Not finished'
+      )}
+    </Fact>
   );
 }

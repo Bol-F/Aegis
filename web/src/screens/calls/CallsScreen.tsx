@@ -116,9 +116,9 @@ export function CallsScreen() {
           </SelectField>
         </div>
         {data ? <p className="feed-count">{tally(data, state)}</p> : null}
-        {data && !OPEN.includes(state) ? <ReadAgain key={state} calls={calls} /> : null}
+        {data && !OPEN.includes(state) ? <LoadAgain key={state} calls={calls} /> : null}
       </div>
-      <StaleNotice error={data ? calls.error : null} loadedAt={calls.loadedAt} />
+      <StaleNotice key={state} of={calls} />
       {data ? (
         <div className="focus-region" {...place}>
           {state === 'unknown' && data.items.length > 0 ? (
@@ -158,7 +158,7 @@ export function CallsScreen() {
 }
 
 /** More calls end all the time, and a list of ended calls does not ask again by itself. */
-function ReadAgain({ calls }: { calls: ReturnType<typeof useCalls> }) {
+function LoadAgain({ calls }: { calls: ReturnType<typeof useCalls> }) {
   const { clockOffset } = useConnection();
   const announce = useAnnounce();
   const asked = useRef(false);
@@ -166,11 +166,11 @@ function ReadAgain({ calls }: { calls: ReturnType<typeof useCalls> }) {
   useEffect(() => {
     if (loading || !asked.current) return;
     asked.current = false;
-    if (!error) announce('The list was read again.');
+    if (!error) announce('The list was loaded again.');
   }, [announce, error, loading]);
   return (
-    <div className="read-again">
-      {loadedAt === null ? null : <p>Read at {utcClock(loadedAt + clockOffset)} UTC</p>}
+    <div className="load-again">
+      {loadedAt === null ? null : <p>Loaded at {utcClock(loadedAt + clockOffset)} UTC</p>}
       <Button
         aria-disabled={loading || undefined}
         onClick={() => {
@@ -178,7 +178,7 @@ function ReadAgain({ calls }: { calls: ReturnType<typeof useCalls> }) {
           void calls.refresh();
         }}
       >
-        Read again
+        Load again
       </Button>
     </div>
   );

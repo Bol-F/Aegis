@@ -1,5 +1,6 @@
-import { useRef, useState, type RefObject } from 'react';
+import { useRef, useState } from 'react';
 import type { Agent, IssuedCredential } from '../../api/types.ts';
+import { CHECK_MS } from '../../check.ts';
 import { Button } from '../../components/Button.tsx';
 import { Decision } from '../../components/Decision.tsx';
 import { Fact, Facts } from '../../components/Facts.tsx';
@@ -15,7 +16,7 @@ import { BackLink, Link } from '../../router.tsx';
 import { canOpen, paths } from '../../routes.ts';
 import { useApi, useMe } from '../../session.tsx';
 import { age, toMillis } from '../../time.ts';
-import { ChangeOwner, ChangeStatus, RotateCredential } from './AgentActions.tsx';
+import { ChangeOwner, ChangeStatus, RotateCredential, type ActionProps } from './AgentActions.tsx';
 import { RequestExample } from './RequestExample.tsx';
 import { TokenDialog } from './TokenDialog.tsx';
 
@@ -23,7 +24,11 @@ type OpenAction = 'rotate' | 'status' | 'owner' | null;
 
 export function AgentScreen({ id }: { id: string }) {
   const api = useApi();
-  const agent = useResource(`agent:${id}`, (read) => api.agent(id, read));
+  const agent = useResource(
+    `agent:${id}`,
+    (read) => api.agent(id, read),
+    () => CHECK_MS,
+  );
   const back = <BackLink fallback={paths.agents()} />;
 
   if (!agent.data) {
@@ -41,22 +46,19 @@ export function AgentScreen({ id }: { id: string }) {
     <AgentDetail
       agent={agent.data}
       back={back}
-      stale={<StaleNotice error={agent.error} loadedAt={agent.loadedAt} />}
+      stale={<StaleNotice of={agent} />}
       onRecord={agent.replace}
-      onRefresh={agent.refresh}
+      reread={agent.reread}
     />
   );
 }
 
-interface AgentDetailProps {
-  agent: Agent;
+interface AgentDetailProps extends Pick<ActionProps, 'agent' | 'onRecord' | 'reread'> {
   back: React.ReactNode;
   stale: React.ReactNode;
-  onRecord: (agent: Agent) => void;
-  onRefresh: () => Promise<void>;
 }
 
-function AgentDetail({ agent, back, stale, onRecord, onRefresh }: AgentDetailProps) {
+function AgentDetail({ agent, back, stale, onRecord, reread }: AgentDetailProps) {
   const me = useMe();
   const [open, setOpen] = useState<OpenAction>(null);
   // The token lives only here. Closing the dialog drops it.
@@ -64,17 +66,11 @@ function AgentDetail({ agent, back, stale, onRecord, onRefresh }: AgentDetailPro
   const opener = useRef<HTMLButtonElement | null>(null);
   const operator = me.roles.includes('operator');
 
-  const shared: {
-    agent: Agent;
-    returnFocus: RefObject<HTMLElement | null>;
-    onRecord: (agent: Agent) => void;
-    onRefresh: () => Promise<void>;
-    onClose: () => void;
-  } = {
+  const shared: ActionProps = {
     agent,
     returnFocus: opener,
     onRecord,
-    onRefresh,
+    reread,
     onClose: () => {
       setOpen(null);
     },
@@ -267,7 +263,7 @@ function Verdict({ verdict }: { verdict: Agent['access'][number]['verdict'] }) {
 const credentialKinds = { rest_token: 'REST token', mcp_client: 'MCP client' };
 const credentialStates = { active: 'Active', expired: 'Expired', revoked: 'Revoked' };
 
-/** This page is not read again when a token runs out. */
+/** A token runs out between two answers. */
 function stateNow(credential: Agent['credentials'][number], now: number) {
   return credential.state === 'active' && !works(credential, now) ? 'expired' : credential.state;
 }

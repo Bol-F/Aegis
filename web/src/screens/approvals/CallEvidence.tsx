@@ -1,4 +1,5 @@
 import { useId, useState } from 'react';
+import { CHECK_MS } from '../../check.ts';
 import { Button } from '../../components/Button.tsx';
 import { EvidenceLedger } from '../../components/EvidenceLedger.tsx';
 import { LoadError, Loading, StaleNotice } from '../../components/Notice.tsx';
@@ -39,7 +40,7 @@ function Evidence({ callId }: { callId: string }) {
   const call = useResource(
     `call:${callId}`,
     (read) => api.call(callId, read),
-    (data) => (data && outcomeLabel(data.state, data.reason).final ? null : POLL_MS),
+    (data) => (data && outcomeLabel(data.state, data.reason).final ? CHECK_MS : POLL_MS),
   );
   if (!call.data) {
     return call.error ? (
@@ -50,7 +51,7 @@ function Evidence({ callId }: { callId: string }) {
   }
   return (
     <>
-      <StaleNotice error={call.error} loadedAt={call.loadedAt} />
+      <StaleNotice of={call} what="This evidence" />
       <EvidenceLedger call={call.data} />
       <p>
         <Link to={paths.call(callId)}>Open the page of this call</Link>

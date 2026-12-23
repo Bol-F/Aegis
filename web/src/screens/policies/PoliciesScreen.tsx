@@ -1,3 +1,4 @@
+import { CHECK_MS } from '../../check.ts';
 import { LoadError, Loading, StaleNotice } from '../../components/Notice.tsx';
 import { Page } from '../../components/Page.tsx';
 import { Code, Text } from '../../components/Text.tsx';
@@ -9,15 +10,32 @@ import { paths } from '../../routes.ts';
 import { useApi, useMe } from '../../session.tsx';
 import { DraftNotice } from './DraftNotice.tsx';
 
+/** The server lists no more revisions than this, the newest first. */
+const LIST_LIMIT = 100;
+
 export function PoliciesScreen() {
   const api = useApi();
   const me = useMe();
-  const policies = useResource('policies', (read) => api.policies(read));
+  const policies = useResource(
+    'policies',
+    (read) => api.policies(read),
+    () => CHECK_MS,
+  );
+  const cut = (policies.data?.items.length ?? 0) >= LIST_LIMIT;
   return (
     <Page
       documentTitle="Policies"
       heading="Policies"
-      lead={<p>Every published revision, newest first. A revision never changes.</p>}
+      lead={
+        <p>
+          {policies.data === undefined
+            ? null
+            : cut
+              ? `The newest ${String(LIST_LIMIT)} revisions. Older ones open by their address. `
+              : 'Every published revision, newest first. '}
+          A revision never changes.
+        </p>
+      }
       actions={
         me.roles.includes('operator') && policies.data ? (
           <Link
@@ -30,7 +48,7 @@ export function PoliciesScreen() {
         ) : null
       }
     >
-      <StaleNotice error={policies.data ? policies.error : null} loadedAt={policies.loadedAt} />
+      <StaleNotice of={policies} />
       <DraftNotice />
       {policies.data ? (
         <PolicyTable list={policies.data} />

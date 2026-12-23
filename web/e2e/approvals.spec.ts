@@ -529,6 +529,9 @@ test('does not call a full list of reviews complete', async ({ page }) => {
   await expect(page.getByText('Nothing is waiting for a decision')).toHaveCount(0);
   await page.goto('/overview');
   await expect(page.getByText('More requests may wait than Aegis lists')).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText(
+    'At least 2 things need a person',
+  );
   await expect(page.getByText('No request waits for a reviewer.')).toHaveCount(0);
 });
 
@@ -569,4 +572,87 @@ test('shows the whole target at 400 percent', async ({ page }) => {
     const bar = await page.locator('.decision-bar').boundingBox();
     expect(bar?.height).toBeLessThan(height / 2);
   }
+});
+
+test('says which of the two lists is not current', async ({ page, expected }) => {
+  expected.refusals(503);
+  await open(page, 'demo-reviewer', '/approvals');
+  await expect(page.getByRole('heading', { name: 'Decided and ended reviews' })).toBeVisible();
+  const said = await listen(page);
+  const fail = (state: string) =>
+    page.route(`**/api/v1/approvals?state=${state}`, (route) =>
+      route.fulfill({ json: { reason: 'storage_unavailable' }, status: 503 }),
+    );
+  await fail('decided');
+  await expect
+    .poll(said, { timeout: 15_000 })
+    .toEqual(['Aegis cannot reach its database. The list of ended reviews is not current.']);
+  await fail('open');
+  const both = async () => (await said()).join(' ');
+  await expect
+    .poll(both, { timeout: 15_000 })
+    .toContain('The list of open reviews is not current.');
+  await page.unroute('**/api/v1/approvals?state=open');
+  await expect
+    .poll(both, { timeout: 15_000 })
+    .toContain('The list of open reviews is current again.');
+  expect(await both()).not.toContain('ended reviews is current again');
+  await page.unroute('**/api/v1/approvals?state=decided');
+  await expect
+    .poll(both, { timeout: 15_000 })
+    .toContain('The list of ended reviews is current again.');
+});
+
+test('keeps the keyboard when the next review or a decided one goes away', async ({ page }) => {
+  await open(page, 'demo-reviewer', review('approved'));
+  for (const name of ['pending-hostile', 'pending']) {
+    await world(page, '/approval/decide', { name, vote: 'reject' });
+  }
+  const link = page.getByRole('link', { name: /^Next review/ });
+  await expect(link).toContainText('INC-2051');
+  await link.focus();
+  await world(page, '/approval/decide', { name: 'pending-soon', vote: 'reject' });
+  await expect(link).toHaveCount(0, { timeout: 10_000 });
+  await expect(page.getByRole('heading', { level: 1 })).toBeFocused();
+
+  await page.goto('/approvals');
+  const row = page.locator('.decided').getByRole('link', { name: /INC-2039/ });
+  await row.focus();
+  await world(page, '/approval/use', { name: 'approved' });
+  await expect(page.locator('.decided tr').filter({ hasText: 'INC-2039' })).toContainText(
+    'Approval used',
+    { timeout: 15_000 },
+  );
+  await expect(page.locator('.decided :focus')).toHaveCount(1);
+});
+
+test('does not say that nothing waits when the list was cut', async ({ page }) => {
+  await open(page, 'demo-reviewer', '/approvals');
+  const answer = await page.request.get('/api/v1/approvals?state=open');
+  const { items } = (await answer.json()) as { items: object[] };
+  const full = Array.from({ length: 100 }, (_, index) => ({
+    ...items[0],
+    id: `00000000-0000-4000-8000-${String(index).padStart(12, '0')}`,
+    can_vote: false,
+    cannot_vote_reason: 'owner_cannot_review',
+  }));
+  await page.route('**/api/v1/approvals?state=open', (route) =>
+    route.fulfill({ json: { items: full } }),
+  );
+  await page.goto(review('approved'));
+  await expect(page.getByText(/^None of the 100 listed requests/)).toBeVisible();
+  await expect(page.getByText('No other request waits for your decision.')).toHaveCount(0);
+  await page.getByRole('link', { name: 'See the queue' }).click();
+  await expect(page).toHaveURL('/approvals');
+});
+
+test('names the columns for a screen reader on a phone too', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await open(page, 'demo-reviewer', '/approvals');
+  await expect(page.getByRole('columnheader', { name: 'Destination' })).toHaveCount(1);
+  await expect(page.getByRole('columnheader', { name: 'Decided by' })).toHaveCount(1);
+  const first = page.locator('.open-queue tbody tr').first();
+  await expect(first.locator('.cell-owner')).toHaveText('owned by ticket-team');
+  await expect(first.locator('.cell-target')).toHaveText('at Lab ticket service');
+  await expect(first.getByText('owned by')).toBeVisible();
 });

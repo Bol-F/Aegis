@@ -1,4 +1,5 @@
 import type { CredentialReference, Integration, McpProfile } from '../../api/types.ts';
+import { CHECK_MS } from '../../check.ts';
 import { CopyButton } from '../../components/CopyButton.tsx';
 import { Fact, Facts } from '../../components/Facts.tsx';
 import { LoadError, Loading, Notice, StaleNotice } from '../../components/Notice.tsx';
@@ -10,7 +11,11 @@ import { useApi, useMe } from '../../session.tsx';
 
 export function IntegrationsScreen() {
   const api = useApi();
-  const integrations = useResource('integrations', (read) => api.integrations(read));
+  const integrations = useResource(
+    'integrations',
+    (read) => api.integrations(read),
+    () => CHECK_MS,
+  );
   return (
     <Page
       documentTitle="Integrations"
@@ -22,10 +27,7 @@ export function IntegrationsScreen() {
         </p>
       }
     >
-      <StaleNotice
-        error={integrations.data ? integrations.error : null}
-        loadedAt={integrations.loadedAt}
-      />
+      <StaleNotice of={integrations} />
       {integrations.data ? (
         integrations.data.length === 0 ? (
           <Notice title="No integration is set up">

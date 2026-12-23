@@ -1,18 +1,21 @@
-import { useRef, useState, type RefObject, type SubmitEvent } from 'react';
+import { useId, useRef, useState, type RefObject, type SubmitEvent } from 'react';
+import { flushSync } from 'react-dom';
 import { isUncertain, statusOf } from '../../api/errors.ts';
 import type { CallDetail, ReconcileEffect } from '../../api/types.ts';
 import { useCheck } from '../../check.ts';
 import { Button } from '../../components/Button.tsx';
+import { CopyButton } from '../../components/CopyButton.tsx';
 import { Dialog } from '../../components/Dialog.tsx';
 import { Fact, Facts } from '../../components/Facts.tsx';
 import { InputField } from '../../components/Field.tsx';
+import { focusFirstError } from '../../components/focus.ts';
 import { ActionError, Notice } from '../../components/Notice.tsx';
 import { OutcomeGlyph } from '../../components/Outcome.tsx';
 import { Section } from '../../components/Page.tsx';
-import { Code, ShortId, Text } from '../../components/Text.tsx';
+import { Code, Text } from '../../components/Text.tsx';
 import type { OutcomeForm } from '../../labels.ts';
 import { useOwnChanges } from '../../ownChanges.ts';
-import { useApi } from '../../session.tsx';
+import { useApi, useMe } from '../../session.tsx';
 
 const RECEIPT = /^[A-Za-z0-9][A-Za-z0-9._:-]{2,127}$/;
 
@@ -31,13 +34,22 @@ const choices: { effect: ReconcileEffect; form: OutcomeForm; label: string; reco
   },
 ];
 
+/** What this person sent, although Aegis did not confirm it. */
+export interface OwnAttempt {
+  effect: ReconcileEffect;
+  receipt: string;
+  lost: boolean;
+}
+
 interface ReconcileFormProps {
   call: CallDetail;
   onChanged: (call: CallDetail) => void;
+  /** The call is settled, but not by an answer to this form. */
+  onSettled: (attempt: OwnAttempt) => void;
 }
 
 /** Records what a receipt shows. Nothing here can send the request again. */
-export function ReconcileForm({ call, onChanged }: ReconcileFormProps) {
+export function ReconcileForm({ call, onChanged, onSettled }: ReconcileFormProps) {
   const api = useApi();
   const own = useOwnChanges();
   const integrations = useCheck(
@@ -54,15 +66,21 @@ export function ReconcileForm({ call, onChanged }: ReconcileFormProps) {
   const [failure, setFailure] = useState<unknown>(null);
   const [lost, setLost] = useState<'still unknown' | 'not checked' | null>(null);
   const opener = useRef<HTMLButtonElement>(null);
+  const missingId = useId();
 
   const receiptOk = RECEIPT.test(receipt);
   const choice = choices.find((each) => each.effect === effect);
   const target = integrations.data?.find((each) => each.id === call.integration_id)?.target_label;
 
-  function submit(event: SubmitEvent) {
+  function submit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
-    setTried(true);
-    if (effect === null || !receiptOk) return;
+    if (effect === null || !receiptOk) {
+      flushSync(() => {
+        setTried(true);
+      });
+      focusFirstError(event.currentTarget);
+      return;
+    }
     setFailure(null);
     setLost(null);
     setAsking(true);
@@ -77,14 +95,19 @@ export function ReconcileForm({ call, onChanged }: ReconcileFormProps) {
     } catch (error) {
       if (isUncertain(error) || statusOf(error) === 409) {
         // The record may have been written. Look before offering the form again.
-        let checked = false;
+        let now: CallDetail | null = null;
         try {
-          onChanged(await api.call(call.call_id));
-          checked = true;
+          now = await api.call(call.call_id);
         } catch {
           // Keep the form values. The next check decides.
         }
-        if (isUncertain(error)) setLost(checked ? 'still unknown' : 'not checked');
+        if (now !== null) {
+          if (now.reconciliation !== null) {
+            onSettled({ effect, receipt, lost: isUncertain(error) });
+          }
+          onChanged(now);
+        }
+        if (isUncertain(error)) setLost(now === null ? 'not checked' : 'still unknown');
       }
       setFailure(error);
     } finally {
@@ -98,17 +121,23 @@ export function ReconcileForm({ call, onChanged }: ReconcileFormProps) {
       <div className="reconcile-how">
         <p>
           Find the receipt of this call {target === undefined ? 'at the target' : 'at '}
-          {target === undefined ? null : <Text>{target}</Text>}. Its key there is the call ID{' '}
-          <ShortId id={call.call_id} />, in full under “Recorded facts”. Recording the outcome sends
-          nothing to the target.
+          {target === undefined ? null : <Text>{target}</Text>}. Its key there is this call ID:
+        </p>
+        <p className="reconcile-key">
+          <Code>{call.call_id}</Code>
+          <CopyButton value={call.call_id} label="Copy the key" />
         </p>
         <p className="muted">
-          No receipt? Leave this open. Aegis keeps new changes to <Text>{call.resource}</Text>{' '}
-          blocked.
+          No receipt? Ask the person who runs the target, and leave this open. Until then Aegis
+          blocks new changes to <Text>{call.resource}</Text>. Recording the outcome sends nothing to
+          the target.
         </p>
       </div>
       <form className="reconcile" onSubmit={submit} noValidate>
-        <fieldset data-invalid={tried && effect === null ? true : undefined}>
+        <fieldset
+          data-invalid={tried && effect === null ? true : undefined}
+          aria-describedby={tried && effect === null ? missingId : undefined}
+        >
           <legend>What does the receipt show?</legend>
           <div className="choices">
             {choices.map((each) => (
@@ -127,7 +156,9 @@ export function ReconcileForm({ call, onChanged }: ReconcileFormProps) {
             ))}
           </div>
           {tried && effect === null ? (
-            <p className="field-error">Choose what the receipt shows.</p>
+            <p className="field-error" id={missingId}>
+              Choose what the receipt shows.
+            </p>
           ) : null}
         </fieldset>
         <InputField
@@ -174,6 +205,48 @@ export function ReconcileForm({ call, onChanged }: ReconcileFormProps) {
         />
       ) : null}
     </Section>
+  );
+}
+
+/** What became of a record that Aegis refused, or whose answer was lost. */
+export function OwnRecord({
+  attempt,
+  stored,
+}: {
+  attempt: OwnAttempt;
+  stored: NonNullable<CallDetail['reconciliation']>;
+}) {
+  const me = useMe();
+  const mine =
+    stored.by === me.display_name &&
+    stored.effect === attempt.effect &&
+    stored.receipt_ref === attempt.receipt;
+  if (mine) {
+    return (
+      <Notice
+        title={
+          attempt.lost
+            ? 'The answer was lost, but your record is stored'
+            : 'This record was stored already'
+        }
+        role="alert"
+      >
+        <p>Nothing is left to do for this call.</p>
+      </Notice>
+    );
+  }
+  const choice = choices.find((each) => each.effect === attempt.effect);
+  return (
+    <Notice tone="warn" title="Someone recorded the outcome first" role="alert">
+      <p>
+        This is the record of <Text>{stored.by}</Text>. Your record was not stored: {choice?.label},
+        receipt <Code>{attempt.receipt}</Code>.
+      </p>
+      <p>
+        If the two do not agree, talk to that person. Nobody can change a recorded outcome in this
+        console.
+      </p>
+    </Notice>
   );
 }
 

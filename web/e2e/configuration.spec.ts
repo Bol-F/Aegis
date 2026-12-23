@@ -1,6 +1,6 @@
 import type { Page, Request, Route } from '@playwright/test';
 import type { Health, PolicyDocument, PolicyPreview } from '../src/api/types.ts';
-import { agent, comeBack, expect, hideServerTime, open, test, world } from './support.ts';
+import { agent, comeBack, expect, hideServerTime, listen, open, test, world } from './support.ts';
 
 test('registers an agent and shows its token once', async ({ page, expected }) => {
   expected.refusals(409);
@@ -531,4 +531,160 @@ test('keeps a policy with 100 rules readable', async ({ page }) => {
   await expect(page.locator('.rule-changes')).toBeHidden();
   await page.getByText('Show all 106 changes').click();
   await expect(page.locator('.rule-changes > li')).toHaveCount(106);
+});
+
+test('admits that it could not check a publication after a lost answer', async ({
+  page,
+  expected,
+}) => {
+  expected.lostRequests();
+  await open(page, 'demo-operator', '/policies/p4?mode=edit');
+  await page.getByLabel('Reason code').first().fill('not_this_agent');
+  await page.getByRole('button', { name: 'Preview changes' }).click();
+  // The server compares decisions. The agent still gets another reason.
+  await expect(page.getByText('Every agent gets the same decision as before.')).toBeVisible();
+  await expect(page.getByText(/changed reason code may still change/)).toBeVisible();
+  await page.getByRole('button', { name: 'Publish' }).click();
+  await page.route('**/api/v1/policies/active', (route) => route.abort());
+  await page.route('**/api/v1/policies', async (route) => {
+    await route.fetch();
+    await route.abort();
+  });
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toContainText('No agent gets a different decision than before.');
+  await dialog.getByRole('button', { name: 'Publish' }).click();
+  const notice = page.getByRole('alert').filter({ hasText: 'The answer was lost' });
+  await expect(notice).toContainText('may be active now, and that could not be checked');
+  await expect(notice).not.toContainText('does not show');
+});
+
+test('says what it knows after the answer to a change was lost', async ({ page, expected }) => {
+  expected.lostRequests();
+  await open(page, 'demo-operator', agent('report-bot'));
+  const dialog = page.getByRole('dialog');
+  const loseAnswer = () =>
+    page.route('**/api/v1/agents/*', async (route) => {
+      if (route.request().method() === 'PATCH') await route.fetch();
+      await route.abort();
+    });
+  // The change arrived, and nothing answers after it.
+  await loseAnswer();
+  await page.getByRole('button', { name: 'Disable agent' }).click();
+  await dialog.getByRole('button', { name: 'Disable agent' }).click();
+  await expect(dialog.getByRole('alert')).toContainText('that could not be checked');
+  await expect(dialog).not.toContainText('The page now shows');
+
+  // Aegis answers again. The same press finds that the change was made.
+  await page.unroute('**/api/v1/agents/*');
+  expected.refusals(412);
+  const said = await listen(page);
+  await dialog.getByRole('button', { name: 'Disable agent' }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Enable agent' })).toBeVisible();
+  await expect.poll(async () => (await said()).join(' ')).toContain('Agent disabled.');
+});
+
+test('finds out that a change was made although its answer was lost', async ({
+  page,
+  expected,
+}) => {
+  expected.lostRequests();
+  await open(page, 'demo-operator', agent('report-bot'));
+  await page.route('**/api/v1/agents/*', async (route) => {
+    if (route.request().method() !== 'PATCH') return route.continue();
+    await route.fetch();
+    await route.abort();
+  });
+  await page.getByRole('button', { name: 'Change owner' }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByLabel('Owner').selectOption({ label: 'ticket-team' });
+  await dialog.getByRole('button', { name: 'Change owner' }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.locator('.page-lead')).toContainText('owned by ticket-team');
+});
+
+test('asks the same question while the page behind it changes', async ({ page }) => {
+  await open(page, 'demo-operator', agent('report-bot'));
+  await page.getByRole('button', { name: 'Disable agent' }).click();
+  await world(page, '/agent/status', { name: 'report-bot', status: 'disabled' });
+  await expect(page.locator('.page-lead')).toContainText('Disabled', { timeout: 15_000 });
+  await expect(page.getByRole('dialog')).toContainText('Disable this agent?');
+});
+
+test('follows what other operators change', async ({ page }) => {
+  await open(page, 'demo-analyst', '/policies/p4');
+  await expect(page.getByText('Active now.')).toBeVisible();
+  const visit = async (path: string) => {
+    const other = await page.context().newPage();
+    await other.goto(path);
+    await expect(other.getByRole('main')).toBeVisible();
+    await expect(other.locator('.loading')).toHaveCount(0);
+    return other;
+  };
+  const [one, policies, agents] = await Promise.all([
+    visit(agent('report-bot')),
+    visit('/policies'),
+    visit('/agents'),
+  ]);
+  await expect(one.locator('.page-lead')).toContainText('Active');
+  await world(page, '/policy/publish');
+  await world(page, '/agent/status', { name: 'report-bot', status: 'disabled' });
+  const soon = { timeout: 15_000 };
+  await expect(page.getByText('Replaced by a later revision.')).toBeVisible(soon);
+  await expect(one.locator('.page-lead')).toContainText('Disabled', soon);
+  await expect(policies.getByRole('link', { name: 'p5' })).toBeVisible(soon);
+  const row = agents.locator('tbody tr').filter({ hasText: 'report-bot' });
+  await expect(row).toContainText('Disabled', soon);
+});
+
+test('calls only p1 the first revision', async ({ page }) => {
+  await open(page, 'demo-analyst', '/policies');
+  await expect(page.getByText(/^Every published revision/)).toBeVisible();
+  await world(page, '/policy/publish', { count: 110 });
+  await page.goto('/policies');
+  await expect(page.getByText(/^The newest 100 revisions/)).toBeVisible();
+  await expect(page.getByText(/^Every published revision/)).toHaveCount(0);
+  // Older than the list, and the oldest one in it.
+  for (const [revision, before] of [
+    ['p10', 'p9'],
+    ['p15', 'p14'],
+  ] as const) {
+    await page.goto(`/policies/${revision}`);
+    await expect(page.getByRole('heading', { name: `Changes from ${before}` })).toBeVisible();
+    await expect(page.getByText('This is the first revision')).toHaveCount(0);
+  }
+  await page.goto('/policies/p1');
+  await expect(page.getByText('This is the first revision')).toBeVisible();
+});
+
+test('does not call Aegis unreachable when it answers with an error', async ({
+  page,
+  expected,
+}) => {
+  expected.refusals(503);
+  await open(page, 'demo-operator', '/health');
+  await page.route('**/api/v1/health', (route) =>
+    route.fulfill({ json: { reason: 'storage_unavailable' }, status: 503 }),
+  );
+  const fact = page.locator('.fact').filter({ hasText: /^Connection/ });
+  await expect(fact).toContainText('Aegis answers, but', { timeout: 10_000 });
+  await expect(fact).not.toContainText('Unreachable');
+});
+
+test('leads to the field that keeps an agent from being registered', async ({ page, expected }) => {
+  expected.refusals(409);
+  await open(page, 'demo-operator', '/agents');
+  await page.getByRole('button', { name: 'Register agent' }).click();
+  const dialog = page.getByRole('dialog');
+  const register = dialog.getByRole('button', { name: 'Register agent' });
+  await register.focus();
+  await page.keyboard.press('Enter');
+  await expect(dialog.getByLabel('Name')).toBeFocused();
+  await dialog.getByLabel('Name').fill('triage-bot');
+  await register.click();
+  await expect(dialog.getByLabel('Owner')).toBeFocused();
+  await dialog.getByLabel('Owner').selectOption({ label: 'ticket-team' });
+  await dialog.getByLabel('Name').press('Enter');
+  await expect(dialog.getByText('That name is in use. Choose another.')).toBeVisible();
+  await expect(dialog.getByLabel('Name')).toBeFocused();
 });

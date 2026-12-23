@@ -1,4 +1,4 @@
-import { agent, call, expect, listen, movePointer, open, record, test, world } from './support.ts';
+import { call, expect, listen, movePointer, open, record, test, world } from './support.ts';
 
 const link = 'nav[aria-label="Main"] a[href="/approvals"]';
 
@@ -55,7 +55,8 @@ test('admits that it does not know the number', async ({ page, expected }) => {
 
 test('never counts its own timer as a person', async ({ page }) => {
   const sent = record(page);
-  await open(page, 'demo-operator', agent('triage-bot'));
+  // A list of calls that ended has no timer of its own.
+  await open(page, 'demo-operator', '/calls?state=denied');
   const asked = () => sent.filter((each) => each.path.startsWith('/approvals'));
   await expect.poll(() => asked().length, { timeout: 20_000 }).toBeGreaterThan(2);
   // Only the first question comes from opening the page.

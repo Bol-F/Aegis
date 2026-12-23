@@ -1,8 +1,10 @@
 import { useEffect, useState, type SubmitEvent } from 'react';
+import { flushSync } from 'react-dom';
 import { reasonOf } from '../../api/errors.ts';
 import type { SessionInfo } from '../../api/types.ts';
 import { Button } from '../../components/Button.tsx';
 import { InputField } from '../../components/Field.tsx';
+import { focusFirstError } from '../../components/focus.ts';
 import { ActionError, LoadError, Loading, Notice } from '../../components/Notice.tsx';
 import { lookup } from '../../lookup.ts';
 import { rememberReturnPath } from '../../returnPath.ts';
@@ -179,18 +181,27 @@ function TokenForm({ primary }: { primary: boolean }) {
   const [failure, setFailure] = useState<unknown>(null);
   const wrong = reasonOf(failure) === 'unauthenticated';
 
-  async function submit(event: SubmitEvent) {
+  async function submit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
+    const form = event.currentTarget;
     const value = token.trim();
-    setMissing(value === '');
-    if (value === '') return;
+    if (value === '') {
+      flushSync(() => {
+        setMissing(true);
+      });
+      focusFirstError(form);
+      return;
+    }
     setBusy(true);
     setFailure(null);
     try {
       await signIn(value);
     } catch (error) {
-      setFailure(error);
-      setBusy(false);
+      flushSync(() => {
+        setFailure(error);
+        setBusy(false);
+      });
+      focusFirstError(form);
     }
   }
 

@@ -43,6 +43,11 @@ function Masthead({ me, current }: { me: Me; current: ShellProps['current'] }) {
   const close = () => {
     setOpen(false);
   };
+  const choose = () => {
+    // The menu hides the link that was pressed. A new page moves the focus again.
+    if (open) document.querySelector<HTMLElement>('h1')?.focus();
+    close();
+  };
   return (
     <header className="masthead" data-open={open}>
       <div className="masthead-name">
@@ -75,7 +80,7 @@ function Masthead({ me, current }: { me: Me; current: ShellProps['current'] }) {
                   <Link
                     to={item.path}
                     aria-current={item.route === current ? 'page' : undefined}
-                    onClick={close}
+                    onClick={choose}
                   >
                     {item.label}
                     {item.route === 'approvals' ? <ReviewCount /> : null}

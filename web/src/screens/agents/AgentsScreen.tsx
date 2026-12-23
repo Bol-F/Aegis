@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react';
 import type { Agent } from '../../api/types.ts';
+import { CHECK_MS } from '../../check.ts';
 import { Button } from '../../components/Button.tsx';
 import { LoadError, Loading, Notice, StaleNotice } from '../../components/Notice.tsx';
 import { Page } from '../../components/Page.tsx';
@@ -17,7 +18,11 @@ import { RegisterAgent } from './RegisterAgent.tsx';
 export function AgentsScreen() {
   const api = useApi();
   const me = useMe();
-  const agents = useResource('agents', (read) => api.agents(read));
+  const agents = useResource(
+    'agents',
+    (read) => api.agents(read),
+    () => CHECK_MS,
+  );
   const [registering, setRegistering] = useState(false);
   const opener = useRef<HTMLButtonElement>(null);
   const operator = me.roles.includes('operator');
@@ -48,7 +53,7 @@ export function AgentsScreen() {
         ) : null
       }
     >
-      <StaleNotice error={agents.data ? agents.error : null} loadedAt={agents.loadedAt} />
+      <StaleNotice of={agents} />
       {agents.data ? (
         agents.data.length === 0 ? (
           <Notice title={everyone ? 'No agent is registered' : 'You do not own an agent'}>
@@ -75,7 +80,7 @@ export function AgentsScreen() {
       {registering ? (
         <RegisterAgent
           returnFocus={opener}
-          onChanged={() => void agents.refresh()}
+          onChanged={() => void agents.reread()}
           onClose={() => {
             setRegistering(false);
           }}

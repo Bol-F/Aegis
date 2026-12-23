@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import type { Policy, PolicyLabels, PolicyRule } from '../../api/types.ts';
+import { CHECK_MS } from '../../check.ts';
 import { Decision } from '../../components/Decision.tsx';
 import { Fact, Facts } from '../../components/Facts.tsx';
 import { InputField, SelectField } from '../../components/Field.tsx';
@@ -22,8 +23,14 @@ export function PolicyScreen({ revision }: { revision: string }) {
   const me = useMe();
   const { search } = useLocation();
   const mode = editorMode(search);
-  const policy = useResource(`policy:${revision}`, (read) => api.policy(revision, read));
   const operator = me.roles.includes('operator');
+  const editing = operator && mode !== null;
+  // The rules never change, but another revision can become the active one.
+  const policy = useResource(
+    `policy:${revision}`,
+    (read) => api.policy(revision, read),
+    () => (editing ? null : CHECK_MS),
+  );
   const back = <BackLink fallback={paths.policies()} />;
   const documentTitle = `Policy ${revision}`;
 
@@ -47,7 +54,7 @@ export function PolicyScreen({ revision }: { revision: string }) {
     );
   }
 
-  if (operator && mode !== null) {
+  if (editing) {
     return <PolicyEditor key={mode} base={policy.data} intent={mode} />;
   }
 
@@ -85,7 +92,7 @@ export function PolicyScreen({ revision }: { revision: string }) {
         ) : null
       }
     >
-      <StaleNotice error={policy.error} loadedAt={policy.loadedAt} />
+      <StaleNotice of={policy} />
       <DraftNotice revision={data.revision} />
       <Section title="Rules">
         <p className="muted">
@@ -225,14 +232,24 @@ function RuleTable({ rules, labels }: { rules: PolicyRule[]; labels: PolicyLabel
   );
 }
 
+/** Aegis numbers the revisions from p1 on. `null` if there is none before. */
+function revisionBefore(revision: string): string | null {
+  const number = Number(/^p([1-9]\d*)$/.exec(revision)?.[1] ?? '1');
+  return number > 1 ? `p${String(number - 1)}` : null;
+}
+
 /** Compares with the previous revision, or with another one that the address names. */
 function Comparison({ policy }: { policy: Policy }) {
   const api = useApi();
   const { search } = useLocation();
-  const list = useResource('policies', (read) => api.policies(read));
+  const list = useResource(
+    'policies',
+    (read) => api.policies(read),
+    () => CHECK_MS,
+  );
   const items = list.data?.items ?? [];
-  const position = items.findIndex((item) => item.revision === policy.revision);
-  const previous = position === -1 ? undefined : items[position + 1]?.revision;
+  // The list is cut, so the one before may exist without being in it.
+  const previous = revisionBefore(policy.revision);
   const requested = new URLSearchParams(search).get('compare');
   const other = items.some((item) => item.revision === requested) ? requested : previous;
 
@@ -272,6 +289,9 @@ function Comparison({ policy }: { policy: Policy }) {
               );
             }}
           >
+            {items.some((item) => item.revision === other) ? null : (
+              <option value={other}>{visible(other)}</option>
+            )}
             {items
               .filter((item) => item.revision !== policy.revision)
               .map((item) => (

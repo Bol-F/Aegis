@@ -35,7 +35,7 @@ export const connection = {
 };
 
 /** Longer than any poll and its timeout, so a page that polls never crosses it. */
-const RECENT_MS = 16_000;
+export const RECENT_MS = 16_000;
 
 /** One answer says nothing about the time after it, so its age decides. */
 export function connectionState(

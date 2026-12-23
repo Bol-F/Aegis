@@ -1,6 +1,8 @@
 import { useState, type SubmitEvent } from 'react';
+import { flushSync } from 'react-dom';
 import { Button } from '../../components/Button.tsx';
 import { InputField, SelectField } from '../../components/Field.tsx';
+import { focusFirstError, useLeavingFocus } from '../../components/focus.ts';
 import { visible } from '../../components/visible.ts';
 import { useResource } from '../../resource.ts';
 import { Link } from '../../router.tsx';
@@ -108,10 +110,32 @@ export function FilterBar({ id, filters, rows, onChange }: FilterBarProps) {
         <option value="custom">Choose times</option>
       </SelectField>
       {filters.range === 'custom' ? <CustomRange filters={filters} onChange={onChange} /> : null}
+      {agents.error || integrations.error ? (
+        <NotListed
+          what={[agents.error ? 'agent' : null, integrations.error ? 'tool' : null]
+            .filter((each) => each !== null)
+            .join(' and ')}
+          onRetry={() => {
+            if (agents.error) void agents.refresh();
+            if (integrations.error) void integrations.refresh();
+          }}
+        />
+      ) : null}
       <p className="filters-note muted">
         Events say what happened, and when. To see which calls are in one state now, use{' '}
         <Link to={paths.calls('unknown')}>calls by state</Link>.
       </p>
+    </div>
+  );
+}
+
+/** Without the lists only the names in the loaded events are offered. */
+function NotListed({ what, onRetry }: { what: string; onRetry: () => void }) {
+  const region = useLeavingFocus<HTMLDivElement>();
+  return (
+    <div className="filters-note filters-failed" ref={region}>
+      <p role="alert">Not every {what} could be listed. The choices come from the loaded events.</p>
+      <Button onClick={onRetry}>Try again</Button>
     </div>
   );
 }
@@ -128,11 +152,14 @@ function CallSearch({ value, onSearch }: { value: string; onSearch: (id: string)
     setError(null);
   }
 
-  function submit(event: SubmitEvent) {
+  function submit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
     const id = text.trim().toLowerCase();
     if (id !== '' && !isCallId(id)) {
-      setError('Enter the full call ID. Short IDs are only for display.');
+      flushSync(() => {
+        setError('Enter the full call ID. Short IDs are only for display.');
+      });
+      focusFirstError(event.currentTarget);
       return;
     }
     setError(null);
@@ -171,16 +198,21 @@ function CustomRange({ filters, onChange }: Pick<FilterBarProps, 'filters' | 'on
     setError(null);
   }
 
-  function submit(event: SubmitEvent) {
+  function submit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
     const start = from === '' ? '' : fieldToUtc(from);
     const end = to === '' ? '' : fieldToUtc(to);
-    if (start === null || end === null) {
-      setError('Enter a complete date and time.');
-      return;
-    }
-    if (start !== '' && end !== '' && start >= end) {
-      setError('The end must be later than the start.');
+    const problem =
+      start === null || end === null
+        ? 'Enter a complete date and time.'
+        : start !== '' && end !== '' && start >= end
+          ? 'The end must be later than the start.'
+          : null;
+    if (start === null || end === null || problem !== null) {
+      flushSync(() => {
+        setError(problem);
+      });
+      focusFirstError(event.currentTarget);
       return;
     }
     setError(null);

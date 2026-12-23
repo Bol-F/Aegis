@@ -7,10 +7,11 @@ import {
   useSyncExternalStore,
   type RefObject,
 } from 'react';
+import { flushSync } from 'react-dom';
 import { useCheck } from '../../check.ts';
 import { useAnnounce, useAnnounceChange } from '../../components/Announcer.tsx';
 import { Button } from '../../components/Button.tsx';
-import { useFocusRescue } from '../../components/focus.ts';
+import { useFocusRescue, useLeavingFocus } from '../../components/focus.ts';
 import { LoadError, Loading, Notice } from '../../components/Notice.tsx';
 import { Page } from '../../components/Page.tsx';
 import { describeError, isUnavailable } from '../../api/errors.ts';
@@ -73,6 +74,8 @@ export function EventsScreen() {
   const filtered = hasFilters(filters);
   const ready = feed.phase === 'ready';
   const finished = ready && feed.nextBeforeSeq === null;
+  // What waits behind its button may be the first event, or the only match.
+  const waiting = feed.waiting.size > 0;
   // Setting Aegis up leaves records of its own, so an empty table is not the test.
   // An agent whose request was refused before a decision did ask.
   const unused =
@@ -85,11 +88,13 @@ export function EventsScreen() {
   // Without this a search that finds nothing looks as if it did nothing. The text
   // must not depend on the rows, or a match that a poll brings would repeat it.
   useAnnounceChange(
-    searched !== null
-      ? `The search found nothing down to sequence ${searched}.`
-      : finished && filtered && rows.length === 0
-        ? 'No matching events.'
-        : '',
+    waiting
+      ? ''
+      : searched !== null
+        ? `The search found nothing down to sequence ${searched}.`
+        : finished && filtered && rows.length === 0
+          ? 'No matching events.'
+          : '',
   );
 
   function apply(next: Filters) {
@@ -103,8 +108,13 @@ export function EventsScreen() {
   }
 
   function showWaiting() {
-    store.dispatch({ type: 'show-waiting' });
+    // The button goes away, so focus moves on to what it showed.
+    flushSync(() => {
+      store.dispatch({ type: 'show-waiting' });
+    });
     window.scrollTo(0, 0);
+    const first = table.current?.querySelector<HTMLElement>('tbody a[href]');
+    (first ?? document.querySelector<HTMLElement>('h1'))?.focus({ preventScroll: true });
   }
 
   const verification = health.data?.evidence.verification;
@@ -133,7 +143,6 @@ export function EventsScreen() {
             Filter
           </Button>
           <Button
-            aria-pressed={feed.paused}
             onClick={() => {
               store.dispatch({ type: feed.paused ? 'resume' : 'pause' });
             }}
@@ -149,8 +158,8 @@ export function EventsScreen() {
         <ActiveFilters filters={filters} onChange={remove} />
         <Tally feed={feed} rows={rows} since={since} today={today} />
       </div>
-      <Connection feed={feed} />
-      {feed.waiting.size > 0 ? (
+      <Connection key={feedKey} feed={feed} />
+      {waiting ? (
         <div className="feed-waiting">
           <Button tone="primary" onClick={showWaiting}>
             Show {feed.waiting.size} new {feed.waiting.size === 1 ? 'event' : 'events'}
@@ -167,7 +176,7 @@ export function EventsScreen() {
             }}
           />
         ) : null}
-        {unused || (ready && rows.length === 0) ? (
+        {!waiting && (unused || (ready && rows.length === 0)) ? (
           <EmptyFeed
             filtered={filtered}
             searched={searched}
@@ -232,7 +241,8 @@ function Connection({ feed }: { feed: FeedState }) {
   const announce = useAnnounce();
   const now = useNow();
   const { clockOffset } = useConnection();
-  const broken = feed.phase === 'ready' && Boolean(feed.error);
+  const ready = feed.phase === 'ready';
+  const broken = ready && Boolean(feed.error);
   // A refusal is an answer, so the connection itself works.
   const problem = !broken
     ? null
@@ -244,9 +254,9 @@ function Connection({ feed }: { feed: FeedState }) {
 
   useEffect(() => {
     if (problem !== null) announce(`${problem}. The rows are frozen.`);
-    else if (wasBroken.current) announce('Updates work again.');
+    else if (wasBroken.current && ready) announce('Updates work again.');
     wasBroken.current = problem !== null;
-  }, [announce, problem]);
+  }, [announce, problem, ready]);
 
   // Announced once, not on every poll that brings more.
   useEffect(() => {
@@ -285,12 +295,7 @@ function EmptyFeed({ filtered, searched, end, onReset }: EmptyFeedProps) {
     );
   }
   if (filtered) {
-    return (
-      <Notice title="No events match these filters" ref={end}>
-        <p>Widen the time range, or remove a filter.</p>
-        <Button onClick={onReset}>Reset filters</Button>
-      </Notice>
-    );
+    return <NoMatch end={end} onReset={onReset} />;
   }
   const all = seesAllAgents(me);
   return (
@@ -313,6 +318,19 @@ function EmptyFeed({ filtered, searched, end, onReset }: EmptyFeedProps) {
         </p>
       ) : null}
     </Notice>
+  );
+}
+
+function NoMatch({ end, onReset }: Pick<EmptyFeedProps, 'end' | 'onReset'>) {
+  // It goes away as soon as a poll brings the first match.
+  const region = useLeavingFocus<HTMLDivElement>();
+  return (
+    <div ref={region}>
+      <Notice title="No events match these filters" ref={end}>
+        <p>Widen the time range, or remove a filter.</p>
+        <Button onClick={onReset}>Reset filters</Button>
+      </Notice>
+    </div>
   );
 }
 

@@ -6,7 +6,7 @@ import { Button } from '../../components/Button.tsx';
 import { Decision } from '../../components/Decision.tsx';
 import { Fact, Facts } from '../../components/Facts.tsx';
 import { SelectField } from '../../components/Field.tsx';
-import { useFocusRescue } from '../../components/focus.ts';
+import { useFocusRescue, useLeavingFocus } from '../../components/focus.ts';
 import { AskedTo } from '../../components/Journey.tsx';
 import { ActionError, LoadError, Loading, Notice, StaleNotice } from '../../components/Notice.tsx';
 import { Outcome } from '../../components/Outcome.tsx';
@@ -29,6 +29,7 @@ import {
 } from '../../labels.ts';
 import { useOwnChanges } from '../../ownChanges.ts';
 import { useResource } from '../../resource.ts';
+import { isCut, OPEN_LIMIT } from '../../reviewCount.ts';
 import { useOpenReviews } from '../../ReviewWatch.tsx';
 import { BackLink, Link } from '../../router.tsx';
 import { canOpen, paths } from '../../routes.ts';
@@ -110,7 +111,7 @@ export function ApprovalScreen({ id }: { id: string }) {
       }
       lead={<ReviewStatus approval={data} />}
     >
-      <StaleNotice error={approval.error} loadedAt={approval.loadedAt} />
+      <StaleNotice of={approval} />
       {data.state === 'pending' ? <DecisionBar approval={data} /> : null}
       <div className="review-columns">
         <ReviewFacts approval={data} />
@@ -481,11 +482,22 @@ function NextReview({ after }: { after: string }) {
   const next = reviews.data.find(
     (each) => each.id !== after && isOpen(each) && toMillis(each.expires_at) > now,
   );
-  if (next === undefined) {
-    return reviews.error ? null : <p>No other request waits for your decision.</p>;
-  }
+  if (next !== undefined) return <NextLink next={next} />;
+  if (reviews.error) return null;
+  return isCut(reviews.data) ? (
+    <p>
+      None of the {OPEN_LIMIT} listed requests waits for your decision. Others may wait behind them.{' '}
+      <Link to={paths.approvals()}>See the queue</Link>
+    </p>
+  ) : (
+    <p>No other request waits for your decision.</p>
+  );
+}
+
+function NextLink({ next }: { next: Approval }) {
+  const region = useLeavingFocus<HTMLParagraphElement>();
   return (
-    <p className="next-review">
+    <p className="next-review" ref={region}>
       <Link className="button" to={paths.approval(next.id)}>
         <span>
           Next review: <AskedTo tool={next.tool} resource={next.resource} />

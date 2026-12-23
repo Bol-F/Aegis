@@ -27,6 +27,7 @@ test('signs in with a reader token and keeps the address that was opened', async
   await page.getByRole('button', { name: 'Sign in with the token' }).click();
   await expect(page.getByText('Aegis does not accept this token.')).toBeVisible();
   await expect(token).toHaveValue('wrong');
+  await expect(token).toBeFocused();
 
   await token.fill('demo-operator');
   await token.press('Enter');
@@ -115,9 +116,12 @@ test('clears everything when the session ends', async ({ page, expected }) => {
   await expect(page.getByText('INC-1042')).toHaveCount(0);
 });
 
-// These pages do not poll, so nothing else would notice that the session ended.
-// demo-p2 has no reviews, whose number every other operator's page asks for.
+// The first two do not poll, and the others ask only every ten seconds, so nothing
+// else would notice at once that the session ended. demo-p2 has no reviews, whose
+// number every other operator's page asks for.
 for (const [name, path, text] of [
+  ['a list of ended calls', '/calls?state=denied', 'INC-1042'],
+  ['the policy editor', '/policies/p4?mode=edit', 'Draft from'],
   ['a finished call', call('denied'), 'INC-1042'],
   ['an agent', agent('triage-bot'), 'triage-bot'],
   ['the policies', '/policies', 'demo-operator'],
@@ -162,7 +166,7 @@ test('counts opening a page as use, and what its timer asks as none', async ({ p
 
 test('clears a page that does not poll soon after the session ended', async ({ page }) => {
   await page.clock.install();
-  await open(page, 'demo-p2', call('denied'));
+  await open(page, 'demo-p2', '/calls?state=denied');
   const sent = record(page);
   await page.clock.fastForward('01:01');
   await expect.poll(() => sent).toEqual([{ path: '/me', background: true }]);
@@ -266,7 +270,7 @@ test('keeps someone signed in who works on a page that does not poll', async ({ 
 test('clears the evidence once the session time is over, without a request', async ({ page }) => {
   await page.clock.install();
   await hideServerTime(page);
-  await open(page, 'demo-p2', call('denied'));
+  await open(page, 'demo-p2', '/calls?state=denied');
   await page.clock.fastForward('07:55:00');
   await expect(page.getByText('INC-1042').first()).toBeVisible();
   let asked = 0;
@@ -518,8 +522,20 @@ test('offers changes only to operators', async ({ page }) => {
   await open(page, 'demo-analyst', '/agents');
   await expect(page.getByRole('button', { name: 'Register agent' })).toHaveCount(0);
   await page.getByRole('link', { name: 'triage-bot' }).click();
+  // Until the agent is loaded, nobody is offered anything.
+  await expect(page.getByRole('heading', { name: 'What the active policy decides' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Rotate credential' })).toHaveCount(0);
   await page.getByRole('link', { name: 'Policies' }).click();
   await expect(page.getByRole('link', { name: 'p4' })).toBeVisible();
   await expect(page.getByText('Draft a new revision')).toHaveCount(0);
+});
+
+test('keeps the keyboard when the menu of a phone leads to the same page', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await open(page, 'demo-operator', '/events');
+  await page.getByRole('button', { name: 'Menu' }).click();
+  await page.getByRole('link', { name: 'Events', exact: true }).focus();
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('link', { name: 'Events', exact: true })).toBeHidden();
+  await expect(page.getByRole('heading', { level: 1 })).toBeFocused();
 });

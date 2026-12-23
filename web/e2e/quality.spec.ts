@@ -1,7 +1,7 @@
 import { readdir, readFile } from 'node:fs/promises';
 import AxeBuilder from '@axe-core/playwright';
 import type { Page } from '@playwright/test';
-import { agent, call, comeBack, expect, open, review, test, world } from './support.ts';
+import { agent, call, comeBack, expect, open, record, review, test, world } from './support.ts';
 
 interface Screen {
   name: string;
@@ -289,6 +289,13 @@ const livePages = [
   '/approvals',
   review('pending'),
   '/health',
+  // Something about these can still change, so they ask less often.
+  call('denied'),
+  '/agents',
+  agent('triage-bot'),
+  '/integrations',
+  '/policies',
+  '/policies/p4',
 ];
 
 const isData = (url: URL) =>
@@ -383,6 +390,29 @@ for (const colorScheme of ['light', 'dark'] as const) {
     });
   });
 }
+
+test('counts no timer of any page as a person', async ({ page }) => {
+  await open(page, 'demo-lead', '/events');
+  await Promise.all(
+    livePages.map(async (path) => {
+      const live = await page.context().newPage();
+      await live.goto(path);
+      await expect(live.getByRole('heading', { level: 1 })).toBeVisible();
+      await expect(live.locator('.loading')).toHaveCount(0);
+      await live.waitForLoadState('networkidle');
+      const sent = record(live);
+      // Longer than the slowest of these timers.
+      await live.waitForTimeout(11_000);
+      // The number of open reviews is asked for on every page.
+      const own = sent.filter((each) => !each.path.startsWith('/approvals?'));
+      if (path !== '/approvals') expect(own.length, path).toBeGreaterThan(0);
+      expect(
+        sent.filter((each) => !each.background),
+        path,
+      ).toEqual([]);
+    }),
+  );
+});
 
 test('axe finds nothing on a narrow screen with the menu open', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
