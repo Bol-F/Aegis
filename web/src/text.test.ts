@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { visible } from './components/visible.ts';
 import { connectionState } from './connection.ts';
 import { eventText, outcomeLabel, reasonText, shortId } from './labels.ts';
-import { age, countdown, fieldToUtc, gap, utcParts, utcToField } from './time.ts';
+import { age, countdown, fieldToUtc, gap, span, utcParts, utcToField } from './time.ts';
 
 describe('time', () => {
   it('shows the digits the server sent', () => {
@@ -21,6 +21,15 @@ describe('time', () => {
     expect(countdown(0)).toBe('00:00');
     expect(countdown(-5000)).toBe('00:00');
     expect(countdown(3_849_000)).toBe('1:04:09');
+    expect([-1, 400, 60_000, 94_200, 720_000, 6_600_000, 7_200_000].map(span)).toEqual([
+      '0 s',
+      '1 s',
+      '1 min',
+      '1 min 35 s',
+      '12 min',
+      '1 h 50 min',
+      '2 h',
+    ]);
   });
 
   it('shortens ages and gaps', () => {

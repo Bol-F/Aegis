@@ -21,8 +21,10 @@ function labels(roles: Role[], features = everything): string[] {
 
 describe('matchRoute', () => {
   it('matches every screen', () => {
+    expect(matchRoute('/overview')).toEqual({ name: 'overview' });
     expect(matchRoute('/events')).toEqual({ name: 'events' });
     expect(matchRoute('/events/')).toEqual({ name: 'events' });
+    expect(matchRoute('/calls')).toEqual({ name: 'calls' });
     expect(matchRoute('/calls/a')).toEqual({ name: 'call', id: 'a' });
     expect(matchRoute('/approvals/a')).toEqual({ name: 'approval', id: 'a' });
     expect(matchRoute('/agents/a')).toEqual({ name: 'agent', id: 'a' });
@@ -33,12 +35,17 @@ describe('matchRoute', () => {
     expect(matchRoute(paths.call('a/b?c'))).toEqual({ name: 'call', id: 'a/b?c' });
   });
 
-  it.each(['/', '/calls', '/events/1', '/nothing', '/calls/a/b', '/calls/%E0%A4%A', '/calls/%'])(
-    'refuses %s',
-    (path) => {
-      expect(matchRoute(path)).toBeNull();
-    },
-  );
+  it.each([
+    '/',
+    '/overview/1',
+    '/events/1',
+    '/nothing',
+    '/calls/a/b',
+    '/calls/%E0%A4%A',
+    '/calls/%',
+  ])('refuses %s', (path) => {
+    expect(matchRoute(path)).toBeNull();
+  });
 
   it.each([
     'javascript:alert(1)/events',
@@ -63,7 +70,7 @@ describe('pageOf', () => {
 
 describe('navigation', () => {
   it('follows the role', () => {
-    const all = ['Events', 'Reviews', 'Agents', 'Integrations', 'Policies', 'Health'];
+    const all = ['Overview', 'Events', 'Reviews', 'Agents', 'Integrations', 'Policies', 'Health'];
     expect(labels(['analyst'])).toEqual(all);
     expect(labels(['operator'])).toEqual(all);
     expect(labels(['reviewer'])).toEqual(['Reviews']);
@@ -80,6 +87,18 @@ describe('navigation', () => {
     const me = { roles: ['reviewer' as const], features: everything };
     expect(canOpen('call', me)).toBe(true);
     expect(canOpen('events', me)).toBe(false);
+    expect(canOpen('calls', me)).toBe(false);
     expect(homePath(me)).toBe('/approvals');
+  });
+
+  it('starts each person where their work is', () => {
+    const home = (roles: Role[], features = everything) => homePath({ roles, features });
+    expect(home(['operator'])).toBe('/overview');
+    expect(home(['analyst'])).toBe('/overview');
+    expect(home(['analyst', 'reviewer'])).toBe('/overview');
+    expect(home(['developer'])).toBe('/events');
+    expect(home([])).toBeNull();
+    // Without the health answer nobody could say that nothing needs a person.
+    expect(home(['operator'], ['events'])).toBe('/events');
   });
 });

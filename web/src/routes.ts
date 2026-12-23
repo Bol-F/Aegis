@@ -1,7 +1,9 @@
-import type { Feature, Me, Role } from './api/types.ts';
+import type { CallState, Feature, Me, Role } from './api/types.ts';
 
 export type Route =
+  | { name: 'overview' }
   | { name: 'events' }
+  | { name: 'calls' }
   | { name: 'call'; id: string }
   | { name: 'approvals' }
   | { name: 'approval'; id: string }
@@ -15,7 +17,9 @@ export type Route =
 export type RouteName = Route['name'];
 
 export const paths = {
+  overview: () => '/overview',
   events: () => '/events',
+  calls: (state: CallState) => `/calls?state=${state}`,
   call: (id: string) => `/calls/${encodeURIComponent(id)}`,
   approvals: () => '/approvals',
   approval: (id: string) => `/approvals/${encodeURIComponent(id)}`,
@@ -43,7 +47,9 @@ export function matchRoute(path: string): Route | null {
   const [section, rawId] = segments;
   if (segments.length === 1) {
     switch (section) {
+      case 'overview':
       case 'events':
+      case 'calls':
       case 'approvals':
       case 'agents':
       case 'integrations':
@@ -94,7 +100,10 @@ function allows(me: Access, feature: Feature, roles: readonly Role[]): boolean {
 /** Decides what to show. The server still decides what may be read or changed. */
 export function canOpen(name: RouteName, me: Access): boolean {
   switch (name) {
+    case 'overview':
+      return canOpen('health', me);
     case 'events':
+    case 'calls':
       return allows(me, 'events', ['analyst', 'operator', 'developer']);
     case 'call':
       // A reviewer reaches one call through its review. The server checks which.
@@ -116,7 +125,7 @@ export function canOpen(name: RouteName, me: Access): boolean {
 }
 
 export interface NavItem {
-  route: 'events' | 'approvals' | 'agents' | 'integrations' | 'policies' | 'health';
+  route: 'overview' | 'events' | 'approvals' | 'agents' | 'integrations' | 'policies' | 'health';
   label: string;
   path: string;
 }
@@ -127,7 +136,13 @@ export interface NavGroup {
 }
 
 const navigation: NavGroup[] = [
-  { label: 'Investigate', items: [{ route: 'events', label: 'Events', path: paths.events() }] },
+  {
+    label: 'Investigate',
+    items: [
+      { route: 'overview', label: 'Overview', path: paths.overview() },
+      { route: 'events', label: 'Events', path: paths.events() },
+    ],
+  },
   {
     label: 'Review',
     items: [{ route: 'approvals', label: 'Reviews', path: paths.approvals() }],
@@ -149,13 +164,14 @@ export function navigationFor(me: Access): NavGroup[] {
     .filter((group) => group.items.length > 0);
 }
 
-/** Where to go after sign-in. A reviewer without the feed starts at the queue. */
+/** Where to go after sign-in: what needs a person, the queue or the own events. */
 export function homePath(me: Access): string | null {
   return navigationFor(me)[0]?.items[0]?.path ?? null;
 }
 
 const parents: Partial<Record<RouteName, NavItem['route']>> = {
   call: 'events',
+  calls: 'events',
   approval: 'approvals',
   agent: 'agents',
   policy: 'policies',

@@ -37,6 +37,9 @@ describe('return path', () => {
     ['/events?range=1h&tool=incident.close', '/events?tool=incident.close&range=1h'],
     ['/policies/p4?mode=edit', '/policies/p4?mode=edit'],
     ['/policies/p4?mode=revert', '/policies/p4?mode=revert'],
+    ['/overview', '/overview'],
+    ['/calls?state=denied&note=text', '/calls?state=denied'],
+    ['/calls?state=constructor', '/calls'],
     // Unknown parameters and free text stay out of the storage.
     ['/events?token=synthetic&decision=maybe&next=//evil.example', '/events'],
     ['/events?agent=a+person+typed+this&tool=<b>', '/events'],

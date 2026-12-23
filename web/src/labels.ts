@@ -1,4 +1,11 @@
-import type { Approval, CallDetail, Verification, Vote, VoteReason } from './api/types.ts';
+import type {
+  Approval,
+  CallDetail,
+  CallState,
+  Verification,
+  Vote,
+  VoteReason,
+} from './api/types.ts';
 
 // Decision and outcome are separate facts. A decision is what Aegis ruled. An
 // outcome is what is known about the target. They never share a word or a form.
@@ -183,16 +190,126 @@ export function outcomeLabel(state: string, reason: string | null): OutcomeLabel
   );
 }
 
+const shortReasons: Record<string, string> = {
+  close_forbidden: 'A rule forbids it',
+  no_grant: 'No rule allows it',
+  agent_inactive: 'The agent is disabled',
+  below_minimum_decision: 'The rule checks too little',
+  approval_mismatch: 'It came back changed',
+  write_unresolved: 'An earlier change is unresolved',
+  too_many_pending: 'Too many open reviews',
+  dispatch_disabled: 'Switched off',
+  dispatch_frozen: 'Dispatch is frozen',
+  awaiting_checkpoint: 'Dispatch waits for the verifier',
+  target_timeout: 'no answer in time',
+  target_unavailable: 'not available',
+  target_rejected: 'refused by the target',
+  target_not_found: 'no such resource',
+  target_conflict: 'the resource had changed',
+  target_response_invalid: 'unusable answer',
+};
+
+/** A reason in a few words, for a row. Rule authors choose some codes themselves. */
+export function shortReason(code: string): string {
+  return shortReasons[code] ?? code;
+}
+
+export interface Journey {
+  outcome: OutcomeLabel;
+  /** Why Aegis holds or ended it, on the inside of the border. */
+  inside: string | null;
+  /** What is known at the target, on the outside. */
+  target: string;
+  /** How that is known, or why it failed. */
+  detail: string | null;
+}
+
+const insideWords: Record<string, string> = {
+  rejected: 'Rejected by a reviewer',
+  expired: 'Time ran out',
+  invalidated: 'Review no longer valid',
+  pending: 'Waits for a reviewer',
+  approved: 'Approved, waits for the agent',
+};
+
+/** One call in one row: how far it got, and what stopped it. */
+export function journeyOf(state: string, reason: string | null): Journey {
+  const outcome = outcomeLabel(state, reason);
+  switch (outcome.form) {
+    case 'stopped':
+      return {
+        outcome,
+        inside:
+          state === 'denied' && reason !== null
+            ? shortReason(reason)
+            : (insideWords[state] ?? outcome.short),
+        target: 'Nothing sent',
+        detail: null,
+      };
+    case 'waiting':
+      return {
+        outcome,
+        inside: insideWords[state] ?? outcome.short,
+        target: 'Nothing sent yet',
+        detail: null,
+      };
+    case 'open':
+      return { outcome, inside: null, target: 'No answer yet', detail: null };
+    case 'failed':
+      return {
+        outcome,
+        inside: null,
+        target: outcome.short,
+        detail:
+          state === 'abandoned'
+            ? 'a read changes nothing'
+            : reason === null
+              ? null
+              : shortReason(reason),
+      };
+    default:
+      return {
+        outcome,
+        inside: null,
+        target: outcome.short,
+        detail:
+          Object.hasOwn(settlements, reason ?? '') && state === 'reconciled' ? 'by receipt' : null,
+      };
+  }
+}
+
+/** What a list of calls in one state is called. The first four can still change. */
+export const callStates: Record<CallState, string> = {
+  unknown: 'Effect unknown',
+  pending: 'Waiting for a reviewer',
+  approved: 'Approved, not used yet',
+  dispatching: 'No answer yet',
+  succeeded: 'Succeeded',
+  failed: 'Failed',
+  abandoned: 'Interrupted reads',
+  reconciled: 'Settled by an operator',
+  denied: 'Denied',
+  rejected: 'Rejected by a reviewer',
+  expired: 'Expired before use',
+  invalidated: 'Review no longer valid',
+};
+
+export function isCallState(value: string | null): value is CallState {
+  return value !== null && Object.hasOwn(callStates, value);
+}
+
 interface ToolWords {
   /** triage-bot tried to _close_ INC-1042 */
   verb: string;
+  /** Settle whether triage-bot _closed_ INC-1042 */
+  past: string;
   /** _Close_ one incident */
   operation: string;
 }
 
 const tools: Record<string, ToolWords> = {
-  'incident.close': { verb: 'close', operation: 'Close one incident' },
-  'incident.get': { verb: 'read', operation: 'Read one incident' },
+  'incident.close': { verb: 'close', past: 'closed', operation: 'Close one incident' },
+  'incident.get': { verb: 'read', past: 'read', operation: 'Read one incident' },
 };
 
 export function toolWords(tool: string): ToolWords | null {
@@ -208,7 +325,8 @@ const reasons: Record<string, string> = {
   approval_not_granted: 'The review was not approved.',
   approval_rejected: 'A reviewer rejected it.',
   approval_expired: 'No one used the review in time.',
-  approval_invalidated: 'The policy, agent or destination changed after the request, or Aegis restarted after the vote.',
+  approval_invalidated:
+    'The policy, agent or destination changed after the request, or Aegis restarted after the vote.',
   approval_mismatch: 'The agent came back with a different request.',
   dispatch_disabled: 'Dispatch is switched off for this destination.',
   dispatch_frozen: 'Dispatch is frozen until an operator restores the evidence.',
@@ -314,7 +432,8 @@ export function byActorText(actorType: string): string {
 const fields: Record<string, string> = {
   incident_id: 'Incident',
   expected_version: 'Match version',
-  resolution: 'Resolution',
+  // What the agent asked for. It does not say that anything was resolved.
+  resolution: 'Requested resolution',
   status: 'Status',
   version: 'Version',
   validation_code: 'Validation code',
@@ -429,7 +548,7 @@ export function answer(call: CallDetail): { short: string; detail: string } {
       };
     case 'unknown':
       return {
-        short: 'Nobody can say yet.',
+        short: 'Nobody can say yet whether it happened.',
         detail: 'The request may have reached the target, and no reliable answer came back.',
       };
     case 'reconciled': {
@@ -547,6 +666,41 @@ const toolSets: Record<string, string> = {
 /** Says what an operator must do about the tools of an integration, if anything. */
 export function toolSetText(toolSet: string): string | null {
   return toolSets[toolSet] ?? null;
+}
+
+const dispatchStates = new Map<string, [title: string, detail: string]>([
+  [
+    'open',
+    [
+      'Open',
+      'Aegis sends what it permits, but nothing to an integration or tool that is switched off.',
+    ],
+  ],
+  [
+    'awaiting_checkpoint',
+    [
+      'Waiting for the verifier',
+      'No call leaves Aegis until the independent verifier confirms the evidence. Denials still work.',
+    ],
+  ],
+  [
+    'frozen',
+    [
+      'Frozen',
+      'The verifier found a mismatch. No call leaves Aegis until an operator clears this offline.',
+    ],
+  ],
+  ['disabled', ['Disabled', 'No connector is active, so no call leaves Aegis.']],
+]);
+
+/** A newer server may send a status that this page does not know. */
+export function dispatchText(status: string): [title: string, detail: string] {
+  return (
+    dispatchStates.get(status) ?? [
+      status,
+      'This page does not know this status. Do not assume that calls reach their targets.',
+    ]
+  );
 }
 
 const problems: Record<string, string> = {

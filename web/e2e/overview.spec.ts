@@ -1,0 +1,156 @@
+import { agent, call, expect, listen, open, test, world } from './support.ts';
+
+const items = '.open-items > li';
+const later = (minutes: number) => new Date(Date.now() + minutes * 60_000).toISOString();
+
+test('lists what needs a person, the most urgent first, with a way to each', async ({ page }) => {
+  await open(page, 'demo-operator', '/');
+  await expect(page).toHaveURL('/overview');
+  await world(page, '/agent/expire', { name: 'report-bot', at: later(110) });
+  await world(page, '/health', {
+    outdated_integrations: [
+      { id: 'lab-tickets', target_label: 'Lab ticket service', tool_set: 'older' },
+    ],
+  });
+  await page.reload();
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('4 things need a person');
+  await expect(page.locator(items).getByRole('heading')).toHaveText([
+    'Settle whether resolver-bot closed INC-1987',
+    '4 requests wait for a reviewer',
+    'Replace the token of report-bot',
+    'Apply the newer tools for Lab ticket service',
+  ]);
+  for (const [index, path] of [
+    call('unknown'),
+    '/approvals',
+    agent('report-bot'),
+    '/integrations',
+  ].entries()) {
+    await page.locator(items).nth(index).getByRole('link').click();
+    await expect(page).toHaveURL(path);
+    await page.goBack();
+    // Back on the list, the keyboard is where it was.
+    await expect(page.locator(items).nth(index).getByRole('link')).toBeFocused();
+  }
+});
+
+test('says to an analyst who has to act', async ({ page }) => {
+  await open(page, 'demo-analyst', '/');
+  await expect(page.locator(items).nth(0)).toContainText('Needs an operator');
+  await expect(page.locator(items).nth(1)).toContainText('Needs a reviewer');
+  await expect(page.locator(items).getByRole('link')).toHaveText(['See the call', 'See the queue']);
+});
+
+test('puts a mismatch and closed dispatch above everything else', async ({ page }) => {
+  await open(page, 'demo-operator', '/overview');
+  const said = await listen(page);
+  await world(page, '/verification', { status: 'mismatch' });
+  await world(page, '/health', { dispatch: { status: 'frozen', since: later(-3), reason: null } });
+  const first = page.locator(items).first();
+  await expect(first).toContainText('Find out why the ledger does not match its evidence', {
+    timeout: 15_000,
+  });
+  await expect(first).toContainText('No call leaves Aegis until then.');
+  await expect(first).toContainText('Needs the person who runs the server');
+  expect(await said()).toEqual(['3 things need a person']);
+});
+
+test('says that nothing needs a person, and what it looked at', async ({ page }) => {
+  await open(page, 'demo-operator', '/overview');
+  await world(page, '/call/settle', { name: 'unknown' });
+  for (const name of ['pending', 'pending-soon', 'pending-own', 'pending-hostile']) {
+    await world(page, '/approval/decide', { name, vote: 'reject' });
+  }
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Nothing needs a person', {
+    timeout: 15_000,
+  });
+  await expect(
+    page.getByText(/^Checked at \d\d:\d\d:\d\d UTC, and again every 10 seconds\.$/),
+  ).toBeVisible();
+  await expect(page.getByText('No call has an unknown effect.')).toBeVisible();
+  await expect(page.getByText('No request waits for a reviewer.')).toBeVisible();
+});
+
+test('never says "nothing" about something it could not check', async ({ page, expected }) => {
+  expected.lostRequests();
+  await open(page, 'demo-p2', '/overview');
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Nothing needs a person', {
+    timeout: 15_000,
+  });
+  // The installation of this person has no reviews, so nothing is said of them.
+  await expect(page.getByText('No request waits for a reviewer.')).toHaveCount(0);
+
+  await page.route('**/api/v1/calls?*', (route) => route.abort());
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText(
+    'Not everything could be checked',
+    { timeout: 15_000 },
+  );
+  await expect(
+    page.getByText(/^Unknown effects: Aegis did not answer\. Last checked at/),
+  ).toBeVisible();
+  await expect(page.getByText('No call has an unknown effect.')).toHaveCount(0);
+
+  await page.reload();
+  await expect(
+    page.getByText('Unknown effects: Aegis did not answer. Not checked yet.'),
+  ).toBeVisible();
+  await page.unroute('**/api/v1/calls?*');
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Nothing needs a person', {
+    timeout: 15_000,
+  });
+});
+
+test('keeps an old line but admits that there may be more', async ({ page, expected }) => {
+  expected.lostRequests();
+  await open(page, 'demo-operator', '/overview');
+  await expect(page.locator(items)).toHaveCount(2);
+  await page.route('**/api/v1/health', (route) => route.abort());
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText(
+    'At least 2 things need a person',
+    { timeout: 15_000 },
+  );
+  await expect(page.getByText('Something that needs a person may be missing here')).toBeVisible();
+  // What was fine before is not claimed to be fine now.
+  await expect(page.getByText(/^No mismatch/)).toHaveCount(0);
+});
+
+test('reports one failure when nothing answers', async ({ page, expected }) => {
+  expected.lostRequests();
+  await open(page, 'demo-operator', '/policies');
+  await page.route('**/api/v1/**', (route) =>
+    route.request().url().endsWith('/me') ? route.continue() : route.abort(),
+  );
+  await page.goto('/overview');
+  await expect(page.getByText('Aegis did not answer')).toBeVisible();
+  await expect(page.locator(items)).toHaveCount(0);
+  await expect(page.getByText(/Nothing needs|nothing to do/)).toHaveCount(0);
+  await page.unroute('**/api/v1/**');
+  await page.getByRole('button', { name: 'Try again' }).click();
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('2 things need a person');
+});
+
+test('explains the way to the first governed call', async ({ page }) => {
+  await open(page, 'demo-empty', '/');
+  await expect(page).toHaveURL('/overview');
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText(
+    'No agent has asked for anything yet',
+  );
+  const steps = page.locator('.first-steps > li');
+  await expect(steps.getByRole('heading')).toHaveText([
+    'Connect a target',
+    'Register an agent',
+    'Publish a rule for it',
+    'Let the agent ask',
+  ]);
+  await expect(steps.getByText('Done')).toHaveCount(0);
+  await steps.getByRole('link', { name: 'Agents' }).click();
+  await page.getByRole('button', { name: 'Register agent' }).click();
+  await page.getByLabel('Name').fill('first-bot');
+  await page.getByLabel('Owner').selectOption({ index: 1 });
+  await page.getByRole('dialog').getByRole('button', { name: 'Register agent' }).click();
+  await page.getByTestId('agent-token').waitFor();
+  await page.getByRole('dialog').getByRole('button').last().click();
+  await page.getByRole('link', { name: 'Overview', exact: true }).click();
+  await expect(steps.nth(1)).toContainText('Done');
+  await expect(steps.nth(2)).not.toContainText('Done');
+});

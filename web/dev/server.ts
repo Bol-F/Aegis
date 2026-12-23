@@ -396,6 +396,11 @@ function control(world: World, path: string, body: Json, endSession: () => void)
       if (agent) world.touch(agent);
       return [204];
     }
+    case '/agent/expire': {
+      const agent = world.agents.find((each) => each.name === body['name']);
+      for (const credential of agent?.credentials ?? []) credential.expires_at = String(body['at']);
+      return [204];
+    }
     case '/policy/publish':
       world.addPolicy(world.active.document, 'other-operator', Date.now());
       return [204];

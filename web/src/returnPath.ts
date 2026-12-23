@@ -1,4 +1,5 @@
-import { matchRoute, pageOf } from './routes.ts';
+import { isCallState } from './labels.ts';
+import { matchRoute, pageOf, paths } from './routes.ts';
 import { readFilters, writeFilters } from './screens/events/filters.ts';
 
 // Sign-in through a provider leaves this page, so memory cannot hold where the
@@ -11,7 +12,7 @@ const LABEL = /^[a-z][a-z0-9._-]{1,62}$/;
 
 /**
  * Reduces an address to what may be stored: a page of this app, the filters
- * that the feed knows and the mode of the policy editor. Returns null for
+ * that the feed knows, the state of the call list and the mode of the policy editor. Returns null for
  * anything else. A name that no agent can have is free text, so it is left out.
  */
 function keepable(address: string): string | null {
@@ -24,9 +25,12 @@ function keepable(address: string): string | null {
     const filters = readFilters(search);
     const label = (name: string) => (LABEL.test(name) ? name : '');
     return (
-      path +
-      writeFilters({ ...filters, agent: label(filters.agent), tool: label(filters.tool) })
+      path + writeFilters({ ...filters, agent: label(filters.agent), tool: label(filters.tool) })
     );
+  }
+  if (route.name === 'calls') {
+    const state = new URLSearchParams(search).get('state');
+    return isCallState(state) ? paths.calls(state) : path;
   }
   return pageOf(path, search);
 }

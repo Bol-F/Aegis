@@ -1,0 +1,411 @@
+import type { Agent, Approval, CallPage, CallSummary, Health, Me } from '../../api/types.ts';
+import { visible } from '../../components/visible.ts';
+import { dispatchText, reasonText, toolSetText, toolWords } from '../../labels.ts';
+import { OPEN_LIMIT, stillOpen } from '../../reviewCount.ts';
+import { paths } from '../../routes.ts';
+import { age, span, toMillis } from '../../time.ts';
+
+// Decides what needs a person now, and in which order. Nothing here is a score:
+// every line is one fact from the server and leads to where it is settled.
+
+/** `null` if this person may not read it, `undefined` if no answer came yet. */
+type Source<T> = T | null | undefined;
+
+export interface Sources {
+  health: Source<Health>;
+  reviews: Source<Approval[]>;
+  /** The calls whose effect is unknown, the oldest first. */
+  unknown: Source<CallPage>;
+  agents: Source<Agent[]>;
+}
+
+export interface Need {
+  key: string;
+  /** `alarm` belongs to unknown effects alone. */
+  tone: 'bad' | 'alarm' | 'plain';
+  /** How long it has lasted or how long is left. */
+  time: { span: string; words: string };
+  title: string;
+  text: string;
+  who: string;
+  /** What the person does at the address. */
+  action: string;
+  to: string;
+}
+
+/** Something that was looked at and needs nobody. */
+export interface Clear {
+  label: string;
+  text: string;
+  to: string;
+}
+
+/** How far a new installation is on the way to its first governed call. */
+export interface Setup {
+  connected: boolean;
+  registered: boolean;
+  permitted: boolean;
+}
+
+export interface Overview {
+  needs: Need[];
+  /** True if a list was cut, so there is more than the lines say. */
+  more: boolean;
+  clear: Clear[];
+  /** Set until the first agent has called. */
+  setup: Setup | null;
+}
+
+/** A token lives for a day at most, so this leaves time to hand over a new one. */
+export const EXPIRES_SOON_MS = 4 * 60 * 60 * 1000;
+
+/** More lines of one kind become one line that leads to their list. */
+export const MOST_OF_ONE_KIND = 4;
+
+const SERVER = 'Needs the person who runs the server';
+const NOW = { span: 'Now', words: '' };
+
+type Person = Pick<Me, 'roles' | 'features'>;
+
+export function findNeeds(sources: Sources, me: Person, now: number): Overview {
+  const { health, reviews, unknown, agents } = sources;
+  const setup = health && agents ? setupOf(health, agents) : null;
+  const effects = unknown ? unknownEffects(unknown, me, now) : [];
+  const waiting = reviews ? openReviews(reviews, me, now) : [];
+  const tokens = agents ? credentials(agents, me, now) : [];
+  const needs = [
+    ...(health ? ledger(health, now) : []),
+    ...(health ? dispatch(health, setup, now) : []),
+    ...effects,
+    ...waiting,
+    ...tokens,
+    ...(health ? verifier(health, now) : []),
+    ...(health ? tools(health) : []),
+  ];
+  const clear: (Clear | null)[] = [
+    health ? clearDispatch(health) : null,
+    health ? clearEvidence(health, now) : null,
+    unknown && effects.length === 0
+      ? { label: 'Effects', text: 'No call has an unknown effect.', to: paths.calls('unknown') }
+      : null,
+    reviews && waiting.length === 0
+      ? { label: 'Reviews', text: 'No request waits for a reviewer.', to: paths.approvals() }
+      : null,
+    agents ? clearCredentials(agents, tokens.length > 0, now) : null,
+    health?.outdated_integrations.length === 0 && setup?.connected !== false
+      ? {
+          label: 'Integrations',
+          text: 'All use the tools of this release.',
+          to: paths.integrations(),
+        }
+      : null,
+  ];
+  return {
+    needs,
+    more: (unknown?.has_more ?? false) || (reviews?.length ?? 0) >= OPEN_LIMIT,
+    clear: clear.filter((each) => each !== null),
+    setup,
+  };
+}
+
+function isOperator(me: Person): boolean {
+  return me.roles.includes('operator');
+}
+
+function setupOf(health: Health, agents: Agent[]): Setup | null {
+  if (agents.some((agent) => agent.last_call_at !== null)) return null;
+  return {
+    // With no integration set up there is nothing that could send.
+    connected: health.dispatch.status !== 'disabled',
+    registered: agents.length > 0,
+    permitted: agents.some((agent) =>
+      agent.access.some(({ verdict }) => verdict.rule !== null && verdict.decision !== 'deny'),
+    ),
+  };
+}
+
+function since(at: string | null, now: number, words: string): Need['time'] {
+  return at === null ? NOW : { span: age(now - toMillis(at)), words };
+}
+
+function ledger(health: Health, now: number): Need[] {
+  const needs: Need[] = [];
+  const { verification } = health.evidence;
+  const frozen = health.dispatch.status === 'frozen';
+  if (verification.status === 'mismatch') {
+    needs.push({
+      key: 'mismatch',
+      tone: 'bad',
+      time: since(health.dispatch.since, now, 'since it was found'),
+      title: 'Find out why the ledger does not match its evidence',
+      text: `The independent verifier found a contradiction. Do not rely on the records before it is explained.${
+        frozen ? ' No call leaves Aegis until then.' : ''
+      }`,
+      who: SERVER,
+      action: 'See the evidence',
+      to: paths.health(),
+    });
+  }
+  if (!health.ready) {
+    needs.push({
+      key: 'ready',
+      tone: 'bad',
+      time: NOW,
+      title: 'Find out why Aegis is not ready',
+      text: 'New calls fail until it is.',
+      who: SERVER,
+      action: 'See health',
+      to: paths.health(),
+    });
+  }
+  return needs;
+}
+
+const closed: Record<string, [title: string, words: string]> = {
+  frozen: ['Reopen dispatch', 'since it froze'],
+  awaiting_checkpoint: ['Dispatch waits for the independent verifier', 'since it waits'],
+  disabled: ['Dispatch is switched off', ''],
+};
+
+function dispatch(health: Health, setup: Setup | null, now: number): Need[] {
+  const { status, since: at, reason } = health.dispatch;
+  const mismatch = health.evidence.verification.status === 'mismatch';
+  if (status === 'open' || (status === 'frozen' && mismatch)) return [];
+  // Before the first call this is a step of the setup and not a fault.
+  if (status === 'disabled' && setup) return [];
+  const [title, words] = closed[status] ?? ['Find out what dispatch does', 'since then'];
+  const why = reason === null ? null : reasonText(reason);
+  return [
+    {
+      key: 'dispatch',
+      tone: 'bad',
+      time: since(at, now, words),
+      title,
+      text: [dispatchText(status)[1], why].filter((each) => each !== null).join(' '),
+      who: SERVER,
+      action: 'See dispatch',
+      to: paths.health(),
+    },
+  ];
+}
+
+function unknownEffects({ items, has_more: more }: CallPage, me: Person, now: number): Need[] {
+  const settles = isOperator(me) && me.features.includes('reconcile');
+  const listed = items.length > MOST_OF_ONE_KIND ? items.slice(0, MOST_OF_ONE_KIND - 1) : items;
+  const needs = listed.map((call): Need => {
+    const resource = visible(call.resource);
+    return {
+      key: `call:${call.call_id}`,
+      tone: 'alarm',
+      time: since(call.dispatched_at ?? call.created_at, now, 'without an answer'),
+      title: `Settle whether ${attempted(call)}`,
+      text: `Effect unknown · do not retry. The request may have reached the target. Aegis blocks new changes to ${resource} until ${
+        settles ? 'you record' : 'an operator records'
+      } what the receipt shows.`,
+      who: settles ? 'You can settle this' : 'Needs an operator',
+      action: settles ? 'Record the outcome' : 'See the call',
+      to: paths.call(call.call_id),
+    };
+  });
+  const rest = items.length - listed.length;
+  if (rest > 0) {
+    needs.push({
+      key: 'calls',
+      tone: 'alarm',
+      time: NOW,
+      title: `Settle ${more ? 'more than ' : ''}${String(rest)} other calls with an unknown effect`,
+      text: 'Do not retry them. Each blocks new changes to its resource until its outcome is recorded.',
+      who: settles ? 'You can settle these' : 'Needs an operator',
+      action: 'List the calls',
+      to: paths.calls('unknown'),
+    });
+  }
+  return needs;
+}
+
+function attempted(call: CallSummary): string {
+  const words = toolWords(call.tool);
+  const agent = visible(call.agent);
+  const resource = visible(call.resource);
+  return words
+    ? `${agent} ${words.past} ${resource}`
+    : `${visible(call.tool)} by ${agent} changed ${resource}`;
+}
+
+function openReviews(all: Approval[], me: Person, now: number): Need[] {
+  const open = stillOpen(all, now).sort((a, b) => a.expires_at.localeCompare(b.expires_at));
+  const [first] = open;
+  if (!first) return [];
+  const mine = open.filter((each) => each.can_vote).length;
+  const words = toolWords(first.tool);
+  const asks = words ? words.verb : `run ${visible(first.tool)} on`;
+  const count = `${String(open.length)}${all.length >= OPEN_LIMIT ? '+' : ''}`;
+  return [
+    {
+      key: 'reviews',
+      tone: 'plain',
+      time: {
+        span: span(toMillis(first.expires_at) - now),
+        words: open.length === 1 ? 'until it expires' : 'until the first expires',
+      },
+      title:
+        open.length === 1
+          ? '1 request waits for a reviewer'
+          : `${count} requests wait for a reviewer`,
+      text: `${visible(first.agent)} asks to ${asks} ${visible(first.resource ?? first.tool)} on ${visible(first.target_label)}. Nothing is sent before someone approves.`,
+      who: reviewer(mine, open.length, me),
+      action: mine > 0 ? 'Decide in the queue' : 'See the queue',
+      to: paths.approvals(),
+    },
+  ];
+}
+
+function reviewer(mine: number, open: number, me: Person): string {
+  if (mine > 0) {
+    if (open === 1) return 'You can decide it';
+    return mine === open ? 'You can decide them' : `You can decide ${String(mine)} of them`;
+  }
+  if (me.roles.includes('reviewer')) return 'Needs another reviewer';
+  return isOperator(me) ? 'Needs a reviewer. Operators cannot approve.' : 'Needs a reviewer';
+}
+
+interface Token {
+  agent: Agent;
+  /** `null` if the agent has no credential that works. */
+  expiresAt: string | null;
+}
+
+/** The working REST tokens that end, and the active agents that have nothing. */
+function tokensOf(agents: Agent[], now: number): Token[] {
+  return agents.flatMap((agent): Token[] => {
+    if (agent.status !== 'active') return [];
+    const working = agent.credentials.filter(
+      ({ state, expires_at: at }) => state === 'active' && (at === null || toMillis(at) > now),
+    );
+    if (working.length === 0) return [{ agent, expiresAt: null }];
+    const last = working
+      .flatMap(({ expires_at: at }) => (at === null ? [] : [at]))
+      .sort()
+      .at(-1);
+    return last === undefined ? [] : [{ agent, expiresAt: last }];
+  });
+}
+
+function credentials(agents: Agent[], me: Person, now: number): Need[] {
+  const ending = tokensOf(agents, now)
+    .filter(({ expiresAt }) => expiresAt === null || toMillis(expiresAt) - now < EXPIRES_SOON_MS)
+    .sort((a, b) => (a.expiresAt ?? '').localeCompare(b.expiresAt ?? ''));
+  const who = isOperator(me) ? 'You can settle this' : 'Needs an operator';
+  if (ending.length > MOST_OF_ONE_KIND) {
+    const without = ending.filter(({ expiresAt }) => expiresAt === null).length;
+    const next = ending.find(({ expiresAt }) => expiresAt !== null)?.expiresAt ?? null;
+    return [
+      {
+        key: 'credentials',
+        tone: 'plain',
+        time:
+          next === null
+            ? NOW
+            : { span: span(toMillis(next) - now), words: 'until the next expires' },
+        title: `Give ${String(ending.length)} agents a new token`,
+        text:
+          without === 0
+            ? 'After its token expires, Aegis refuses every call of an agent.'
+            : `Aegis refuses every call of ${String(without)} of them, because they have no valid credential.`,
+        who,
+        action: 'List the agents',
+        to: paths.agents(),
+      },
+    ];
+  }
+  return ending.map(({ agent, expiresAt }) => {
+    const name = visible(agent.name);
+    const owner = `Its owner is ${visible(agent.owner)}.`;
+    const place = {
+      key: `agent:${agent.id}`,
+      tone: 'plain' as const,
+      who,
+      action: isOperator(me) ? 'Rotate credential' : 'See the agent',
+      to: paths.agent(agent.id),
+    };
+    return expiresAt === null
+      ? {
+          ...place,
+          time: NOW,
+          title: `Give ${name} a new token`,
+          text: `It has no valid credential, so Aegis refuses every call it makes. ${owner}`,
+        }
+      : {
+          ...place,
+          time: { span: span(toMillis(expiresAt) - now), words: 'until it expires' },
+          title: `Replace the token of ${name}`,
+          text: `After that Aegis refuses every call with this token. ${owner}`,
+        };
+  });
+}
+
+function verifier(health: Health, now: number): Need[] {
+  const { status, reported_at: at } = health.evidence.verification;
+  if (status !== 'stale' && status !== 'unavailable') return [];
+  return [
+    {
+      key: 'verifier',
+      tone: 'plain',
+      time: since(at, now, 'since its last report'),
+      title: 'Check the independent verifier',
+      text: 'It has not reported in time, so nobody checks the newer events.',
+      who: SERVER,
+      action: 'See the evidence',
+      to: paths.health(),
+    },
+  ];
+}
+
+function tools(health: Health): Need[] {
+  return health.outdated_integrations.map((each) => ({
+    key: `integration:${each.id}`,
+    tone: 'plain',
+    time: { span: 'No limit', words: '' },
+    title:
+      each.tool_set === 'older'
+        ? `Apply the newer tools for ${visible(each.target_label)}`
+        : `Set up the tools of ${visible(each.target_label)} again`,
+    text:
+      toolSetText(each.tool_set) ??
+      `Its tools are in a state that this page does not know: ${visible(each.tool_set)}.`,
+    who: SERVER,
+    action: 'See the integration',
+    to: paths.integrations(),
+  }));
+}
+
+function clearDispatch(health: Health): Clear | null {
+  if (health.dispatch.status !== 'open') return null;
+  const [title, detail] = dispatchText('open');
+  return { label: 'Dispatch', text: `${title}. ${detail}`, to: paths.health() };
+}
+
+function clearEvidence(health: Health, now: number): Clear | null {
+  const { status, verified_seq: seq, reported_at: at } = health.evidence.verification;
+  if ((status !== 'verified' && status !== 'partial') || seq === null) return null;
+  const when = at === null ? '' : `, ${age(now - toMillis(at))} ago`;
+  const rest = status === 'partial' ? ' Newer events follow with its next report.' : '';
+  return {
+    label: 'Evidence',
+    text: `No mismatch. The independent verifier checked everything up to sequence ${seq}${when}.${rest}`,
+    to: paths.health(),
+  };
+}
+
+function clearCredentials(agents: Agent[], others: boolean, now: number): Clear | null {
+  const next = tokensOf(agents, now)
+    .flatMap(({ expiresAt }) => (expiresAt === null ? [] : [expiresAt]))
+    .filter((at) => toMillis(at) - now >= EXPIRES_SOON_MS)
+    .sort()[0];
+  if (next === undefined) return null;
+  return {
+    label: others ? 'Other credentials' : 'Credentials',
+    text: `The next one expires in ${age(toMillis(next) - now)}.`,
+    to: paths.agents(),
+  };
+}

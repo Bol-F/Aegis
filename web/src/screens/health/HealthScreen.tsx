@@ -7,7 +7,7 @@ import { DateTime } from '../../components/Time.tsx';
 import { Verification } from '../../components/Verification.tsx';
 import { visible } from '../../components/visible.ts';
 import { useServerNow } from '../../connection.ts';
-import { reasonText, toolSetText } from '../../labels.ts';
+import { dispatchText, reasonText, toolSetText } from '../../labels.ts';
 import { useResource } from '../../resource.ts';
 import { Link } from '../../router.tsx';
 import { paths } from '../../routes.ts';
@@ -44,35 +44,6 @@ export function HealthScreen() {
   );
 }
 
-const dispatchStates = new Map<string, [title: string, detail: string]>([
-  ['open', ['Open', 'Permitted calls can reach their targets.']],
-  [
-    'awaiting_checkpoint',
-    [
-      'Waiting for the verifier',
-      'No call leaves Aegis until the independent verifier confirms the evidence. Denials still work.',
-    ],
-  ],
-  [
-    'frozen',
-    [
-      'Frozen',
-      'The verifier found a mismatch. No call leaves Aegis until an operator clears this offline.',
-    ],
-  ],
-  ['disabled', ['Disabled', 'No connector is active, so no call leaves Aegis.']],
-]);
-
-/** A newer server may send a status that this page does not know. */
-function dispatchText(status: string): [title: string, detail: string] {
-  return (
-    dispatchStates.get(status) ?? [
-      visible(status),
-      'This page does not know this status. Do not assume that calls reach their targets.',
-    ]
-  );
-}
-
 function HealthDetail({ health, reachable }: { health: Health; reachable: boolean }) {
   const now = useServerNow();
   const [dispatchTitle, dispatchDetail] = dispatchText(health.dispatch.status);
@@ -89,9 +60,8 @@ function HealthDetail({ health, reachable }: { health: Health; reachable: boolea
           }
         >
           <p>
-            Do not retry. Find the call in the <Link to={paths.events()}>events</Link>, where its
-            outcome reads “Effect unknown”. An operator must look up its receipt at the target and
-            record the outcome there.
+            Do not retry. An operator must look up the receipt at the target and record the outcome.{' '}
+            <Link to={paths.calls('unknown')}>List the calls with an unknown effect</Link>
           </p>
         </Notice>
       ) : null}
@@ -117,7 +87,7 @@ function HealthDetail({ health, reachable }: { health: Health; reachable: boolea
               {health.ready ? 'Ready' : <strong>Not ready. New calls fail.</strong>}
             </Fact>
             <Fact label="Dispatch">
-              <strong>{dispatchTitle}</strong>
+              <strong>{visible(dispatchTitle)}</strong>
               <span className="fact-note">{dispatchDetail}</span>
               {health.dispatch.since === null ? null : (
                 <span className="fact-note">

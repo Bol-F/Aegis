@@ -588,8 +588,11 @@ export class World {
     this.verification = verifier
       ? { status: 'partial', verified_seq: '0', reported_at: iso(now - 4 * MINUTE) }
       : { status: 'none', verified_seq: null, reported_at: null };
-    if (persona.empty) this.#setUp(now);
-    else this.#fill(now, persona.features);
+    if (persona.empty) {
+      // Without an integration no connector is active.
+      this.dispatch = { status: 'disabled', since: null, reason: null };
+      this.#setUp(now);
+    } else this.#fill(now, persona.features);
   }
 
   // Building

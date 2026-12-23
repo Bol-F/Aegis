@@ -60,6 +60,19 @@ export function age(millis: number): string {
   return `${String(Math.floor(hours / 24))} d`;
 }
 
+/** Time that is left, such as 45 s, 1 min 35 s or 1 h 50 min. Never negative. */
+export function span(millis: number): string {
+  const seconds = Math.max(0, Math.ceil(millis / 1000));
+  if (seconds < 60) return `${String(seconds)} s`;
+  const minutes = Math.floor(seconds / 60);
+  const rest = seconds % 60;
+  if (minutes < 10) return `${String(minutes)} min${rest === 0 ? '' : ` ${String(rest)} s`}`;
+  if (minutes < 60) return `${String(minutes)} min`;
+  const hours = Math.floor(minutes / 60);
+  const part = minutes % 60;
+  return `${String(hours)} h${part === 0 ? '' : ` ${String(part)} min`}`;
+}
+
 /** The gap between two events, such as +0.214 s. */
 export function gap(from: string, to: string): string {
   const millis = toMillis(to) - toMillis(from);

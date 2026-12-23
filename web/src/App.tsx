@@ -11,9 +11,11 @@ import { AgentsScreen } from './screens/agents/AgentsScreen.tsx';
 import { ApprovalScreen } from './screens/approvals/ApprovalScreen.tsx';
 import { ApprovalsScreen } from './screens/approvals/ApprovalsScreen.tsx';
 import { CallScreen } from './screens/calls/CallScreen.tsx';
+import { CallsScreen } from './screens/calls/CallsScreen.tsx';
 import { EventsScreen } from './screens/events/EventsScreen.tsx';
 import { HealthScreen } from './screens/health/HealthScreen.tsx';
 import { IntegrationsScreen } from './screens/integrations/IntegrationsScreen.tsx';
+import { OverviewScreen } from './screens/overview/OverviewScreen.tsx';
 import { LostDraftNotice } from './screens/policies/DraftNotice.tsx';
 import { useDraftGuard } from './screens/policies/drafts.ts';
 import { PoliciesScreen } from './screens/policies/PoliciesScreen.tsx';
@@ -81,8 +83,12 @@ function SignedIn({ me, draftLost }: { me: Me; draftLost: boolean }) {
 
 function Screen({ route }: { route: Route }) {
   switch (route.name) {
+    case 'overview':
+      return <OverviewScreen />;
     case 'events':
       return <EventsScreen />;
+    case 'calls':
+      return <CallsScreen />;
     case 'call':
       return <CallScreen key={route.id} id={route.id} />;
     case 'approvals':
