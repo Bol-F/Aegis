@@ -1,0 +1,362 @@
+import type { Page } from '@playwright/test';
+import { call, expect, hideServerTime, listen, open, review, test, world } from './support.ts';
+
+const approve = 'Approve this exact change';
+
+async function chooseAndAsk(page: Page, decision = approve, reason = 'matches_ticket') {
+  await page.getByRole('radio', { name: decision }).check();
+  await page.getByLabel('Review reason').selectOption(reason);
+  await next(page).click();
+  await expect(page.getByRole('dialog')).toBeVisible();
+}
+
+/** The form can be used only while it shows this button. */
+const next = (page: Page) => page.getByRole('button', { name: 'Continue' });
+
+const confirm = (page: Page, name = approve) =>
+  page.getByRole('dialog').getByRole('button', { name }).click();
+
+test('orders the queue by expiry', async ({ page }) => {
+  await open(page, 'demo-reviewer', '/approvals');
+  const requests = page.locator('.queue').first().getByRole('link');
+  await expect(requests.first()).toHaveText('resolver-bot asks to close INC-2051');
+  await requests.nth(1).click();
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText(
+    'resolver-bot asks to close INC-2048',
+  );
+});
+
+test('needs a decision and then a reason, and preselects neither', async ({ page }) => {
+  await open(page, 'demo-reviewer', review('pending'));
+  const reason = page.getByLabel('Review reason');
+  await expect(page.getByRole('radio', { checked: true })).toHaveCount(0);
+  await expect(reason).toBeDisabled();
+  await next(page).click();
+  await expect(page.getByText('Choose a decision first.')).toBeVisible();
+  await expect(page.getByRole('radio').first()).toBeFocused();
+
+  for (const name of ['Reject request', approve]) {
+    await page.getByRole('radio', { name }).check();
+    await expect(reason).toHaveValue('');
+    await next(page).click();
+    await expect(page.getByText('Select a reason first.')).toBeVisible();
+    await expect(reason).toBeFocused();
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+  }
+});
+
+test('offers only the reasons that fit the decision', async ({ page }) => {
+  await open(page, 'demo-reviewer', review('pending'));
+  const reason = page.getByLabel('Review reason');
+  const codes = () =>
+    reason
+      .locator('option')
+      .evaluateAll((options) => options.map((option) => (option as HTMLOptionElement).value));
+
+  await page.getByRole('radio', { name: approve }).check();
+  expect(await codes()).toEqual(['', 'verified_with_requester', 'matches_ticket']);
+  await reason.selectOption('matches_ticket');
+
+  // The reason was for an approval, so it goes with it.
+  await page.getByRole('radio', { name: 'Reject request' }).check();
+  await expect(reason).toHaveValue('');
+  expect(await codes()).toEqual([
+    '',
+    'wrong_target',
+    'not_needed',
+    'insufficient_context',
+    'suspicious_request',
+  ]);
+  // An empty field is not enough, because the browser shows one for a stale reason too.
+  await next(page).click();
+  await expect(page.getByText('Select a reason first.')).toBeVisible();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await chooseAndAsk(page, 'Reject request', 'not_needed');
+  await confirm(page, 'Reject request');
+  await expect(page.getByText('Your vote is recorded')).toBeVisible();
+  await expect(page.locator('.vote-panel')).toContainText('Not needed');
+});
+
+test('repeats the exact change and records the vote', async ({ page }) => {
+  await open(page, 'demo-reviewer', review('pending'));
+  await chooseAndAsk(page);
+  const dialog = page.getByRole('dialog');
+  for (const text of ['Lab ticket service', 'lab-tickets', 'INC-2048', 'Status to closed']) {
+    await expect(dialog).toContainText(text);
+  }
+  // Enter must not decide anything just because the dialog opened.
+  await page.keyboard.press('Enter');
+  await expect(dialog).toBeVisible();
+  await confirm(page);
+  await expect(page.getByText('Your vote is recorded')).toBeVisible();
+  await expect(page.getByText('Approved · waiting for agent').first()).toBeVisible();
+  await expect(next(page)).toHaveCount(0);
+});
+
+test('drops the result of the vote once the agent used the approval', async ({ page }) => {
+  await open(page, 'demo-reviewer', review('pending'));
+  await chooseAndAsk(page);
+  await confirm(page);
+  await expect(page.getByText('Your vote is recorded')).toBeVisible();
+  await expect(page.locator('.vote-result')).toBeFocused();
+  const said = await listen(page);
+  await world(page, '/approval/use', { name: 'pending' });
+  await expect(page.locator('.review-status')).toContainText('Approval used · Succeeded');
+  await expect(page.getByText('Your vote is recorded')).toHaveCount(0);
+  await expect(page.getByText('Nothing was sent yet')).toHaveCount(0);
+  await expect(page.locator('.vote-panel')).toContainText('demo-reviewer');
+  expect(await said()).toEqual(['The agent used its approval. Outcome: Succeeded.']);
+  // The result had the focus. What replaced it has it now.
+  await expect(page.getByRole('heading', { name: 'What happened to this review' })).toBeFocused();
+});
+
+const isFocused = (element: Element) => element === document.activeElement;
+
+test('can be decided with the keyboard alone', async ({ page }) => {
+  await open(page, 'demo-reviewer', '/approvals');
+  const focused = page.locator(':focus');
+  const tabTo = async (text: string | RegExp) => {
+    for (let count = 0; count < 40; count += 1) {
+      await page.keyboard.press('Tab');
+      if (((await focused.count()) > 0 ? await focused.textContent() : '')?.match(text)) return;
+    }
+    throw new Error(`No focus on ${String(text)}`);
+  };
+  await tabTo(/INC-2048/);
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('heading', { level: 1 })).toBeFocused();
+  // Tab enters the group at its first choice, and Space selects it.
+  const radio = page.getByRole('radio', { name: 'Reject request' });
+  for (let count = 0; count < 40 && !(await radio.evaluate(isFocused)); count += 1) {
+    await page.keyboard.press('Tab');
+  }
+  await page.keyboard.press('Space');
+  await expect(radio).toBeChecked();
+  await tabTo(/Select review reason/);
+  await page.keyboard.press('ArrowDown');
+  await expect(focused).not.toHaveValue('');
+  await tabTo(/^Continue$/);
+  await page.keyboard.press('Enter');
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toBeVisible();
+  // Focus starts at the title and stays inside the dialog.
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await expect(next(page)).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(dialog).toBeVisible();
+  await tabTo(/^Cancel$/);
+  await tabTo(/^Reject request$/);
+  await expect(dialog.getByRole('button', { name: 'Reject request' })).toBeFocused();
+  await page.keyboard.press('Space');
+  await expect(page.getByText('Your vote is recorded')).toBeVisible();
+  await expect(page.locator('.vote-result')).toBeFocused();
+});
+
+test('disables both controls while the vote is on its way', async ({ page }) => {
+  await open(page, 'demo-reviewer', review('pending'));
+  let release: () => void = () => undefined;
+  const held = new Promise<void>((resolve) => (release = resolve));
+  let votes = 0;
+  await page.route('**/vote', async (route) => {
+    votes += 1;
+    await held;
+    await route.continue();
+  });
+  await chooseAndAsk(page);
+  await confirm(page);
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeDisabled();
+  await dialog.getByRole('button', { name: 'Recording your vote' }).click({ force: true });
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeVisible();
+  release();
+  await expect(page.getByText('Your vote is recorded')).toBeVisible();
+  expect(votes).toBe(1);
+});
+
+test('finds a recorded vote after its answer was lost', async ({ page, expected }) => {
+  expected.lostRequests();
+  await open(page, 'demo-reviewer', review('pending'));
+  let votes = 0;
+  await page.route('**/vote', async (route) => {
+    votes += 1;
+    await route.fetch();
+    await route.abort();
+  });
+  await chooseAndAsk(page);
+  await confirm(page);
+  await expect(page.getByText('The answer was lost, but your vote is recorded')).toBeVisible();
+  await expect(next(page)).toHaveCount(0);
+  expect(votes).toBe(1);
+});
+
+test('offers a vote again only after the server shows none', async ({ page, expected }) => {
+  expected.lostRequests();
+  await open(page, 'demo-reviewer', review('pending'));
+  await page.route('**/vote', (route) => route.abort());
+  await chooseAndAsk(page);
+  // The record cannot be read either, so the page does not know what happened.
+  await page.route('**/api/v1/approvals/*', (route) => route.abort());
+  await confirm(page);
+  const again = page.getByRole('button', { name: 'Check the review again' });
+  await expect(again).toBeVisible();
+  await expect(next(page)).toHaveCount(0);
+  await page.unroute('**/api/v1/approvals/*');
+  await again.click();
+  await expect(page.getByText('The answer was lost, and Aegis has no vote')).toBeVisible();
+  await expect(next(page)).toBeEnabled();
+  await expect(page.getByLabel('Review reason')).toHaveValue('matches_ticket');
+});
+
+test('refuses a vote on a record that changed, and shows the change', async ({
+  page,
+  expected,
+}) => {
+  expected.refusals(412);
+  await open(page, 'demo-reviewer', review('pending'));
+  await chooseAndAsk(page);
+  await world(page, '/approval/change', { name: 'pending' });
+  await confirm(page);
+  await expect(page.getByText('This record changed. Your vote was not recorded.')).toBeVisible();
+  await expect(page.locator('.vote-result')).toContainText('https://tickets.example.test/moved');
+  await expect(next(page)).toBeEnabled();
+});
+
+test('shows a decision that someone else made first', async ({ page, expected }) => {
+  expected.refusals(409);
+  await open(page, 'demo-reviewer', review('pending'));
+  await chooseAndAsk(page);
+  // Polls bring the old record until the vote is out, so the page cannot know.
+  let voted = false;
+  page.on('request', (request) => (voted ||= request.url().endsWith('/vote')));
+  const old = await page.request.get(`/api/v1${review('pending')}`);
+  await page.route(`**/api/v1${review('pending')}`, (route) =>
+    voted ? route.continue() : route.fulfill({ response: old }),
+  );
+  await world(page, '/approval/decide', { name: 'pending', vote: 'reject' });
+  await confirm(page);
+  await expect(page.getByText('This review was already decided.')).toBeVisible();
+  await expect(page.locator('.vote-panel')).toContainText('other-reviewer');
+  await expect(next(page)).toHaveCount(0);
+});
+
+test('stops the confirmation when someone else decides meanwhile', async ({ page }) => {
+  await open(page, 'demo-reviewer', review('pending'));
+  await chooseAndAsk(page);
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('button', { name: approve }).focus();
+  await world(page, '/approval/decide', { name: 'pending', vote: 'reject' });
+
+  await expect(dialog.getByRole('alert')).toContainText('other-reviewer rejected this request.');
+  await expect(dialog.getByRole('button', { name: approve })).toBeDisabled();
+  await expect(dialog.locator('.time-left')).toHaveCount(0);
+  const close = dialog.getByRole('button', { name: 'Close' });
+  await expect(close).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(dialog).toHaveCount(0);
+  // The button that opened the dialog is gone, so focus goes to what replaced it.
+  await expect(page.getByRole('heading', { name: 'What happened to this review' })).toBeFocused();
+});
+
+test('moves on from the confirm button when the time runs out', async ({ page }) => {
+  await page.clock.install();
+  await open(page, 'demo-reviewer', review('pending'));
+  // The server still calls the review open, so only the page's countdown ends it.
+  await hideServerTime(page);
+  await chooseAndAsk(page);
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('button', { name: approve }).focus();
+  await page.clock.fastForward('05:00');
+
+  await expect(dialog.getByRole('alert')).toContainText('The review expired.');
+  await expect(dialog.getByRole('button', { name: approve })).toBeDisabled();
+  await expect(dialog.getByRole('button', { name: 'Close' })).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(dialog).toHaveCount(0);
+});
+
+test('says once that someone else decided, and keeps the keyboard in place', async ({ page }) => {
+  await open(page, 'demo-reviewer', review('pending'));
+  const said = await listen(page);
+  await page.getByRole('radio', { name: approve }).check();
+  await world(page, '/approval/decide', { name: 'pending', vote: 'approve' });
+  await expect(page.getByRole('heading', { name: 'What happened to this review' })).toBeFocused();
+  // An approved review is still polled. The same record says nothing more.
+  await page.waitForResponse(`**/api/v1${review('pending')}`);
+  await page.waitForResponse(`**/api/v1${review('pending')}`);
+  expect(await said()).toEqual(['other-reviewer approved this request. It waits for the agent.']);
+});
+
+test('does not take the focus from another part of the page', async ({ page }) => {
+  await open(page, 'demo-reviewer', review('pending'));
+  const link = page.getByRole('link', { name: 'View safe evidence' });
+  await link.focus();
+  await world(page, '/approval/decide', { name: 'pending', vote: 'approve' });
+  await expect(page.locator('.review-status')).toContainText('Approved');
+  await expect(link).toBeFocused();
+});
+
+test('shows until when an approval can be used', async ({ page }) => {
+  await open(page, 'demo-reviewer', review('approved'));
+  const status = page.locator('.review-status');
+  await expect(status).toContainText(/Can be used until \d\d:\d\d:\d\d UTC, \d\d:\d\d left/);
+  await world(page, '/approval/expire-in', { name: 'approved', ms: 500 });
+  await expect(status).toHaveText('Expired', { timeout: 8000 });
+});
+
+test('opens the call behind a review for a reviewer, and no other call', async ({
+  page,
+  expected,
+}) => {
+  expected.refusals(404);
+  await open(page, 'demo-reviewer', review('pending'));
+  await page.getByRole('link', { name: 'View safe evidence' }).click();
+  await expect(page).toHaveURL(call('pending'));
+  await expect(page.getByText('It has not happened.')).toBeVisible();
+  await page.getByRole('link', { name: 'Back to the review' }).click();
+  await expect(page).toHaveURL(review('pending'));
+
+  await page.goto(call('denied'));
+  await expect(page.getByText('It does not exist, or you may not see it.')).toBeVisible();
+});
+
+test('stops at expiry without a request that decides anything', async ({ page }) => {
+  await open(page, 'demo-reviewer', review('pending'));
+  await chooseAndAsk(page);
+  await world(page, '/approval/expire-in', { name: 'pending', ms: 2500 });
+  await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click();
+  await expect(next(page)).toHaveCount(0, { timeout: 8000 });
+  await expect(page.getByText('Expired').first()).toBeVisible();
+  await expect(page.locator('.time-left').filter({ hasText: '-' })).toHaveCount(0);
+});
+
+test('explains a review that already expired', async ({ page }) => {
+  await open(page, 'demo-reviewer', review('expired'));
+  await expect(page.locator('.review-status')).toHaveText('Expired');
+  await expect(next(page)).toHaveCount(0);
+});
+
+for (const [persona, name, text] of [
+  ['demo-reviewer', 'pending-own', 'You own this agent, so someone else must review'],
+  ['demo-operator', 'pending', 'Operators'],
+  ['demo-analyst', 'pending', ''],
+] as const) {
+  test(`gives ${persona} no vote on ${name}`, async ({ page }) => {
+    await open(page, persona, review(name));
+    await expect(page.getByText('You cannot decide this review')).toBeVisible();
+    await expect(page.locator('.vote-panel')).toContainText(text);
+    await expect(next(page)).toHaveCount(0);
+  });
+}
+
+test('links a ticket safely, and only a web address', async ({ page }) => {
+  await open(page, 'demo-reviewer', review('pending'));
+  const link = page.getByRole('link', { name: 'Open the ticket at its source' });
+  await expect(link).toHaveAttribute('rel', 'noopener noreferrer');
+  await expect(link).toHaveAttribute('href', /^https:/);
+  await page.goto(review('pending-hostile'));
+  await expect(page.getByRole('heading', { level: 1 })).toContainText('<img');
+  await expect(link).toHaveCount(0);
+  await expect(page.locator('a[href^="javascript"]')).toHaveCount(0);
+});

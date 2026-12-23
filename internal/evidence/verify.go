@@ -1,0 +1,411 @@
+package evidence
+
+import (
+	"bufio"
+	"bytes"
+	"crypto/ed25519"
+	"encoding/hex"
+	"encoding/json/jsontext"
+	json "encoding/json/v2"
+	"errors"
+	"fmt"
+	"io"
+	"strconv"
+	"strings"
+	"time"
+	"uuid"
+
+	"github.com/Bol-F/Aegis/internal/model"
+	"github.com/Bol-F/Aegis/internal/ports"
+)
+
+// Formats of the offline files.
+const (
+	ExportFormat = "aegis.export.v1"
+	HeadFormat   = "aegis.head.v1"
+)
+
+// Manifest is the first line of an export.
+type Manifest struct {
+	Format      string    `json:"format"`
+	TenantID    uuid.UUID `json:"tenant_id"`
+	FirstSeq    string    `json:"first_seq"`
+	LastSeq     string    `json:"last_seq"`
+	PreviousTag string    `json:"previous_tag"`
+	ExportedAt  string    `json:"exported_at"`
+}
+
+// SavedHead is a position that the operator keeps outside the database.
+type SavedHead struct {
+	Format   string    `json:"format"`
+	TenantID uuid.UUID `json:"tenant_id"`
+	Seq      string    `json:"seq"`
+	Tag      string    `json:"tag"`
+	KeyID    string    `json:"key_id"`
+	SavedAt  string    `json:"saved_at"`
+}
+
+// Status is the result class of a verification.
+type Status string
+
+const (
+	Verified   Status = "verified"
+	Mismatch   Status = "mismatch"
+	Incomplete Status = "incomplete"
+)
+
+// ExitCode maps a status to the documented process exit code.
+func (s Status) ExitCode() int {
+	switch s {
+	case Verified:
+		return 0
+	case Mismatch:
+		return 1
+	default:
+		return 2
+	}
+}
+
+// Report explains a verification.
+type Report struct {
+	Status Status `json:"status"`
+	Detail string `json:"detail"`
+	// BadSeq is the first sequence that failed, or zero.
+	BadSeq int64 `json:"bad_seq,omitzero"`
+	// AnchoredThrough is the saved head's sequence once confirmed.
+	AnchoredThrough int64 `json:"anchored_through"`
+	// Unanchored counts valid events after the saved head.
+	Unanchored int64 `json:"unanchored"`
+	// Last is the final valid position. It can become the next saved head.
+	Last *SavedHead `json:"last,omitempty"`
+}
+
+// Record is one ledger row as stored.
+type Record = ports.LedgerRecord
+
+// WriteLine writes one export line: the canonical event including its tag. A
+// record that Aegis could not have written becomes a line that every verifier
+// rejects. An error would make tampering look like an outage.
+func WriteLine(w io.Writer, r Record) error {
+	line, err := exportLine(r)
+	if err != nil {
+		stored := r.Payload[:min(len(r.Payload), 1024)]
+		if line, err = json.Marshal(map[string]string{"stored": strings.ToValidUTF8(string(stored), "?"), "tag": hex.EncodeToString(r.Tag)}, json.Deterministic(true)); err != nil {
+			return err
+		}
+	}
+	_, err = w.Write(append(line, '\n'))
+	return err
+}
+
+func exportLine(r Record) ([]byte, error) {
+	if len(r.Payload) > model.MaxEvent {
+		return nil, errors.New("the event is too large")
+	}
+	value := jsontext.Value(bytes.Clone(r.Payload))
+	if err := value.Canonicalize(); err != nil {
+		return nil, err
+	}
+	if value.Kind() != '{' || len(value) == len("{}") {
+		return nil, errors.New("the event is not an object")
+	}
+	// A payload that has a tag of its own fails here as a repeated name.
+	out := jsontext.Value(append(value[:len(value)-1:len(value)-1], `,"tag":"`+hex.EncodeToString(r.Tag)+`"}`...))
+	return out, out.Canonicalize()
+}
+
+// ManifestFor describes a range of records.
+func ManifestFor(tenant uuid.UUID, first, last int64, previous []byte, at time.Time) Manifest {
+	return Manifest{Format: ExportFormat, TenantID: tenant, FirstSeq: strconv.FormatInt(first, 10),
+		LastSeq: strconv.FormatInt(last, 10), PreviousTag: hex.EncodeToString(orGenesis(previous)), ExportedAt: at.UTC().Format(model.TimeFormat)}
+}
+
+func orGenesis(tag []byte) []byte {
+	if tag == nil {
+		return GenesisTag()
+	}
+	return tag
+}
+
+// Trusted is the operator-supplied set of verification keys, by key ID.
+type Trusted map[string]ed25519.PublicKey
+
+// NewTrusted indexes public keys by their derived ID.
+func NewTrusted(keys ...[]byte) (Trusted, error) {
+	out := Trusted{}
+	for _, k := range keys {
+		if len(k) != ed25519.PublicKeySize {
+			return nil, errors.New("audit public key must be 32 bytes")
+		}
+		out[KeyID(k)] = ed25519.PublicKey(bytes.Clone(k))
+	}
+	return out, nil
+}
+
+// Authenticity is what one stored event proves by itself.
+type Authenticity int
+
+const (
+	// Forged means that the event is not what was signed.
+	Forged Authenticity = iota
+	// Foreign means that another key signed the event.
+	Foreign
+	Authentic
+)
+
+// Check verifies the signature of one stored event with one key. It says
+// nothing about missing events.
+func Check(r Record, key ed25519.PublicKey) Authenticity {
+	line, err := exportLine(r)
+	if err != nil {
+		return Forged
+	}
+	canonical, p, tag, err := parseLine(line)
+	switch {
+	case err != nil:
+		return Forged
+	case p.KeyID != KeyID(key):
+		return Foreign
+	case !ed25519.Verify(key, message(canonical), tag):
+		return Forged
+	}
+	return Authentic
+}
+
+// maxLine bounds one exported event.
+const maxLine = model.MaxEvent + 1024
+
+// span is an opened export.
+type span struct {
+	in          *bufio.Scanner
+	tenant      uuid.UUID
+	first, last int64
+	previous    []byte
+}
+
+func open(r io.Reader) (span, *Report) {
+	s := span{in: bufio.NewScanner(r)}
+	s.in.Buffer(make([]byte, 64<<10), maxLine)
+	if !s.in.Scan() {
+		return s, &Report{Status: Incomplete, Detail: "the export is empty"}
+	}
+	var m Manifest
+	if err := json.Unmarshal(s.in.Bytes(), &m, json.RejectUnknownMembers(true)); err != nil || m.Format != ExportFormat {
+		return s, &Report{Status: Incomplete, Detail: "the export has no valid manifest"}
+	}
+	var errFirst, errLast, errPrev error
+	s.tenant = m.TenantID
+	s.first, errFirst = parseSeq(m.FirstSeq)
+	s.last, errLast = parseSeq(m.LastSeq)
+	s.previous, errPrev = hex.DecodeString(m.PreviousTag)
+	if errFirst != nil || errLast != nil || errPrev != nil || len(s.previous) != TagSize || s.first < 1 {
+		return s, &Report{Status: Mismatch, Detail: "the manifest is not valid"}
+	}
+	if s.last < s.first-1 {
+		return s, &Report{Status: Mismatch, BadSeq: s.last + 1, Detail: fmt.Sprintf("the ledger ends at %d, before the requested range", s.last)}
+	}
+	return s, nil
+}
+
+// Walker verifies one ledger in consecutive ranges. It keeps the end of the
+// last range apart from the saved head, so events before the saved head can be
+// checked again.
+type Walker struct {
+	trusted  Trusted
+	head     *SavedHead
+	at       *SavedHead
+	anchored bool
+}
+
+// Walk starts at the first event.
+func Walk(trusted Trusted, head *SavedHead) *Walker { return &Walker{trusted: trusted, head: head} }
+
+// Resume starts right after the saved head and trusts everything before it.
+func Resume(trusted Trusted, head *SavedHead) *Walker {
+	return &Walker{trusted: trusted, head: head, at: head, anchored: true}
+}
+
+// At is the last valid position, or nil at the start.
+func (w *Walker) At() *SavedHead { return w.at }
+
+// Next verifies the range that follows. The result stays incomplete until the
+// saved head was found. An empty range is the end of the ledger.
+func (w *Walker) Next(r io.Reader) Report {
+	if len(w.trusted) == 0 {
+		return Report{Status: Incomplete, Detail: "no public key was supplied"}
+	}
+	s, failed := open(r)
+	if failed != nil {
+		return *failed
+	}
+	return w.check(s)
+}
+
+// Verify checks an export offline. It never consults a database. A nil head or
+// an empty key set yields Incomplete, never Verified.
+func Verify(r io.Reader, trusted Trusted, head *SavedHead) Report {
+	if len(trusted) == 0 {
+		return Report{Status: Incomplete, Detail: "no public key was supplied"}
+	}
+	s, failed := open(r)
+	if failed != nil {
+		return *failed
+	}
+	w := Walk(trusted, head)
+	if s.first > 1 {
+		if head == nil || head.Seq != strconv.FormatInt(s.first-1, 10) {
+			return Report{Status: Incomplete, Detail: "the export does not start at the first event or right after the saved head"}
+		}
+		w = Resume(trusted, head)
+	}
+	report := w.check(s)
+	if report.Status == Incomplete && report.Last != nil && head != nil {
+		return missing(head, report.Last)
+	}
+	return report
+}
+
+func missing(head, last *SavedHead) Report {
+	seq, _ := parseSeq(last.Seq)
+	return Report{Status: Mismatch, BadSeq: seq + 1, Detail: "events through the saved head " + head.Seq + " are missing"}
+}
+
+func (w *Walker) check(s span) Report {
+	var headSeq int64
+	var headTag []byte
+	if w.head != nil {
+		var errSeq, errTag error
+		headSeq, errSeq = parseSeq(w.head.Seq)
+		headTag, errTag = hex.DecodeString(w.head.Tag)
+		if errSeq != nil || errTag != nil || len(headTag) != TagSize || w.head.Format != HeadFormat {
+			return Report{Status: Incomplete, Detail: "the saved head is not valid"}
+		}
+		if w.head.TenantID != s.tenant {
+			return Report{Status: Mismatch, Detail: "the saved head belongs to another tenant"}
+		}
+	}
+
+	// The first event needs a trusted starting point.
+	currentKey := ""
+	switch {
+	case w.at == nil:
+		if s.first != 1 || !bytes.Equal(s.previous, GenesisTag()) {
+			return Report{Status: Mismatch, BadSeq: 1, Detail: "the first event does not start the chain"}
+		}
+	default:
+		if w.at.Seq != strconv.FormatInt(s.first-1, 10) || w.at.Tag != hex.EncodeToString(s.previous) {
+			return Report{Status: Mismatch, BadSeq: s.first, Detail: "the range does not continue from the saved head"}
+		}
+		currentKey = w.at.KeyID
+	}
+
+	seq, prev := s.first-1, s.previous
+	for s.in.Scan() {
+		seq++
+		bad := func(detail string) Report {
+			return Report{Status: Mismatch, BadSeq: seq, Detail: detail}
+		}
+		canonical, p, tag, err := parseLine(s.in.Bytes())
+		if err != nil {
+			return bad("the event is not a valid canonical record")
+		}
+		switch {
+		case p.Schema != model.EventSchema:
+			return bad("the event schema is not supported")
+		case p.TenantID != s.tenant:
+			return bad("the event belongs to another tenant")
+		case p.Seq != strconv.FormatInt(seq, 10):
+			return bad("the sequence is broken")
+		case p.PrevTag != hex.EncodeToString(prev):
+			return bad("the event does not continue the previous one")
+		}
+		if currentKey == "" {
+			currentKey = p.KeyID
+			if _, ok := w.trusted[currentKey]; !ok {
+				return bad("the event names a key that is not trusted")
+			}
+		}
+		if p.KeyID != currentKey {
+			return bad("the event names an unannounced key")
+		}
+		key, ok := w.trusted[currentKey]
+		if !ok {
+			return Report{Status: Incomplete, BadSeq: seq, Detail: "a rotation announced key " + currentKey + ", whose public key was not supplied"}
+		}
+		if !ed25519.Verify(key, message(canonical), tag) {
+			return bad("the signature is not valid")
+		}
+		if p.Kind == model.KindAuditKeyRotated {
+			next, _ := p.SafeSummary["new_key_id"].(string)
+			if len(next) != 16 {
+				return bad("the key rotation names no key")
+			}
+			currentKey = next
+		}
+		if w.head != nil && seq == headSeq {
+			if !bytes.Equal(tag, headTag) {
+				return bad("the event differs from the saved head")
+			}
+			w.anchored = true
+		}
+		prev = tag
+	}
+	if err := s.in.Err(); errors.Is(err, bufio.ErrTooLong) {
+		return Report{Status: Mismatch, BadSeq: seq + 1, Detail: "the event is larger than Aegis writes"}
+	} else if err != nil {
+		return Report{Status: Incomplete, BadSeq: seq + 1, Detail: "the export could not be read completely"}
+	}
+	if seq != s.last {
+		return Report{Status: Mismatch, BadSeq: seq + 1, Detail: fmt.Sprintf("the manifest promises events through %d", s.last)}
+	}
+	w.at = position(s.tenant, seq, prev, currentKey)
+	switch {
+	case w.head == nil:
+		return Report{Status: Incomplete, Detail: "the chain is internally valid, but no saved head was supplied", Unanchored: seq, Last: w.at}
+	case !w.anchored && seq == s.first-1:
+		return missing(w.head, w.at)
+	case !w.anchored:
+		return Report{Status: Incomplete, Detail: "the saved head was not reached yet", Last: w.at}
+	}
+	return Report{Status: Verified, Detail: "the chain is valid and contains the saved head", AnchoredThrough: headSeq, Unanchored: seq - headSeq, Last: w.at}
+}
+
+func position(tenant uuid.UUID, seq int64, tag []byte, keyID string) *SavedHead {
+	return &SavedHead{Format: HeadFormat, TenantID: tenant, Seq: strconv.FormatInt(seq, 10), Tag: hex.EncodeToString(tag), KeyID: keyID}
+}
+
+func parseSeq(s string) (int64, error) {
+	n, err := strconv.ParseInt(s, 10, 64)
+	if err != nil || n < 0 || strconv.FormatInt(n, 10) != s {
+		return 0, errors.New("invalid sequence")
+	}
+	return n, nil
+}
+
+// parseLine splits an exported line into its signed bytes, fields and tag.
+func parseLine(line []byte) (canonical []byte, p payload, tag []byte, err error) {
+	var fields map[string]jsontext.Value
+	if err = json.Unmarshal(line, &fields); err != nil {
+		return nil, p, nil, err
+	}
+	var tagHex string
+	if err = json.Unmarshal(fields["tag"], &tagHex); err != nil {
+		return nil, p, nil, err
+	}
+	if tag, err = hex.DecodeString(tagHex); err != nil || len(tag) != TagSize {
+		return nil, p, nil, errors.New("invalid tag")
+	}
+	delete(fields, "tag")
+	raw, err := json.Marshal(fields, json.Deterministic(true))
+	if err != nil {
+		return nil, p, nil, err
+	}
+	value := jsontext.Value(raw)
+	if err = value.Canonicalize(); err != nil {
+		return nil, p, nil, err
+	}
+	if err = json.Unmarshal(value, &p, json.RejectUnknownMembers(true)); err != nil {
+		return nil, p, nil, err
+	}
+	return value, p, tag, nil
+}

@@ -1,0 +1,50 @@
+{
+  "tenant_id": "5b0f7c1e-3d0a-4c55-9a6e-2f1f6d7a9c01",
+  "tenant_slug": "lab",
+  "mode": "demo",
+  "container": true,
+  "secrets_dir": "/run/secrets",
+  "database": { "host": "db", "port": 5432, "name": "aegis", "sslmode": "disable" },
+  "agent_listener": {
+    "address": "0.0.0.0:8080",
+    "hosts": ["localhost:8080", "127.0.0.1:8080"]
+  },
+  "management_listener": {
+    "address": "aegis-ops:8081",
+    "hosts": ["localhost:8081", "127.0.0.1:8081"],
+    "origins": ["http://localhost:8081", "http://127.0.0.1:8081"]
+  },
+  "verifier_listener": {
+    "address": "aegis-evidence:8443",
+    "hosts": ["aegis-evidence:8443"],
+    "tls_cert": "/run/secrets/evidence_tls.crt",
+    "tls_key": "/run/secrets/evidence_tls.key",
+    "client_ca": "/run/secrets/lab_ca.crt",
+    "client_name": "lab-verifier"
+  },
+  "checkpoints_required": true,
+  "targets": {
+    "lab": {
+      "origin": "https://tickets:8443",
+      "root_ca": "/run/secrets/lab_ca.crt",
+      "networks": ["10.213.77.0/28"],
+      "credentials": { "reader": "tickets_read.token", "closer": "tickets_write.token" },
+      "ticket_url": "http://127.0.0.1:8090/incidents/{resource}"
+    }
+  },
+  "oidc": {
+    "issuer": "http://127.0.0.1:8082",
+    "connect_to": "issuer:8082",
+    "client_id": "aegis-console",
+    "client_secret_file": "oidc_console.secret",
+    "redirect_url": "http://127.0.0.1:8081/auth/callback",
+    "algorithms": ["ES256"]
+  },
+  "mcp": {
+    "resource": "http://127.0.0.1:8080/mcp",
+    "integration": "lab-tickets",
+    "issuer": "http://127.0.0.1:8082",
+    "connect_to": "issuer:8082",
+    "algorithms": ["ES256"]
+  }
+}

@@ -1,0 +1,118 @@
+package ports
+
+import (
+	"context"
+	"time"
+	"uuid"
+)
+
+// Person is a human principal with active roles.
+type Person struct {
+	ID          uuid.UUID
+	Slug        string
+	DisplayName string
+	Active      bool
+	Roles       []string
+}
+
+// ReaderCredential is the demo sign-in token of a person.
+type ReaderCredential struct {
+	ID       uuid.UUID
+	PersonID uuid.UUID
+	Digest   []byte
+	Usable   bool
+}
+
+// Session is one server-side browser session.
+type Session struct {
+	ID        uuid.UUID
+	PersonID  uuid.UUID
+	ExpiresAt time.Time
+	// MFA is set when the provider confirmed a second factor at sign-in.
+	MFA bool
+}
+
+// EventFilter selects ledger rows. After and Before are mutually exclusive.
+type EventFilter struct {
+	After, Before *int64
+	Limit         int
+	From, To      *time.Time
+	Agent         string
+	Tool          string
+	CallID        *uuid.UUID
+	Decision      string
+	// OwnedBy limits results to calls of agents owned by this person.
+	OwnedBy *uuid.UUID
+}
+
+// EventPage holds signed payloads as stored. Items follow the documented order.
+type EventPage struct {
+	Items []StoredEvent
+	// Examined is the highest sequence considered, even if filtered out.
+	Examined int64
+	// NextBefore continues toward older events. A page can be empty and still
+	// have more, because one page examines a bounded number of events.
+	NextBefore *int64
+	HasMore    bool
+}
+
+// StoredEvent is one ledger row with the labels needed to display it.
+type StoredEvent struct {
+	Seq        int64
+	Payload    []byte
+	Tag        []byte
+	ActorLabel *string
+	AgentLabel *string
+}
+
+// CallRecord is the management view of a call.
+type CallRecord struct {
+	ID, RequestID uuid.UUID
+	// CredentialID names the token or the client binding of the call.
+	CredentialID        uuid.UUID
+	AgentID, OwnerID    uuid.UUID
+	Agent, Owner        string
+	Tool, Effect        string
+	Resource            string
+	Integration         string
+	IntegrationID       uuid.UUID
+	IntegrationRevision int
+	PolicyRevision      int
+	State               string
+	Decision            string
+	Reason              string
+	MatchedRules        []string
+	SafeSummary         map[string]any
+	CreatedAt           time.Time
+	CompletedAt         *time.Time
+	DispatchedAt        *time.Time
+	ReceiptRef          *string
+	ApprovalID          *uuid.UUID
+	Overdue             bool
+}
+
+// SessionTx changes sessions together with their evidence.
+type SessionTx interface {
+	LedgerTx
+	InsertSession(ctx context.Context, id, person uuid.UUID, credential *uuid.UUID, mfa bool, digest []byte, lifetime time.Duration) (expiresAt time.Time, err error)
+	RevokeSession(ctx context.Context, id uuid.UUID) (bool, error)
+}
+
+// SessionStore is the storage used for sign-in.
+type SessionStore interface {
+	ReaderCredential(ctx context.Context, keyID string) (ReaderCredential, error)
+	// LiveSession finds a session within its idle and absolute limits and
+	// refreshes its idle timer if a person was active.
+	LiveSession(ctx context.Context, digest []byte, idle time.Duration, active bool) (Session, error)
+	Person(ctx context.Context, id uuid.UUID) (Person, error)
+	// PersonBySubject resolves a provider identity.
+	PersonBySubject(ctx context.Context, issuer, subject string) (Person, error)
+	InSessionTx(ctx context.Context, fn func(context.Context, SessionTx) error) error
+}
+
+// Investigation is the read-only evidence view.
+type Investigation interface {
+	Events(ctx context.Context, f EventFilter) (EventPage, error)
+	Call(ctx context.Context, id uuid.UUID) (CallRecord, error)
+	TenantLabel(ctx context.Context) (string, error)
+}

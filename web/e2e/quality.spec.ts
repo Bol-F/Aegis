@@ -1,0 +1,303 @@
+import { readdir, readFile } from 'node:fs/promises';
+import AxeBuilder from '@axe-core/playwright';
+import type { Page } from '@playwright/test';
+import { agent, call, comeBack, expect, open, review, test, world } from './support.ts';
+
+interface Screen {
+  name: string;
+  persona: string;
+  path: string;
+  act?: (page: Page) => Promise<void>;
+}
+
+const screens: Screen[] = [
+  { name: 'events', persona: 'demo-operator', path: '/events' },
+  { name: 'events with a time range', persona: 'demo-operator', path: '/events?range=custom' },
+  { name: 'no events', persona: 'demo-empty', path: '/events' },
+  {
+    name: 'no match so far',
+    persona: 'demo-operator',
+    path: '/events',
+    act: async (page) => {
+      await world(page, '/feed/window', { size: 5 });
+      await page.goto('/events?decision=require_approval&tool=nothing.here');
+      await page.getByText('Nothing matched so far in the newest events').waitFor();
+    },
+  },
+  {
+    name: 'a gap below the matches',
+    persona: 'demo-operator',
+    path: '/events',
+    act: async (page) => {
+      await world(page, '/events', { count: 1 });
+      await world(page, '/feed/window', { size: 3 });
+      await page.goto('/events?decision=deny');
+      await page.locator('.feed-end').getByText(/^Nothing more matched/).waitFor();
+    },
+  },
+  { name: 'denied call', persona: 'demo-operator', path: call('denied') },
+  {
+    name: 'unknown call',
+    persona: 'demo-operator',
+    path: call('unknown'),
+    act: (page) => page.getByRole('button', { name: 'Show safe event fields' }).click(),
+  },
+  {
+    name: 'call with changed evidence',
+    persona: 'demo-operator',
+    path: call('unknown'),
+    act: async (page) => {
+      await world(page, '/event/tamper', { call: 'unknown', kind: 'call.permitted' });
+      await page.reload();
+      await page.getByText('This record and its signed evidence do not agree').waitFor();
+    },
+  },
+  { name: 'hostile call', persona: 'demo-operator', path: call('hostile') },
+  { name: 'running call', persona: 'demo-operator', path: call('dispatching') },
+  { name: 'reconciled call', persona: 'demo-operator', path: call('reconciled') },
+  { name: 'reviews', persona: 'demo-reviewer', path: '/approvals' },
+  { name: 'open review', persona: 'demo-reviewer', path: review('pending') },
+  { name: 'hostile review', persona: 'demo-reviewer', path: review('pending-hostile') },
+  { name: 'used review', persona: 'demo-reviewer', path: review('closed') },
+  {
+    name: 'vote dialog',
+    persona: 'demo-reviewer',
+    path: review('pending'),
+    act: async (page) => {
+      await page.getByRole('radio', { name: 'Approve this exact change' }).check();
+      await page.getByLabel('Review reason').selectOption('matches_ticket');
+      await page.getByRole('button', { name: 'Continue' }).click();
+      await page.getByRole('dialog').waitFor();
+    },
+  },
+  {
+    name: 'vote dialog of an ended review',
+    persona: 'demo-reviewer',
+    path: review('pending'),
+    act: async (page) => {
+      await page.getByRole('radio', { name: 'Reject request' }).check();
+      await page.getByLabel('Review reason').selectOption('wrong_target');
+      await page.getByRole('button', { name: 'Continue' }).click();
+      await page.getByRole('dialog').waitFor();
+      await world(page, '/approval/decide', { name: 'pending', vote: 'approve' });
+      await page.getByRole('dialog').getByRole('alert').waitFor();
+    },
+  },
+  {
+    name: 'incomplete vote',
+    persona: 'demo-reviewer',
+    path: review('pending'),
+    act: (page) => page.getByRole('button', { name: 'Continue' }).click(),
+  },
+  { name: 'approved review', persona: 'demo-reviewer', path: review('approved') },
+  { name: 'agents', persona: 'demo-operator', path: '/agents' },
+  { name: 'agent', persona: 'demo-operator', path: agent('triage-bot') },
+  {
+    name: 'registration',
+    persona: 'demo-operator',
+    path: '/agents',
+    act: async (page) => {
+      await page.getByRole('button', { name: 'Register agent' }).click();
+      await page.getByRole('dialog').getByRole('button', { name: 'Register agent' }).click();
+    },
+  },
+  {
+    name: 'agent token',
+    persona: 'demo-operator',
+    path: agent('triage-bot'),
+    act: async (page) => {
+      await page.getByRole('button', { name: 'Rotate credential' }).click();
+      await page.getByRole('dialog').getByRole('button', { name: 'Rotate credential' }).click();
+      await page.getByTestId('agent-token').waitFor();
+    },
+  },
+  {
+    name: 'integrations',
+    persona: 'demo-operator',
+    path: '/integrations',
+    act: (page) => page.getByText('Connect an MCP client').click(),
+  },
+  { name: 'policies', persona: 'demo-operator', path: '/policies' },
+  {
+    name: 'policy',
+    persona: 'demo-operator',
+    path: '/policies/p4',
+    act: (page) => page.getByText('Show the document').click(),
+  },
+  {
+    name: 'rejected policy draft',
+    persona: 'demo-operator',
+    path: '/policies/p4?mode=edit',
+    act: async (page) => {
+      const rule = page.getByRole('group', { name: /review-close/ });
+      await rule.getByLabel('Decision').selectOption('allow');
+      await page.getByRole('button', { name: 'Preview changes' }).click();
+      await page.getByRole('alert').waitFor();
+    },
+  },
+  {
+    name: 'policies with a draft',
+    persona: 'demo-operator',
+    path: '/policies/p4?mode=edit',
+    act: async (page) => {
+      await page.getByLabel('Reason code').first().fill('still_a_draft');
+      await page.getByRole('link', { name: 'Policies', exact: true }).click();
+      await page.getByText('You have an unpublished draft').waitFor();
+    },
+  },
+  {
+    name: 'policy draft that was left',
+    persona: 'demo-operator',
+    path: '/policies/p4?mode=edit',
+    act: async (page) => {
+      await page.getByLabel('Reason code').first().fill('still_a_draft');
+      await page.getByRole('link', { name: 'Policies', exact: true }).click();
+      await page.getByRole('link', { name: 'Continue the draft' }).click();
+      await page.getByText('This is your unpublished draft').waitFor();
+    },
+  },
+  {
+    name: 'cleared policy draft',
+    persona: 'demo-operator',
+    path: '/policies/p4?mode=edit',
+    act: async (page) => {
+      await page.getByLabel('Reason code').first().fill('still_a_draft');
+      await page.context().request.post('/api/v1/session', {
+        headers: { Origin: new URL(page.url()).origin },
+        data: { reader_token: 'demo-lead' },
+      });
+      await comeBack(page);
+      await page.getByText('An unpublished policy draft was cleared', { exact: true }).waitFor();
+    },
+  },
+  { name: 'health', persona: 'demo-operator', path: '/health' },
+  { name: 'unavailable page', persona: 'demo-reviewer', path: '/health' },
+];
+
+async function expectNoViolations(page: Page) {
+  const { violations } = await new AxeBuilder({ page })
+    .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa', 'best-practice'])
+    .analyze();
+  const found = violations.map((violation) => ({
+    rule: violation.id,
+    nodes: violation.nodes.map((node) => node.failureSummary),
+  }));
+  expect(found).toEqual([]);
+}
+
+for (const colorScheme of ['light', 'dark'] as const) {
+  test.describe(`in the ${colorScheme} theme`, () => {
+    test.use({ colorScheme });
+
+    test('axe finds nothing on sign-in', async ({ page }) => {
+      await page.goto('/');
+      await page.getByLabel('Reader token').waitFor();
+      await expectNoViolations(page);
+    });
+
+    for (const { name, persona, path, act } of screens) {
+      test(`axe finds nothing on ${name}`, async ({ page }) => {
+        await open(page, persona, path);
+        await act?.(page);
+        await expectNoViolations(page);
+      });
+    }
+  });
+}
+
+test('axe finds nothing on a narrow screen with the menu open', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await open(page, 'demo-operator', '/events');
+  await page.getByRole('button', { name: 'Menu' }).click();
+  await expectNoViolations(page);
+  await page.getByRole('link', { name: 'Health' }).click();
+  await expect(page.getByRole('heading', { level: 1, name: 'Health' })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Health' })).toBeHidden();
+});
+
+for (const { name, persona, path, act } of screens) {
+  test(`${name} fits every width`, async ({ page }) => {
+    await open(page, persona, path);
+    await act?.(page);
+    for (const width of [360, 390, 768, 1024, 1440, 1920]) {
+      await page.setViewportSize({ width, height: 900 });
+      const wide = await page.evaluate(() => {
+        const limit = document.documentElement.clientWidth;
+        return {
+          page: document.documentElement.scrollWidth - limit,
+          // Clipped or overlapping text does not make the page scroll.
+          parts: [...document.querySelectorAll('main *, dialog *')]
+            .filter((element) => element.getBoundingClientRect().right > limit + 1)
+            .filter((element) => !element.closest('pre'))
+            .map((element) => element.className || element.tagName),
+        };
+      });
+      expect(wide, `${String(width)} px`).toEqual({ page: 0, parts: [] });
+    }
+  });
+}
+
+test('renders hostile labels as text everywhere', async ({ page }) => {
+  await open(page, 'demo-lead', '/events');
+  const literal = '<img src=x onerror=alert(1)>';
+  for (const path of [
+    '/events',
+    call('hostile'),
+    '/approvals',
+    review('pending-hostile'),
+    '/agents',
+    agent(literal),
+    '/integrations',
+  ]) {
+    await page.goto(path);
+    await expect(
+      page.getByRole('main').getByText(literal).filter({ visible: true }).first(),
+    ).toBeVisible();
+    await expect(page.locator('img, script:not([src]), [onerror]')).toHaveCount(0);
+  }
+  await page.goto('/events');
+  await expect(
+    page.getByRole('main').getByText('ops\\u{202E}txt.exe').filter({ visible: true }).first(),
+  ).toBeVisible();
+  expect(await page.locator('body').innerText()).not.toContain('\u202E');
+});
+
+test('shows where the keyboard is', async ({ page }) => {
+  await open(page, 'demo-operator', '/events');
+  await page.keyboard.press('Shift+Tab');
+  await page.goto('/events');
+  await expect(page.getByRole('table')).toBeVisible();
+  await page.keyboard.press('Tab');
+  await expect(page.getByRole('link', { name: 'Skip to content' })).toBeFocused();
+  await expect(page.getByRole('link', { name: 'Skip to content' })).toBeInViewport();
+  await page.keyboard.press('Enter');
+  await expect(page.locator('#main')).toBeFocused();
+  for (let count = 0; count < 9; count += 1) {
+    await page.keyboard.press('Tab');
+    const visible = await page.evaluate(() => {
+      const element = document.activeElement;
+      if (!element) return false;
+      const own = getComputedStyle(element);
+      const cover = getComputedStyle(element, '::after');
+      return [own, cover].some(
+        (style) => style.outlineStyle !== 'none' && style.outlineWidth !== '0px',
+      );
+    });
+    expect(visible).toBe(true);
+  }
+});
+
+test('ships nothing that the page policy forbids, and no mock', async ({ page }) => {
+  const response = await page.goto('/');
+  expect(response?.headers()['content-security-policy']).toContain("default-src 'none'");
+  const html = (await response?.text()) ?? '';
+  expect(html).not.toMatch(/<style|style=|<script(?![^>]*\bsrc=)|https?:/);
+
+  const assets = new URL('../../cmd/aegis/assets/dist/assets/', import.meta.url);
+  const files = await readdir(assets);
+  expect(files.some((file) => file.endsWith('.map'))).toBe(false);
+  for (const file of files.filter((each) => /\.(js|css)$/.test(each))) {
+    const text = await readFile(new URL(file, assets), 'utf8');
+    expect(text).not.toMatch(/__mock|demo-operator|sourceMappingURL|url\(["']?(data|https?):/);
+  }
+});

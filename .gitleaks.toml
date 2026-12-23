@@ -1,0 +1,24 @@
+[extend]
+useDefault = true
+
+# Retry keys in tests are made up and grant nothing.
+[[rules]]
+id = "generic-api-key"
+
+[[rules.allowlists]]
+condition = "AND"
+regexTarget = "match"
+regexes = ['''^Idempotency-Key"''']
+paths = ['''_test\.go$''']
+
+# The credentials that "aegis init" and the console create.
+[[rules]]
+id = "aegis-token"
+description = "Aegis agent or reader token"
+regex = '''aegis_(?:agt|rdr)_[0-9a-f]{16}_[0-9a-f]{64}'''
+keywords = ["aegis_agt_", "aegis_rdr_"]
+
+[[rules]]
+id = "aegis-secret-file"
+description = "Secret file of an Aegis installation"
+path = '''(?:^|/)(?:[a-z_]+\.(?:key|token|secret)|(?:db_[a-z]+|postgres_admin)_password)$'''

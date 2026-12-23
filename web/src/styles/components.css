@@ -1,0 +1,565 @@
+/* Values */
+
+.untrusted,
+.code {
+  overflow-wrap: anywhere;
+}
+
+.code {
+  font-family: var(--font-code);
+  font-size: 0.94em;
+}
+
+.time {
+  white-space: nowrap;
+}
+
+.muted {
+  color: var(--ink-soft);
+}
+
+.listed + .listed::before {
+  content: ', ';
+}
+
+/*
+ * A decision is ink in a box. The box is solid for a refusal, open for a
+ * permission and broken for one that a person still has to make.
+ */
+.decision {
+  display: inline-block;
+  padding: 0.05em 0.45em;
+  border: 2px solid var(--ink);
+  font-size: 0.875em;
+  font-weight: 750;
+  line-height: 1.35;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+
+.decision[data-form='deny'] {
+  background: var(--ink);
+  color: var(--paper);
+}
+
+.decision[data-form='review'] {
+  border-style: dashed;
+}
+
+.decision[data-form='other'] {
+  border-style: dotted;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+/* An outcome is a shape and a color, never a box. */
+.outcome {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: 0.4em;
+  font-weight: 600;
+  color: var(--ink-soft);
+}
+
+.outcome .glyph {
+  margin-block-start: 0.16em;
+}
+
+.outcome[data-form='done'],
+.outcome[data-form='attested'] {
+  color: var(--done);
+}
+
+.outcome[data-form='failed'] {
+  color: var(--failed);
+}
+
+.outcome[data-form='unknown'] {
+  color: var(--unknown);
+}
+
+.outcome[data-form='waiting'],
+.outcome[data-form='open'] {
+  color: var(--action);
+}
+
+.glyph {
+  flex: none;
+  inline-size: 1.05em;
+  block-size: 1.05em;
+}
+
+.glyph-line {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.9;
+}
+
+.glyph-broken {
+  stroke-dasharray: 4.4 2.5;
+}
+
+.glyph-fill {
+  fill: currentColor;
+}
+
+.glyph-cut {
+  fill: none;
+  stroke: var(--paper);
+  stroke-width: 1.9;
+}
+
+/* Controls */
+
+.button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-block-size: var(--target);
+  padding: 0.3rem 0.9rem;
+  border: 1px solid var(--edge);
+  border-radius: var(--radius-control);
+  background: var(--paper);
+  color: var(--ink);
+  font-weight: 600;
+  line-height: 1.2;
+  text-align: center;
+  text-decoration: none;
+  cursor: pointer;
+  transition: background-color var(--quick);
+}
+
+.button:hover {
+  background: var(--band-strong);
+  color: var(--ink);
+}
+
+.button[data-tone='primary'] {
+  border-color: var(--action);
+  background: var(--action);
+  color: var(--on-action);
+}
+
+.button[data-tone='primary']:hover {
+  border-color: var(--action-strong);
+  background: var(--action-strong);
+}
+
+.button[data-tone='strong'] {
+  border-color: var(--ink);
+  background: var(--ink);
+  color: var(--paper);
+}
+
+.button[data-tone='strong']:hover {
+  background: color-mix(in oklab, var(--ink), var(--paper) 18%);
+}
+
+.button[data-tone='quiet'] {
+  border-color: transparent;
+  background: transparent;
+  text-decoration: underline;
+  text-underline-offset: 0.18em;
+}
+
+.button[aria-pressed='true'] {
+  border-color: var(--ink);
+  box-shadow: inset 0 0 0 1px var(--ink);
+}
+
+.button:disabled,
+.button:disabled:hover,
+.button[aria-disabled='true'],
+.button[aria-disabled='true']:hover {
+  border: 1px dashed var(--edge);
+  background: transparent;
+  color: var(--ink-soft);
+  cursor: not-allowed;
+}
+
+.button[aria-busy='true'],
+.button[aria-busy='true']:hover {
+  cursor: progress;
+}
+
+.copy {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.field {
+  display: grid;
+  gap: var(--space-1);
+  align-content: start;
+  min-inline-size: 0;
+}
+
+.field label,
+fieldset legend {
+  font-size: var(--size-dense);
+  font-weight: 600;
+}
+
+.field-hint {
+  color: var(--ink-soft);
+  font-size: var(--size-dense);
+}
+
+.field-error {
+  color: var(--failed);
+  font-size: var(--size-dense);
+  font-weight: 600;
+}
+
+.control {
+  inline-size: 100%;
+  min-inline-size: 0;
+  min-block-size: var(--target);
+  padding: 0.3rem 0.6rem;
+  border: 1px solid var(--edge);
+  border-radius: var(--radius-control);
+  background: var(--paper);
+  color: var(--ink);
+}
+
+.control::placeholder {
+  color: var(--ink-soft);
+  opacity: 1;
+}
+
+.control[aria-invalid='true'] {
+  border: 2px solid var(--failed);
+}
+
+.control:disabled {
+  border-style: dashed;
+  color: var(--ink-soft);
+}
+
+.choice {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-block-size: 2rem;
+  font-weight: 400;
+}
+
+.choice input {
+  inline-size: 1.15rem;
+  block-size: 1.15rem;
+  accent-color: var(--action);
+}
+
+.stack {
+  display: grid;
+  gap: var(--space-4);
+}
+
+/* Messages */
+
+.notice {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--rule);
+  border-inline-start: 6px solid var(--edge);
+}
+
+.notice > * {
+  max-inline-size: var(--measure);
+}
+
+.notice-title {
+  font-weight: 700;
+}
+
+.notice-body {
+  display: grid;
+  gap: var(--space-2);
+  justify-items: start;
+}
+
+.notice-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.notice[data-tone='warn'] {
+  border-inline-start-color: var(--unknown);
+}
+
+.notice[data-tone='bad'] {
+  border-inline-start-color: var(--failed);
+}
+
+.notice[data-tone='good'] {
+  border-inline-start-color: var(--done);
+}
+
+/* The loudest thing in the product. Only an unknown effect may use it. */
+.notice[data-tone='alarm'] {
+  border: 0;
+  background: var(--alarm);
+  color: var(--on-alarm);
+}
+
+.notice[data-tone='alarm'] a {
+  color: inherit;
+}
+
+.notice[data-tone='alarm'] .notice-title {
+  font-size: var(--size-title);
+  line-height: 1.15;
+}
+
+.loading {
+  padding-block: var(--space-5);
+  color: var(--ink-soft);
+}
+
+.badge {
+  display: inline-block;
+  padding: 0.05em 0.5em;
+  border: 1px solid var(--edge);
+  font-size: var(--size-dense);
+  font-weight: 600;
+}
+
+.badge[data-tone='good'] {
+  border-color: var(--done);
+  color: var(--done);
+}
+
+.badge[data-tone='warn'] {
+  border-color: var(--unknown);
+  color: var(--unknown);
+}
+
+.badge[data-tone='bad'] {
+  border-color: var(--failed);
+  background: var(--failed);
+  color: var(--paper);
+}
+
+.verification {
+  display: grid;
+  gap: var(--space-1);
+}
+
+.verification-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+/* Facts */
+
+.facts {
+  display: grid;
+  border-block-start: 1px solid var(--rule);
+}
+
+.fact {
+  display: grid;
+  grid-template-columns: var(--fact-label, 10rem) minmax(0, 1fr);
+  gap: var(--space-1) var(--space-3);
+  padding-block: 0.45rem;
+  border-block-end: 1px solid var(--rule);
+}
+
+@media (width < 40rem) {
+  .facts {
+    --fact-label: 7.5rem;
+  }
+}
+
+.fact dt {
+  color: var(--ink-soft);
+  font-size: var(--size-dense);
+  line-height: 1.6;
+}
+
+.fact dd {
+  min-inline-size: 0;
+}
+
+.fact-note {
+  display: block;
+  color: var(--ink-soft);
+  font-size: var(--size-dense);
+}
+
+/* Tables. Bands count from the oldest row, so new rows do not flip them. */
+
+.grid {
+  font-size: var(--size-dense);
+}
+
+.grid caption {
+  padding-block-end: var(--space-2);
+  color: var(--ink-soft);
+  text-align: start;
+}
+
+.grid thead th {
+  padding: 0.4rem 0.75rem;
+  border-block-end: 2px solid var(--ink);
+  color: var(--ink-soft);
+  vertical-align: bottom;
+}
+
+.grid tbody td,
+.grid tbody th {
+  padding: 0.5rem 0.75rem;
+  vertical-align: top;
+}
+
+.grid tbody tr {
+  position: relative;
+}
+
+.grid tbody tr:nth-last-child(even) {
+  background: var(--band);
+}
+
+.grid tbody tr:has(.row-link):hover {
+  background: var(--band-strong);
+}
+
+.grid .num {
+  text-align: end;
+}
+
+.grid tr[data-attention='unknown'] {
+  box-shadow: inset 6px 0 0 var(--unknown);
+}
+
+.grid tr[data-attention='review'] {
+  box-shadow: inset 6px 0 0 var(--action);
+}
+
+/* The link covers its row, so the whole row can be pressed. */
+.row-link {
+  font-weight: 600;
+}
+
+.row-link::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+}
+
+.row-link:focus-visible {
+  outline: none;
+}
+
+.row-link:focus-visible::after {
+  outline: 3px solid var(--focus);
+  outline-offset: -3px;
+}
+
+.cell-name {
+  font-weight: 600;
+}
+
+/* On narrow screens each row becomes a small record with labels kept short. */
+@media (width < 56rem) {
+  .grid:not(.latency),
+  .grid:not(.latency) tbody,
+  .grid:not(.latency) tr {
+    display: block;
+  }
+
+  .grid:not(.latency) thead {
+    display: none;
+  }
+
+  .grid:not(.latency) tbody {
+    border-block-start: 2px solid var(--ink);
+  }
+
+  .grid:not(.latency) tbody tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 0.15rem var(--space-3);
+    padding: 0.6rem 0.75rem;
+  }
+
+  .grid:not(.latency) tbody td {
+    display: block;
+    padding: 0;
+  }
+
+  .grid:not(.latency) tbody .num {
+    text-align: start;
+  }
+}
+
+/* Dialogs */
+
+.dialog {
+  inline-size: min(36rem, calc(100vi - 2 * var(--space-3)));
+  max-block-size: calc(100dvb - 2 * var(--space-3));
+  margin: auto;
+  padding: var(--space-5);
+  overflow: auto;
+  border: 2px solid var(--ink);
+  background: var(--paper);
+  color: var(--ink);
+}
+
+.dialog[open] {
+  display: grid;
+  gap: var(--space-4);
+  align-content: start;
+}
+
+.dialog::backdrop {
+  background: var(--scrim);
+}
+
+.dialog-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--space-3);
+}
+
+@media (width < 30rem) {
+  .dialog {
+    padding: var(--space-4);
+  }
+
+  .dialog-actions .button {
+    flex: 1 1 auto;
+  }
+}
+
+.disclosure summary {
+  inline-size: fit-content;
+  padding-block: var(--space-2);
+  color: var(--action);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.disclosure[open] > * + * {
+  margin-block-start: var(--space-3);
+}
+
+.steps {
+  display: grid;
+  gap: var(--space-2);
+  max-inline-size: var(--measure);
+  padding-inline-start: 1.4rem;
+  list-style: decimal;
+}
+
+.change-list,
+.problem-list {
+  display: grid;
+  gap: var(--space-1);
+}

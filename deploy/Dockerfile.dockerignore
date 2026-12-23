@@ -1,0 +1,14 @@
+# Allow only what the image needs. Everything else stays out of the context.
+*
+!go.mod
+!go.sum
+!cmd/aegis
+!internal
+!migrations
+!web
+cmd/aegis/assets/dist/*
+**/*_test.go
+web/node_modules
+web/dist
+web/test-results
+web/playwright-report

@@ -1,0 +1,378 @@
+// Package model holds the value types shared by every Aegis package.
+// It performs no I/O and imports no other project package.
+package model
+
+import (
+	"strconv"
+	"time"
+	"uuid"
+)
+
+// Decision is the policy verdict for one request.
+type Decision string
+
+const (
+	Deny            Decision = "deny"
+	Allow           Decision = "allow"
+	RequireApproval Decision = "require_approval"
+)
+
+// Valid reports whether d is a known decision.
+func (d Decision) Valid() bool {
+	return d == Deny || d == Allow || d == RequireApproval
+}
+
+// Strictness orders decisions so that a floor can be compared. Higher is stricter.
+// Unknown values are treated as the strictest.
+func (d Decision) Strictness() int {
+	switch d {
+	case Allow:
+		return 0
+	case RequireApproval:
+		return 1
+	default:
+		return 2
+	}
+}
+
+// Effect tells whether an operation can change the target.
+type Effect string
+
+const (
+	Read  Effect = "read"
+	Write Effect = "write"
+)
+
+// CallState is the lifecycle position of a call. The allowed transitions are in
+// docs/ARCHITECTURE.md and are also enforced by the database.
+type CallState string
+
+const (
+	StateDenied      CallState = "denied"
+	StateDispatching CallState = "dispatching"
+	StateSucceeded   CallState = "succeeded"
+	StateFailed      CallState = "failed"
+	StateAbandoned   CallState = "abandoned"
+	StateUnknown     CallState = "unknown"
+	StatePending     CallState = "pending"
+	StateApproved    CallState = "approved"
+	StateRejected    CallState = "rejected"
+	StateExpired     CallState = "expired"
+	StateInvalidated CallState = "invalidated"
+	StateReconciled  CallState = "reconciled"
+)
+
+// ApprovalState is the lifecycle position of a review.
+type ApprovalState string
+
+const (
+	ApprovalPending     ApprovalState = "pending"
+	ApprovalApproved    ApprovalState = "approved"
+	ApprovalRejected    ApprovalState = "rejected"
+	ApprovalConsumed    ApprovalState = "consumed"
+	ApprovalExpired     ApprovalState = "expired"
+	ApprovalInvalidated ApprovalState = "invalidated"
+)
+
+// Reason is a fixed code. It never contains caller input.
+type Reason string
+
+const (
+	ReasonInvalidHost         Reason = "invalid_host"
+	ReasonInvalidOrigin       Reason = "invalid_origin"
+	ReasonBodyTooLarge        Reason = "body_too_large"
+	ReasonUnsupportedMedia    Reason = "unsupported_media_type"
+	ReasonUnauthenticated     Reason = "unauthenticated"
+	ReasonForbidden           Reason = "forbidden"
+	ReasonNotFound            Reason = "not_found"
+	ReasonMethodNotAllowed    Reason = "method_not_allowed"
+	ReasonRateLimited         Reason = "rate_limited"
+	ReasonOverloaded          Reason = "overloaded"
+	ReasonInvalidRequest      Reason = "invalid_request"
+	ReasonAgentInactive       Reason = "agent_inactive"
+	ReasonIdempotencyMismatch Reason = "idempotency_mismatch"
+	ReasonRetryWindowElapsed  Reason = "retry_window_elapsed"
+	ReasonNoGrant             Reason = "no_grant"
+	ReasonBelowMinimum        Reason = "below_minimum_decision"
+	ReasonStorageUnavailable  Reason = "storage_unavailable"
+	ReasonPolicyUnavailable   Reason = "policy_unavailable"
+	ReasonDispatchDisabled    Reason = "dispatch_disabled"
+	ReasonDispatchFrozen      Reason = "dispatch_frozen"
+	ReasonAwaitingCheckpoint  Reason = "awaiting_checkpoint"
+	ReasonDispatchExpired     Reason = "dispatch_expired"
+	ReasonCompleted           Reason = "completed"
+	ReasonInProgress          Reason = "in_progress"
+	ReasonTargetTimeout       Reason = "target_timeout"
+	ReasonTargetUnavailable   Reason = "target_unavailable"
+	ReasonTargetRejected      Reason = "target_rejected"
+	ReasonTargetNotFound      Reason = "target_not_found"
+	ReasonTargetConflict      Reason = "target_conflict"
+	ReasonTargetInvalid       Reason = "target_response_invalid"
+	ReasonOutcomeUnknown      Reason = "outcome_unknown"
+	ReasonInterrupted         Reason = "interrupted"
+	ReasonApprovalRequired    Reason = "approval_required"
+	ReasonApprovalRejected    Reason = "approval_rejected"
+	ReasonApprovalExpired     Reason = "approval_expired"
+	ReasonApprovalInvalidated Reason = "approval_invalidated"
+	ReasonApprovalMismatch    Reason = "approval_mismatch"
+	ReasonReviewPending       Reason = "review_pending"
+	ReasonTooManyPending      Reason = "too_many_pending"
+	ReasonWriteUnresolved     Reason = "write_unresolved"
+	ReasonEffectConfirmed     Reason = "effect_confirmed"
+	ReasonNoEffect            Reason = "no_effect"
+	ReasonReviewUnsupported   Reason = "review_unsupported"
+	ReasonInternal            Reason = "internal"
+)
+
+// ReservedReasons may not be used by a policy rule, so a rule can never
+// impersonate a system outcome.
+func ReservedReasons() map[Reason]bool {
+	out := map[Reason]bool{}
+	for _, r := range []Reason{
+		ReasonInvalidHost, ReasonInvalidOrigin, ReasonBodyTooLarge, ReasonUnsupportedMedia,
+		ReasonUnauthenticated, ReasonForbidden, ReasonNotFound, ReasonMethodNotAllowed,
+		ReasonRateLimited, ReasonOverloaded, ReasonInvalidRequest, ReasonAgentInactive,
+		ReasonIdempotencyMismatch, ReasonRetryWindowElapsed, ReasonNoGrant, ReasonBelowMinimum,
+		ReasonStorageUnavailable, ReasonPolicyUnavailable, ReasonDispatchDisabled,
+		ReasonDispatchFrozen, ReasonAwaitingCheckpoint, ReasonDispatchExpired, ReasonCompleted,
+		ReasonInProgress, ReasonTargetTimeout, ReasonTargetUnavailable, ReasonTargetRejected,
+		ReasonTargetNotFound, ReasonTargetConflict, ReasonTargetInvalid, ReasonOutcomeUnknown,
+		ReasonInterrupted, ReasonApprovalRequired, ReasonApprovalRejected,
+		ReasonApprovalExpired, ReasonApprovalInvalidated, ReasonApprovalMismatch, ReasonReviewPending,
+		ReasonTooManyPending, ReasonWriteUnresolved, ReasonEffectConfirmed, ReasonNoEffect, ReasonReviewUnsupported, ReasonInternal,
+	} {
+		out[r] = true
+	}
+	return out
+}
+
+// Arguments are validated, typed tool arguments. Implementations live with
+// their connector.
+type Arguments interface {
+	// Fields returns the complete normalized arguments. They are hashed,
+	// bound to approvals and sent to the target.
+	Fields() map[string]any
+	// Summary returns the fields that may enter evidence and the UI.
+	Summary() map[string]any
+	// Resource names the single object the operation acts on.
+	Resource() string
+}
+
+// Action is one authorized-or-refused operation. Every value comes from
+// configuration, verified credentials or strict validation.
+type Action struct {
+	TenantID            uuid.UUID
+	AgentID             uuid.UUID
+	IntegrationID       uuid.UUID
+	IntegrationSlug     string
+	IntegrationRevision int
+	Tool                string
+	Effect              Effect
+	Args                Arguments
+}
+
+// Caller is an authenticated agent.
+type Caller struct {
+	AgentID      uuid.UUID
+	AgentSlug    string
+	CredentialID uuid.UUID
+	Epoch        int
+	// Active was true at authentication. Admission checks it again.
+	Active bool
+}
+
+// Config is the tenant state that authorizes a request. It is only meaningful
+// while the configuration lock is held.
+type Config struct {
+	Generation     int64
+	ActiveRevision int
+	BindingKeyID   string
+	DatabaseTime   time.Time
+	Assurance
+}
+
+// Assurance is what the independent verifier has established about the ledger.
+type Assurance struct {
+	// FrozenAt is set while a reported mismatch keeps dispatch closed.
+	FrozenAt *time.Time
+	// CheckpointSeq and CheckpointAt describe the newest confirmed position.
+	CheckpointSeq int64
+	CheckpointAt  *time.Time
+}
+
+// Gate keeps dispatch closed after a start until the verifier has confirmed
+// the ledger as it was then. A restored backup therefore cannot revive grants
+// that were already used. A nil Gate means that checkpoints are not required.
+type Gate struct {
+	Since time.Time
+	Seq   int64
+}
+
+// Closed returns why nothing may be dispatched, or an empty reason.
+func (g *Gate) Closed(a Assurance) Reason {
+	switch {
+	case a.FrozenAt != nil:
+		return ReasonDispatchFrozen
+	case g != nil && (a.CheckpointAt == nil || !a.CheckpointAt.After(g.Since) || a.CheckpointSeq < g.Seq):
+		return ReasonAwaitingCheckpoint
+	}
+	return ""
+}
+
+// PolicyRevision is one immutable publication.
+type PolicyRevision struct {
+	Revision    int
+	Digest      string
+	Content     []byte
+	PublisherID *uuid.UUID
+	PublishedAt time.Time
+}
+
+// RevisionLabel renders a policy revision for people.
+func RevisionLabel(n int) string { return "p" + strconv.Itoa(n) }
+
+// Call is the current projection of one accepted intent.
+type Call struct {
+	ID                  uuid.UUID
+	AgentID             uuid.UUID
+	CredentialID        uuid.UUID
+	CredentialEpoch     int
+	RetryDigest         []byte
+	Fingerprint         []byte
+	BindingKeyID        string
+	Tool                string
+	Effect              Effect
+	Resource            string
+	Summary             map[string]any
+	IntegrationID       uuid.UUID
+	IntegrationSlug     string
+	IntegrationRevision int
+	PolicyRevision      int
+	PolicyDigest        string
+	Generation          int64
+	State               CallState
+	Decision            Decision
+	Reason              Reason
+	MatchedRules        []string
+	RequestID           uuid.UUID
+	CreatedAt           time.Time
+	DispatchedAt        *time.Time
+	CompletedAt         *time.Time
+	ReceiptRef          *string
+	ApprovalID          *uuid.UUID
+	ApprovalExpiresAt   *time.Time
+	// Overdue means that an open review has passed its deadline. The database
+	// computed it when the row was read. The stored state may follow later.
+	Overdue bool
+}
+
+// Effective is the state that counts now. A slow sweep cannot make an overdue
+// review look open.
+func (c Call) Effective() Call {
+	if c.Overdue && (c.State == StatePending || c.State == StateApproved) {
+		c.State, c.Reason = StateExpired, ReasonApprovalExpired
+	}
+	return c
+}
+
+// Event describes the call as it is now. The caller adds the actor.
+func (c Call) Event(kind string) Event {
+	return Event{
+		Kind: kind, CallID: &c.ID, AgentID: &c.AgentID, Tool: &c.Tool,
+		IntegrationID: &c.IntegrationID, IntegrationRevision: &c.IntegrationRevision,
+		PolicyRevision: &c.PolicyRevision, PolicyDigest: &c.PolicyDigest, MatchedRules: c.MatchedRules,
+		Decision: &c.Decision, State: &c.State, Reason: &c.Reason, SafeSummary: c.Summary, ApprovalID: c.ApprovalID,
+	}
+}
+
+// Actor types recorded in evidence.
+const (
+	ActorAgent    = "agent"
+	ActorPerson   = "person"
+	ActorOffline  = "offline_operator"
+	ActorSystem   = "system"
+	ActorVerifier = "verifier"
+)
+
+// Event kinds.
+const (
+	KindBootstrapped        = "system.bootstrapped"
+	KindMigrated            = "schema.migrated"
+	KindAgentCreated        = "agent.created"
+	KindAgentDisabled       = "agent.disabled"
+	KindAgentEnabled        = "agent.enabled"
+	KindAgentRotated        = "agent.rotated"
+	KindAgentOwnerChanged   = "agent.owner_changed"
+	KindMembershipChanged   = "membership.changed"
+	KindIntegrationChanged  = "integration.changed"
+	KindWorkloadBound       = "workload.bound"
+	KindPolicyPublished     = "policy.published"
+	KindSessionOpened       = "session.opened"
+	KindSessionClosed       = "session.closed"
+	KindRequestRejected     = "request.rejected"
+	KindCallDenied          = "call.denied"
+	KindCallPermitted       = "call.permitted"
+	KindCallSucceeded       = "call.succeeded"
+	KindCallFailed          = "call.failed"
+	KindCallAbandoned       = "call.abandoned"
+	KindCallUnknown         = "call.unknown"
+	KindCallReconciled      = "call.reconciled"
+	KindApprovalRequested   = "approval.requested"
+	KindApprovalGranted     = "approval.granted"
+	KindApprovalRejected    = "approval.rejected"
+	KindApprovalExpired     = "approval.expired"
+	KindApprovalInvalidated = "approval.invalidated"
+	KindApprovalConsumed    = "approval.consumed"
+	KindDispatchFrozen      = "dispatch.frozen"
+	KindDispatchUnfrozen    = "dispatch.unfrozen"
+	KindAuditKeyRotated     = "audit.key_rotated"
+)
+
+// TimeFormat is UTC with exactly six fractional digits, so stored times also
+// sort as text.
+const TimeFormat = "2006-01-02T15:04:05.000000Z"
+
+// EventSchema names the persisted ledger format. It also fixes the signature
+// algorithm to Ed25519.
+const EventSchema = "aegis.event.v1"
+
+// MaxEvent bounds a stored event in bytes. The database enforces the same
+// limit, so a larger one proves that something other than Aegis wrote it.
+const MaxEvent = 32 << 10
+
+// Event is one evidence record before it is sequenced and signed.
+type Event struct {
+	EventID             uuid.UUID
+	RequestID           *uuid.UUID
+	ActorType           string
+	ActorID             *string
+	CredentialID        *uuid.UUID
+	Kind                string
+	CallID              *uuid.UUID
+	AgentID             *uuid.UUID
+	Tool                *string
+	IntegrationID       *uuid.UUID
+	IntegrationRevision *int
+	PolicyRevision      *int
+	PolicyDigest        *string
+	MatchedRules        []string
+	Decision            *Decision
+	State               *CallState
+	Reason              *Reason
+	SafeSummary         map[string]any
+	SignalCodes         []string
+	ApprovalID          *uuid.UUID
+	ReceiptRef          *string
+}
+
+// Head is the last position of a tenant's evidence chain.
+type Head struct {
+	Seq   int64
+	Tag   []byte
+	KeyID string
+	// Now is database time, read while the head lock is held.
+	Now time.Time
+}
+
+// Ptr returns a pointer to v.
+func Ptr[T any](v T) *T { return &v }

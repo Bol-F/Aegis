@@ -1,0 +1,102 @@
+# The smallest installation: one gateway and its database, on loopback only.
+# AEGIS_SECRETS_DIR must point outside the checkout. deploy/lab.ps1 sets it.
+name: aegis
+
+x-one-off: &one-off
+  image: aegis:local
+  user: "65532:65532"
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  networks: [data]
+  configs: [{ source: aegis, target: /etc/aegis/aegis.json }]
+  restart: "no"
+
+services:
+  db:
+    image: postgres:18-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5
+    environment:
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_admin_password
+    volumes:
+      - ledger:/var/lib/postgresql
+      - ./postgres:/docker-entrypoint-initdb.d:ro
+    secrets: [postgres_admin_password, db_owner_password, db_enforce_password, db_manage_password, db_export_password]
+    networks: [data]
+    read_only: true
+    tmpfs: [/tmp, /run/postgresql]
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_READ_SEARCH, FOWNER, SETGID, SETUID]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 1g
+    pids_limit: 200
+    healthcheck:
+      # The setup phase listens only on a socket, so TCP means it finished.
+      test: ["CMD", "pg_isready", "--host", "127.0.0.1", "--username", "aegis_owner", "--dbname", "aegis"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    restart: unless-stopped
+
+  migrate:
+    <<: *one-off
+    command: [migrate]
+    secrets: [db_owner_password, audit_signing.key]
+    depends_on: { db: { condition: service_healthy } }
+
+  seed:
+    <<: *one-off
+    command: [seed]
+    secrets: [db_owner_password, audit_signing.key, action_binding.key, agent.token, reader.token]
+    depends_on: { migrate: { condition: service_completed_successfully } }
+
+  aegis:
+    <<: *one-off
+    build: { context: .., dockerfile: deploy/Dockerfile }
+    command: [serve]
+    secrets: [db_enforce_password, db_manage_password, audit_signing.key, action_binding.key]
+    networks:
+      data: {}
+      # Only this network can reach the management listener. The process binds
+      # it to the address behind this alias.
+      ops: { aliases: [aegis-ops] }
+    ports:
+      - { host_ip: 127.0.0.1, published: "8080", target: 8080 }
+      - { host_ip: 127.0.0.1, published: "8081", target: 8081 }
+    depends_on: { seed: { condition: service_completed_successfully } }
+    mem_limit: 256m
+    pids_limit: 200
+    healthcheck:
+      test: ["CMD", "/aegis", "healthcheck", "--url", "http://aegis-ops:8081/readyz"]
+      interval: 5s
+      timeout: 4s
+      retries: 6
+      start_period: 5s
+    restart: unless-stopped
+
+  export:
+    <<: *one-off
+    profiles: [tools]
+    command: [export]
+    secrets: [db_export_password]
+    depends_on: { db: { condition: service_healthy } }
+
+networks:
+  data: { internal: true }
+  ops: {}
+
+volumes:
+  ledger: {}
+
+configs:
+  aegis: { file: ./config/core.json }
+
+secrets:
+  postgres_admin_password: { file: "${AEGIS_SECRETS_DIR:?}/postgres_admin_password" }
+  db_owner_password: { file: "${AEGIS_SECRETS_DIR:?}/db_owner_password" }
+  db_enforce_password: { file: "${AEGIS_SECRETS_DIR:?}/db_enforce_password" }
+  db_manage_password: { file: "${AEGIS_SECRETS_DIR:?}/db_manage_password" }
+  db_export_password: { file: "${AEGIS_SECRETS_DIR:?}/db_export_password" }
+  action_binding.key: { file: "${AEGIS_SECRETS_DIR:?}/action_binding.key" }
+  audit_signing.key: { file: "${AEGIS_SECRETS_DIR:?}/audit_signing.key" }
+  agent.token: { file: "${AEGIS_SECRETS_DIR:?}/agent.token" }
+  reader.token: { file: "${AEGIS_SECRETS_DIR:?}/reader.token" }

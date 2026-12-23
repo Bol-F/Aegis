@@ -1,0 +1,95 @@
+import { useSyncExternalStore } from 'react';
+
+export interface Connection {
+  /** Local time of the last usable answer. */
+  lastAnswerAt: number | null;
+  lost: boolean;
+  /** Server clock minus browser clock, in milliseconds. */
+  clockOffset: number;
+}
+
+let current: Connection = { lastAnswerAt: null, lost: false, clockOffset: 0 };
+const listeners = new Set<() => void>();
+
+function publish(next: Connection): void {
+  current = next;
+  for (const listener of listeners) listener();
+}
+
+export const connection = {
+  answered(serverTime: number | null): void {
+    const now = Date.now();
+    // The Date header has one-second precision. Assume the middle of that
+    // second and ignore small differences so that countdowns do not jitter.
+    const measured = serverTime === null ? current.clockOffset : serverTime + 500 - now;
+    const drifted = Math.abs(measured - current.clockOffset) > 1500;
+    publish({
+      lastAnswerAt: now,
+      lost: false,
+      clockOffset: drifted ? measured : current.clockOffset,
+    });
+  },
+  silent(): void {
+    if (!current.lost) publish({ ...current, lost: true });
+  },
+};
+
+/** Longer than any poll and its timeout, so a page that polls never crosses it. */
+const RECENT_MS = 16_000;
+
+/** One answer says nothing about the time after it, so its age decides. */
+export function connectionState(
+  { lastAnswerAt, lost }: Connection,
+  now: number,
+): 'lost' | 'connected' | 'quiet' {
+  if (lost) return 'lost';
+  return lastAnswerAt !== null && now - lastAnswerAt <= RECENT_MS ? 'connected' : 'quiet';
+}
+
+function subscribe(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
+
+export function useConnection(): Connection {
+  return useSyncExternalStore(subscribe, () => current);
+}
+
+// One shared ticking clock. Only components that show a running time use it.
+
+let tick = Date.now();
+let timer: ReturnType<typeof setInterval> | undefined;
+const tickListeners = new Set<() => void>();
+
+function subscribeTick(listener: () => void): () => void {
+  tickListeners.add(listener);
+  if (timer === undefined) {
+    tick = Date.now();
+    timer = setInterval(() => {
+      tick = Date.now();
+      for (const each of tickListeners) each();
+    }, 1000);
+  }
+  return () => {
+    tickListeners.delete(listener);
+    if (tickListeners.size === 0) {
+      clearInterval(timer);
+      timer = undefined;
+    }
+  };
+}
+
+/** Browser time, updated every second. */
+export function useNow(): number {
+  return useSyncExternalStore(subscribeTick, () => tick);
+}
+
+/** Estimated server time, updated every second. */
+export function useServerNow(): number {
+  const { clockOffset } = useConnection();
+  return useNow() + clockOffset;
+}
+
+export function serverNow(): number {
+  return Date.now() + current.clockOffset;
+}

@@ -1,0 +1,206 @@
+import { useState, type SubmitEvent } from 'react';
+import { Button } from '../../components/Button.tsx';
+import { InputField, SelectField } from '../../components/Field.tsx';
+import { visible } from '../../components/visible.ts';
+import { useResource } from '../../resource.ts';
+import { canOpen } from '../../routes.ts';
+import { useApi, useMe } from '../../session.tsx';
+import { fieldToUtc, utcToField } from '../../time.ts';
+import type { FeedRow } from './feed.ts';
+import { isCallId, ranges, type Filters } from './filters.ts';
+
+interface FilterBarProps {
+  filters: Filters;
+  /** Labels seen in the feed complete the lists that a role may not read. */
+  rows: FeedRow[];
+  onChange: (next: Filters) => void;
+}
+
+function options(...sources: (string | null | undefined)[][]): string[] {
+  const values = new Set(sources.flat().filter((value): value is string => Boolean(value)));
+  return [...values].sort((a, b) => a.localeCompare(b));
+}
+
+export function FilterBar({ filters, rows, onChange }: FilterBarProps) {
+  const api = useApi();
+  const me = useMe();
+  const agents = useResource('agents', (read) =>
+    canOpen('agents', me) ? api.agents(read) : Promise.resolve([]),
+  );
+  const integrations = useResource('integrations', (read) =>
+    canOpen('integrations', me) ? api.integrations(read) : Promise.resolve([]),
+  );
+
+  const agentNames = options(
+    agents.data?.map((agent) => agent.name) ?? [],
+    rows.map((row) => row.latest.agent),
+    [filters.agent],
+  );
+  const toolNames = options(
+    integrations.data?.flatMap((each) => each.tools.map((tool) => tool.name)) ?? [],
+    rows.map((row) => row.latest.tool),
+    [filters.tool],
+  );
+
+  return (
+    <div className="filters" role="search" aria-label="Filter events">
+      <CallSearch
+        value={filters.callId}
+        onSearch={(callId) => {
+          onChange({ ...filters, callId });
+        }}
+      />
+      <SelectField
+        label="Agent"
+        value={filters.agent}
+        onChange={(event) => {
+          onChange({ ...filters, agent: event.target.value });
+        }}
+      >
+        <option value="">All agents</option>
+        {agentNames.map((name) => (
+          <option key={name} value={name}>
+            {visible(name)}
+          </option>
+        ))}
+      </SelectField>
+      <SelectField
+        label="Tool"
+        value={filters.tool}
+        onChange={(event) => {
+          onChange({ ...filters, tool: event.target.value });
+        }}
+      >
+        <option value="">All tools</option>
+        {toolNames.map((name) => (
+          <option key={name} value={name}>
+            {visible(name)}
+          </option>
+        ))}
+      </SelectField>
+      <SelectField
+        label="Decision"
+        value={filters.decision}
+        onChange={(event) => {
+          onChange({ ...filters, decision: event.target.value });
+        }}
+      >
+        <option value="">All decisions</option>
+        <option value="deny">Deny</option>
+        <option value="allow">Allow</option>
+        <option value="require_approval">Review required</option>
+      </SelectField>
+      <SelectField
+        label="Time"
+        value={filters.range}
+        onChange={(event) => {
+          onChange({ ...filters, range: event.target.value as Filters['range'] });
+        }}
+      >
+        <option value="">Any time</option>
+        {Object.entries(ranges).map(([name, range]) => (
+          <option key={name} value={name}>
+            {range.label}
+          </option>
+        ))}
+        <option value="custom">Choose times</option>
+      </SelectField>
+      {filters.range === 'custom' ? <CustomRange filters={filters} onChange={onChange} /> : null}
+    </div>
+  );
+}
+
+function CallSearch({ value, onSearch }: { value: string; onSearch: (id: string) => void }) {
+  const [text, setText] = useState(value);
+  const [error, setError] = useState<string | null>(null);
+
+  // Follow the address when it changes by reset or by going back.
+  const [applied, setApplied] = useState(value);
+  if (applied !== value) {
+    setApplied(value);
+    setText(value);
+    setError(null);
+  }
+
+  function submit(event: SubmitEvent) {
+    event.preventDefault();
+    const id = text.trim().toLowerCase();
+    if (id !== '' && !isCallId(id)) {
+      setError('Enter the full call ID. Short IDs are only for display.');
+      return;
+    }
+    setError(null);
+    onSearch(id);
+  }
+
+  return (
+    <form className="call-search" onSubmit={submit} noValidate>
+      <InputField
+        label="Call ID"
+        type="search"
+        placeholder="Full ID"
+        maxLength={64}
+        value={text}
+        error={error}
+        onChange={(event) => {
+          setText(event.target.value);
+        }}
+      />
+      <Button type="submit">Find</Button>
+    </form>
+  );
+}
+
+function CustomRange({ filters, onChange }: Pick<FilterBarProps, 'filters' | 'onChange'>) {
+  const [from, setFrom] = useState(utcToField(filters.from));
+  const [to, setTo] = useState(utcToField(filters.to));
+  const [error, setError] = useState<string | null>(null);
+
+  const address = `${filters.from}/${filters.to}`;
+  const [applied, setApplied] = useState(address);
+  if (applied !== address) {
+    setApplied(address);
+    setFrom(utcToField(filters.from));
+    setTo(utcToField(filters.to));
+    setError(null);
+  }
+
+  function submit(event: SubmitEvent) {
+    event.preventDefault();
+    const start = from === '' ? '' : fieldToUtc(from);
+    const end = to === '' ? '' : fieldToUtc(to);
+    if (start === null || end === null) {
+      setError('Enter a complete date and time.');
+      return;
+    }
+    if (start !== '' && end !== '' && start >= end) {
+      setError('The end must be later than the start.');
+      return;
+    }
+    setError(null);
+    onChange({ ...filters, from: start, to: end });
+  }
+
+  return (
+    <form className="time-range" onSubmit={submit} noValidate>
+      <InputField
+        label="From, UTC"
+        type="datetime-local"
+        value={from}
+        onChange={(event) => {
+          setFrom(event.target.value);
+        }}
+      />
+      <InputField
+        label="To, UTC"
+        type="datetime-local"
+        value={to}
+        error={error}
+        onChange={(event) => {
+          setTo(event.target.value);
+        }}
+      />
+      <Button type="submit">Apply times</Button>
+    </form>
+  );
+}

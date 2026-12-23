@@ -1,0 +1,17 @@
+{
+  "tenant_id": "5b0f7c1e-3d0a-4c55-9a6e-2f1f6d7a9c01",
+  "tenant_slug": "lab",
+  "mode": "demo",
+  "container": true,
+  "secrets_dir": "/run/secrets",
+  "database": { "host": "db", "port": 5432, "name": "aegis", "sslmode": "disable" },
+  "agent_listener": {
+    "address": "0.0.0.0:8080",
+    "hosts": ["localhost:8080", "127.0.0.1:8080"]
+  },
+  "management_listener": {
+    "address": "aegis-ops:8081",
+    "hosts": ["localhost:8081", "127.0.0.1:8081"],
+    "origins": ["http://localhost:8081", "http://127.0.0.1:8081"]
+  }
+}

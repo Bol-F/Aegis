@@ -1,0 +1,129 @@
+# Required checks. No job needs a secret or may write to the repository.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions: {}
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  go:
+    name: Go tests and boundaries
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Formatting, modules and vet
+        run: |
+          test -z "$(gofmt -l cmd internal migrations tests)"
+          go mod tidy -diff
+          go vet ./...
+      # Includes the import boundaries and the database tests, which start
+      # disposable PostgreSQL containers.
+      - name: Tests with the race detector
+        run: go test -race -timeout 30m ./...
+      - name: Known vulnerabilities
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
+
+  web:
+    name: Console
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: web/package.json
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - run: pnpm install --frozen-lockfile
+      - name: Types, lint and unit tests
+        run: pnpm run check
+      - name: Known vulnerabilities
+        run: pnpm audit
+      - name: Browser and accessibility tests
+        run: |
+          pnpm exec playwright install --with-deps chromium
+          pnpm run test:e2e
+
+  secrets:
+    name: Secret scan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - run: >-
+          docker run --rm --network none --volume "$PWD:/repo:ro"
+          ghcr.io/gitleaks/gitleaks@sha256:cdbb7c955abce02001a9f6c9f602fb195b7fadc1e812065883f695d1eeaba854
+          git /repo --redact --no-banner
+
+  lab:
+    name: Images and the running lab
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    permissions:
+      contents: read
+    env:
+      LAB_SECRETS: ${{ github.workspace }}/../aegis-lab-secrets
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build and start the lab
+        shell: pwsh
+        run: deploy/lab.ps1 up -SecretsDir $env:LAB_SECRETS
+      - name: Starting it again changes nothing
+        shell: pwsh
+        run: deploy/lab.ps1 up -SecretsDir $env:LAB_SECRETS
+      - name: An agent reaches the gateway and nothing else
+        shell: pwsh
+        run: deploy/lab.ps1 isolation -SecretsDir $env:LAB_SECRETS
+      - name: One minute of mixed calls
+        shell: pwsh
+        run: deploy/lab.ps1 load -Seconds 60 -SecretsDir $env:LAB_SECRETS
+      - name: Verify the evidence offline
+        shell: pwsh
+        run: deploy/lab.ps1 verify -SecretsDir $env:LAB_SECRETS
+      - name: Scan the image
+        run: >-
+          docker run --rm --volume /var/run/docker.sock:/var/run/docker.sock:ro
+          aquasec/trivy@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36
+          image --exit-code 1 --severity HIGH,CRITICAL --ignore-unfixed --scanners vuln,secret aegis:local
+      - name: List the contents of the image
+        run: >-
+          docker run --rm --volume /var/run/docker.sock:/var/run/docker.sock:ro
+          anchore/syft@sha256:1be4f32a53fdf0e20751603b88a26853044648089a017cc5cad7f5778a9fda03
+          aegis:local --output spdx-json > aegis.spdx.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sbom
+          path: aegis.spdx.json
+      - name: Logs after a failure
+        if: failure()
+        run: docker compose --project-name aegis-lab logs --tail 100

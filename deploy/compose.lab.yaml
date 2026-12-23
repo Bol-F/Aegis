@@ -1,0 +1,197 @@
+# The full lab: compose.yaml plus a synthetic ticket service, an identity
+# provider and an independent verifier. Start it with deploy/lab.ps1.
+#   docker compose -f compose.yaml -f compose.lab.yaml up
+name: aegis-lab
+
+x-lab: &lab
+  image: aegis-lab:local
+  user: "65532:65532"
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  mem_limit: 128m
+  pids_limit: 100
+  restart: unless-stopped
+
+# Agents see nothing but the agent interface.
+x-agent: &agent
+  <<: *lab
+  profiles: [tools]
+  networks: [agents]
+  restart: "no"
+
+services:
+  records:
+    image: aegis:local
+    user: "65532:65532"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    command: [admin, apply, --file, /etc/aegis/records.json]
+    configs:
+      - { source: aegis, target: /etc/aegis/aegis.json }
+      - { source: records, target: /etc/aegis/records.json }
+    secrets: [db_owner_password, audit_signing.key, action_binding.key]
+    networks: [data]
+    depends_on: { seed: { condition: service_completed_successfully } }
+    restart: "no"
+
+  aegis:
+    secrets: [tickets_read.token, tickets_write.token, oidc_console.secret, evidence_tls.crt, evidence_tls.key, lab_ca.crt]
+    networks:
+      agents: { aliases: [aegis] }
+      targets: {}
+      login: {}
+      evidence: { aliases: [aegis-evidence] }
+    depends_on:
+      records: { condition: service_completed_successfully }
+      issuer: { condition: service_healthy }
+      tickets: { condition: service_healthy }
+
+  tickets:
+    <<: *lab
+    build: { context: .., dockerfile: tests/fixtures/lab/Dockerfile }
+    command:
+      - tickets
+      - --listen=:8443
+      - --human-listen=:8090
+      - --tls-cert=/run/secrets/tickets_tls.crt
+      - --tls-key=/run/secrets/tickets_tls.key
+      - --read-token-file=/run/secrets/tickets_read.token
+      - --write-token-file=/run/secrets/tickets_write.token
+    secrets: [tickets_tls.crt, tickets_tls.key, tickets_read.token, tickets_write.token]
+    networks: [targets, pages]
+    ports:
+      - { host_ip: 127.0.0.1, published: "8090", target: 8090 }
+    healthcheck:
+      test: ["CMD", "/lab", "health", "--url", "http://127.0.0.1:8090/healthz"]
+      interval: 3s
+      timeout: 3s
+      retries: 10
+
+  issuer:
+    <<: *lab
+    command:
+      - issuer
+      - --listen=:8082
+      - --issuer-url=http://127.0.0.1:8082
+      - --redirect-uri=http://127.0.0.1:8081/auth/callback
+      - --resource=http://127.0.0.1:8080/mcp
+      - --console-secret-file=/run/secrets/oidc_console.secret
+      - --mcp-secret-file=/run/secrets/mcp_reader.secret
+      - --stranger-secret-file=/run/secrets/mcp_stranger.secret
+    secrets: [oidc_console.secret, mcp_reader.secret, mcp_stranger.secret]
+    networks: [login, agents, pages]
+    ports:
+      - { host_ip: 127.0.0.1, published: "8082", target: 8082 }
+    healthcheck:
+      test: ["CMD", "/lab", "health", "--url", "http://127.0.0.1:8082/.well-known/openid-configuration"]
+      interval: 3s
+      timeout: 3s
+      retries: 10
+
+  # The verifier holds only the public key and its own saved position. Aegis
+  # stays closed for dispatch until this job confirms the ledger.
+  verifier:
+    image: aegis:local
+    user: "65532:65532"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 128m
+    pids_limit: 100
+    command:
+      - checkpoint
+      - --url=https://aegis-evidence:8443
+      - --ca=/run/secrets/lab_ca.crt
+      - --cert=/run/secrets/verifier_client.crt
+      - --cert-key=/run/secrets/verifier_client.key
+      - --key=/run/secrets/audit_verify.pub
+      - --head=/state/head.json
+      - --first
+      - --every=15s
+    secrets: [lab_ca.crt, verifier_client.crt, verifier_client.key, audit_verify.pub]
+    volumes: [verifier:/state]
+    networks: [evidence]
+    depends_on: { aegis: { condition: service_healthy } }
+    restart: unless-stopped
+
+  provision:
+    <<: *lab
+    profiles: [tools]
+    command:
+      - provision
+      - --console=http://127.0.0.1:8081
+      - --connect-to=127.0.0.1:8081=aegis-ops:8081
+      - --connect-to=127.0.0.1:8082=issuer:8082
+      - --token-file=/out/resolver.token
+    volumes: ["${AEGIS_SECRETS_DIR:?}/agents:/out"]
+    networks: [ops, login]
+    restart: "no"
+
+  triage:
+    <<: *agent
+    entrypoint: [/lab, agent, --gateway=http://127.0.0.1:8080, --connect-to=127.0.0.1:8080=aegis:8080, --token-file=/run/secrets/agent.token]
+    secrets: [agent.token]
+
+  resolver:
+    <<: *agent
+    entrypoint: [/lab, agent, --gateway=http://127.0.0.1:8080, --connect-to=127.0.0.1:8080=aegis:8080, --token-file=/run/secrets/resolver.token]
+    secrets: [resolver.token]
+
+  load:
+    <<: *agent
+    entrypoint: [/lab, load, --gateway=http://127.0.0.1:8080, --connect-to=127.0.0.1:8080=aegis:8080, --token-file=/run/secrets/agent.token]
+    secrets: [agent.token]
+
+  reader:
+    <<: *agent
+    entrypoint:
+      - /lab
+      - mcp
+      - --url=http://127.0.0.1:8080/mcp
+      - --issuer=http://127.0.0.1:8082
+      - --connect-to=127.0.0.1:8080=aegis:8080
+      - --connect-to=127.0.0.1:8082=issuer:8082
+      - --secret-file=/run/secrets/mcp_reader.secret
+    secrets: [mcp_reader.secret]
+
+  # Runs where an agent runs and reports what can be reached from there.
+  probe:
+    <<: *agent
+    entrypoint: [/lab, probe]
+
+networks:
+  agents: { internal: true }
+  evidence: { internal: true }
+  login: { internal: true }
+  # Published ports need one network with a way out. Aegis itself gets it from
+  # "ops" only, so its published ports always lead there.
+  pages: {}
+  targets:
+    internal: true
+    # lab.json allows the connector to dial this range and no other.
+    ipam: { config: [{ subnet: 10.213.77.0/28 }] }
+
+volumes:
+  verifier: {}
+
+configs:
+  aegis: { file: ./config/lab.json }
+  records: { file: ./config/lab-records.json }
+
+secrets:
+  audit_verify.pub: { file: "${AEGIS_SECRETS_DIR:?}/audit_verify.pub" }
+  lab_ca.crt: { file: "${AEGIS_SECRETS_DIR:?}/lab_ca.crt" }
+  tickets_tls.crt: { file: "${AEGIS_SECRETS_DIR:?}/tickets_tls.crt" }
+  tickets_tls.key: { file: "${AEGIS_SECRETS_DIR:?}/tickets_tls.key" }
+  evidence_tls.crt: { file: "${AEGIS_SECRETS_DIR:?}/evidence_tls.crt" }
+  evidence_tls.key: { file: "${AEGIS_SECRETS_DIR:?}/evidence_tls.key" }
+  verifier_client.crt: { file: "${AEGIS_SECRETS_DIR:?}/verifier_client.crt" }
+  verifier_client.key: { file: "${AEGIS_SECRETS_DIR:?}/verifier_client.key" }
+  tickets_read.token: { file: "${AEGIS_SECRETS_DIR:?}/tickets_read.token" }
+  tickets_write.token: { file: "${AEGIS_SECRETS_DIR:?}/tickets_write.token" }
+  oidc_console.secret: { file: "${AEGIS_SECRETS_DIR:?}/oidc_console.secret" }
+  mcp_reader.secret: { file: "${AEGIS_SECRETS_DIR:?}/mcp_reader.secret" }
+  mcp_stranger.secret: { file: "${AEGIS_SECRETS_DIR:?}/mcp_stranger.secret" }
+  resolver.token: { file: "${AEGIS_SECRETS_DIR:?}/agents/resolver.token" }

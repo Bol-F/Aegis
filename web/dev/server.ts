@@ -1,0 +1,613 @@
+// Serves contracts/rest/management.v1.yaml from memory. Each sign-in gets its
+// own world, so browser tests can run side by side without sharing state.
+import { randomUUID } from 'node:crypto';
+import type { IncomingMessage, ServerResponse } from 'node:http';
+import type { AgentStatus, EventRow, PolicyDocument, Vote } from '../src/api/types.ts';
+import {
+  eventRow,
+  idOf,
+  NAME,
+  personas,
+  World,
+  type StoredApproval,
+  type StoredEvent,
+} from './world.ts';
+
+const COOKIE = 'aegis_mock_session';
+
+export interface MockOptions {
+  /** Adds a call now and then, so that the feed moves while someone watches. */
+  live: boolean;
+}
+
+class Refusal extends Error {
+  readonly status: number;
+  readonly body: Record<string, unknown>;
+
+  constructor(status: number, reason: string, more: Record<string, unknown> = {}) {
+    super(reason);
+    this.status = status;
+    this.body = { reason, ...more };
+  }
+}
+
+type Reply = [status: number, body?: unknown];
+type Json = Record<string, unknown>;
+
+const RECEIPT = /^[A-Za-z0-9][A-Za-z0-9._:-]{2,127}$/;
+/** The only pairs of vote and reason that the real server accepts. */
+const REASONS: Record<Vote, string[]> = {
+  approve: ['verified_with_requester', 'matches_ticket'],
+  reject: ['wrong_target', 'not_needed', 'insufficient_context', 'suspicious_request'],
+};
+
+export function createMock(options: MockOptions) {
+  const sessions = new Map<string, World>();
+  let lastAddition = Date.now();
+
+  /** Returns false when the path belongs to the page and not to the API. */
+  return async function handle(req: IncomingMessage, res: ServerResponse): Promise<boolean> {
+    const url = new URL(req.url ?? '/', 'http://mock.invalid');
+    const { pathname } = url;
+    if (!/^\/(api\/v1|auth|__mock)\//.test(pathname)) return false;
+
+    res.setHeader('Aegis-Request-ID', randomUUID());
+    res.setHeader('Cache-Control', 'no-store');
+    try {
+      const [status, body] = await route(req, res, url);
+      res.statusCode = status;
+      if (body === undefined) res.end();
+      else sendJson(res, body);
+    } catch (error) {
+      if (!(error instanceof Refusal)) throw error;
+      res.statusCode = error.status;
+      sendJson(res, error.body);
+    }
+    return true;
+  };
+
+  async function route(req: IncomingMessage, res: ServerResponse, url: URL): Promise<Reply> {
+    const method = req.method ?? 'GET';
+    const { pathname } = url;
+    const path = pathname.replace(/^\/api\/v1/, '');
+
+    if (pathname === '/auth/login') {
+      openSession(res, 'demo-operator');
+      res.setHeader('Location', '/');
+      return [302];
+    }
+    if (path === '/session' && method === 'GET') {
+      return [200, { methods: ['reader_token', 'oidc'], demo: true }];
+    }
+    if (path === '/session' && method === 'POST') {
+      requireOrigin(req);
+      const { reader_token: token } = await readBody(req, ['reader_token']);
+      if (typeof token !== 'string' || !(token in personas))
+        throw new Refusal(401, 'unauthenticated');
+      return [200, openSession(res, token).me];
+    }
+
+    const cookie = /(?:^|;\s*)aegis_mock_session=([^;]+)/.exec(req.headers.cookie ?? '')?.[1] ?? '';
+    const world = sessions.get(cookie);
+    if (!world) throw new Refusal(401, 'unauthenticated');
+
+    if (pathname.startsWith('/__mock/')) {
+      return control(world, pathname.slice('/__mock'.length), await readBody(req), () => {
+        sessions.delete(cookie);
+      });
+    }
+
+    if (method !== 'GET') {
+      requireOrigin(req);
+      if (req.headers['x-csrf-token'] !== world.me.csrf_token) {
+        throw new Refusal(403, 'csrf_required');
+      }
+    }
+    if (path === '/session' && method === 'DELETE') {
+      sessions.delete(cookie);
+      res.setHeader('Set-Cookie', `${COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`);
+      return [204];
+    }
+    if (path === '/me') return [200, world.me];
+
+    if (options.live && Date.now() - lastAddition > 9000) {
+      lastAddition = Date.now();
+      world.addDeniedCalls(1);
+    }
+    world.sweep();
+    return serve(world, req, method, path, url.searchParams);
+  }
+
+  function openSession(res: ServerResponse, persona: string): World {
+    const chosen = personas[persona];
+    if (!chosen) throw new Refusal(401, 'unauthenticated');
+    const id = randomUUID();
+    const world = new World(chosen, randomUUID(), Date.now());
+    sessions.set(id, world);
+    res.setHeader('Set-Cookie', `${COOKIE}=${id}; Path=/; HttpOnly; SameSite=Lax`);
+    return world;
+  }
+}
+
+async function serve(
+  world: World,
+  req: IncomingMessage,
+  method: string,
+  path: string,
+  query: URLSearchParams,
+): Promise<Reply> {
+  const [, section, id, action] = path.split('/').map(decodeURIComponent);
+  const roles = world.me.roles as string[];
+  const need = (...allowed: string[]) => {
+    if (!roles.some((role) => allowed.includes(role))) throw new Refusal(403, 'forbidden');
+  };
+  const everyone = roles.includes('analyst') || roles.includes('operator');
+
+  switch (`${method} ${section ?? ''}${id ? '/:id' : ''}${action ? `/${action}` : ''}`) {
+    case 'GET events': {
+      need('analyst', 'operator', 'developer');
+      return [200, listEvents(world, query, everyone)];
+    }
+    case 'GET calls/:id': {
+      const call = world.calls.get(id ?? '');
+      // A reviewer needs the call behind a review, and no other.
+      const reviewer = roles.includes('reviewer') && call?.approval_id;
+      if (!call || !(everyone || reviewer || world.owns(call.agent))) {
+        throw new Refusal(404, 'not_found');
+      }
+      return [200, world.callDetail(call)];
+    }
+    case 'POST calls/:id/reconcile': {
+      need('operator');
+      const call = world.calls.get(id ?? '');
+      if (!call) throw new Refusal(404, 'not_found');
+      const body = await readBody(req, ['effect', 'receipt_ref']);
+      const { effect, receipt_ref: receipt } = body;
+      if (typeof receipt !== 'string' || !RECEIPT.test(receipt))
+        throw new Refusal(400, 'invalid_request');
+      if (effect !== 'effect_confirmed' && effect !== 'no_effect') {
+        throw new Refusal(400, 'invalid_request');
+      }
+      if (call.state !== 'unknown') throw new Refusal(409, 'not_unknown');
+      const at = new Date().toISOString().replace('Z', '000Z');
+      Object.assign(call, {
+        state: 'reconciled',
+        reason: effect,
+        target_receipt_ref: receipt,
+        completed_at: at,
+        reconciliation: { effect, receipt_ref: receipt, by: world.me.display_name, at },
+      });
+      const approval = world.approvals.get(call.approval_id ?? '');
+      if (approval) approval.call_state = 'reconciled';
+      world.recordCall(call.call_id, 'call.reconciled', {
+        actor: world.me.display_name,
+        actor_type: 'person',
+      });
+      return [200, world.callDetail(call)];
+    }
+    case 'GET agents':
+      need('analyst', 'operator', 'developer');
+      return [200, { items: world.agents.filter((agent) => everyone || world.owns(agent.name)) }];
+    case 'POST agents': {
+      need('operator');
+      const body = await readBody(req, ['name', 'owner_id', 'ttl_hours']);
+      const { name, owner_id: ownerId, ttl_hours: ttl = 24 } = body;
+      const owner = world.people.find((person) => person.id === ownerId);
+      if (typeof name !== 'string' || !NAME.test(name) || !owner) {
+        throw new Refusal(400, 'invalid_request');
+      }
+      if (world.agents.some((agent) => agent.name === name)) throw new Refusal(409, 'name_taken');
+      const now = new Date().toISOString().replace('Z', '000Z');
+      const agent = {
+        id: idOf(`agent:${name}:${world.me.csrf_token}`),
+        name,
+        status: 'active' as const,
+        owner_id: owner.id,
+        owner: owner.display_name,
+        epoch: 1,
+        etag: 'new-1',
+        created_at: now,
+        last_call_at: null,
+        credentials: [],
+        access: [],
+      };
+      world.agents.push(agent);
+      world.recordAdmin('agent.created', { agent: name });
+      return [201, issue(world, agent.id, ttlHours(ttl))];
+    }
+    case 'GET agents/:id':
+      return [200, findAgent(world, id, everyone)];
+    case 'PATCH agents/:id': {
+      need('operator');
+      const agent = findAgent(world, id, true);
+      requireMatch(req, agent.etag);
+      const { status, owner_id: ownerId } = await readBody(req, ['status', 'owner_id']);
+      if (status === 'active' || status === 'disabled') {
+        agent.status = status satisfies AgentStatus;
+        world.recordAdmin(status === 'active' ? 'agent.enabled' : 'agent.disabled', {
+          agent: agent.name,
+        });
+      }
+      const owner = world.people.find((person) => person.id === ownerId);
+      if (owner) {
+        agent.owner = owner.display_name;
+        agent.owner_id = owner.id;
+        world.recordAdmin('agent.owner_changed', { agent: agent.name });
+      }
+      world.touch(agent);
+      world.refreshAccess();
+      return [200, agent];
+    }
+    case 'POST agents/:id/rotate': {
+      need('operator');
+      const agent = findAgent(world, id, true);
+      requireMatch(req, agent.etag);
+      const { ttl_hours: ttl = 24 } = await readBody(req, ['ttl_hours']);
+      world.recordAdmin('agent.rotated', { agent: agent.name });
+      return [200, issue(world, agent.id, ttlHours(ttl))];
+    }
+    case 'GET people':
+      need('operator');
+      return [200, { items: world.people }];
+    case 'GET integrations':
+      need('analyst', 'operator', 'developer');
+      return [200, { items: world.integrations }];
+    case 'GET policies':
+      need('analyst', 'operator');
+      return [
+        200,
+        {
+          active_revision: world.active.revision,
+          items: world.policies
+            .map(({ etag: _etag, document: _document, labels: _labels, ...summary }) => summary)
+            .reverse(),
+        },
+      ];
+    case 'GET policies/:id': {
+      need('analyst', 'operator');
+      const policy =
+        id === 'active' ? world.active : world.policies.find((each) => each.revision === id);
+      if (!policy) throw new Refusal(404, 'not_found');
+      return [200, policy];
+    }
+    case 'POST policies/:id': {
+      if (id !== 'preview') throw new Refusal(404, 'not_found');
+      need('operator');
+      const document = await readDocument(req);
+      const problems = world.problems(document);
+      const { revision, etag } = world.active;
+      return [
+        200,
+        {
+          valid: problems.length === 0,
+          compared_with: { revision, etag },
+          problems,
+          changes: problems.length > 0 ? [] : compare(world, document),
+        },
+      ];
+    }
+    case 'POST policies': {
+      need('operator');
+      requireMatch(req, world.active.etag);
+      const document = await readDocument(req);
+      const problems = world.problems(document);
+      if (problems.length > 0) throw new Refusal(422, 'policy_invalid', { problems });
+      const policy = world.addPolicy(document, world.me.display_name, Date.now());
+      for (const approval of world.approvals.values()) {
+        if (approval.state === 'pending' || approval.state === 'approved') {
+          world.settle(approval, 'invalidated', {});
+        }
+      }
+      world.recordAdmin('policy.published', { policy_revision: policy.revision });
+      return [201, policy];
+    }
+    case 'GET approvals': {
+      need('reviewer', 'analyst', 'operator');
+      const all = [...world.approvals.values()];
+      const open = all
+        .filter((each) => each.state === 'pending')
+        .sort((a, b) => a.expires_at.localeCompare(b.expires_at));
+      const decided = all
+        .filter((each) => each.state !== 'pending')
+        .sort((a, b) => b.created_at.localeCompare(a.created_at));
+      const state = query.get('state');
+      const chosen =
+        state === 'open' ? open : state === 'decided' ? decided : [...open, ...decided];
+      return [200, { items: chosen.map((each) => world.approvalView(each)) }];
+    }
+    case 'GET approvals/:id':
+      need('reviewer', 'analyst', 'operator');
+      return [200, world.approvalView(findApproval(world, id))];
+    case 'POST approvals/:id/vote': {
+      need('reviewer');
+      const approval = findApproval(world, id);
+      const { vote, reason } = await readBody(req, ['vote', 'reason']);
+      if (vote !== 'approve' && vote !== 'reject') throw new Refusal(400, 'invalid_request');
+      if (typeof reason !== 'string' || !REASONS[vote].includes(reason)) {
+        throw new Refusal(400, 'invalid_request');
+      }
+      if (approval.blocked) throw new Refusal(403, approval.blocked);
+      if (approval.state === 'expired') throw new Refusal(410, 'approval_expired');
+      if (approval.state === 'invalidated') throw new Refusal(409, 'invalidated');
+      if (approval.state !== 'pending') throw new Refusal(409, 'already_decided');
+      requireMatch(req, approval.etag);
+      decide(world, approval, vote, world.me.display_name, reason);
+      return [200, world.approvalView(approval)];
+    }
+    case 'GET health':
+      need('analyst', 'operator');
+      return [200, world.health()];
+    default:
+      throw new Refusal(404, 'not_found');
+  }
+}
+
+/** Test controls. They play the other people and the passing of time. */
+function control(world: World, path: string, body: Json, endSession: () => void): Reply {
+  const approval = () => findApproval(world, idOf(`approval:${String(body['name'])}`));
+  switch (path) {
+    case '/events':
+      world.addDeniedCalls(Number(body['count']));
+      return [204];
+    case '/session/end':
+      endSession();
+      return [204];
+    case '/approval/decide': {
+      const vote = body['vote'] as Vote;
+      decide(world, approval(), vote, 'other-reviewer', REASONS[vote][0] ?? '');
+      return [204];
+    }
+    case '/approval/change': {
+      const record = approval();
+      record.ticket_url = 'https://tickets.example.test/moved';
+      world.touch(record);
+      return [204];
+    }
+    case '/approval/expire-in':
+      approval().expires_at = new Date(Date.now() + Number(body['ms'])).toISOString();
+      return [204];
+    case '/approval/use':
+      world.useApproval(approval());
+      return [204];
+    case '/event/tamper':
+      world.tamper(idOf(`call:${String(body['call'])}`), String(body['kind']));
+      return [204];
+    case '/feed/window':
+      world.feedWindow = Number(body['size']);
+      return [204];
+    case '/rejection':
+      world.recordRejection('report-bot', String(body['code']));
+      return [204];
+    case '/agent/change': {
+      const agent = world.agents.find((each) => each.name === body['name']);
+      if (agent) world.touch(agent);
+      return [204];
+    }
+    case '/policy/publish':
+      world.addPolicy(world.active.document, 'other-operator', Date.now());
+      return [204];
+    case '/call/settle': {
+      const call = world.calls.get(idOf(`call:${String(body['name'])}`));
+      if (!call) throw new Refusal(404, 'not_found');
+      Object.assign(call, { state: 'succeeded', reason: 'completed' });
+      world.recordCall(call.call_id, 'call.succeeded');
+      return [204];
+    }
+    case '/verification':
+      Object.assign(world.verification, body);
+      return [204];
+    default:
+      throw new Refusal(404, 'not_found');
+  }
+}
+
+function decide(
+  world: World,
+  approval: StoredApproval,
+  vote: Vote,
+  reviewer: string,
+  reason: string,
+) {
+  world.settle(approval, vote === 'approve' ? 'approved' : 'rejected', {
+    reviewer,
+    vote_reason: reason,
+    voted_at: new Date().toISOString().replace('Z', '000Z'),
+  });
+}
+
+const LABEL = /^[a-z][a-z0-9._-]{1,62}$/;
+const eventQuery: Record<string, RegExp> = {
+  after_seq: /^\d+$/,
+  before_seq: /^\d+$/,
+  limit: /^([1-9]\d?|100)$/,
+  from: /^\d{4}-\d\d-\d\dT[\d:.]+Z$/,
+  to: /^\d{4}-\d\d-\d\dT[\d:.]+Z$/,
+  agent: LABEL,
+  tool: LABEL,
+  call_id: /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/,
+  decision: /^(deny|allow|require_approval)$/,
+};
+
+/** Refuses what the real server refuses, so a wrong query fails here first. */
+function listEvents(world: World, query: URLSearchParams, everyone: boolean) {
+  const after = query.get('after_seq');
+  const before = query.get('before_seq');
+  const known = [...query].every(
+    ([name, value]) => query.getAll(name).length === 1 && eventQuery[name]?.test(value),
+  );
+  if (!known || (after !== null && before !== null)) throw new Refusal(400, 'invalid_request');
+  const limit = Number(query.get('limit') ?? 50);
+  const same = (name: string, value: string | null) =>
+    query.get(name) === null || query.get(name) === value;
+  const mine = (event: StoredEvent) =>
+    (everyone || world.owns(event.agent)) && same('agent', event.agent);
+  const matches = (event: StoredEvent) =>
+    mine(event) &&
+    same('tool', event.tool) &&
+    same('call_id', event.call_id) &&
+    same('decision', event.decision);
+
+  // The same steps as internal/postgres/feed.go, on events numbered from 1.
+  const { events } = world;
+  const forward = after !== null;
+  let low = forward ? Number(after) + 1 : 1;
+  let high = before === null ? events.length : Math.min(events.length, Number(before) - 1);
+  const page = { items: [] as EventRow[], next_after_seq: String(high) };
+  const nothing = { ...page, next_before_seq: null, has_more: false };
+
+  const from = query.get('from');
+  if (from !== null) {
+    const index = events.findIndex((event) => Date.parse(event.at) >= Date.parse(from));
+    if (index === -1) return nothing;
+    low = Math.max(low, index + 1);
+  }
+  const to = query.get('to');
+  if (to !== null) {
+    const index = events.findLastIndex((event) => Date.parse(event.at) < Date.parse(to));
+    if (index === -1) return nothing;
+    high = Math.min(high, index + 1);
+  }
+  if (!everyone || query.get('agent') !== null) {
+    const own = events.slice(low - 1, Math.max(high, 0)).filter(mine);
+    const next = forward ? own[0] : own.at(-1);
+    if (!next) return nothing;
+    if (forward) low = Number(next.seq);
+    else high = Number(next.seq);
+  }
+
+  let [first, last] = [low, high];
+  if (query.get('call_id') === null) {
+    if (forward) last = Math.min(high, low + world.feedWindow - 1);
+    else first = Math.max(low, high - world.feedWindow + 1);
+  }
+  const found = events.slice(first - 1, Math.max(last, 0)).filter(matches);
+  if (!forward) found.reverse();
+  page.items = found.slice(0, limit).map(eventRow);
+  const end = page.items.at(-1)?.seq ?? '0';
+  if (found.length > limit) {
+    return forward
+      ? { ...page, next_after_seq: end, next_before_seq: null, has_more: true }
+      : { ...page, next_before_seq: end, has_more: true };
+  }
+  if (forward && last < high) {
+    return { ...page, next_after_seq: String(last), next_before_seq: null, has_more: true };
+  }
+  if (!forward && first > low) {
+    return { ...page, next_before_seq: String(first), has_more: true };
+  }
+  return { ...page, next_before_seq: null, has_more: false };
+}
+
+function compare(world: World, document: PolicyDocument) {
+  const rank = { deny: 0, require_approval: 1, allow: 2 };
+  return world.agents
+    .flatMap((agent) =>
+      world.integrations.flatMap((integration) =>
+        integration.tools.map((tool) => {
+          const before = world.evaluate(world.active.document, agent, integration.uuid, tool.name);
+          const after = world.evaluate(document, agent, integration.uuid, tool.name);
+          return {
+            agent: agent.name,
+            integration: integration.id,
+            tool: tool.name,
+            before,
+            after,
+            widens: rank[after.decision] > rank[before.decision],
+          };
+        }),
+      ),
+    )
+    .filter((change) => change.before.decision !== change.after.decision)
+    .sort((a, b) => Number(b.widens) - Number(a.widens));
+}
+
+function issue(world: World, agentId: string, hours: number) {
+  const agent = findAgent(world, agentId, true);
+  for (const credential of agent.credentials) {
+    if (credential.kind === 'rest_token') credential.state = 'revoked';
+  }
+  const expires = new Date(Date.now() + hours * 3_600_000).toISOString().replace('Z', '000Z');
+  agent.epoch += 1;
+  agent.credentials.unshift({
+    id: randomUUID(),
+    kind: 'rest_token',
+    hint: '00000000deadbeef',
+    expires_at: expires,
+    state: 'active',
+  });
+  world.touch(agent);
+  world.refreshAccess();
+  // Shaped like a token, readable as a fake one, and accepted by nothing.
+  const token = `aegis_agt_00000000deadbeef_synthetic-token-that-no-server-accepts-${String(agent.epoch)}`;
+  return { agent, token, expires_at: expires };
+}
+
+function ttlHours(value: unknown): number {
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < 1 || value > 24) {
+    throw new Refusal(400, 'invalid_request');
+  }
+  return value;
+}
+
+function findAgent(world: World, id: string | undefined, everyone: boolean) {
+  const agent = world.agents.find((each) => each.id === id);
+  if (!agent || !(everyone || world.owns(agent.name))) throw new Refusal(404, 'not_found');
+  return agent;
+}
+
+function findApproval(world: World, id: string | undefined): StoredApproval {
+  const approval = world.approvals.get(id ?? '');
+  if (!approval) throw new Refusal(404, 'not_found');
+  return approval;
+}
+
+function requireMatch(req: IncomingMessage, etag: string): void {
+  const sent = req.headers['if-match'];
+  if (sent === undefined) throw new Refusal(428, 'precondition_required');
+  if (sent !== `"${etag}"`) throw new Refusal(412, 'stale');
+}
+
+function requireOrigin(req: IncomingMessage): void {
+  if (req.headers.origin !== `http://${req.headers.host ?? ''}`) {
+    throw new Refusal(403, 'invalid_origin');
+  }
+}
+
+/** Rejects unknown fields, as the real decoder does. */
+async function readBody(req: IncomingMessage, allowed?: string[]): Promise<Json> {
+  let text = '';
+  for await (const chunk of req) text += String(chunk);
+  let value: unknown;
+  try {
+    value = JSON.parse(text === '' ? '{}' : text);
+  } catch {
+    throw new Refusal(400, 'invalid_request');
+  }
+  if (typeof value !== 'object' || value === null) throw new Refusal(400, 'invalid_request');
+  if (allowed && Object.keys(value).some((key) => !allowed.includes(key))) {
+    throw new Refusal(400, 'invalid_request');
+  }
+  return value as Json;
+}
+
+async function readDocument(req: IncomingMessage): Promise<PolicyDocument> {
+  const { document } = await readBody(req, ['document']);
+  if (typeof document !== 'object' || document === null) throw new Refusal(400, 'invalid_request');
+  // An unknown field is refused here. A missing one is a problem of the policy.
+  const known = (value: object, fields: string[]) =>
+    Object.keys(value).every((key) => fields.includes(key));
+  const rules = (document as Json)['rules'] ?? [];
+  if (!known(document, ['schema', 'id', 'rules']) || !Array.isArray(rules)) {
+    throw new Refusal(400, 'invalid_request');
+  }
+  const fields = ['id', 'kind', 'agent_id', 'integration_id', 'tool', 'effect', 'reason'];
+  if (rules.some((rule: object) => !known(rule, fields))) {
+    throw new Refusal(400, 'invalid_request');
+  }
+  return document as PolicyDocument;
+}
+
+function sendJson(res: ServerResponse, body: unknown): void {
+  res.setHeader('Content-Type', 'application/json');
+  res.end(JSON.stringify(body));
+}

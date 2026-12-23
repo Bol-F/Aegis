@@ -1,0 +1,120 @@
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  background: var(--paper);
+  color: var(--ink);
+  font-family: var(--font-text);
+  font-size: 100%;
+  line-height: 1.45;
+  font-variant-numeric: tabular-nums;
+  text-size-adjust: 100%;
+  /* Keeps the page still when a short screen follows a long one. */
+  overflow-y: scroll;
+}
+
+body {
+  margin: 0;
+  min-block-size: 100dvb;
+}
+
+body:has(dialog[open]) {
+  overflow: hidden;
+}
+
+h1,
+h2,
+h3,
+p,
+ol,
+ul,
+dl,
+dd,
+figure,
+fieldset,
+pre,
+legend {
+  margin: 0;
+  padding: 0;
+}
+
+ol,
+ul {
+  list-style: none;
+}
+
+fieldset {
+  border: 0;
+  min-inline-size: 0;
+}
+
+h1 {
+  font-size: var(--size-title);
+  font-weight: 700;
+  line-height: 1.15;
+  letter-spacing: -0.012em;
+  text-wrap: balance;
+}
+
+h2 {
+  font-size: var(--size-section);
+  font-weight: 700;
+  line-height: 1.25;
+}
+
+h3 {
+  font-size: var(--size-dense);
+  font-weight: 600;
+}
+
+strong {
+  font-weight: 700;
+}
+
+a {
+  color: var(--action);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.18em;
+}
+
+a:hover {
+  color: var(--action-strong);
+  text-decoration-thickness: 2px;
+}
+
+:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
+
+/* The page title takes focus so that it is read out, not to be used. */
+h1:focus,
+h2:focus,
+main:focus {
+  outline: none;
+}
+
+button,
+input,
+select {
+  font: inherit;
+  color: inherit;
+}
+
+table {
+  border-collapse: collapse;
+  inline-size: 100%;
+}
+
+th {
+  text-align: start;
+  font-weight: 600;
+}
+
+noscript {
+  display: block;
+  padding: var(--gutter);
+}

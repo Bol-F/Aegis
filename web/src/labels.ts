@@ -1,0 +1,460 @@
+import type { Approval, CallDetail, Verification, Vote, VoteReason } from './api/types.ts';
+
+// Decision and outcome are separate facts. A decision is what Aegis ruled. An
+// outcome is what is known about the target. They never share a word or a form.
+
+export type DecisionForm = 'deny' | 'allow' | 'review' | 'other';
+
+export interface DecisionLabel {
+  form: DecisionForm;
+  word: string;
+  /** Used where there is room for it. */
+  long: string;
+}
+
+const decisions: Record<string, DecisionLabel> = {
+  deny: { form: 'deny', word: 'DENY', long: 'DENY' },
+  allow: { form: 'allow', word: 'ALLOW', long: 'ALLOW' },
+  require_approval: { form: 'review', word: 'REVIEW', long: 'REVIEW REQUIRED' },
+};
+
+export function decisionLabel(decision: string): DecisionLabel {
+  return decisions[decision] ?? { form: 'other', word: decision, long: decision };
+}
+
+export type OutcomeForm =
+  /** Ended without sending anything. */
+  | 'stopped'
+  /** A person or the agent must act first. */
+  | 'waiting'
+  /** Reserved, with no result yet. */
+  | 'open'
+  | 'done'
+  | 'failed'
+  | 'unknown'
+  /** A person recorded the result from a receipt. */
+  | 'attested';
+
+export interface OutcomeLabel {
+  form: OutcomeForm;
+  short: string;
+  full: string;
+  final: boolean;
+}
+
+const outcomes: Record<string, OutcomeLabel> = {
+  denied: { form: 'stopped', short: 'Denied', full: 'Denied. Nothing was sent.', final: true },
+  pending: {
+    form: 'waiting',
+    short: 'Waiting for review',
+    full: 'Waiting for review. Nothing was sent.',
+    final: false,
+  },
+  approved: {
+    form: 'waiting',
+    short: 'Approved · waiting for agent',
+    full: 'Approved · waiting for agent',
+    final: false,
+  },
+  rejected: {
+    form: 'stopped',
+    short: 'Rejected',
+    full: 'Rejected. Nothing was sent.',
+    final: true,
+  },
+  expired: { form: 'stopped', short: 'Expired', full: 'Expired. Nothing was sent.', final: true },
+  invalidated: {
+    form: 'stopped',
+    short: 'Invalidated',
+    full: 'Invalidated. Nothing was sent.',
+    final: true,
+  },
+  dispatching: {
+    form: 'open',
+    short: 'Dispatch reserved',
+    full: 'Dispatch reserved · completion unconfirmed',
+    final: false,
+  },
+  succeeded: { form: 'done', short: 'Succeeded', full: 'Succeeded', final: true },
+  failed: { form: 'failed', short: 'Failed', full: 'Failed', final: true },
+  abandoned: { form: 'failed', short: 'Abandoned', full: 'Abandoned', final: true },
+  unknown: {
+    form: 'unknown',
+    short: 'Effect unknown',
+    full: 'Effect unknown · do not retry',
+    final: false,
+  },
+  reconciled: { form: 'attested', short: 'Reconciled', full: 'Reconciled', final: true },
+};
+
+export function outcomeLabel(state: string): OutcomeLabel {
+  return (
+    outcomes[state] ?? {
+      form: 'unknown',
+      short: state,
+      full: `This page does not know the state ${state}. Treat the effect as unknown.`,
+      final: false,
+    }
+  );
+}
+
+interface ToolWords {
+  /** triage-bot tried to _close_ INC-1042 */
+  verb: string;
+  /** _Close_ one incident */
+  operation: string;
+}
+
+const tools: Record<string, ToolWords> = {
+  'incident.close': { verb: 'close', operation: 'Close one incident' },
+  'incident.get': { verb: 'read', operation: 'Read one incident' },
+};
+
+export function toolWords(tool: string): ToolWords | null {
+  return tools[tool] ?? null;
+}
+
+const reasons: Record<string, string> = {
+  close_forbidden: 'A rule forbids this agent to close incidents.',
+  no_grant: 'No rule allows this, so Aegis denied it.',
+  agent_inactive: 'The agent is disabled.',
+  below_minimum_decision: 'The policy allowed less checking than this tool requires.',
+  approval_required: 'A person must review this first.',
+  approval_not_granted: 'The review was not approved.',
+  approval_rejected: 'A reviewer rejected it.',
+  approval_expired: 'No one used the review in time.',
+  approval_invalidated: 'The policy, agent or destination changed after the request.',
+  approval_mismatch: 'The agent came back with a different request.',
+  dispatch_disabled: 'Dispatch is switched off for this destination.',
+  dispatch_frozen: 'Dispatch is frozen until an operator restores the evidence.',
+  awaiting_checkpoint: 'Dispatch waits for the independent verifier.',
+  dispatch_expired: 'Aegis waited too long before sending, so it sent nothing.',
+  completed: 'The target confirmed the operation.',
+  in_progress: 'The target has not answered yet.',
+  target_timeout: 'The target did not answer in time.',
+  target_unavailable: 'The target could not be reached.',
+  target_rejected: 'The target refused the operation.',
+  target_not_found: 'The target does not have this resource.',
+  target_conflict: 'The resource changed after it was reviewed. The target changed nothing.',
+  target_response_invalid: 'The target sent an answer that Aegis could not accept.',
+  outcome_unknown: 'The request may have reached the target. No reliable answer came back.',
+  interrupted: 'Aegis stopped before the answer arrived.',
+  effect_confirmed: 'An operator confirmed from a receipt that it happened.',
+  no_effect: 'An operator confirmed from a receipt that nothing happened.',
+  idempotency_mismatch: 'The agent reused a retry key for a different request.',
+  retry_window_elapsed: 'The agent reused a retry key after its result had expired.',
+  too_many_pending: 'This agent has too many requests waiting for review.',
+  review_pending: 'The agent came back before a reviewer decided.',
+  invalid_request: 'The request was malformed.',
+  write_unresolved: 'An earlier change to this resource is still unresolved.',
+  malformed_json: 'The request was not valid JSON.',
+  duplicate_key: 'The request named one field twice.',
+  unknown_field: 'The request had a field that Aegis does not know.',
+  invalid_value: 'The request had a value that Aegis does not accept.',
+  unknown_tool: 'The request named a tool that Aegis does not know.',
+  unknown_integration: 'The request named an integration that Aegis does not know.',
+  bad_retry_key: 'The retry key was missing or not valid.',
+  bad_approval_id: 'The approval ID was not valid.',
+};
+
+/** Explains a reason code. Rule authors choose some codes, so not all have text. */
+export function reasonText(reason: string): string | null {
+  return reasons[reason] ?? null;
+}
+
+const events: Record<string, string> = {
+  'call.denied': 'Aegis denied the request.',
+  'approval.requested': 'Aegis held the request for a person to review.',
+  'approval.granted': 'A reviewer approved this exact request. Nothing was sent yet.',
+  'approval.rejected': 'A reviewer rejected the request.',
+  'approval.expired': 'The review expired. Nothing was sent.',
+  'approval.invalidated': 'The review stopped being valid. Nothing was sent.',
+  'approval.consumed': 'The agent used its approval.',
+  'call.permitted':
+    'Aegis permitted the call and reserved a dispatch. This does not prove it happened.',
+  'call.succeeded': 'The target confirmed the operation.',
+  'call.failed': 'The operation did not complete.',
+  'call.abandoned': 'The read was interrupted. A read changes nothing.',
+  'call.unknown': 'No reliable answer came back. The effect is unknown.',
+  'call.reconciled': 'An operator recorded what the target receipt shows.',
+  'system.bootstrapped': 'Installation set up',
+  'schema.migrated': 'Database upgraded',
+  'agent.created': 'Agent registered',
+  'agent.disabled': 'Agent disabled',
+  'agent.enabled': 'Agent enabled',
+  'agent.rotated': 'Agent credential rotated',
+  'agent.owner_changed': 'Agent owner changed',
+  'membership.changed': 'Role assignment changed',
+  'integration.changed': 'Integration changed',
+  'workload.bound': 'MCP client bound to an agent',
+  'policy.published': 'Policy published',
+  'session.opened': 'Signed in',
+  'session.closed': 'Signed out',
+  // Well-formed requests end here too, so the text must not blame the format.
+  'request.rejected': 'Request refused before a decision',
+  'dispatch.frozen': 'Dispatch frozen',
+  'dispatch.unfrozen': 'Dispatch freeze cleared',
+  'audit.key_rotated': 'Evidence signing key changed',
+};
+
+export function eventText(kind: string): string | null {
+  return events[kind] ?? null;
+}
+
+const actors: Record<string, string> = {
+  agent: 'Agent',
+  person: 'Person',
+  offline_operator: 'Offline operator',
+  system: 'Aegis',
+  verifier: 'Verifier',
+};
+
+export function actorText(actorType: string): string {
+  return actors[actorType] ?? actorType;
+}
+
+const byActors: Record<string, string> = {
+  agent: 'by agent',
+  person: 'by',
+  offline_operator: 'by the offline operator',
+  system: 'by Aegis',
+  verifier: 'by the verifier',
+};
+
+/** call.denied _by agent_ triage-bot */
+export function byActorText(actorType: string): string {
+  return byActors[actorType] ?? `by ${actorType}`;
+}
+
+const fields: Record<string, string> = {
+  incident_id: 'Incident',
+  expected_version: 'Match version',
+  resolution: 'Resolution',
+  status: 'Status',
+  version: 'Version',
+  validation_code: 'Validation code',
+};
+
+/** Unknown fields keep their own name, which is safe to show as text. */
+export function fieldLabel(name: string): string {
+  return fields[name] ?? name;
+}
+
+export function fieldValue(value: unknown): string {
+  if (value === null || value === undefined) return 'None';
+  if (typeof value === 'string') return value;
+  if (typeof value === 'number' || typeof value === 'boolean') return String(value);
+  return JSON.stringify(value);
+}
+
+export interface EvidenceLabel {
+  tone: 'plain' | 'good' | 'warn' | 'bad';
+  /** One or two of the fixed badge texts from the interface design. */
+  badges: string[];
+  explanation: string;
+}
+
+export function verificationLabel(verification: Verification): EvidenceLabel {
+  const through =
+    verification.verified_seq === null
+      ? []
+      : [`Verified through sequence ${verification.verified_seq}`];
+  switch (verification.status) {
+    case 'verified':
+      return {
+        tone: 'good',
+        badges: through,
+        explanation: 'An independent verifier checked every event shown here.',
+      };
+    case 'partial':
+      return {
+        tone: 'warn',
+        badges: [...through, 'Newer events unverified'],
+        explanation: 'The independent verifier has not reached the newest events yet.',
+      };
+    case 'stale':
+      return {
+        tone: 'warn',
+        badges: ['Verification unavailable', ...through],
+        explanation: 'The last independent report is more than ten minutes old.',
+      };
+    case 'mismatch':
+      return {
+        tone: 'bad',
+        badges: ['Mismatch'],
+        explanation: 'The record and its signed evidence do not agree. Do not rely on it.',
+      };
+    case 'none':
+      return {
+        tone: 'plain',
+        badges: ['No checkpoint'],
+        explanation: 'No independent checkpoint covers these events.',
+      };
+    default:
+      return {
+        tone: 'warn',
+        badges: ['Verification unavailable'],
+        explanation: 'Aegis reported a verification status that this page does not know.',
+      };
+  }
+}
+
+/** Answers "did it happen?" in one short sentence. */
+export function answer(call: CallDetail): { short: string; detail: string } {
+  switch (call.state) {
+    case 'denied':
+      return { short: 'It did not happen.', detail: 'Aegis denied it and sent nothing.' };
+    case 'pending':
+      return { short: 'It has not happened.', detail: 'It is waiting for a reviewer.' };
+    case 'approved':
+      return {
+        short: 'It has not happened.',
+        detail: 'A reviewer approved it. The agent has not come back to use the approval.',
+      };
+    case 'rejected':
+      return { short: 'It did not happen.', detail: 'A reviewer rejected it. Nothing was sent.' };
+    case 'expired':
+      return { short: 'It did not happen.', detail: 'The review expired. Nothing was sent.' };
+    case 'invalidated':
+      return {
+        short: 'It did not happen.',
+        detail: 'The review stopped being valid. Nothing was sent.',
+      };
+    case 'dispatching':
+      return {
+        short: 'Not known yet.',
+        detail: 'Aegis permitted it and reserved a dispatch. The target has not confirmed it.',
+      };
+    case 'succeeded':
+      return { short: 'It happened.', detail: 'The target confirmed it.' };
+    case 'failed':
+      return call.reason === 'dispatch_expired'
+        ? { short: 'It did not happen.', detail: 'Aegis waited too long and sent nothing.' }
+        : { short: 'It did not happen.', detail: 'The attempt failed with no effect.' };
+    case 'abandoned':
+      return {
+        short: 'It did not finish.',
+        detail: 'The read was interrupted. A read changes nothing.',
+      };
+    case 'unknown':
+      return {
+        short: 'Nobody can say yet.',
+        detail: 'The request may have reached the target, and no reliable answer came back.',
+      };
+    case 'reconciled':
+      if (call.reconciliation?.effect === 'effect_confirmed') {
+        return { short: 'It happened.', detail: 'An operator confirmed it from a receipt.' };
+      }
+      if (call.reconciliation?.effect === 'no_effect') {
+        return { short: 'It did not happen.', detail: 'An operator confirmed it from a receipt.' };
+      }
+      return { short: 'Its outcome was recorded.', detail: 'See the reconciliation below.' };
+    default:
+      return {
+        short: 'Not known.',
+        detail: 'Aegis reported a state this page does not know. Treat the effect as unknown.',
+      };
+  }
+}
+
+const cannotVote: Record<string, string> = {
+  owner_cannot_review: 'You own this agent, so someone else must review its requests.',
+  publisher_cannot_review:
+    'You published the policy that holds this request, so someone else must review it.',
+  operator_cannot_review: 'Operators manage Aegis, so they cannot also approve requests.',
+  forbidden: 'Your role can read this review but cannot decide it.',
+  not_reviewer: 'Your role can read this review but cannot decide it.',
+};
+
+export function cannotVoteText(reason: string | null): string {
+  if (reason === null) return 'You cannot decide this review.';
+  return cannotVote[reason] ?? `You cannot decide this review. Aegis gave the code ${reason}.`;
+}
+
+/** The server refuses any other pair of vote and reason. */
+export const voteReasons = {
+  approve: [
+    ['verified_with_requester', 'I checked with the requester'],
+    ['matches_ticket', 'It matches the ticket'],
+  ],
+  reject: [
+    ['wrong_target', 'Wrong target'],
+    ['not_needed', 'Not needed'],
+    ['insufficient_context', 'Not enough context'],
+    ['suspicious_request', 'Suspicious request'],
+  ],
+} as const satisfies Record<Vote, readonly (readonly [VoteReason, string])[]>;
+
+export function voteReasonText(reason: string): string {
+  for (const [code, text] of [...voteReasons.approve, ...voteReasons.reject]) {
+    if (code === reason) return text;
+  }
+  return reason;
+}
+
+/** What the review shows now. A vote alone never reads as completed. */
+export function approvalStateText(approval: Approval): string {
+  switch (approval.state) {
+    case 'pending':
+      return 'Waiting for a decision';
+    case 'approved':
+      return 'Approved · waiting for agent';
+    case 'rejected':
+      return 'Rejected';
+    case 'consumed':
+      return `Approval used · ${outcomeLabel(approval.call_state).short}`;
+    case 'expired':
+      return 'Expired';
+    case 'invalidated':
+      return 'Invalidated';
+    default:
+      return String(approval.state);
+  }
+}
+
+/** One sentence for a review that no longer waits for a decision. */
+export function reviewEndText(approval: Approval): string {
+  const reviewer = approval.reviewer ?? 'Someone';
+  switch (approval.state) {
+    case 'pending':
+      return 'This review is waiting for a decision.';
+    case 'approved':
+      return `${reviewer} approved this request. It waits for the agent.`;
+    case 'rejected':
+      return `${reviewer} rejected this request. Nothing was sent.`;
+    case 'consumed':
+      return `The agent used its approval. Outcome: ${outcomeLabel(approval.call_state).short}.`;
+    case 'expired':
+      return 'This review expired. Nothing was sent.';
+    case 'invalidated':
+      return 'This review stopped being valid. Nothing was sent.';
+    default:
+      return `This review changed. Its state is ${String(approval.state)}.`;
+  }
+}
+
+/** Describes the exact change in words a reviewer can check. */
+export function changeText(approval: Approval): string {
+  if (approval.tool === 'incident.close') return 'Status to closed';
+  if (approval.tool === 'incident.get') return 'None. This only reads';
+  return `Run ${approval.tool}`;
+}
+
+const problems: Record<string, string> = {
+  below_minimum_decision: 'This tool needs a review. A rule may not allow it directly.',
+  unknown_agent: 'This agent does not exist.',
+  unknown_integration: 'This integration does not exist.',
+  unknown_tool: 'This integration does not offer this tool.',
+  duplicate_rule_id: 'Another rule has the same ID.',
+  invalid_value: 'This value is not valid.',
+  unknown_kind: 'This version of Aegis does not know this kind of rule.',
+  reserved_reason: 'Aegis uses this reason code itself. Choose another.',
+};
+
+export function problemText(code: string): string {
+  return problems[code] ?? `Aegis gave the code ${code}.`;
+}
+
+export function shortId(id: string): string {
+  return id.length > 12 ? `${id.slice(0, 4)}…${id.slice(-4)}` : id;
+}
