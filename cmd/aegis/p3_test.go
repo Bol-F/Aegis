@@ -653,11 +653,33 @@ func TestLostWrite(t *testing.T) {
 		if s := c.status(p.call); s.status != 200 || s.json["state"] != "reconciled" {
 			t.Errorf("status %d %s", s.status, s.body)
 		}
+		want(t, c.call(closeBody, p.key), 200, "effect_confirmed")
 		if n := c.tickets.Stats().Closes; n != 1 {
 			t.Errorf("%d closes", n)
 		}
 		c.ask(closing("INC-1042", 8))
 	}
+	// The write did not happen, so repeating it must not look like a success.
+	t.Run("no effect", func(t *testing.T) {
+		c := newReviewed(t)
+		p := c.ask(closeBody)
+		c.approve(p)
+		if err := c.tickets.SetFault(tickets.FaultDropBefore, 1); err != nil {
+			t.Fatal(err)
+		}
+		want(t, c.resume(p, closeBody), 504, "outcome_unknown")
+		want(t, c.otto.do("POST", "/api/v1/calls/"+p.call+"/reconcile", `{"effect":"no_effect","receipt_ref":"checked-1"}`), 200, "no_effect")
+		for _, r := range []reply{c.call(closeBody, p.key), c.resume(p, closeBody)} {
+			want(t, r, 502, "no_effect")
+			if r.json["state"] != "reconciled" || r.json["replayed"] != true {
+				t.Errorf("repeated: %s", r.body)
+			}
+		}
+		want(t, c.status(p.call), 200, "no_effect")
+		if s := c.tickets.Stats(); s.Effects != 0 || s.Closes != 1 {
+			t.Errorf("the target saw %+v", s)
+		}
+	})
 	for _, fault := range []tickets.FaultMode{tickets.FaultDropAfter, tickets.FaultHTTP500After} {
 		t.Run("reconciled "+string(fault), func(t *testing.T) { reconciled(t, fault) })
 	}
