@@ -77,10 +77,18 @@ type CallFilter struct {
 	OwnedBy *uuid.UUID
 }
 
-// CallCursor is the position of the last call on a page.
+// CallCursor is a position in a list of calls.
 type CallCursor struct {
 	CreatedAt time.Time
 	ID        uuid.UUID
+}
+
+// CallPage is one page of calls.
+type CallPage struct {
+	Items []CallRecord
+	// End is set if the page stopped there although it may hold fewer calls
+	// than the limit. Later calls were not examined.
+	End *CallCursor
 }
 
 // CallRecord is the management view of a call.
@@ -147,6 +155,6 @@ type Investigation interface {
 	Events(ctx context.Context, f EventFilter) (EventPage, error)
 	Call(ctx context.Context, id uuid.UUID) (CallRecord, error)
 	// Calls returns up to Limit calls.
-	Calls(ctx context.Context, f CallFilter) ([]CallRecord, error)
+	Calls(ctx context.Context, f CallFilter) (CallPage, error)
 	TenantLabel(ctx context.Context) (string, error)
 }

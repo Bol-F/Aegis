@@ -3,8 +3,11 @@ package main
 import (
 	"fmt"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
+
+	"github.com/jackc/pgx/v5"
 
 	"github.com/Bol-F/Aegis/tests/fixtures/tickets"
 )
@@ -181,5 +184,50 @@ func TestCallsOfAnotherTenant(t *testing.T) {
 	b.finds("state=denied", mine)
 	if got := l.signIn().found("state=denied"); len(got) != 2 || strings.Contains(fmt.Sprint(got), mine) {
 		t.Errorf("the first tenant sees %v", got)
+	}
+}
+
+// U1: a developer whose agents have few calls does not make one request read
+// the whole history, and still finds every call by going on.
+func TestCallsOfAnOwnerInALongHistory(t *testing.T) {
+	c := newReviewed(t)
+	oona := c.as("lab-owner")
+	created := c.otto.do("POST", "/api/v1/agents", `{"name":"quiet-bot","owner_id":"`+c.personID("oona")+`"}`)
+	if created.status != 201 {
+		t.Fatalf("%d %s", created.status, created.body)
+	}
+	c.call(getBody)
+	var columns string
+	if err := c.db.Admin(t).QueryRow(t.Context(), `SELECT string_agg(quote_ident(column_name), ', ') FROM information_schema.columns WHERE table_schema = 'aegis' AND table_name = 'calls'
+		AND is_generated = 'NEVER' AND column_name NOT IN ('id', 'retry_digest', 'created_at', 'state', 'decision', 'completed_at', 'dispatched_at', 'receipt_ref')`).Scan(&columns); err != nil {
+		t.Fatal(err)
+	}
+	// Sixty calls share each time, so a page also ends between equal times.
+	c.rewrite(`INSERT INTO aegis.calls (id, retry_digest, created_at, completed_at, state, decision, ` + columns + `) SELECT gen_random_uuid(), sha256(convert_to(g::text, 'UTF8')), date_trunc('minute', now()) - (g / 60 + 1) * interval '1 minute', now(), 'denied', 'deny', ` + columns + `
+		FROM (SELECT * FROM aegis.calls LIMIT 1) one, generate_series(1, 120000) g`)
+	c.rewrite(`UPDATE aegis.calls SET agent_id = (SELECT id FROM aegis.agents WHERE slug = 'quiet-bot') WHERE id IN (
+		(SELECT id FROM aegis.calls WHERE state = 'denied' ORDER BY created_at DESC, id DESC LIMIT 1) UNION (SELECT id FROM aegis.calls WHERE state = 'denied' ORDER BY created_at DESC, id DESC OFFSET 49998 LIMIT 4)
+		UNION (SELECT id FROM aegis.calls WHERE state = 'denied' ORDER BY created_at, id LIMIT 1))`)
+	rows, err := c.db.Admin(t).Query(t.Context(), `SELECT c.id::text FROM aegis.calls c JOIN aegis.agents a ON a.id = c.agent_id WHERE a.slug = 'quiet-bot' ORDER BY c.created_at DESC, c.id DESC`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	own, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil || len(own) != 6 {
+		t.Fatalf("%d calls of the owner, %v", len(own), err)
+	}
+	for _, limit := range []string{"1", "2", "50"} {
+		oona.finds("state=denied&limit="+limit, own...)
+	}
+	slices.Reverse(own)
+	oona.finds("state=denied&order=oldest", own...)
+
+	page := oona.do("GET", "/api/v1/calls?state=denied", "")
+	if items := page.json["items"].([]any); len(items) != 3 || page.json["has_more"] != true {
+		t.Errorf("the first page examined more than 50,000 calls: %d items, has_more %v", len(items), page.json["has_more"])
+	}
+	// Other people read an index that ends after one page, so theirs is full.
+	if page := c.otto.do("GET", "/api/v1/calls?state=denied", ""); len(page.json["items"].([]any)) != 50 {
+		t.Errorf("the operator got %d calls", len(page.json["items"].([]any)))
 	}
 }

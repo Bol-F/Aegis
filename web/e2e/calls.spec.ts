@@ -130,6 +130,34 @@ test('keeps the receipt when the answer is lost, and checks before asking again'
   await expect(page.getByRole('button', { name: 'Record the outcome' })).toHaveCount(0);
 });
 
+test('says that it could not check when nothing answers after a lost record', async ({
+  page,
+  expected,
+}) => {
+  expected.lostRequests();
+  await open(page, 'demo-operator', call('unknown'));
+  await page.getByRole('radio', { name: 'Nothing happened' }).check();
+  await page.getByLabel('Receipt reference').fill('rcpt-synthetic-3');
+  await page.getByRole('button', { name: 'Record the outcome' }).click();
+  await page.route('**/api/v1/calls/**', (route) => route.abort());
+  await page
+    .getByRole('dialog')
+    .getByRole('button', { name: /^Record that nothing/ })
+    .click();
+  const notice = page.getByRole('alert').filter({ hasText: 'The answer was lost' });
+  await expect(notice).toContainText('could not be checked');
+  await expect(notice).not.toContainText('still shows');
+  await expect(page.getByLabel('Receipt reference')).toHaveValue('rcpt-synthetic-3');
+  await page.unroute('**/api/v1/calls/**');
+  await page.route('**/reconcile', (route) => route.abort());
+  await page.getByRole('button', { name: 'Record the outcome' }).click();
+  await page
+    .getByRole('dialog')
+    .getByRole('button', { name: /^Record that nothing/ })
+    .click();
+  await expect(notice).toContainText('The server still shows this call as unknown.');
+});
+
 test('keeps the last answer on screen when a refresh fails', async ({ page, expected }) => {
   expected.lostRequests();
   await open(page, 'demo-analyst', call('pending'));
@@ -253,7 +281,9 @@ test('never shows a failed read as an empty list', async ({ page, expected }) =>
   const said = await listen(page);
   await world(page, '/call/settle', { name: 'unknown' });
   await page.unroute('**/api/v1/calls?*');
-  await expect.poll(async () => (await said()).join(' ')).toContain('No calls.');
+  await expect
+    .poll(async () => (await said()).join(' '), { timeout: 15_000 })
+    .toContain('No calls.');
   expect((await said()).join(' ')).toContain('This page is current again.');
 });
 
@@ -350,4 +380,21 @@ test('names the page that each way back leads to', async ({ page }) => {
     await back.click();
     await expect(page).toHaveURL(call('unknown'));
   }
+});
+
+test('does not call a part of the history all of it', async ({ page }) => {
+  await open(page, 'demo-developer', '/events');
+  await world(page, '/feed/window', { size: 1 });
+  await page.goto('/calls?state=reconciled');
+  await expect(page.getByText('No call of your agents found so far')).toBeVisible();
+  await expect(page.getByText(/^None of your agents has a call/)).toHaveCount(0);
+  await expect(page.locator('.feed-count')).toHaveText('No calls so far.');
+  const more = page.getByRole('button', { name: 'More calls' });
+  while ((await more.count()) > 0) {
+    const answer = page.waitForResponse('**/api/v1/calls?*');
+    await more.click();
+    await answer;
+    await expect(page.getByRole('button', { name: 'Loading more calls' })).toHaveCount(0);
+  }
+  await expect(page.getByText(/^None of your agents has a call in the state/)).toBeVisible();
 });

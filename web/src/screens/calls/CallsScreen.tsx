@@ -127,7 +127,15 @@ export function CallsScreen() {
               record what the receipt at the target shows.
             </p>
           ) : null}
-          {data.items.length === 0 ? (
+          {data.items.length === 0 && data.more ? (
+            // Aegis bounds how much history one question of an owner reads.
+            <Notice title="No call of your agents found so far">
+              <p>
+                Aegis examines a long history in parts, and this part is the{' '}
+                {OPEN.includes(state) ? 'oldest' : 'newest'}. The rest was not examined yet.
+              </p>
+            </Notice>
+          ) : data.items.length === 0 ? (
             <Notice title={emptyTitle(state, all)}>
               <p>The events still show the calls that were in this state before.</p>
             </Notice>
@@ -188,7 +196,7 @@ function emptyTitle(state: CallState, all: boolean): string {
 }
 
 function tally({ items, more }: Loaded, state: CallState): string {
-  if (items.length === 0) return 'No calls.';
+  if (items.length === 0) return more ? 'No calls so far.' : 'No calls.';
   const order = OPEN.includes(state) ? 'Oldest first.' : 'Newest first.';
   const count = `${String(items.length)} ${items.length === 1 ? 'call' : 'calls'}`;
   return `${count}${more ? ' so far' : ''}. ${order}`;

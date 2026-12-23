@@ -11,6 +11,7 @@ import type {
   Health,
   Me,
   Policy,
+  Role,
   TimelineEvent,
 } from '../src/api/types.ts';
 import { Contract } from './contract.ts';
@@ -98,6 +99,31 @@ const wrong = [
   ...['/approvals?state=pending', '/events?decision=maybe'],
 ];
 
+/** Who may read what, from the descriptions in the contract. */
+const readers: [start: string, roles: Role[]][] = [
+  ['/events', ['analyst', 'operator', 'developer']],
+  ['/calls?', ['analyst', 'operator', 'developer']],
+  ['/agents', ['analyst', 'operator', 'developer']],
+  ['/people', ['operator']],
+  ['/integrations', ['analyst', 'operator', 'developer']],
+  ['/policies', ['analyst', 'operator']],
+  ['/health', ['analyst', 'operator']],
+  ['/approvals', ['reviewer', 'analyst', 'operator']],
+];
+
+function expectedStatus(path: string, me: Me, persona: string): number {
+  const roles = readers.find(([start]) => path.startsWith(start))?.[1];
+  if (roles && !roles.some((role) => me.roles.includes(role))) return 403;
+  if (
+    new RegExp(
+      `${idOf('call:nobody')}|${idOf('approval:nobody')}|${idOf('agent:nobody')}|p99|nothing`,
+    ).test(path)
+  )
+    return 404;
+  const empty = personas[persona]?.empty === true;
+  return empty && path.startsWith('/agents/') ? 404 : 200;
+}
+
 describe('the mock follows the contract', () => {
   it('refuses everything without a session', async () => {
     for (const path of ['/me', '/events', '/calls?state=unknown', '/health', '/approvals']) {
@@ -109,7 +135,10 @@ describe('the mock follows the contract', () => {
 
   it.each(Object.keys(personas))('answers every read of %s', async (persona) => {
     const { send, read, me } = await signIn(persona);
-    for (const path of reads) await send('GET', path);
+    for (const path of reads) {
+      const { status } = await send('GET', path);
+      expect([path, status]).toEqual([path, expectedStatus(path, me, persona)]);
+    }
     if (me.roles.some((role) => role !== 'reviewer')) {
       for (const path of wrong.filter((each) => !each.startsWith('/approvals'))) {
         expect((await send('GET', path)).status).toBe(400);
@@ -122,6 +151,25 @@ describe('the mock follows the contract', () => {
       const { items } = await read<{ items: Approval[] }>('/approvals');
       for (const { id } of items) await send('GET', `/approvals/${id}`);
     }
+  });
+
+  it('shows a developer only the own agents and what they did', async () => {
+    const { read, me } = await signIn('demo-developer');
+    const { items: agents } = await read<{ items: Agent[] }>('/agents');
+    const own = agents.map((agent) => agent.name);
+    expect(new Set(agents.map((agent) => agent.owner))).toEqual(new Set([me.display_name]));
+    const seen = new Set<string | null>();
+    for (const state of states) {
+      const { items } = await read<CallPage>(`/calls?state=${state}&limit=100`);
+      for (const call of items) seen.add(call.agent);
+    }
+    const { items: events } = await read<EventPage>('/events?limit=100');
+    for (const event of events) seen.add(event.agent);
+    expect(seen.size).toBeGreaterThan(0);
+    expect([...seen].filter((name) => name === null || !own.includes(name))).toEqual([]);
+    const everyone = await signIn('demo-operator');
+    const { items: all } = await everyone.read<{ items: Agent[] }>('/agents');
+    expect(all.length).toBeGreaterThan(own.length);
   });
 
   it('answers every change of an operator', async () => {
@@ -244,7 +292,21 @@ describe('the comparison itself', () => {
     ['another type', { ...list, body: { ...page, has_more: 'no' } }],
     ['an undeclared status', { ...list, status: 409, body: { reason: 'stale' } }],
     ['an unknown path', { ...list, path: '/api/v1/score', body: page }],
-    ['an undeclared parameter', { ...list, path: '/api/v1/calls?page=2', body: page }],
+    [
+      'an undeclared parameter',
+      { ...list, path: '/api/v1/calls?state=unknown&page=2', body: page },
+    ],
+    ['a missing parameter', { ...list, path: '/api/v1/calls', body: page }],
+    [
+      'a repeated parameter',
+      { ...list, path: '/api/v1/calls?state=unknown&state=denied', body: page },
+    ],
+    ['a value that is not listed', { ...list, path: '/api/v1/calls?state=done', body: page }],
+    [
+      'a number that is too large',
+      { ...list, path: '/api/v1/calls?state=unknown&limit=101', body: page },
+    ],
+    ['a number that is none', { ...list, path: '/api/v1/calls?state=unknown&limit=x', body: page }],
     [
       'an accepted request that the contract refuses',
       {
@@ -268,11 +330,26 @@ describe('the comparison itself', () => {
     expect(contract.problems(answer)).not.toEqual([]);
   });
 
-  it('refuses a keyword that it does not know', () => {
-    const schema = { type: 'object', properties: { a: { type: 'string', maxLength: 3 } } };
+  const answer = { method: 'GET', path: '/a', status: 200, body: { a: 'long' } };
+  const answering = (a: object) => {
+    const schema = { type: 'object', properties: { a } };
     const responses = { 200: { content: { 'application/json': { schema } } } };
-    const strange = new Contract({ paths: { '/a': { get: { responses } } } });
-    const answer = { method: 'GET', path: '/a', status: 200, body: { a: 'long' } };
-    expect(() => strange.problems(answer)).toThrow('maxLength');
+    const components = { schemas: { Short: { type: 'string', enum: ['long'] } } };
+    return new Contract({ paths: { '/a': { get: { responses } } }, components });
+  };
+  const short = { $ref: '#/components/schemas/Short' };
+
+  it.each([
+    ['in a field', { type: 'string', maxLength: 3 }],
+    ['beside a reference', { ...short, maxLength: 3 }],
+    ['inside allOf', { allOf: [short, { maxLength: 3 }] }],
+  ])('refuses a keyword that it does not know %s', (_name, schema) => {
+    expect(() => answering(schema).problems(answer)).toThrow('maxLength');
+  });
+
+  it('applies every rule of allOf', () => {
+    expect(answering({ allOf: [short, { pattern: '^l' }] }).problems(answer)).toEqual([]);
+    expect(answering({ allOf: [short, { pattern: '^x' }] }).problems(answer)).not.toEqual([]);
+    expect(answering({ allOf: [{ enum: ['x'] }, short] }).problems(answer)).not.toEqual([]);
   });
 });

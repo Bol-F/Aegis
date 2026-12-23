@@ -60,7 +60,7 @@ func parseCallFilter(q url.Values) (ports.CallFilter, bool) {
 }
 
 // A cursor is a position and no permission. The database has microseconds.
-func formatCursor(c ports.CallRecord) string {
+func formatCursor(c ports.CallCursor) string {
 	return strconv.FormatInt(c.CreatedAt.UnixMicro(), 10) + "_" + c.ID.String()
 }
 
@@ -87,19 +87,23 @@ func (s *Server) calls(w http.ResponseWriter, r *http.Request, p identity.Princi
 	}
 	limit := f.Limit
 	f.Limit++ // One more tells whether there is another page.
-	found, err := s.evidence.Calls(r.Context(), f)
+	page, err := s.evidence.Calls(r.Context(), f)
 	if err != nil {
 		s.fail(w, r, err)
 		return
+	}
+	found, end := page.Items, page.End
+	if len(found) > limit {
+		found = found[:limit]
+		end = &ports.CallCursor{CreatedAt: found[limit-1].CreatedAt, ID: found[limit-1].ID}
 	}
 	out := struct {
 		Items      []callSummary `json:"items"`
 		NextCursor *string       `json:"next_cursor"`
 		HasMore    bool          `json:"has_more"`
-	}{Items: []callSummary{}, HasMore: len(found) > limit}
-	if out.HasMore {
-		found = found[:limit]
-		out.NextCursor = model.Ptr(formatCursor(found[limit-1]))
+	}{Items: []callSummary{}, HasMore: end != nil}
+	if end != nil {
+		out.NextCursor = model.Ptr(formatCursor(*end))
 	}
 	for _, c := range found {
 		state, reason := c.Current()

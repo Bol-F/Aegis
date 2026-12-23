@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"context"
+	"errors"
 	"strconv"
 	"time"
 	"uuid"
@@ -143,34 +144,80 @@ func (s ManageStore) Call(ctx context.Context, id uuid.UUID) (ports.CallRecord, 
 	return c, err
 }
 
+// callWindow bounds how many calls of one state a page examines for an owner.
+// Someone whose agents have few of them would otherwise read the whole history
+// and hold a connection that votes and revocations need.
+const callWindow = 50_000
+
 // Calls lists the calls that are in one state now. A call whose review has run
 // out is expired and no longer open, even before the sweep has stored it.
-func (s ManageStore) Calls(ctx context.Context, f ports.CallFilter) ([]ports.CallRecord, error) {
-	order, beyond := "DESC", "<"
-	if f.Oldest {
-		order, beyond = "ASC", ">"
+func (s ManageStore) Calls(ctx context.Context, f ports.CallFilter) (ports.CallPage, error) {
+	var out ports.CallPage
+	err := s.tx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		out = ports.CallPage{}
+		return callList{tx, f}.read(ctx, &out)
+	})
+	return out, err
+}
+
+type callList struct {
+	tx pgx.Tx
+	f  ports.CallFilter
+}
+
+func (q callList) read(ctx context.Context, out *ports.CallPage) error {
+	order, beyond, within := "DESC", "<", ">="
+	if q.f.Oldest {
+		order, beyond, within = "ASC", ">", "<="
 	}
-	args := []any{f.State, f.Limit}
+	args := []any{q.f.State}
 	arg := func(v any) string {
 		args = append(args, v)
 		return "$" + strconv.Itoa(len(args))
 	}
-	where := ""
-	if f.OwnedBy != nil {
-		where += ` AND c.agent_id IN (SELECT id FROM aegis.agents WHERE owner_id = ` + arg(*f.OwnedBy) + `)`
+	place := func(compare string, c *ports.CallCursor) string {
+		return ` AND (c.created_at, c.id) ` + compare + ` (` + arg(c.CreatedAt) + `, ` + arg(c.ID) + `)`
 	}
-	if f.After != nil {
-		where += ` AND (c.created_at, c.id) ` + beyond + ` (` + arg(f.After.CreatedAt) + `, ` + arg(f.After.ID) + `)`
+	where, sorted := "", ` ORDER BY c.created_at `+order+`, c.id `+order+` LIMIT `
+	if q.f.After != nil {
+		where = place(beyond, q.f.After)
 	}
-	sorted := ` ORDER BY c.created_at ` + order + `, c.id ` + order + ` LIMIT $2`
-	// Every part stops after one page, so a long history costs nothing.
+	if q.f.OwnedBy != nil {
+		var last ports.CallCursor
+		// The number is part of the text. As a parameter it is unknown to a plan
+		// that is kept, and in a long history some pages took ten times as long.
+		err := q.tx.QueryRow(ctx, `SELECT c.created_at, c.id FROM aegis.calls c WHERE c.state = $1`+where+sorted+`1 OFFSET `+strconv.Itoa(callWindow-1), args...).Scan(&last.CreatedAt, &last.ID)
+		switch {
+		case err == nil:
+			out.End = &last
+			where += place(within, &last)
+		case !errors.Is(err, pgx.ErrNoRows):
+			return err
+		}
+		where += ` AND c.agent_id IN (SELECT id FROM aegis.agents WHERE owner_id = ` + arg(*q.f.OwnedBy) + `)`
+	}
+	sorted += arg(q.f.Limit)
+	// Without an owner every part stops after one page of an index. For an owner
+	// it stops at the end of the window.
 	pick := func(state, overdue string) string {
 		return `(SELECT c.id FROM aegis.calls c LEFT JOIN aegis.approvals ap ON ap.tenant_id = c.tenant_id AND ap.call_id = c.id
 			WHERE ` + state + ` AND ` + overdue + callOverdue + where + sorted + `)`
 	}
 	found := pick(`c.state = $1`, `NOT `)
-	if f.State == model.StateExpired {
+	if q.f.State == model.StateExpired {
 		found += ` UNION ALL ` + pick(`c.state IN ('pending', 'approved')`, ``)
 	}
-	return list(ctx, s.DB, callRecordFields, recordSelect+`WHERE c.id IN (`+found+`)`+sorted, args...)
+	rows, err := q.tx.Query(ctx, recordSelect+`WHERE c.id IN (`+found+`)`+sorted, args...)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var c ports.CallRecord
+		if err := rows.Scan(callRecordFields(&c)...); err != nil {
+			return err
+		}
+		out.Items = append(out.Items, c)
+	}
+	return rows.Err()
 }

@@ -52,7 +52,7 @@ export function ReconcileForm({ call, onChanged }: ReconcileFormProps) {
   const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<unknown>(null);
-  const [unclear, setUnclear] = useState(false);
+  const [lost, setLost] = useState<'still unknown' | 'not checked' | null>(null);
   const opener = useRef<HTMLButtonElement>(null);
 
   const receiptOk = RECEIPT.test(receipt);
@@ -64,7 +64,7 @@ export function ReconcileForm({ call, onChanged }: ReconcileFormProps) {
     setTried(true);
     if (effect === null || !receiptOk) return;
     setFailure(null);
-    setUnclear(false);
+    setLost(null);
     setAsking(true);
   }
 
@@ -77,12 +77,14 @@ export function ReconcileForm({ call, onChanged }: ReconcileFormProps) {
     } catch (error) {
       if (isUncertain(error) || statusOf(error) === 409) {
         // The record may have been written. Look before offering the form again.
+        let checked = false;
         try {
           onChanged(await api.call(call.call_id));
+          checked = true;
         } catch {
           // Keep the form values. The next check decides.
         }
-        setUnclear(isUncertain(error));
+        if (isUncertain(error)) setLost(checked ? 'still unknown' : 'not checked');
       }
       setFailure(error);
     } finally {
@@ -146,11 +148,13 @@ export function ReconcileForm({ call, onChanged }: ReconcileFormProps) {
           Record the outcome
         </Button>
       </form>
-      {unclear ? (
+      {lost ? (
         <Notice tone="warn" title="The answer was lost" role="alert">
           <p>
-            The server still shows this call as unknown. Your record may arrive late. Reload before
-            you try again.
+            {lost === 'still unknown'
+              ? 'The server still shows this call as unknown. Your record may arrive late.'
+              : 'Your record may have arrived, and that could not be checked.'}{' '}
+            Reload before you try again.
           </p>
         </Notice>
       ) : failure ? (

@@ -218,6 +218,7 @@ async function serve(
       return [201, issue(world, agent.id, ttlHours(ttl))];
     }
     case 'GET agents/:id':
+      need('analyst', 'operator', 'developer');
       return [200, findAgent(world, id, everyone)];
     case 'PATCH agents/:id': {
       need('operator');
@@ -453,24 +454,34 @@ const callQuery: Record<string, RegExp> = {
   cursor: /^\d+$/,
 };
 
-/** The cursor of the real server looks different. A client only sends it back. */
+/**
+ * The cursor of the real server looks different. A client only sends it back.
+ * For an owner a page examines a part of the history, so it can be short.
+ */
 function listCalls(world: World, query: URLSearchParams, everyone: boolean) {
   const known = [...query].every(
     ([name, value]) => query.getAll(name).length === 1 && callQuery[name]?.test(value),
   );
   const state = query.get('state');
   if (!known || state === null) throw new Refusal(400, 'invalid_request');
-  const found = [...world.calls.values()]
-    .filter((call) => call.state === state && (everyone || world.owns(call.agent)))
+  const inState = [...world.calls.values()]
+    .filter((call) => call.state === state)
     .sort((a, b) => b.created_at.localeCompare(a.created_at));
-  if (query.get('order') === 'oldest') found.reverse();
+  if (query.get('order') === 'oldest') inState.reverse();
   const start = Number(query.get('cursor') ?? 0);
-  const end = start + Number(query.get('limit') ?? 50);
-  const more = found.length > end;
+  const limit = Number(query.get('limit') ?? 50);
+  const last = everyone ? Infinity : start + world.feedWindow;
+  const found = inState
+    .map((call, place) => ({ call, next: place + 1 }))
+    .slice(start, last)
+    .filter(({ call }) => everyone || world.owns(call.agent));
+  const items = found.slice(0, limit);
+  const next =
+    found.length > limit ? items.at(-1)?.next : inState.length >= last ? last : undefined;
   return {
-    items: found.slice(start, end).map((call) => world.callSummary(call)),
-    next_cursor: more ? String(end) : null,
-    has_more: more,
+    items: items.map(({ call }) => world.callSummary(call)),
+    next_cursor: next === undefined ? null : String(next),
+    has_more: next !== undefined,
   };
 }
 

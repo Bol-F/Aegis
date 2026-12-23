@@ -123,7 +123,8 @@ paths:
         out counts as expired at once. The list reads the records of the calls.
         GET /api/v1/calls/{call_id} compares a record with its signed events.
         Roles analyst and operator see the tenant. A developer sees calls of
-        owned agents.
+        owned agents. For a developer one page examines at most 50,000 calls of
+        that state, so a page can be short or empty while has_more is true.
       parameters:
         - { name: state, in: query, required: true, schema: { $ref: "#/components/schemas/CallState" } }
         - { name: order, in: query, description: By created_at, schema: { enum: [newest, oldest], default: newest } }
@@ -418,14 +419,14 @@ components:
       properties:
         seq: { type: string }
         event_id: { type: string }
-        at: { type: string }
+        at: { type: string, format: date-time }
         kind: { type: string, examples: [call.denied] }
         actor: { type: [string, "null"] }
         actor_type: { enum: [agent, person, offline_operator, system, verifier] }
         agent: { type: [string, "null"] }
         tool: { type: [string, "null"] }
         call_id: { type: [string, "null"] }
-        decision: { type: [string, "null"] }
+        decision: { enum: [deny, allow, require_approval, null] }
         state: { type: [string, "null"] }
         reason: { type: [string, "null"], description: "For request.rejected the fixed code of the refusal." }
         policy_revision: { type: [string, "null"] }
@@ -451,9 +452,9 @@ components:
       type: object
       properties:
         call_id: { type: string }
-        created_at: { type: string }
-        dispatched_at: { type: [string, "null"], description: When Aegis stored the permit. null means that nothing was sent. }
-        completed_at: { type: [string, "null"] }
+        created_at: { type: string, format: date-time }
+        dispatched_at: { type: [string, "null"], format: date-time, description: When Aegis stored the permit. null means that nothing was sent. }
+        completed_at: { type: [string, "null"], format: date-time }
         state: { $ref: "#/components/schemas/CallState" }
         reason: { type: string }
         decision: { enum: [deny, allow, require_approval] }
@@ -470,10 +471,10 @@ components:
         call_id: { type: string }
         request_id: { type: string }
         credential_id: { type: string, format: uuid, description: The agent token or the OAuth client binding that made the call. }
-        created_at: { type: string }
-        completed_at: { type: [string, "null"] }
-        state: { type: string }
-        decision: { type: string }
+        created_at: { type: string, format: date-time }
+        completed_at: { type: [string, "null"], format: date-time }
+        state: { $ref: "#/components/schemas/CallState" }
+        decision: { enum: [deny, allow, require_approval] }
         reason: { type: string }
         agent: { type: string }
         agent_id: { type: string }
@@ -614,10 +615,10 @@ components:
         call_id: { type: string }
         etag: { type: string }
         state: { enum: [pending, approved, rejected, consumed, expired, invalidated] }
-        call_state: { type: string }
+        call_state: { $ref: "#/components/schemas/CallState" }
         call_reason: { type: string, description: "Why the call is in this state. A reconciled call has effect_confirmed or no_effect, and only the first one means that the change happened." }
-        created_at: { type: string }
-        expires_at: { type: string }
+        created_at: { type: string, format: date-time }
+        expires_at: { type: string, format: date-time }
         agent: { type: string }
         owner: { type: string }
         tool: { type: string }
@@ -631,7 +632,7 @@ components:
         facts: { type: object, description: Validated arguments, additionalProperties: true }
         reviewer: { type: [string, "null"] }
         vote_reason: { type: [string, "null"] }
-        voted_at: { type: [string, "null"] }
+        voted_at: { type: [string, "null"], format: date-time }
         can_vote: { type: boolean }
         cannot_vote_reason: { type: [string, "null"] }
     Health:

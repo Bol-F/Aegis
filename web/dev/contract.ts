@@ -94,10 +94,7 @@ export class Contract {
     else if (body !== null) found.push('body: none is declared');
 
     if (status < 400) {
-      const known = ((definition['parameters'] ?? []) as Json[]).map((each) => each['name']);
-      for (const name of new URLSearchParams(path.split('?')[1]).keys()) {
-        if (!known.includes(name)) found.push(`query: ${name} is not declared`);
-      }
+      this.#checkQuery((definition['parameters'] ?? []) as Json[], path, found);
       const request = definition['requestBody'] as Json | undefined;
       const accepted = (request?.['content'] as Record<string, Json> | undefined)?.[
         'application/json'
@@ -106,6 +103,26 @@ export class Contract {
       else if (sent !== undefined) found.push('request: no body is declared');
     }
     return found.map((problem) => `${method} ${path} with ${String(status)}: ${problem}`);
+  }
+
+  #checkQuery(parameters: Json[], path: string, found: string[]): void {
+    const query = new URLSearchParams(path.split('?')[1]);
+    for (const name of new Set(query.keys())) {
+      if (!parameters.some((each) => each['in'] === 'query' && each['name'] === name)) {
+        found.push(`query: ${name} is not declared`);
+      }
+    }
+    for (const { name, in: place, required, schema } of parameters) {
+      if (place !== 'query') continue;
+      const values = query.getAll(String(name));
+      if (values.length === 0 && required === true) found.push(`query: ${String(name)} is missing`);
+      if (values.length > 1) found.push(`query: ${String(name)} is repeated`);
+      const integer = isObject(schema) && this.#resolve(schema)['type'] === 'integer';
+      for (const value of values) {
+        const typed = integer && /^-?\d+$/.test(value) ? Number(value) : value;
+        this.#check(schema, typed, `query ${String(name)}`, '', found, true);
+      }
+    }
   }
 
   /** Every field that the successful answers can have. */
@@ -135,6 +152,8 @@ export class Contract {
   #resolve(value: Json): Json {
     const ref = value['$ref'];
     if (typeof ref !== 'string') return value;
+    const beside = Object.keys(value).find((name) => name !== '$ref' && !ignored.has(name));
+    if (beside !== undefined) throw new Error(`The contract uses ${beside} beside ${ref}`);
     let target: unknown = this.#document;
     for (const part of ref.replace(/^#\//, '').split('/')) {
       target = isObject(target) ? target[part] : undefined;
@@ -148,14 +167,14 @@ export class Contract {
     return typeof ref === 'string' ? (ref.split('/').at(-1) ?? otherwise) : otherwise;
   }
 
-  /** Joins the members of allOf into one description of an object. */
+  /** Joins the members of allOf into one description. Every rule of each applies. */
   #shape(schema: unknown, at: string) {
     if (!isObject(schema)) throw new Error(`No schema at ${at}`);
     const owner = this.#name(schema, at);
     const own = this.#resolve(schema);
     const shape = {
       owner,
-      own,
+      rules: Object.entries(own),
       properties: {} as Record<string, { schema: unknown; owner: string }>,
       required: [...((own['required'] ?? []) as string[])],
       additional: own['additionalProperties'],
@@ -165,6 +184,7 @@ export class Contract {
       const part = this.#shape(member, owner);
       Object.assign(shape.properties, part.properties);
       shape.required.push(...part.required);
+      shape.rules.push(...part.rules);
     }
     for (const [name, field] of Object.entries((own['properties'] ?? {}) as Json)) {
       shape.properties[name] = { schema: field, owner };
@@ -181,11 +201,11 @@ export class Contract {
     found: string[],
     request = false,
   ): void {
-    const { own, properties, required, additional, items } = this.#shape(schema, key);
+    const { rules, properties, required, additional, items } = this.#shape(schema, key);
     const wrong = (text: string) => {
       found.push(`${at}: ${text}`);
     };
-    for (const [keyword, rule] of Object.entries(own)) {
+    for (const [keyword, rule] of rules) {
       if (ignored.has(keyword)) continue;
       switch (keyword) {
         case 'type': {
