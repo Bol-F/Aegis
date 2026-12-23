@@ -33,7 +33,7 @@ type Config struct {
 	// agent can use half of them.
 	Dispatches int
 	// Gate is nil if independent checkpoints are not required.
-	Gate *model.Gate
+	Gate *evidence.Gate
 }
 
 // Service is the enforcement core.

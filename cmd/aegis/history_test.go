@@ -136,28 +136,6 @@ func TestLongLedger(t *testing.T) {
 	}
 }
 
-func TestSchedule(t *testing.T) {
-	now := time.Now()
-	s := schedule{every: time.Minute, fullEvery: 24 * time.Hour}
-	step := func(what string, after time.Duration, wantFull bool, status evidence.Status, err error, wantPause time.Duration) {
-		t.Helper()
-		now = now.Add(after)
-		full := s.full(now)
-		if pause := s.ran(now, full, status, err); full != wantFull || pause != wantPause {
-			t.Errorf("%s: full %v, pause %s", what, full, pause)
-		}
-	}
-	lost := errors.New("unreachable")
-	step("start", 0, true, evidence.Incomplete, lost, time.Minute)
-	step("still not checked", time.Minute, true, evidence.Verified, nil, time.Minute)
-	step("next", time.Minute, false, evidence.Verified, nil, time.Minute)
-	step("next day", 24*time.Hour, true, evidence.Verified, nil, time.Minute)
-	step("mismatch that nobody heard", time.Minute, false, evidence.Mismatch, lost, reportRetry)
-	step("again", reportRetry, true, evidence.Mismatch, nil, time.Minute)
-	step("the newer events alone do not count", time.Minute, true, evidence.Verified, nil, time.Minute)
-	step("back to normal", time.Minute, false, evidence.Verified, nil, time.Minute)
-}
-
 // An existing head is checked and never replaced by another history.
 func TestSavedHead(t *testing.T) {
 	l := newLab(t)

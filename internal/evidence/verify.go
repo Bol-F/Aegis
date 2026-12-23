@@ -215,6 +215,8 @@ type Walker struct {
 	head     *SavedHead
 	at       *SavedHead
 	anchored bool
+	frozen   bool
+	changed  bool
 }
 
 // Walk starts at the first event.
@@ -224,6 +226,10 @@ func Walk(trusted Trusted, head *SavedHead) *Walker { return &Walker{trusted: tr
 func Resume(trusted Trusted, head *SavedHead) *Walker {
 	return &Walker{trusted: trusted, head: head, at: head, anchored: true}
 }
+
+// Freeze reports whether the newest freeze of dispatch in the ranges read so
+// far is still open, and whether they contain a change of it at all.
+func (w *Walker) Freeze() (open, seen bool) { return w.frozen, w.changed }
 
 // At is the last valid position, or nil at the start.
 func (w *Walker) At() *SavedHead { return w.at }
@@ -334,6 +340,12 @@ func (w *Walker) check(s span) Report {
 		}
 		if !ed25519.Verify(key, message(canonical), tag) {
 			return bad("the signature is not valid")
+		}
+		switch p.Kind {
+		case model.KindDispatchFrozen:
+			w.frozen, w.changed = true, true
+		case model.KindDispatchUnfrozen:
+			w.frozen, w.changed = false, true
 		}
 		if p.Kind == model.KindAuditKeyRotated {
 			next, _ := p.SafeSummary["new_key_id"].(string)

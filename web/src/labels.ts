@@ -123,7 +123,7 @@ const reasons: Record<string, string> = {
   approval_not_granted: 'The review was not approved.',
   approval_rejected: 'A reviewer rejected it.',
   approval_expired: 'No one used the review in time.',
-  approval_invalidated: 'The policy, agent or destination changed after the request.',
+  approval_invalidated: 'The policy, agent or destination changed after the request, or Aegis restarted after the vote.',
   approval_mismatch: 'The agent came back with a different request.',
   dispatch_disabled: 'Dispatch is switched off for this destination.',
   dispatch_frozen: 'Dispatch is frozen until an operator restores the evidence.',

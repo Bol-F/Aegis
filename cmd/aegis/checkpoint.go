@@ -36,6 +36,14 @@ type verifier struct {
 	// first allows a run without a saved position. The first run cannot detect
 	// what happened before it.
 	first bool
+	// passed is the last check of the whole ledger in this process. wholeAt also
+	// counts the certificate of an earlier one.
+	passed, wholeAt time.Time
+	loaded          bool
+	doubt           bool // a mismatch that no check of the whole ledger has cleared
+	told            bool // and Aegis knows about it
+	stuck           bool // a range of the whole ledger cannot be read
+	frozen          bool // the newest freeze of dispatch has not ended
 }
 
 func runCheckpoint(ctx context.Context, args []string) error {
@@ -60,11 +68,7 @@ func runCheckpoint(ctx context.Context, args []string) error {
 	if err != nil {
 		return &exitError{evidence.Incomplete.ExitCode(), err}
 	}
-	plan := schedule{every: every, fullEvery: fullEvery}
-	for {
-		full := plan.full(time.Now())
-		report, err := v.run(ctx, full)
-		pause := plan.ran(time.Now(), full, report.Status, err)
+	job := &watch{verifier: v, every: every, fullEvery: fullEvery, print: func(full bool, report evidence.Report, err error) {
 		line, _ := json.Marshal(struct {
 			At   string `json:"at"`
 			Full bool   `json:"full"`
@@ -72,51 +76,130 @@ func runCheckpoint(ctx context.Context, args []string) error {
 			Error string `json:"error,omitzero"`
 		}{time.Now().UTC().Format(time.RFC3339), full, report, message(err)})
 		fmt.Println(string(line))
-		if every <= 0 {
-			switch {
-			case report.Status != evidence.Verified:
-				return &exitError{report.Status.ExitCode(), errors.Join(errors.New(string(report.Status)), err)}
-			case err != nil:
-				// The ledger is fine, but nobody was told.
-				return &exitError{evidence.Incomplete.ExitCode(), err}
-			}
-			return nil
-		}
+	}}
+	if every <= 0 {
+		return job.once(ctx)
+	}
+	for {
 		select {
 		case <-ctx.Done():
 			return nil
-		case <-time.After(pause):
+		case <-time.After(job.step(ctx, time.Now)):
 		}
 	}
 }
 
-// schedule decides when a repeating job checks the whole ledger again.
-type schedule struct {
+// watch confirms the newer events often and the whole ledger now and then. The
+// whole ledger can take hours, so it is read in pieces between the reports.
+type watch struct {
+	*verifier
 	every, fullEvery time.Duration
-	// passed is the last time that the whole ledger was confirmed.
-	passed time.Time
+	print            func(full bool, report evidence.Report, err error)
+	whole            *evidence.Walker
 }
 
-// full is true at the start, from time to time, and after a mismatch until the
-// whole ledger passes. Otherwise the newer events alone would soon make a
-// changed ledger look confirmed again.
-func (s *schedule) full(now time.Time) bool {
-	return s.passed.IsZero() || now.Sub(s.passed) >= s.fullEvery
-}
-
-// ran takes in a result and returns the pause before the next run.
-func (s *schedule) ran(now time.Time, full bool, status evidence.Status, err error) time.Duration {
-	switch {
-	case status == evidence.Mismatch:
-		s.passed = time.Time{}
-		if err != nil {
-			// Dispatch stays open until this report arrives.
-			return min(s.every, reportRetry)
-		}
-	case full && err == nil && status == evidence.Verified:
-		s.passed = now
+// recent confirms the newer events, or the whole ledger if they are not enough.
+func (w *watch) recent(ctx context.Context, now time.Time) (evidence.Report, error) {
+	if !w.loaded {
+		w.loaded, w.wholeAt = true, w.certified()
 	}
-	return s.every
+	if w.doubt && !w.told {
+		// Dispatch may still be open, and the check below can take hours.
+		if err := w.mismatch(ctx); err != nil {
+			report := evidence.Report{Status: evidence.Mismatch}
+			w.print(false, report, err)
+			return report, err
+		}
+	}
+	age, before := now.Sub(w.wholeAt), w.passed
+	report, err := w.run(ctx, w.doubt || w.wholeAt.IsZero() || age < 0 || age > 2*w.fullEvery)
+	w.print(w.passed != before, report, err)
+	if report.Status == evidence.Mismatch {
+		w.whole = nil
+	}
+	return report, err
+}
+
+// step runs until the next report is due and returns the pause before it.
+func (w *watch) step(ctx context.Context, clock func() time.Time) time.Duration {
+	due := clock().Add(w.every)
+	if w.stuck {
+		// The next step reports as soon as the range could be read.
+		if _, err := w.piece(ctx); err != nil {
+			return min(w.every, reportRetry)
+		}
+		return 0
+	}
+	before := w.passed
+	report, err := w.recent(ctx, clock())
+	switch {
+	case report.Status == evidence.Mismatch && err != nil:
+		return min(w.every, reportRetry)
+	case report.Status != evidence.Verified, w.doubt, w.passed != before:
+		return w.every
+	}
+	if w.whole == nil && clock().Sub(w.passed) >= w.fullEvery {
+		w.whole = evidence.Walk(w.trusted, report.Last)
+	}
+	// At least one piece, so that a slow listener cannot stop the check.
+	for more := true; more && w.whole != nil && ctx.Err() == nil; more = clock().Before(due) {
+		if _, err := w.piece(ctx); err != nil {
+			return min(w.every, reportRetry)
+		}
+	}
+	return max(0, due.Sub(clock()))
+}
+
+// piece checks the next range of the whole ledger. Nothing is confirmed while
+// a range cannot be read.
+func (w *watch) piece(ctx context.Context) (evidence.Report, error) {
+	report := evidence.Report{Status: evidence.Incomplete}
+	page, _, err := w.fetch(ctx, w.whole.At())
+	if err == nil {
+		report = w.whole.Next(bytes.NewReader(page))
+		switch {
+		case report.Status == evidence.Verified:
+			w.whole, w.stuck = nil, false
+			err = w.pass()
+		case report.Status == evidence.Mismatch:
+			w.whole, w.stuck = nil, false
+			err = w.mismatch(ctx)
+		case report.Last != nil:
+			if w.stuck {
+				w.stuck = false
+				err = w.certify()
+			}
+			return report, err
+		default:
+			err = errors.New(report.Detail)
+		}
+	}
+	if w.whole != nil {
+		w.stuck = true
+		err = errors.Join(err, w.certify())
+	}
+	w.print(true, report, err)
+	return report, err
+}
+
+// once is the job without repetition. The report comes first, then the check
+// of the whole ledger decides the result.
+func (w *watch) once(ctx context.Context) error {
+	report, err := w.recent(ctx, time.Now())
+	if report.Status == evidence.Verified && err == nil && w.passed.IsZero() {
+		w.whole = evidence.Walk(w.trusted, report.Last)
+		for w.whole != nil && err == nil {
+			report, err = w.piece(ctx)
+		}
+	}
+	switch {
+	case report.Status != evidence.Verified:
+		return &exitError{report.Status.ExitCode(), errors.Join(errors.New(string(report.Status)), err)}
+	case err != nil:
+		// The ledger is fine, but nobody was told.
+		return &exitError{evidence.Incomplete.ExitCode(), err}
+	}
+	return nil
 }
 
 func message(err error) string {
@@ -124,6 +207,67 @@ func message(err error) string {
 		return ""
 	}
 	return err.Error()
+}
+
+// certificate says when the whole ledger was confirmed. It lies beside the
+// saved position and names it. It exists only while nothing is in doubt: no
+// mismatch, no unreadable range and no open freeze of dispatch. Without it a
+// new process confirms nothing before it has read the whole ledger.
+type certificate struct {
+	WholeAt time.Time `json:"whole_at"`
+	Seq     string    `json:"seq"`
+	Tag     string    `json:"tag"`
+}
+
+func (v *verifier) certificatePath() string { return v.headPath + ".whole" }
+
+// certified reads when the whole ledger was confirmed, or the zero time.
+func (v *verifier) certified() time.Time {
+	var c certificate
+	data, err := os.ReadFile(v.certificatePath())
+	head, errHead := loadHead(v.headPath)
+	if err != nil || errHead != nil || json.Unmarshal(data, &c, json.RejectUnknownMembers(true)) != nil || c.Seq != head.Seq || c.Tag != head.Tag {
+		return time.Time{}
+	}
+	return c.WholeAt
+}
+
+func (v *verifier) certify() error {
+	head, err := loadHead(v.headPath)
+	if err != nil || v.wholeAt.IsZero() || v.doubt || v.stuck || v.frozen {
+		if err := os.Remove(v.certificatePath()); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return errors.New("the certificate of the whole check could not be removed")
+		}
+		return nil
+	}
+	data, err := json.Marshal(certificate{v.wholeAt, head.Seq, head.Tag})
+	if err == nil {
+		err = replaceFile(v.certificatePath(), append(data, '\n'))
+	}
+	if err != nil {
+		return errors.New("the certificate of the whole check could not be saved")
+	}
+	return nil
+}
+
+// pass takes in that the whole ledger was confirmed.
+func (v *verifier) pass() error {
+	v.passed = time.Now().UTC()
+	v.wholeAt, v.doubt, v.told = v.passed, false, false
+	return v.certify()
+}
+
+// mismatch withdraws the certificate and reports the saved position.
+func (v *verifier) mismatch(ctx context.Context) error {
+	v.doubt, v.told = true, false
+	withdrawn := v.certify()
+	at, err := loadHead(v.headPath)
+	if err != nil {
+		at = &evidence.SavedHead{Seq: "0", Tag: fmt.Sprintf("%0*x", 2*evidence.TagSize, 0)}
+	}
+	err = v.report(ctx, "mismatch", *at)
+	v.told = err == nil
+	return errors.Join(err, withdrawn)
 }
 
 func newVerifier(base, ca, cert, key, head string, first bool, keys []string) (*verifier, error) {
@@ -171,6 +315,7 @@ func (v *verifier) run(ctx context.Context, full bool) (evidence.Report, error) 
 	if err != nil {
 		return incomplete, err
 	}
+	whole := full || head == nil
 	walk := evidence.Walk(v.trusted, head)
 	if head != nil && !full {
 		walk = evidence.Resume(v.trusted, head)
@@ -188,11 +333,7 @@ func (v *verifier) run(ctx context.Context, full bool) (evidence.Report, error) 
 		before := walk.At()
 		report := walk.Next(bytes.NewReader(page))
 		if report.Status == evidence.Mismatch {
-			at := head
-			if at == nil {
-				at = &evidence.SavedHead{Seq: "0", Tag: fmt.Sprintf("%0*x", 2*evidence.TagSize, 0)}
-			}
-			return report, v.report(ctx, "mismatch", *at)
+			return report, v.mismatch(ctx)
 		}
 		if report.Last == nil {
 			return report, errors.New(report.Detail)
@@ -212,10 +353,25 @@ func (v *verifier) run(ctx context.Context, full bool) (evidence.Report, error) 
 			head = report.Last
 			walk = evidence.Resume(v.trusted, head)
 		case report.Status == evidence.Verified:
+			if open, _ := walk.Freeze(); open && !whole {
+				// Something found a mismatch since the saved position, perhaps an
+				// earlier release of this job. Newer events cannot clear that.
+				return v.run(ctx, true)
+			}
 			if err := saveHead(v.headPath, *report.Last); err != nil {
 				return report, err
 			}
-			return report, v.report(ctx, "verified", *report.Last)
+			if open, seen := walk.Freeze(); seen || whole {
+				v.frozen = open
+			}
+			certify := v.certify
+			if whole {
+				certify = v.pass
+			}
+			if err := certify(); err != nil {
+				return report, err
+			}
+			return report, v.confirm(ctx, *report.Last)
 		}
 		// A ledger that ends before the saved position gives an empty range
 		// next, which is a mismatch.
@@ -254,6 +410,20 @@ func (v *verifier) fetch(ctx context.Context, from *evidence.SavedHead) (page []
 	return page, end, nil
 }
 
+// confirm reports a confirmed position. If Aegis holds something else there,
+// the ledger is in doubt.
+func (v *verifier) confirm(ctx context.Context, head evidence.SavedHead) error {
+	err := v.report(ctx, "verified", head)
+	if errors.Is(err, errContradicted) {
+		// Aegis has already frozen dispatch.
+		v.doubt, v.told = true, true
+		return errors.Join(err, v.certify())
+	}
+	return err
+}
+
+var errContradicted = errors.New("the stored ledger contradicts the confirmed position")
+
 func (v *verifier) report(ctx context.Context, status string, head evidence.SavedHead) error {
 	body, err := json.Marshal(manage.CheckpointReport{Status: status, Seq: head.Seq, Tag: head.Tag})
 	if err != nil {
@@ -271,6 +441,9 @@ func (v *verifier) report(ctx context.Context, status string, head evidence.Save
 	defer func() { _ = res.Body.Close() }()
 	answer, _ := io.ReadAll(io.LimitReader(res.Body, 4<<10))
 	if res.StatusCode != http.StatusOK {
+		if res.StatusCode == http.StatusConflict && bytes.Contains(answer, []byte("ledger_mismatch")) {
+			return errContradicted
+		}
 		return fmt.Errorf("the report was answered with %d %s", res.StatusCode, answer)
 	}
 	return nil

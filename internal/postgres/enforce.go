@@ -44,6 +44,10 @@ func (t *enforceTx) LockConfig(ctx context.Context) (model.Config, error) {
 	return lockConfigShared(ctx, t, t.known)
 }
 
+// databaseIdentity changes when the database is restarted, replaced or
+// restored, or when its events are loaded again.
+const databaseIdentity = `concat_ws('/', extract(epoch FROM pg_postmaster_start_time()), (SELECT oid FROM pg_database WHERE datname = current_database()), pg_relation_filenode(to_regclass('aegis.events')))`
+
 // lockConfigShared also refuses a schema that does not fit this binary. That is
 // a statement of its own, because only a later statement sees what was
 // committed while this one waited for the lock.
@@ -53,15 +57,16 @@ func lockConfigShared(ctx context.Context, tx pgx.Tx, known int) (model.Config, 
 	var seq *int64
 	var have, least int
 	b := &pgx.Batch{}
-	b.Queue(`SELECT generation, active_policy_revision, binding_key_id, database_time, frozen_at, checkpoint_seq, checkpoint_at FROM aegis.lock_config_shared()`).
+	b.Queue(`SELECT generation, active_policy_revision, binding_key_id, database_time, frozen_at, checkpoint_seq, checkpoint_at, ` + databaseIdentity + ` FROM aegis.lock_config_shared()`).
 		QueryRow(func(row pgx.Row) error {
-			return row.Scan(&c.Generation, &active, &c.BindingKeyID, &c.DatabaseTime, &c.FrozenAt, &seq, &c.CheckpointAt)
+			return row.Scan(&c.Generation, &active, &c.BindingKeyID, &c.DatabaseTime, &c.FrozenAt, &seq, &c.CheckpointAt, &c.Database)
 		})
 	b.Queue(`SELECT `+schemaState, known).QueryRow(func(row pgx.Row) error { return row.Scan(&have, &least) })
 	err := tx.SendBatch(ctx, b).Close()
 	if err == nil {
 		err = unusable(Supports(known, have, least))
 	}
+	c.At = c.DatabaseTime
 	if active != nil {
 		c.ActiveRevision = *active
 	}

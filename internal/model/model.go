@@ -196,25 +196,9 @@ type Assurance struct {
 	// CheckpointSeq and CheckpointAt describe the newest confirmed position.
 	CheckpointSeq int64
 	CheckpointAt  *time.Time
-}
-
-// Gate keeps dispatch closed after a start until the verifier has confirmed
-// the ledger as it was then. A restored backup therefore cannot revive grants
-// that were already used. A nil Gate means that checkpoints are not required.
-type Gate struct {
-	Since time.Time
-	Seq   int64
-}
-
-// Closed returns why nothing may be dispatched, or an empty reason.
-func (g *Gate) Closed(a Assurance) Reason {
-	switch {
-	case a.FrozenAt != nil:
-		return ReasonDispatchFrozen
-	case g != nil && (a.CheckpointAt == nil || !a.CheckpointAt.After(g.Since) || a.CheckpointSeq < g.Seq):
-		return ReasonAwaitingCheckpoint
-	}
-	return ""
+	// Database identifies the running database, and At is its time.
+	Database string
+	At       time.Time
 }
 
 // PolicyRevision is one immutable publication.

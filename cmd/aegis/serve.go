@@ -18,7 +18,6 @@ import (
 	"github.com/Bol-F/Aegis/internal/gateway/mcp"
 	"github.com/Bol-F/Aegis/internal/identity"
 	"github.com/Bol-F/Aegis/internal/manage"
-	"github.com/Bol-F/Aegis/internal/model"
 	"github.com/Bol-F/Aegis/internal/policy"
 	"github.com/Bol-F/Aegis/internal/policy/rules"
 	"github.com/Bol-F/Aegis/internal/postgres"
@@ -132,13 +131,13 @@ func build(ctx context.Context, c Config, log *slog.Logger) (*app, error) {
 		return nil, errors.New("refusing to start: the audit signing key does not match the ledger")
 	}
 
-	var gate *model.Gate
+	var gate *evidence.Gate
 	if c.CheckpointsRequired {
-		seq, now, err := store.LedgerPosition(startCtx)
+		seq, database, now, err := store.LedgerPosition(startCtx)
 		if err != nil {
 			return nil, fmt.Errorf("refusing to start: %w", err)
 		}
-		gate = &model.Gate{Since: now, Seq: seq}
+		gate = evidence.NewGate(database, now, seq)
 	}
 
 	status := connectorStatus(catalog, targets)

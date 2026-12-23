@@ -140,7 +140,7 @@ func (s *Server) dispatchStatus(a ports.LedgerAssurance, found []ports.Integrati
 	case model.ReasonDispatchFrozen:
 		return dispatchBody{Status: "frozen", Since: stampPtr(a.FrozenAt), Reason: a.FrozenReason}
 	case model.ReasonAwaitingCheckpoint:
-		return dispatchBody{Status: "awaiting_checkpoint", Since: model.Ptr(stamp(s.cfg.Gate.Since))}
+		return dispatchBody{Status: "awaiting_checkpoint", Since: model.Ptr(stamp(s.cfg.Gate.Since()))}
 	}
 	for _, i := range found {
 		if s.status(i.Integration).DispatchEnabled {

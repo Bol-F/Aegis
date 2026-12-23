@@ -178,9 +178,11 @@ func (s *Server) vote(w http.ResponseWriter, r *http.Request, p identity.Princip
 		return
 	}
 	err := s.store.InReviewTx(r.Context(), func(ctx context.Context, tx ports.ReviewTx) error {
-		if _, err := tx.LockConfig(ctx); err != nil {
+		cfg, err := tx.LockConfig(ctx)
+		if err != nil {
 			return err
 		}
+		s.cfg.Gate.Observe(cfg.Assurance)
 		call, rv, err := tx.LockReview(ctx, id)
 		if err != nil {
 			return err
@@ -244,9 +246,11 @@ func (s *Server) reconcile(w http.ResponseWriter, r *http.Request, p identity.Pr
 		return
 	}
 	err := s.store.InReviewTx(r.Context(), func(ctx context.Context, tx ports.ReviewTx) error {
-		if _, err := tx.LockConfig(ctx); err != nil {
+		cfg, err := tx.LockConfig(ctx)
+		if err != nil {
 			return err
 		}
+		s.cfg.Gate.Observe(cfg.Assurance)
 		if err := recheck(ctx, tx, p, Operator); err != nil {
 			return err
 		}
