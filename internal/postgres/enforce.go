@@ -142,29 +142,55 @@ func (t *enforceTx) CallByRetryKey(ctx context.Context, agentID uuid.UUID, diges
 	return c, classify(err)
 }
 
-func (t *enforceTx) InsertCall(ctx context.Context, c model.Call) (bool, error) {
-	tag, err := t.Exec(ctx, `
+func (t *enforceTx) InsertCall(ctx context.Context, c model.Call) (bool, *time.Time, error) {
+	var dispatched *time.Time
+	err := t.QueryRow(ctx, `
 		INSERT INTO aegis.calls (tenant_id, id, agent_id, credential_id, workload_id, credential_epoch, retry_digest, fingerprint, binding_key_id,
 			tool, effect, resource, safe_summary, integration_id, integration_revision, policy_revision, policy_digest, generation,
 			state, decision, reason, matched_rules, request_id, completed_at, dispatched_at)
 		VALUES (aegis.current_tenant(), $1, $2, (SELECT id FROM aegis.credentials WHERE id = $3), (SELECT id FROM aegis.workload_bindings WHERE id = $3), $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21,
 			CASE WHEN $17 = 'denied' THEN clock_timestamp() END, CASE WHEN $17 = 'dispatching' THEN clock_timestamp() END)
-		ON CONFLICT (tenant_id, agent_id, retry_digest) DO NOTHING`,
+		ON CONFLICT (tenant_id, agent_id, retry_digest) DO NOTHING RETURNING dispatched_at`,
 		c.ID, c.AgentID, c.CredentialID, c.CredentialEpoch, c.RetryDigest, c.Fingerprint, c.BindingKeyID,
 		c.Tool, string(c.Effect), c.Resource, c.Summary, c.IntegrationID, c.IntegrationRevision, c.PolicyRevision, c.PolicyDigest,
-		c.Generation, string(c.State), string(c.Decision), string(c.Reason), c.MatchedRules, c.RequestID)
-	return tag.RowsAffected() == 1, classify(err)
+		c.Generation, string(c.State), string(c.Decision), string(c.Reason), c.MatchedRules, c.RequestID).Scan(&dispatched)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil, nil
+	}
+	return err == nil, dispatched, classify(err)
 }
 
-// Transition is a compare-and-set on the call state. A reservation turns the
-// decision into a permit. An unknown outcome leaves the call incomplete.
+// Transition is a compare-and-set on the call state. An unknown outcome leaves
+// the call incomplete.
 func (t *enforceTx) Transition(ctx context.Context, id uuid.UUID, from, to model.CallState, reason model.Reason, receipt *string) (bool, error) {
 	tag, err := t.Exec(ctx, `
 		UPDATE aegis.calls SET state = $3, reason = $4, receipt_ref = coalesce($5, receipt_ref),
-			decision = CASE WHEN $3 = 'dispatching' THEN 'allow' ELSE decision END,
-			dispatched_at = CASE WHEN $3 = 'dispatching' THEN clock_timestamp() ELSE dispatched_at END,
-			completed_at = CASE WHEN $3 NOT IN ('dispatching', 'unknown') THEN clock_timestamp() END
+			completed_at = CASE WHEN $3 <> 'unknown' THEN clock_timestamp() END
 		WHERE id = $1 AND state = $2`, id, string(from), string(to), string(reason), receipt)
+	return tag.RowsAffected() == 1, classify(err)
+}
+
+// Reserve turns the decision into a permit.
+func (t *enforceTx) Reserve(ctx context.Context, id uuid.UUID, reason model.Reason) (*time.Time, error) {
+	var dispatched *time.Time
+	err := t.QueryRow(ctx, `
+		UPDATE aegis.calls SET state = 'dispatching', reason = $2, decision = 'allow', dispatched_at = clock_timestamp()
+		WHERE id = $1 AND state = 'approved' RETURNING dispatched_at`, id, string(reason)).Scan(&dispatched)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	return dispatched, classify(err)
+}
+
+func (t *enforceTx) Withdraw(ctx context.Context, id uuid.UUID, dispatched time.Time, reason model.Reason) (bool, error) {
+	// The transaction of the reservation may still be open. The next statement
+	// then sees how it ended.
+	if _, err := t.Exec(ctx, `SELECT 1 FROM aegis.calls WHERE id = $1 FOR UPDATE`, id); err != nil {
+		return false, classify(err)
+	}
+	tag, err := t.Exec(ctx, `
+		UPDATE aegis.calls SET state = 'failed', reason = $3, completed_at = clock_timestamp()
+		WHERE id = $1 AND state = 'dispatching' AND dispatched_at = $2`, id, dispatched, string(reason))
 	return tag.RowsAffected() == 1, classify(err)
 }
 

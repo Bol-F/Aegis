@@ -128,8 +128,10 @@ func (d *DB) tx(ctx context.Context, fn func(context.Context, pgx.Tx) error) err
 		return classify(err)
 	}
 	if err := tx.Commit(ctx); err != nil {
-		if _, ok := errors.AsType[*pgconn.PgError](err); ok || errors.Is(err, pgx.ErrTxCommitRollback) {
-			return unavailable(err) // The server confirmed the rollback.
+		// Only a plain error confirms the rollback. A server that ends the session
+		// may have committed before.
+		if pg, ok := errors.AsType[*pgconn.PgError](err); (ok && pg.SeverityUnlocalized == "ERROR") || errors.Is(err, pgx.ErrTxCommitRollback) {
+			return unavailable(err)
 		}
 		_ = conn.Conn().Close(context.WithoutCancel(ctx))
 		return fmt.Errorf("%w: %w", ports.ErrCommitUncertain, err)

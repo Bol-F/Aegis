@@ -173,6 +173,54 @@ func (s *Service) move(ctx context.Context, from model.CallState, next model.Cal
 	return moved && err == nil, err
 }
 
+// withdraw ends a reservation whose commit was not confirmed. Nothing was sent
+// for it. If that fails, the next recovery pass tries again.
+func (s *Service) withdraw(ctx context.Context, call model.Call) {
+	if ended, err := s.unreserve(ctx, call); err != nil || !ended {
+		s.remember(call)
+	}
+}
+
+func (s *Service) remember(calls ...model.Call) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.unsent = append(s.unsent, calls...)
+}
+
+// unreserve ends exactly this reservation. An equal request may have made
+// another one since and sent it.
+func (s *Service) unreserve(ctx context.Context, call model.Call) (ended bool, err error) {
+	ctx, cancel := context.WithTimeout(ctx, completionTimeout)
+	defer cancel()
+	next := call
+	next.State, next.Reason = model.StateFailed, model.ReasonDispatchExpired
+	err = s.store.InTx(ctx, func(ctx context.Context, tx ports.EnforceTx) error {
+		var err error
+		if ended, err = tx.Withdraw(ctx, call.ID, *call.DispatchedAt, next.Reason); err != nil || !ended {
+			return err
+		}
+		return s.ledger.Append(ctx, tx, callEvent(next, model.KindCallFailed, next.RequestID))
+	})
+	return ended && err == nil, err
+}
+
+// sweepUnsent tries the remembered withdrawals again. It stops at the first
+// failure, so that an outage costs one timeout per pass, and starts with
+// another call next time.
+func (s *Service) sweepUnsent(ctx context.Context) error {
+	s.mu.Lock()
+	open := s.unsent
+	s.unsent = nil
+	s.mu.Unlock()
+	for i, call := range open {
+		if _, err := s.unreserve(ctx, call); err != nil {
+			s.remember(append(open[i+1:], call)...)
+			return err
+		}
+	}
+	return nil
+}
+
 // Run closes abandoned reservations until ctx ends.
 func (s *Service) Run(ctx context.Context) {
 	tick := time.NewTicker(SweepInterval)
@@ -193,13 +241,13 @@ func (s *Service) Run(ctx context.Context) {
 // Sweep ends every reservation older than age that has no recorded outcome. It
 // never sends anything.
 func (s *Service) Sweep(ctx context.Context, age time.Duration) error {
+	failed := s.sweepUnsent(ctx)
 	listCtx, cancel := context.WithTimeout(ctx, completionTimeout)
 	defer cancel()
 	stale, err := s.store.StaleDispatches(listCtx, age, sweepBatch)
 	if err != nil {
-		return err
+		return errors.Join(failed, err)
 	}
-	var failed error
 	for _, call := range stale {
 		next, kind := call, model.KindCallAbandoned
 		next.RequestID = uuid.Nil()

@@ -274,7 +274,7 @@ Evaluate in this order and stop at the first match. Every JSON error body has `r
 
 Database constraints, triggers and row policies refuse every other transition. `outcome_unknown` is the API reason for the state `unknown`. A read has no effect and no receipt, so an interrupted read ends as `abandoned` and never becomes `unknown`.
 
-A resumed or permitted call answers 200 on success. A definite failure is 502, a target timeout of a read is 504 `target_timeout` and a changed target version is 409 `target_conflict`. An uncertain write is 504 `outcome_unknown`. After an operator resolved it, a repeated request answers 200 for `effect_confirmed` and 502 for `no_effect`, because the write did not happen. A repeated request gets the stored state with `replayed: true` and no target data. `GET /v1/calls/{id}` answers 200 for every stored call.
+A resumed or permitted call answers 200 on success. A definite failure is 502, a target timeout of a read is 504 `target_timeout` and a changed target version is 409 `target_conflict`. A reservation that was never sent, because it was too old or its commit was not confirmed, is 502 `dispatch_expired`. An uncertain write is 504 `outcome_unknown`. After an operator resolved it, a repeated request answers 200 for `effect_confirmed` and 502 for `no_effect`, because the write did not happen. A repeated request gets the stored state with `replayed: true` and no target data. `GET /v1/calls/{id}` answers 200 for every stored call.
 
 Event kinds outside the call states are `system.bootstrapped`, `schema.migrated`, `agent.created`, `agent.disabled`, `agent.enabled`, `agent.rotated`, `agent.owner_changed`, `membership.changed`, `integration.changed`, `workload.bound`, `policy.published`, `session.opened`, `session.closed`, `request.rejected`, `dispatch.frozen` and `dispatch.unfrozen`. `audit.key_rotated` is reserved for a key change. The verifier understands it and no command writes it yet.
 
@@ -299,7 +299,7 @@ The PostgreSQL image's initial superuser creates these roles and the database, t
 1. Use Read Committed. Set the tenant locally, then take the shared configuration lock before reading any configuration. Later statements then see every change committed before the lock. Do not use Repeatable Read here because its snapshot can predate the lock. A fair advisory lock comes before the row lock. Row locks alone let new readers pass a waiting writer, so steady traffic could delay a revocation or a freeze without end.
 2. Claim the retry key with an insert that does nothing on conflict. A concurrent duplicate waits for the first transaction. If no row was inserted, read the committed row in a new statement and compare fingerprints. Do the same before refusing a review request, because the open review may belong to an equal request.
 3. Lock in the order configuration, call, approval, agent, audit head. Bound lock and statement waits inside the 100 ms deadline.
-4. Require `synchronous_commit` to be on. Treat an error, cancellation or lost connection during commit as uncertain and discard that connection.
+4. Require `synchronous_commit` to be on. Only a plain error of the server confirms a rollback. Treat a fatal error, a cancellation or a lost connection during commit as uncertain and discard that connection. Never send for an uncertain reservation. End it as `failed` with `dispatch_expired`, matched by its dispatch time, as [ADR 0008](adr/0008-mvp-contracts.md) describes.
 5. Take the event time from the head lock routine. Order events by sequence, never by time.
 
 ### Tool catalog

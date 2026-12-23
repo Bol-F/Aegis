@@ -128,7 +128,7 @@ const reasons: Record<string, string> = {
   dispatch_disabled: 'Dispatch is switched off for this destination.',
   dispatch_frozen: 'Dispatch is frozen until an operator restores the evidence.',
   awaiting_checkpoint: 'Dispatch waits for the independent verifier.',
-  dispatch_expired: 'Aegis waited too long before sending, so it sent nothing.',
+  dispatch_expired: 'The permission came too late or was never confirmed, so Aegis sent nothing.',
   completed: 'The target confirmed the operation.',
   in_progress: 'The target has not answered yet.',
   target_timeout: 'The target did not answer in time.',
@@ -335,7 +335,7 @@ export function answer(call: CallDetail): { short: string; detail: string } {
       return { short: 'It happened.', detail: 'The target confirmed it.' };
     case 'failed':
       return call.reason === 'dispatch_expired'
-        ? { short: 'It did not happen.', detail: 'Aegis waited too long and sent nothing.' }
+        ? { short: 'It did not happen.', detail: 'Aegis sent nothing.' }
         : { short: 'It did not happen.', detail: 'The attempt failed with no effect.' };
     case 'abandoned':
       return {

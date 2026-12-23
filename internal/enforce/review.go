@@ -109,12 +109,12 @@ func (s *Service) resume(ctx context.Context, tx ports.EnforceTx, in admitted, i
 	next := call
 	next.State, next.Decision, next.Reason = model.StateDispatching, model.Allow, reason
 	next.RequestID, next.CredentialID = in.req.RequestID, in.caller.CredentialID
-	moved, err := tx.Transition(ctx, call.ID, model.StateApproved, next.State, next.Reason, nil)
+	next.DispatchedAt, err = tx.Reserve(ctx, call.ID, next.Reason)
 	if errors.Is(err, ports.ErrWriteOpen) {
 		return out, refuse(model.ReasonWriteUnresolved)
 	}
-	if err != nil || !moved {
-		return out, errors.Join(err, notMoved(moved))
+	if err != nil || next.DispatchedAt == nil {
+		return out, errors.Join(err, notMoved(next.DispatchedAt != nil))
 	}
 	for _, kind := range []string{model.KindApprovalConsumed, model.KindCallPermitted} {
 		if err := s.ledger.Append(ctx, tx, callEvent(next, kind, in.req.RequestID)); err != nil {

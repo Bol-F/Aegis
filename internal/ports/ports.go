@@ -179,8 +179,9 @@ type EnforceTx interface {
 	Integration(ctx context.Context, slug string) (Integration, error)
 	Policy(ctx context.Context, revision int) (model.PolicyRevision, error)
 	CallByRetryKey(ctx context.Context, agentID uuid.UUID, digest []byte) (model.Call, error)
-	// InsertCall claims the retry key. It returns false if the key exists.
-	InsertCall(ctx context.Context, call model.Call) (bool, error)
+	// InsertCall claims the retry key. It returns false if the key exists. For
+	// a reservation it also returns the dispatch time.
+	InsertCall(ctx context.Context, call model.Call) (inserted bool, dispatched *time.Time, err error)
 	// OpenWork reports what already occupies a resource and an agent.
 	OpenWork(ctx context.Context, integration uuid.UUID, resource string, agent uuid.UUID) (OpenWork, error)
 	InsertReview(ctx context.Context, id, call, owner uuid.UUID, binding []byte, lifetime time.Duration) (expiresAt time.Time, err error)
@@ -194,6 +195,14 @@ type EnforceTx interface {
 	// Transition moves a call from one state to another and returns false if
 	// the call was not in the expected state.
 	Transition(ctx context.Context, id uuid.UUID, from, to model.CallState, reason model.Reason, receipt *string) (bool, error)
+	// Reserve moves an approved call to its dispatch. The returned time tells
+	// this reservation from any other of the same call. It is nil if the call
+	// was not approved.
+	Reserve(ctx context.Context, id uuid.UUID, reason model.Reason) (dispatched *time.Time, err error)
+	// Withdraw ends the reservation that was made at the given time as failed.
+	// It waits for the transaction that made it and returns false if there is no
+	// such reservation.
+	Withdraw(ctx context.Context, id uuid.UUID, dispatched time.Time, reason model.Reason) (bool, error)
 }
 
 // EnforceStore is the storage used by the agent path.

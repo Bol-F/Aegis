@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"log/slog"
+	"sync"
 	"time"
 	"uuid"
 
@@ -47,6 +48,11 @@ type Service struct {
 	log        *slog.Logger
 	bindID     string
 	slots      *slots
+
+	mu sync.Mutex
+	// unsent holds reservations that this process never sent and could not
+	// withdraw yet. A restart leaves them to the sweep.
+	unsent []model.Call
 }
 
 // New returns a Service.
@@ -133,6 +139,9 @@ func (s *Service) Submit(ctx context.Context, caller model.Caller, req Request) 
 		defer out.permit.release()
 	}
 	if err != nil {
+		if out.permit != nil && errors.Is(err, ports.ErrCommitUncertain) {
+			s.withdraw(context.WithoutCancel(ctx), out.permit.call)
+		}
 		return s.fail(ctx, caller, req, err)
 	}
 	if out.permit == nil {
@@ -235,7 +244,7 @@ func (s *Service) admit(ctx context.Context, tx ports.EnforceTx, caller model.Ca
 		State: state, Decision: verdict.Decision, Reason: verdict.Reason, MatchedRules: orEmpty(verdict.Matched),
 		RequestID: req.RequestID,
 	}
-	inserted, err := tx.InsertCall(ctx, call)
+	inserted, dispatched, err := tx.InsertCall(ctx, call)
 	if errors.Is(err, ports.ErrReviewOpen) {
 		return out, refuse(model.ReasonReviewPending)
 	}
@@ -251,6 +260,7 @@ func (s *Service) admit(ctx context.Context, tx ports.EnforceTx, caller model.Ca
 		out.Result, err = s.replay(stored, agent, fingerprint, cfg.DatabaseTime)
 		return out, err
 	}
+	call.DispatchedAt = dispatched
 	if state == model.StatePending {
 		if call, err = s.request(ctx, tx, call, agent, integration, req.Args); err != nil {
 			return out, err
