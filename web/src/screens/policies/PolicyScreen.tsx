@@ -1,7 +1,8 @@
+import { useState } from 'react';
 import type { Policy, PolicyLabels, PolicyRule } from '../../api/types.ts';
 import { Decision } from '../../components/Decision.tsx';
 import { Fact, Facts } from '../../components/Facts.tsx';
-import { SelectField } from '../../components/Field.tsx';
+import { InputField, SelectField } from '../../components/Field.tsx';
 import { LoadError, Loading, Notice, StaleNotice } from '../../components/Notice.tsx';
 import { Page, Section } from '../../components/Page.tsx';
 import { Code, Text } from '../../components/Text.tsx';
@@ -14,6 +15,7 @@ import { useApi, useMe } from '../../session.tsx';
 import { compareRules, type RuleChange } from './diff.ts';
 import { DraftNotice } from './DraftNotice.tsx';
 import { PolicyEditor } from './PolicyEditor.tsx';
+import { findRules, ruleRows, rulesInWords } from './rules.ts';
 
 function backLabel(to: string): string {
   if (to.startsWith('/calls/')) return 'Back to the call';
@@ -97,7 +99,7 @@ export function PolicyScreen({ revision }: { revision: string }) {
           Order does not matter. A deny beats a review, and a review beats an allow. Without a
           matching rule, Aegis denies.
         </p>
-        <RuleTable rules={data.document.rules} labels={data.labels} />
+        <RuleTable key={data.revision} rules={data.document.rules} labels={data.labels} />
       </Section>
       <Comparison policy={data} />
       <Section title="Record">
@@ -132,7 +134,11 @@ function RuleTarget({ rule, labels }: { rule: PolicyRule; labels: PolicyLabels }
   );
 }
 
+/** A few rules are read at a glance. More need a way to find one. */
+const FEW = 10;
+
 function RuleTable({ rules, labels }: { rules: PolicyRule[]; labels: PolicyLabels }) {
+  const [query, setQuery] = useState('');
   if (rules.length === 0) {
     return (
       <Notice title="This policy has no rules">
@@ -140,44 +146,89 @@ function RuleTable({ rules, labels }: { rules: PolicyRule[]; labels: PolicyLabel
       </Notice>
     );
   }
+  const rows = ruleRows(rules, labels);
+  const found = findRules(rows, query);
   return (
-    <table className="grid rules" role="table">
-      <caption className="visually-hidden">Rules</caption>
-      <thead role="rowgroup">
-        <tr role="row">
-          <th role="columnheader" scope="col">
-            Rule
-          </th>
-          <th role="columnheader" scope="col">
-            Decision
-          </th>
-          <th role="columnheader" scope="col">
-            Applies to
-          </th>
-          <th role="columnheader" scope="col">
-            Reason
-          </th>
-        </tr>
-      </thead>
-      <tbody role="rowgroup">
-        {rules.map((rule) => (
-          <tr key={rule.id} role="row">
-            <td role="cell" className="cell-name">
-              <Code>{rule.id}</Code>
-            </td>
-            <td role="cell" className="cell-status">
-              <Decision value={rule.effect} />
-            </td>
-            <td role="cell" className="cell-target">
-              <RuleTarget rule={rule} labels={labels} />
-            </td>
-            <td role="cell" className="cell-owner">
-              <Code>{rule.reason}</Code>
-            </td>
-          </tr>
-        ))}
-      </tbody>
-    </table>
+    <>
+      <div className="rules-bar">
+        <p>{rulesInWords(rows)}</p>
+        {rules.length > FEW ? (
+          <>
+            <InputField
+              label="Find rules"
+              type="search"
+              placeholder="Agent, tool, decision or reason"
+              value={query}
+              onChange={(event) => {
+                setQuery(event.target.value);
+              }}
+            />
+            <p role="status">
+              {query.trim() === '' ? '' : `${String(found.length)} of ${String(rows.length)} shown`}
+            </p>
+          </>
+        ) : null}
+      </div>
+      {found.length === 0 ? (
+        <Notice title="No rule matches">
+          <p>Every word must occur in the rule. Try fewer words.</p>
+        </Notice>
+      ) : (
+        <table className="grid rules" role="table">
+          <caption className="visually-hidden">Rules by agent</caption>
+          <thead role="rowgroup">
+            <tr role="row">
+              <th role="columnheader" scope="col">
+                Agent
+              </th>
+              <th role="columnheader" scope="col">
+                Tool
+              </th>
+              <th role="columnheader" scope="col">
+                Integration
+              </th>
+              <th role="columnheader" scope="col">
+                Decision
+              </th>
+              <th role="columnheader" scope="col">
+                Rule
+              </th>
+              <th role="columnheader" scope="col">
+                Reason
+              </th>
+            </tr>
+          </thead>
+          <tbody role="rowgroup">
+            {found.map(({ rule, agent, integration }, index) => (
+              <tr
+                key={rule.id}
+                role="row"
+                data-first={found[index - 1]?.rule.agent_id === rule.agent_id ? undefined : true}
+              >
+                <td role="cell" className="cell-name">
+                  <Text>{agent}</Text>
+                </td>
+                <td role="cell" className="cell-tool">
+                  <Text>{rule.tool}</Text>
+                </td>
+                <td role="cell" className="cell-target">
+                  <Text>{integration}</Text>
+                </td>
+                <td role="cell" className="cell-status">
+                  <Decision value={rule.effect} />
+                </td>
+                <td role="cell" className="cell-rule">
+                  <Code>{rule.id}</Code>
+                </td>
+                <td role="cell" className="cell-owner">
+                  <Code>{rule.reason}</Code>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </>
   );
 }
 
@@ -263,12 +314,25 @@ function ComparisonBody({ policy, other }: { policy: Policy; other: string }) {
   if (changes.length === 0) {
     return <p className="muted">Both revisions have the same rules.</p>;
   }
-  return (
+  const list = (
     <ul className="rule-changes">
       {changes.map((change) => (
         <RuleChangeEntry key={change.id} change={change} labels={labels} />
       ))}
     </ul>
+  );
+  if (changes.length <= FEW) return list;
+  const grants = changes.filter((change) => change.grants).length;
+  return (
+    <>
+      <p>
+        {changes.length} rules differ, and {grants} of them grant more than before.
+      </p>
+      <details className="disclosure">
+        <summary>Show all {changes.length} changes</summary>
+        {list}
+      </details>
+    </>
   );
 }
 

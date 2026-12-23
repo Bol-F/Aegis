@@ -4,7 +4,7 @@ import { Fact, Facts } from '../../components/Facts.tsx';
 import { LoadError, Loading, Notice, StaleNotice } from '../../components/Notice.tsx';
 import { Page } from '../../components/Page.tsx';
 import { Code, Text } from '../../components/Text.tsx';
-import { toolSetText } from '../../labels.ts';
+import { toolSetText, toolWords } from '../../labels.ts';
 import { useResource } from '../../resource.ts';
 import { useApi, useMe } from '../../session.tsx';
 
@@ -29,7 +29,10 @@ export function IntegrationsScreen() {
       {integrations.data ? (
         integrations.data.length === 0 ? (
           <Notice title="No integration is set up">
-            <p>The person who runs the server adds one with the offline admin command.</p>
+            <p>
+              The person who runs the server adds one with <Code>aegis admin apply</Code>. Without
+              one, Aegis has nowhere to send a call.
+            </p>
           </Notice>
         ) : (
           integrations.data.map((integration) => (
@@ -76,7 +79,7 @@ function IntegrationEntry({ integration }: { integration: Integration }) {
       )}
       <div className="integration-columns">
         <Facts>
-          <Fact label="Slug">
+          <Fact label="ID in requests">
             <Code>{integration.id}</Code>
           </Fact>
           <Fact label="Revision">{integration.revision}</Fact>
@@ -89,7 +92,7 @@ function IntegrationEntry({ integration }: { integration: Integration }) {
           <Fact label="Write credential">
             <Reference value={integration.write_credential} />
           </Fact>
-          <Fact label="Policy ID">
+          <Fact label="ID in policies">
             <Code>{integration.uuid}</Code>
           </Fact>
         </Facts>
@@ -112,7 +115,12 @@ function IntegrationEntry({ integration }: { integration: Integration }) {
             {integration.tools.map((tool) => (
               <tr key={tool.name} role="row">
                 <td role="cell" className="cell-name">
-                  <Text>{tool.name}</Text>
+                  {toolWords(tool.name)?.operation ?? <Text>{tool.name}</Text>}
+                  {toolWords(tool.name) ? (
+                    <span className="cell-note">
+                      <Code>{tool.name}</Code>
+                    </span>
+                  ) : null}
                   {integration.dispatch_enabled && !tool.dispatch_enabled ? (
                     <span className="fact-note">Switched off</span>
                   ) : null}

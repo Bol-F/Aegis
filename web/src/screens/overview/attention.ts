@@ -1,4 +1,5 @@
 import type { Agent, Approval, CallPage, CallSummary, Health, Me } from '../../api/types.ts';
+import { endsSoon } from '../../credentials.ts';
 import { visible } from '../../components/visible.ts';
 import { dispatchText, reasonText, toolSetText, toolWords } from '../../labels.ts';
 import { OPEN_LIMIT, stillOpen } from '../../reviewCount.ts';
@@ -55,9 +56,6 @@ export interface Overview {
   /** Set until the first agent has called. */
   setup: Setup | null;
 }
-
-/** A token lives for a day at most, so this leaves time to hand over a new one. */
-export const EXPIRES_SOON_MS = 4 * 60 * 60 * 1000;
 
 /** More lines of one kind become one line that leads to their list. */
 export const MOST_OF_ONE_KIND = 4;
@@ -293,7 +291,7 @@ function tokensOf(agents: Agent[], now: number): Token[] {
 
 function credentials(agents: Agent[], me: Person, now: number): Need[] {
   const ending = tokensOf(agents, now)
-    .filter(({ expiresAt }) => expiresAt === null || toMillis(expiresAt) - now < EXPIRES_SOON_MS)
+    .filter(({ expiresAt }) => expiresAt === null || endsSoon(expiresAt, now))
     .sort((a, b) => (a.expiresAt ?? '').localeCompare(b.expiresAt ?? ''));
   const who = isOperator(me) ? 'You can settle this' : 'Needs an operator';
   if (ending.length > MOST_OF_ONE_KIND) {
@@ -400,7 +398,7 @@ function clearEvidence(health: Health, now: number): Clear | null {
 function clearCredentials(agents: Agent[], others: boolean, now: number): Clear | null {
   const next = tokensOf(agents, now)
     .flatMap(({ expiresAt }) => (expiresAt === null ? [] : [expiresAt]))
-    .filter((at) => toMillis(at) - now >= EXPIRES_SOON_MS)
+    .filter((at) => !endsSoon(at, now))
     .sort()[0];
   if (next === undefined) return null;
   return {

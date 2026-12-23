@@ -404,6 +404,9 @@ function control(world: World, path: string, body: Json, endSession: () => void)
     case '/policy/publish':
       world.addPolicy(world.active.document, 'other-operator', Date.now());
       return [204];
+    case '/policy/large':
+      world.addManyRules(Number(body['rules']));
+      return [204];
     case '/call/settle': {
       const call = world.calls.get(idOf(`call:${String(body['name'])}`));
       if (!call) throw new Refusal(404, 'not_found');

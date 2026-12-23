@@ -319,6 +319,25 @@ fieldset legend {
   color: var(--ink-soft);
 }
 
+/* Empty lines where the rows will be. They wait, so a quick answer never flashes. */
+.loading::after {
+  content: '';
+  display: block;
+  block-size: 11rem;
+  margin-block-start: var(--space-3);
+  background: repeating-linear-gradient(
+    transparent 0 calc(2.75rem - 1px),
+    var(--rule) calc(2.75rem - 1px) 2.75rem
+  );
+  animation: appear 1ms 400ms backwards;
+}
+
+@keyframes appear {
+  from {
+    opacity: 0;
+  }
+}
+
 .badge {
   display: inline-block;
   padding: 0.05em 0.5em;

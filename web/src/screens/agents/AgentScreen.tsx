@@ -7,11 +7,16 @@ import { LoadError, Loading, Notice, StaleNotice } from '../../components/Notice
 import { Page, Section } from '../../components/Page.tsx';
 import { Code, Text } from '../../components/Text.tsx';
 import { DateTime } from '../../components/Time.tsx';
+import { useServerNow } from '../../connection.ts';
+import { endsSoon } from '../../credentials.ts';
+import { reasonText, toolWords } from '../../labels.ts';
 import { useResource } from '../../resource.ts';
 import { BackLink, Link } from '../../router.tsx';
 import { canOpen, paths } from '../../routes.ts';
 import { useApi, useMe } from '../../session.tsx';
+import { age, toMillis } from '../../time.ts';
 import { ChangeOwner, ChangeStatus, RotateCredential } from './AgentActions.tsx';
+import { RequestExample } from './RequestExample.tsx';
 import { TokenDialog } from './TokenDialog.tsx';
 
 type OpenAction = 'rotate' | 'status' | 'owner' | null;
@@ -133,6 +138,10 @@ function AgentDetail({ agent, back, stale, onRecord, onRefresh }: AgentDetailPro
           <Section title="Credentials">
             <CredentialTable agent={agent} />
           </Section>
+          <details className="disclosure">
+            <summary>How the agent sends a request</summary>
+            <RequestExample />
+          </details>
         </div>
         <Section title="Identity">
           <Facts>
@@ -196,7 +205,7 @@ function AccessTable({ agent }: { agent: Agent }) {
             Decision
           </th>
           <th role="columnheader" scope="col">
-            Rule and reason
+            Why
           </th>
         </tr>
       </thead>
@@ -204,7 +213,12 @@ function AccessTable({ agent }: { agent: Agent }) {
         {agent.access.map((entry) => (
           <tr key={`${entry.integration}/${entry.tool}`} role="row">
             <td role="cell" className="cell-name">
-              <Text>{entry.tool}</Text>
+              {toolWords(entry.tool)?.operation ?? <Text>{entry.tool}</Text>}
+              {toolWords(entry.tool) ? (
+                <span className="cell-note">
+                  <Code>{entry.tool}</Code>
+                </span>
+              ) : null}
             </td>
             <td role="cell" className="cell-target">
               <Text>{entry.integration}</Text>
@@ -213,8 +227,7 @@ function AccessTable({ agent }: { agent: Agent }) {
               <Decision value={entry.verdict.decision} />
             </td>
             <td role="cell" className="cell-owner">
-              {entry.verdict.rule === null ? 'No rule' : <Code>{entry.verdict.rule}</Code>},{' '}
-              <Text>{entry.verdict.reason}</Text>
+              <Verdict verdict={entry.verdict} />
             </td>
           </tr>
         ))}
@@ -223,10 +236,44 @@ function AccessTable({ agent }: { agent: Agent }) {
   );
 }
 
+/** The words first. The names that the policy uses stay beside them. */
+function Verdict({ verdict }: { verdict: Agent['access'][number]['verdict'] }) {
+  const text = reasonText(verdict.reason);
+  if (verdict.rule === null) {
+    return (
+      <>
+        {text ?? 'No rule decides this.'}
+        <span className="cell-note">
+          Reason <Code>{verdict.reason}</Code>
+        </span>
+      </>
+    );
+  }
+  return (
+    <>
+      {text ?? (
+        <>
+          The rule <Code>{verdict.rule}</Code> says so.
+        </>
+      )}
+      <span className="cell-note">
+        {text === null ? 'Reason ' : 'Rule '}
+        <Code>{text === null ? verdict.reason : verdict.rule}</Code>
+        {text === null ? null : (
+          <>
+            , reason <Code>{verdict.reason}</Code>
+          </>
+        )}
+      </span>
+    </>
+  );
+}
+
 const credentialKinds = { rest_token: 'REST token', mcp_client: 'MCP client' };
 const credentialStates = { active: 'Active', expired: 'Expired', revoked: 'Revoked' };
 
 function CredentialTable({ agent }: { agent: Agent }) {
+  const now = useServerNow();
   if (agent.credentials.length === 0) {
     return <p className="muted">This agent has no credential, so it cannot sign in.</p>;
   }
@@ -268,6 +315,14 @@ function CredentialTable({ agent }: { agent: Agent }) {
                 <>
                   <span className="narrow-only">Expires </span>
                   <DateTime value={credential.expires_at} />
+                  {credential.state === 'active' ? (
+                    <span className="cell-note">
+                      {age(toMillis(credential.expires_at) - now)} left
+                      {endsSoon(credential.expires_at, now) ? (
+                        <span className="badge">Ends soon</span>
+                      ) : null}
+                    </span>
+                  ) : null}
                 </>
               )}
             </td>

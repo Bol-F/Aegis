@@ -1,0 +1,57 @@
+import type { Decision, PolicyLabels, PolicyRule } from '../../api/types.ts';
+
+export interface RuleRow {
+  rule: PolicyRule;
+  agent: string;
+  integration: string;
+}
+
+/** By agent and then by tool, because the order of the rules has no meaning. */
+export function ruleRows(rules: readonly PolicyRule[], labels: PolicyLabels): RuleRow[] {
+  return rules
+    .map((rule) => ({
+      rule,
+      agent: labels.agents[rule.agent_id] ?? rule.agent_id,
+      integration: labels.integrations[rule.integration_id] ?? rule.integration_id,
+    }))
+    .sort(
+      (a, b) =>
+        a.agent.localeCompare(b.agent, 'en') ||
+        a.rule.tool.localeCompare(b.rule.tool, 'en') ||
+        a.integration.localeCompare(b.integration, 'en') ||
+        a.rule.id.localeCompare(b.rule.id, 'en'),
+    );
+}
+
+const decisionWords: Record<Decision, string> = {
+  allow: 'allow',
+  require_approval: 'review',
+  deny: 'deny',
+};
+
+/** Every word must occur somewhere in the row. */
+export function findRules(rows: readonly RuleRow[], query: string): RuleRow[] {
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  return rows.filter(({ rule, agent, integration }) => {
+    const text = [agent, rule.tool, integration, decisionWords[rule.effect], rule.id, rule.reason]
+      .join('\n')
+      .toLowerCase();
+    return words.every((word) => text.includes(word));
+  });
+}
+
+/** 100 rules for 34 agents: 40 allow, 35 need a review, 25 deny. */
+export function rulesInWords(rows: readonly RuleRow[]): string {
+  const agents = new Set(rows.map((row) => row.rule.agent_id)).size;
+  const count = (effect: Decision) => rows.filter((row) => row.rule.effect === effect).length;
+  const review = count('require_approval');
+  const parts = [
+    `${String(count('allow'))} allow`,
+    `${String(review)} ${review === 1 ? 'needs' : 'need'} a review`,
+    `${String(count('deny'))} deny`,
+  ];
+  return (
+    `${String(rows.length)} ${rows.length === 1 ? 'rule' : 'rules'} for ` +
+    `${String(agents)} ${agents === 1 ? 'agent' : 'agents'}: ${parts.join(', ')}.`
+  );
+}

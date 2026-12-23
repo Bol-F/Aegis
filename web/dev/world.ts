@@ -994,6 +994,23 @@ export class World {
     }
   }
 
+  /** One policy with many rules, three for each of many agents. */
+  addManyRules(count: number): void {
+    const now = Date.now();
+    const kinds = [
+      ['read', 'incident.get', 'allow', 'crew_reads'],
+      ['close', 'incident.close', 'require_approval', 'close_needs_review'],
+      ['stop', 'incident.close', 'deny', 'close_forbidden'],
+    ] as const;
+    const rules = Array.from({ length: count }, (_, index) => {
+      const name = `crew-bot-${String(Math.floor(index / 3) + 1).padStart(2, '0')}`;
+      if (index % 3 === 0) this.agents.push(this.#agent(name, 'ticket-team', now));
+      const [short, tool, effect, reason] = kinds[index % 3] ?? kinds[0];
+      return rule(`${name}-${short}`, name, tool, effect, reason);
+    });
+    this.addPolicy(policyDocument(rules), 'other-operator', now);
+  }
+
   addPolicy(document: PolicyDocument, publisher: string, at: number): Policy {
     const revision = `p${String(this.policies.length + 1)}`;
     const digest = createHash('sha256').update(JSON.stringify(document)).digest('hex');

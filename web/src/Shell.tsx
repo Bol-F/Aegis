@@ -103,9 +103,13 @@ function OpenReviewsLink({ onClick }: { onClick: () => void }) {
   if (count === '') return null;
   return (
     <Link to={paths.approvals()} className="open-reviews" onClick={onClick}>
-      {count === UNKNOWN_COUNT
-        ? 'Reviews not known'
-        : `${count} open ${count === '1' ? 'review' : 'reviews'}`}
+      {count === UNKNOWN_COUNT ? (
+        <>
+          <span className="visually-hidden">Number not known, </span>? open reviews
+        </>
+      ) : (
+        `${count} open ${count === '1' ? 'review' : 'reviews'}`
+      )}
     </Link>
   );
 }

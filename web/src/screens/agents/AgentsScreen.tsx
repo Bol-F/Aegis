@@ -6,9 +6,10 @@ import { Page } from '../../components/Page.tsx';
 import { Text } from '../../components/Text.tsx';
 import { DateTime } from '../../components/Time.tsx';
 import { useServerNow } from '../../connection.ts';
+import { endsSoon } from '../../credentials.ts';
 import { useResource } from '../../resource.ts';
 import { Link } from '../../router.tsx';
-import { paths } from '../../routes.ts';
+import { canOpen, paths } from '../../routes.ts';
 import { useApi, useMe } from '../../session.tsx';
 import { age, toMillis } from '../../time.ts';
 import { RegisterAgent } from './RegisterAgent.tsx';
@@ -56,6 +57,12 @@ export function AgentsScreen() {
                 ? 'Register one to give it a credential. It can do nothing until a policy allows it.'
                 : 'An operator can register one and name you as its owner.'}
             </p>
+            {canOpen('overview', me) ? (
+              <p>
+                The overview has the{' '}
+                <Link to={paths.overview()}>steps to the first governed call</Link>.
+              </p>
+            ) : null}
           </Notice>
         ) : (
           <AgentTable agents={agents.data} />
@@ -140,7 +147,13 @@ function CredentialSummary({ agent }: { agent: Agent }) {
   const active = agent.credentials.filter((credential) => credential.state === 'active');
   const token = active.find((credential) => credential.kind === 'rest_token');
   const mcp = active.some((credential) => credential.kind === 'mcp_client');
-  if (!token && !mcp) return <strong>None that works</strong>;
+  if (!token && !mcp) {
+    return agent.status === 'active' ? (
+      <strong>None that works</strong>
+    ) : (
+      <span className="muted">None that works</span>
+    );
+  }
   const parts = [
     token
       ? token.expires_at === null
@@ -149,5 +162,12 @@ function CredentialSummary({ agent }: { agent: Agent }) {
       : null,
     mcp ? 'MCP client' : null,
   ].filter(Boolean);
-  return <>{parts.join(' and ')}</>;
+  const expiresAt = token?.expires_at ?? null;
+  const soon = expiresAt !== null && !mcp && endsSoon(expiresAt, now);
+  return (
+    <>
+      {parts.join(' and ')}
+      {soon ? <span className="badge">Ends soon</span> : null}
+    </>
+  );
 }

@@ -388,6 +388,10 @@ main {
   color: var(--cover-ink);
 }
 
+.sign-in > .loading::after {
+  content: none;
+}
+
 .sign-in-panel {
   display: grid;
   gap: var(--space-4);
@@ -570,6 +574,10 @@ main {
 }
 
 /* Events */
+
+.notice + .feed {
+  margin-block-start: var(--space-5);
+}
 
 .filters {
   display: grid;
@@ -1666,7 +1674,6 @@ html:has(.decision-bar) {
     grid-column: 1 / -1;
   }
 
-  .rules .cell-target,
   .access .cell-owner,
   .credentials .cell-target,
   .credentials .cell-owner,
@@ -1674,9 +1681,18 @@ html:has(.decision-bar) {
     grid-column: 1 / -1;
   }
 
+  .rules tbody tr {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 11rem);
+  }
+
   .rules .cell-status {
     grid-column: 2;
     grid-row: 1;
+  }
+
+  .rules .cell-tool {
+    grid-column: 1;
+    grid-row: 2;
   }
 
   .access .cell-status {
@@ -1688,6 +1704,29 @@ html:has(.decision-bar) {
     grid-column: 2;
     grid-row: 1;
   }
+}
+
+/* A second line in a cell, with the name that a machine uses. */
+.cell-note {
+  display: block;
+  color: var(--ink-soft);
+}
+
+:is(.cell-note, .cell-credential) .badge {
+  margin-inline-start: var(--space-2);
+}
+
+.request-example {
+  display: grid;
+  gap: var(--space-3);
+  justify-items: start;
+  padding-block-start: var(--space-3);
+}
+
+.request-example .document {
+  inline-size: 100%;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
 }
 
 /* Integrations */
@@ -1714,6 +1753,44 @@ html:has(.decision-bar) {
 }
 
 /* Policies */
+
+.rules-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: var(--space-2) var(--space-5);
+}
+
+.rules-bar .field {
+  inline-size: min(100%, 24rem);
+}
+
+.rules-bar [role='status']:empty {
+  display: none;
+}
+
+.rules .cell-name {
+  color: var(--ink-soft);
+}
+
+/* The first rule of each agent stands out, so that the agents can be counted. */
+.rules [data-first] .cell-name {
+  color: inherit;
+  font-weight: 700;
+}
+
+.rules tbody tr:has(+ [data-first]) {
+  border-block-end-color: var(--edge);
+}
+
+@media (width >= 56rem) {
+  .rules thead th {
+    position: sticky;
+    z-index: 1;
+    inset-block-start: 0;
+    background: var(--paper);
+  }
+}
 
 .rule-changes,
 .decision-changes {

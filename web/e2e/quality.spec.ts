@@ -47,6 +47,22 @@ const screens: Screen[] = [
     },
   },
   { name: 'first steps', persona: 'demo-empty', path: '/overview' },
+  {
+    name: 'policy with 100 rules',
+    persona: 'demo-operator',
+    path: '/policies',
+    act: async (page) => {
+      await world(page, '/policy/large', { rules: 100 });
+      await page.goto('/policies/p5');
+      await page.getByText('Show all 106 changes').click();
+    },
+  },
+  {
+    name: 'request example',
+    persona: 'demo-developer',
+    path: agent('triage-bot'),
+    act: (page) => page.getByText('How the agent sends a request').click(),
+  },
   { name: 'calls by state', persona: 'demo-operator', path: '/calls?state=unknown' },
   { name: 'calls that ended', persona: 'demo-operator', path: '/calls?state=denied' },
   { name: 'no call in a state', persona: 'demo-empty', path: '/calls' },

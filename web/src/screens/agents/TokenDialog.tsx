@@ -5,6 +5,7 @@ import { CopyButton } from '../../components/CopyButton.tsx';
 import { Dialog } from '../../components/Dialog.tsx';
 import { Text } from '../../components/Text.tsx';
 import { DateTime } from '../../components/Time.tsx';
+import { RequestExample } from './RequestExample.tsx';
 
 interface TokenDialogProps {
   /** Held by the caller in component state, and dropped when this closes. */
@@ -32,6 +33,10 @@ export function TokenDialog({ issued, returnFocus, onClose }: TokenDialogProps) 
         It works until <DateTime value={issued.expires_at} />. Store it where only the agent can
         read it.
       </p>
+      <details className="disclosure">
+        <summary>How the agent sends a request</summary>
+        <RequestExample />
+      </details>
       <div className="dialog-actions">
         <CopyButton value={issued.token} label="Copy token" />
         <Button tone="primary" onClick={onClose}>

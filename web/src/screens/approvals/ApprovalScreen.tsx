@@ -493,7 +493,9 @@ function NextReview({ after }: { after: string }) {
   return (
     <p className="next-review">
       <Link className="button" to={paths.approval(next.id)}>
-        Next review: <AskedTo tool={next.tool} resource={next.resource} />
+        <span>
+          Next review: <AskedTo tool={next.tool} resource={next.resource} />
+        </span>
       </Link>
       <TimeLeft expiresAt={next.expires_at} spelled />
     </p>

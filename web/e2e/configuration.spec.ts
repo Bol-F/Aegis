@@ -23,6 +23,12 @@ test('registers an agent and shows its token once', async ({ page, expected }) =
   await expect(dialog.getByRole('heading', { name: 'Copy this token now' })).toBeVisible();
   const token = await page.getByTestId('agent-token').innerText();
   expect(token).toMatch(/^aegis_agt_/);
+  // The next question is where to send a request. The example never holds the token.
+  await dialog.getByText('How the agent sends a request').click();
+  const example = dialog.getByLabel('Example request');
+  await expect(example).toContainText('http://127.0.0.1:8080/v1/calls');
+  await expect(example).toContainText('"integration_id": "lab-tickets"');
+  await expect(example).not.toContainText(token);
 
   await dialog.getByRole('button', { name: 'I stored it, close' }).click();
   await expect(dialog).toHaveCount(0);
@@ -449,4 +455,56 @@ test('keeps the header when a page cannot be drawn', async ({ page, expected }) 
   await page.unroute('**/api/v1/health');
   await page.getByRole('button', { name: 'Reload the page' }).click();
   await expect(page.getByRole('heading', { level: 1, name: 'Health' })).toBeVisible();
+});
+
+test('explains in words what an agent may do', async ({ page }) => {
+  await open(page, 'demo-developer', agent('triage-bot'));
+  const rows = page.locator('.access tbody tr');
+  await expect(rows.filter({ hasText: 'DENY' }).first()).toContainText(
+    'A rule forbids this agent to close incidents.',
+  );
+  await expect(rows.filter({ hasText: 'no_grant' })).toContainText('No rule allows this');
+  await expect(rows.filter({ hasText: 'triage-read' })).toContainText('says so.');
+});
+
+test('marks a credential that ends soon', async ({ page }) => {
+  await open(page, 'demo-operator', '/agents');
+  const row = page.getByRole('row').filter({ hasText: 'report-bot' });
+  await expect(row).not.toContainText('Ends soon');
+  const at = new Date(Date.now() + 90 * 60_000).toISOString();
+  await world(page, '/agent/expire', { name: 'report-bot', at });
+  await page.reload();
+  await expect(row).toContainText('Ends soon');
+  await row.getByRole('link').click();
+  await expect(page.locator('.credentials')).toContainText('1 h left');
+  await expect(page.locator('.credentials')).toContainText('Ends soon');
+});
+
+test('keeps a policy with 100 rules readable', async ({ page }) => {
+  await open(page, 'demo-operator', '/policies');
+  await world(page, '/policy/large', { rules: 100 });
+  await page.goto('/policies/p5');
+  await expect(
+    page.getByText('100 rules for 34 agents: 34 allow, 33 need a review, 33 deny.'),
+  ).toBeVisible();
+  const rows = page.locator('.rules tbody tr');
+  await expect(rows).toHaveCount(100);
+  // The names of the columns stay in view on the way down.
+  await rows.last().scrollIntoViewIfNeeded();
+  await expect(page.getByRole('columnheader', { name: 'Decision' })).toBeInViewport();
+
+  const find = page.getByLabel('Find rules');
+  await find.fill('crew-bot-07 deny');
+  await expect(rows).toHaveCount(1);
+  await expect(page.getByText('1 of 100 shown')).toBeVisible();
+  await find.fill('nobody');
+  await expect(page.getByText('No rule matches')).toBeVisible();
+  await find.fill('');
+  await expect(rows).toHaveCount(100);
+
+  // Many differences are counted first and listed on request.
+  await expect(page.getByText(/^106 rules differ, and \d+ of them grant more/)).toBeVisible();
+  await expect(page.locator('.rule-changes')).toBeHidden();
+  await page.getByText('Show all 106 changes').click();
+  await expect(page.locator('.rule-changes > li')).toHaveCount(106);
 });
