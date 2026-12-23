@@ -9,7 +9,7 @@ info:
     - Every response has an Aegis-Request-ID header and Cache-Control no-store.
     - Errors are {"reason": "<code>"}. 401 means no valid session, 403 means the
       role does not permit it, 404 also covers records the caller may not see and
-      paths that are not listed here.
+      paths below /api that are not listed here.
     - The remaining codes have one meaning everywhere. 400 is invalid_request or
       invalid_host, 413 body_too_large, 415 unsupported_media_type, 500 internal,
       503 overloaded or storage_unavailable.

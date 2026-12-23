@@ -274,6 +274,30 @@ func TestStrangerDuringChange(t *testing.T) {
 	}
 }
 
+// slow is a destination that blocks at first, like a pipe without a reader.
+type slow struct {
+	sync.Once
+	written int
+}
+
+func (s *slow) Write(p []byte) (int, error) {
+	s.Do(func() { time.Sleep(stallLimit + 2*time.Second) })
+	s.written += len(p)
+	return len(p), nil
+}
+
+// An export writes its file inside the transaction, so it has no such limit.
+func TestSlowExport(t *testing.T) {
+	c := newReviewed(t)
+	for range 12 { // more than the export buffers
+		want(t, c.call(getBody), 200, "completed")
+	}
+	var out slow
+	if err := export(t.Context(), c.config, 0, &out); err != nil || out.written == 0 {
+		t.Errorf("%v after %d bytes", err, out.written)
+	}
+}
+
 // A process that stalls inside a transaction keeps its locks. The database
 // ends it after five seconds, so that decisions recover.
 func TestStalledTransaction(t *testing.T) {

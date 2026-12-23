@@ -3,36 +3,41 @@ info:
   title: Aegis agent API
   version: "1"
   description: |
-    Agents request typed operations here. Every answer below /v1 is JSON and
-    carries Aegis-Request-ID. Only a request that is not valid HTTP, for example
-    because its header is too large, gets a plain answer without them. MCP uses
-    the same listener and is not part of this document.
+    Agents request typed operations here. The answers are JSON and carry
+    Aegis-Request-ID. The HTTP server itself answers without a JSON body if it
+    refuses a request, for example because the header is too large, or if a path is
+    not clean, such as //v1/calls, which it redirects with 307. MCP uses the same
+    listener and is not part of this document.
 
     Requests are strict. Clients must tolerate new response fields and treat an
     unknown state as unavailable. A path below /v1 that is not listed here is 404
     not_found, another method on /v1/calls is 405 method_not_allowed.
 
     An answer with a call_id is a CallResult, whatever its status. The call is
-    recorded and this key never sends it a second time. Its state can still change
-    while it is pending, approved, dispatching or unknown. An answer without a
-    call_id is an Error. The same request, with the same key, the same body and, if
-    you sent one, the same Aegis-Approval-ID, never sends a call twice. When to
-    repeat it:
-    - No answer, 429, 500 or 503: repeat it. The answer is then the stored call or
-      the first decision. A 429 rate_limited carries Retry-After.
+    recorded, and its state can still change while it is pending, approved,
+    dispatching or unknown. An answer without a call_id is an Error.
+
+    The same request, with the same key, the same body and, if you sent one, the
+    same Aegis-Approval-ID, never sends a call twice. When to repeat it:
+    - No answer, 429 rate_limited, 500 or 503: repeat it. The answer is then the
+      stored call or the first decision. rate_limited carries Retry-After.
+    - 202 pending or approved: read the state with GET. When it is approved, the
+      request with Aegis-Approval-ID sends the operation, once.
     - 401: repeat it with a valid token.
     - 400 invalid_request: also the answer to a body that did not arrive within a
       second. Repeat it only for that reason.
-    - 409 review_pending or write_unresolved: repeat it later, when the open review
-      or write has ended.
-    - Any other: repeating it changes nothing.
+    - 409 review_pending, 409 write_unresolved or 429 too_many_pending: repeat it
+      later, when an open review or the open write has ended.
+    - Any other: repeating it does not help. Read a state that can still change
+      with GET.
 
-    A new key is a new intent and may send the operation again. After a request
-    without an answer, or with 500 or 503, the outcome is open until an answer with
-    a call_id shows a final state. No Error closes it. 409 retry_window_elapsed and
-    idempotency_mismatch even prove that a call with this key is recorded, and it
-    may have been sent. Then read it with GET /v1/calls/{call_id}, or ask an
-    operator, before you take a new key.
+    A new key is a new intent and may send the operation again. The outcome is open
+    after a request without an answer, after 500 or 503, and while the state is
+    pending, approved, dispatching or unknown, as with 504 outcome_unknown. Take no
+    new key for the same intent before an answer with a call_id shows a final
+    state. No Error does that. 409 retry_window_elapsed and idempotency_mismatch
+    even prove that a call with this key is recorded, and it may have been sent.
+    Then read it with GET /v1/calls/{call_id}, or ask an operator.
 servers:
   - url: http://127.0.0.1:8080
 security:

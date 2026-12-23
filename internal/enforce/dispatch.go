@@ -189,6 +189,8 @@ type unsent struct {
 // for it. If that fails, the next recovery pass tries again.
 func (s *Service) withdraw(ctx context.Context, call model.Call) {
 	if ended, err := s.unreserve(ctx, call); err != nil || !ended {
+		// Whoever closes this reservation by its age does not know it.
+		s.log.Warn("a reservation was never sent and waits for its withdrawal", "call_id", call.ID, "dispatched_at", call.DispatchedAt.UTC())
 		call.RequestID = uuid.Nil()
 		s.remember(unsent{call, time.Now()})
 	}
@@ -205,11 +207,9 @@ func (s *Service) remember(open ...unsent) {
 func (s *Service) neverSent(call model.Call) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return slices.ContainsFunc(s.unsent, func(u unsent) bool { return sameReservation(u.call, call) })
-}
-
-func sameReservation(a, b model.Call) bool {
-	return a.ID == b.ID && a.DispatchedAt != nil && b.DispatchedAt != nil && a.DispatchedAt.Equal(*b.DispatchedAt)
+	return slices.ContainsFunc(s.unsent, func(u unsent) bool {
+		return u.call.ID == call.ID && u.call.DispatchedAt.Equal(*call.DispatchedAt)
+	})
 }
 
 // unreserve ends exactly this reservation. An equal request may have made
@@ -231,7 +231,9 @@ func (s *Service) unreserve(ctx context.Context, call model.Call) (ended bool, e
 
 // sweepUnsent tries the remembered withdrawals again. It stops at the first
 // failure, so that an outage costs one timeout per pass, and starts with
-// another call next time.
+// another call next time. The reservation of an allowed read is invisible until
+// its transaction ends, so one that is not there is looked for again until the
+// ordinary sweep would close it.
 func (s *Service) sweepUnsent(ctx context.Context) error {
 	s.mu.Lock()
 	open := s.unsent
@@ -239,34 +241,13 @@ func (s *Service) sweepUnsent(ctx context.Context) error {
 	s.mu.Unlock()
 	for i, u := range open {
 		ended, err := s.unreserve(ctx, u.call)
-		if err == nil && !ended {
-			err = s.missed(ctx, u)
-		}
 		if err != nil {
 			s.remember(append(open[i+1:], u)...)
 			return err
 		}
-	}
-	return nil
-}
-
-// missed handles a remembered reservation that is not there. That of an allowed
-// read is invisible until its transaction ends, so it is looked for as long as
-// the commit can still arrive.
-func (s *Service) missed(ctx context.Context, u unsent) error {
-	ctx, cancel := context.WithTimeout(ctx, completionTimeout)
-	defer cancel()
-	stored, err := s.store.CallForAgent(ctx, u.call.AgentID, u.call.ID)
-	if err != nil && !errors.Is(err, ports.ErrNotFound) {
-		return err
-	}
-	if stored.State == model.StateUnknown && sameReservation(stored, u.call) {
-		// Another process closed it by its age. Only this one knows better.
-		s.log.Error("a write that was never sent is recorded as unknown", "call_id", u.call.ID)
-		return nil
-	}
-	if time.Since(u.since) < staleAfter {
-		s.remember(u)
+		if !ended && time.Since(u.since) < staleAfter {
+			s.remember(u)
+		}
 	}
 	return nil
 }

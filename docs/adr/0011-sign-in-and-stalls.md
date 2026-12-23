@@ -18,7 +18,7 @@ A process that stops inside a transaction, for example on a suspended host, keep
 
 A sign-in that waited for a change answers as if it had started afterwards. A later change of the name, the identity or the status finds the session and ends it. A change of roles does not. Roles are read for every request, so a removed role stops working at once, but a session from before works again when the role comes back within its lifetime.
 
-A sign-in waits while a change runs, and a binary that no longer fits the database schema refuses it. Signing out still works then, because it only takes access away.
+A sign-in waits while a change runs, and a binary that no longer fits the database schema refuses it. Signing out still works then, because it only takes access away. A session that a new sign-in would replace stays, because the new one is refused.
 
 The row lock of the foreign key alone was rejected. It orders a sign-in with a change of the identity, but not with a change of status or roles, and it causes the deadlock described above.
 

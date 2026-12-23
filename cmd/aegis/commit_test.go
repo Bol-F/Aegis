@@ -385,7 +385,8 @@ func TestLostReservation(t *testing.T) {
 		c.checkLedger()
 	})
 	// Another process cannot know that nothing was sent, so after 30 seconds it
-	// records the write as unknown. The process that knows it says so in its log.
+	// records the write as unknown. The process that knows says so in its log
+	// beforehand, because an operator may settle the call before it is back.
 	t.Run("another process", func(t *testing.T) {
 		c, cut, p := granted(t)
 		direct := c.config
@@ -398,6 +399,9 @@ func TestLostReservation(t *testing.T) {
 		done := cut.cut(away(cut))
 		want(t, c.resume(p, closeBody), 503, "storage_unavailable")
 		finished(t, done)
+		if logs := c.logs.String(); !strings.Contains(logs, "a reservation was never sent") || !strings.Contains(logs, p.call) {
+			t.Error("the log does not say that nothing was sent")
+		}
 		if err := other.core.Sweep(t.Context(), 0); err != nil {
 			t.Fatal(err)
 		}
@@ -407,9 +411,6 @@ func TestLostReservation(t *testing.T) {
 		}
 		if s := c.status(p.call); s.json["state"] != "unknown" || c.tickets.Stats().Requests != 0 {
 			t.Errorf("status %s", s.body)
-		}
-		if logs := c.logs.String(); !strings.Contains(logs, "a write that was never sent is recorded as unknown") || !strings.Contains(logs, p.call) {
-			t.Error("the log does not say that nothing was sent")
 		}
 	})
 	// One reservation that cannot be ended must not hold up the others.

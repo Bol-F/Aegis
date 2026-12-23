@@ -78,6 +78,7 @@ func (s *Server) callback(w http.ResponseWriter, r *http.Request) {
 	// Signing in again must not leave the earlier session usable.
 	if old, err := s.sessions.Authenticate(ctx, s.cookie(r), true); err == nil {
 		if err := s.sessions.Close(ctx, wire.RequestID(ctx), old); err != nil {
+			s.report(r, err)
 			s.back(w, r, "unavailable")
 			return
 		}
@@ -89,6 +90,7 @@ func (s *Server) callback(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, identity.ErrMFARequired):
 		s.back(w, r, "mfa_required")
 	case err != nil:
+		s.report(r, err)
 		s.back(w, r, "unavailable")
 	default:
 		s.setCookie(w, cookie, int(identity.SessionLifetime.Seconds()))

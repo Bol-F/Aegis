@@ -214,16 +214,25 @@ func (s *Server) fail(w http.ResponseWriter, r *http.Request, err error) {
 	case errors.Is(err, ports.ErrNotFound):
 		wire.Fail(w, http.StatusNotFound, model.ReasonNotFound)
 	case errors.Is(err, ports.ErrBusy):
-		s.metrics.Count(telemetry.Overloaded)
+		s.report(r, err)
 		wire.Fail(w, http.StatusServiceUnavailable, model.ReasonOverloaded)
 	default:
-		wire.StorageFailed(r.Context(), s.metrics)
-		if errors.Is(err, ports.ErrSchema) {
-			s.log.Error("this binary does not fit the database schema", "error", err.Error(), "request_id", wire.RequestID(r.Context()))
-		} else if !wire.ClientGone(r.Context()) {
-			s.log.Warn("management storage failure", "request_id", wire.RequestID(r.Context()))
-		}
+		s.report(r, err)
 		wire.Fail(w, http.StatusServiceUnavailable, model.ReasonStorageUnavailable)
+	}
+}
+
+// report counts a storage failure and logs its cause.
+func (s *Server) report(r *http.Request, err error) {
+	if errors.Is(err, ports.ErrBusy) {
+		s.metrics.Count(telemetry.Overloaded)
+		return
+	}
+	wire.StorageFailed(r.Context(), s.metrics)
+	if errors.Is(err, ports.ErrSchema) {
+		s.log.Error("this binary does not fit the database schema", "error", err.Error(), "request_id", wire.RequestID(r.Context()))
+	} else if !wire.ClientGone(r.Context()) {
+		s.log.Warn("management storage failure", "request_id", wire.RequestID(r.Context()))
 	}
 }
 

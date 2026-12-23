@@ -79,7 +79,7 @@ func (s *Server) signIn(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) signOut(w http.ResponseWriter, r *http.Request, p identity.Principal) {
-	if err := s.sessions.Close(r.Context(), wire.RequestID(r.Context()), p); err != nil {
+	if err := s.sessions.SignOut(r.Context(), wire.RequestID(r.Context()), p); err != nil {
 		s.fail(w, r, err)
 		return
 	}

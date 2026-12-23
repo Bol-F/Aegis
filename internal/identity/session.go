@@ -185,13 +185,22 @@ func (s *Sessions) Authenticate(ctx context.Context, cookie string, active bool)
 	return Principal{Person: who, SessionID: session.ID, ExpiresAt: session.ExpiresAt, CSRF: csrf(cookie), MFA: session.MFA}, nil
 }
 
-// Close revokes the current session.
+// SignOut ends a session. That only takes access away, so it also works while
+// this binary does not fit the schema.
+func (s *Sessions) SignOut(ctx context.Context, request uuid.UUID, p Principal) error {
+	return s.end(ctx, request, p, true)
+}
+
+// Close ends a session that a new one is about to replace.
 func (s *Sessions) Close(ctx context.Context, request uuid.UUID, p Principal) error {
+	return s.end(ctx, request, p, false)
+}
+
+func (s *Sessions) end(ctx context.Context, request uuid.UUID, p Principal, anySchema bool) error {
 	return s.store.InSessionTx(ctx, func(ctx context.Context, tx ports.SessionTx) error {
 		// A change of people locks the ledger before the sessions. Without this
-		// lock the two could wait for each other. Signing out only takes access
-		// away, so it also works while this binary does not fit the schema.
-		if _, err := tx.LockConfig(ctx); err != nil && !errors.Is(err, ports.ErrSchema) {
+		// lock the two could wait for each other.
+		if _, err := tx.LockConfig(ctx); err != nil && !(anySchema && errors.Is(err, ports.ErrSchema)) {
 			return err
 		}
 		revoked, err := tx.RevokeSession(ctx, p.SessionID)
