@@ -262,6 +262,10 @@ const (
 	roleExport  = "aegis_export"
 )
 
+// stallLimit is far above every pause inside a transaction. The longest
+// deadline of an online one is five seconds in all.
+const stallLimit = 5 * time.Second
+
 func (c *Config) open(ctx context.Context, role, passwordFile string, conns int32, timeout time.Duration) (*postgres.DB, error) {
 	password, err := c.secret(passwordFile)
 	if err != nil {
@@ -271,8 +275,13 @@ func (c *Config) open(ctx context.Context, role, passwordFile string, conns int3
 	if err != nil {
 		return nil, err
 	}
+	stall := stallLimit
+	if role == roleExport {
+		// An export writes its file inside the transaction, however long that takes.
+		stall = 0
+	}
 	db, err := postgres.Open(ctx, postgres.Options{Host: c.Database.Host, Port: c.Database.Port, Database: c.Database.Name,
-		SSLMode: c.Database.SSLMode, RootCert: c.Database.RootCert, User: role, Password: password, MaxConns: conns, Timeout: timeout}, c.TenantID)
+		SSLMode: c.Database.SSLMode, RootCert: c.Database.RootCert, User: role, Password: password, MaxConns: conns, Timeout: timeout, Stall: stall}, c.TenantID)
 	if err != nil {
 		return nil, err
 	}

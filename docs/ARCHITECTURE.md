@@ -255,7 +255,7 @@ Evaluate in this order and stop at the first match. Every JSON error body has `r
 - A request holds a slot only after its body has arrived. A slow sender therefore holds nothing that others need. One agent can use at most half of the dispatch slots.
 - A disabled agent still holds a valid credential, so it gets 403. A revoked credential or an old epoch gets 401.
 - A `request.rejected` event stores a fixed `validation_code` in `safe_summary`: `malformed_json`, `duplicate_key`, `unknown_field`, `invalid_value`, `unknown_tool`, `unknown_integration`, `bad_retry_key`, `bad_approval_id` or the refusal reason from the table. Fields that failed validation are null. If this append fails, still return the rejection and count the lost event. A rejection grants nothing.
-- After a 503 or a lost connection, repeat the same body with the same key. The retry either returns the stored result or makes the first decision. The caller never infers a verdict from a 503.
+- After a 503 or a lost connection, repeat the same body with the same key and, if one was sent, the same approval ID. The retry either returns the stored result or makes the first decision. The caller never infers a verdict from a 503.
 
 ### Call states
 
@@ -274,7 +274,7 @@ Evaluate in this order and stop at the first match. Every JSON error body has `r
 
 Database constraints, triggers and row policies refuse every other transition. `outcome_unknown` is the API reason for the state `unknown`. A read has no effect and no receipt, so an interrupted read ends as `abandoned` and never becomes `unknown`.
 
-A resumed or permitted call answers 200 on success. A definite failure is 502, a target timeout of a read is 504 `target_timeout` and a changed target version is 409 `target_conflict`. An uncertain write is 504 `outcome_unknown`. A repeated request gets the stored state with `replayed: true` and no target data.
+A resumed or permitted call answers 200 on success. A definite failure is 502, a target timeout of a read is 504 `target_timeout` and a changed target version is 409 `target_conflict`. A reservation that was never sent, because it was too old or its commit was not confirmed, is 502 `dispatch_expired`. An uncertain write is 504 `outcome_unknown`. After an operator resolved it, a repeated request answers 200 for `effect_confirmed` and 502 for `no_effect`, because the write did not happen. A repeated request gets the stored state with `replayed: true` and no target data. `GET /v1/calls/{id}` answers 200 for every stored call.
 
 Event kinds outside the call states are `system.bootstrapped`, `schema.migrated`, `agent.created`, `agent.disabled`, `agent.enabled`, `agent.rotated`, `agent.owner_changed`, `membership.changed`, `integration.changed`, `workload.bound`, `policy.published`, `session.opened`, `session.closed`, `request.rejected`, `dispatch.frozen` and `dispatch.unfrozen`. `audit.key_rotated` is reserved for a key change. The verifier understands it and no command writes it yet.
 
@@ -296,10 +296,10 @@ The PostgreSQL image's initial superuser creates these roles and the database, t
 
 ### Transaction rules
 
-1. Use Read Committed. Set the tenant locally, then take the shared configuration lock before reading any configuration. Later statements then see every change committed before the lock. Do not use Repeatable Read here because its snapshot can predate the lock. A fair advisory lock comes before the row lock. Row locks alone let new readers pass a waiting writer, so steady traffic could delay a revocation or a freeze without end.
-2. Claim the retry key with an insert that does nothing on conflict. A concurrent duplicate waits for the first transaction. If no row was inserted, read the committed row in a new statement and compare fingerprints.
-3. Lock in the order configuration, call, approval, agent, audit head. Bound lock and statement waits inside the 100 ms deadline.
-4. Require `synchronous_commit` to be on. Treat an error, cancellation or lost connection during commit as uncertain and discard that connection.
+1. Use Read Committed. Set the tenant locally, then take the shared configuration lock before reading any configuration. Later statements then see every change committed before the lock. Do not use Repeatable Read here because its snapshot can predate the lock. A fair advisory lock comes before the row lock. Row locks alone let new readers pass a waiting writer, so steady traffic could delay a revocation or a freeze without end. A sign-in and a sign-out take the same lock, and a sign-in checks identity, status and roles under it.
+2. Claim the retry key with an insert that does nothing on conflict. A concurrent duplicate waits for the first transaction. If no row was inserted, read the committed row in a new statement and compare fingerprints. Do the same before refusing a review request, because the open review may belong to an equal request.
+3. Lock in the order configuration, call, approval, agent, session, audit head. Bound lock and statement waits inside the 100 ms deadline. PostgreSQL ends a serving or administration session that is idle inside a transaction for five seconds, so a stalled process does not keep its locks.
+4. Require `synchronous_commit` to be on. Only a plain error of the server confirms a rollback. Treat a fatal error, a cancellation or a lost connection during commit as uncertain and discard that connection. Never send for an uncertain reservation. End it as `failed` with `dispatch_expired`, matched by its dispatch time, as [ADR 0008](adr/0008-mvp-contracts.md) describes. Recovery signs that event for the system, like every other one of its events.
 5. Take the event time from the head lock routine. Order events by sequence, never by time.
 
 ### Tool catalog
@@ -384,18 +384,18 @@ An event signed by any other key, or naming a key that no valid transition annou
 1. If the listener is down the agent sees a connection error or timeout. The client must stop. Network policy and target-side credentials prevent direct fallback. An unreachable process cannot log an attempt. Monitor connection failures from the client.
 2. An expired verification key, missing active snapshot, storage outage, audit lock timeout or uncertain first commit causes **fail closed**. Return 503 if possible. Never dispatch on an uncertain commit. Retry only with the same key. A valid explicit deny remains 403 when it could be durably recorded.
 3. If only the UI or management listener fails, existing policies can still authorize ordinary calls using the database. New approvals wait and expire. Telemetry or SIEM failure never grants access and never substitutes for a ledger append.
-4. A crash after reservation, a write timeout, a lost response or failed completion commit can leave a real effect unknown. Return `outcome_unknown` with the call ID where possible. The in-process reconciler checks every five seconds, marks reservations older than 30 seconds `unknown` and appends `call.unknown` exactly once by conditional update. The outbound client stops waiting after five seconds. Reconcile using the target's operation receipt and add a separate operator attestation. Do not resend or silently rewrite history.
+4. A crash after reservation, a write timeout, a lost response or failed completion commit can leave a real effect unknown. Return `outcome_unknown` with the call ID where possible. The in-process reconciler checks every five seconds, marks reservations older than 30 seconds `unknown` and appends `call.unknown` exactly once by conditional update. It leaves out those that this process knows it never sent and withdraws them. The outbound client stops waiting after five seconds. Reconcile using the target's operation receipt and add a separate operator attestation. Do not resend or silently rewrite history.
 5. Block new conflicting writes to the same integration and incident while a write is dispatching or unknown. Enforce this with a partial unique constraint. Require a confirmed receipt or verified no-effect finding to release it. If the target offers neither, leave it blocked. Transport delivery across two independent systems has no exactly-once guarantee.
 
 ## Interfaces
 
-The machine-readable schemas in `contracts/rest` are authoritative for fields. This section explains the behavior. Use JSON, UUID identifiers, UTC RFC 3339 timestamps, fixed reason codes and opaque cursor pagination. Never include stack traces, unfiltered tool responses or credentials in errors.
+The machine-readable schemas in `contracts/rest` are authoritative for fields and status codes. The integration tests compare every answer with them, and `TestContracts` causes every declared one except 500 and three 503 answers that need a full server. This section explains the behavior. Use JSON, UUID identifiers, UTC RFC 3339 timestamps, fixed reason codes and opaque cursor pagination. Never include stack traces, unfiltered tool responses or credentials in errors.
 
 ### Agent listener
 
 - `POST /v1/calls` requires Bearer authentication and `Idempotency-Key`. A new completed result returns 200 with `call_id, decision, state, reason, policy_revision, result`. A pending review returns 202 as above with `decision=require_approval`. A resumed grant has `decision=allow`. A repeat of a completed call returns status and `replayed=true` without a stored tool body. Repeat an identical denial as 403. Fetch data afresh with a new key if authorized.
 - From P2, `GET /v1/calls/{id}` returns only the caller's safe status, reason, approval reference and expiry if present. No tool payload or reviewer identity. Unknown and inaccessible IDs both return 404. P1 clients resolve uncertainty by repeating the request with the same key. Only this agent may supply the optional approval header. A retry without it never initiates dispatch.
-- Use 400 for malformed input, 401 for invalid credentials, 403 for denied actions, 409 for mismatches, stale state or an unresolved write, 410 for expired review, 413 for size, 415 for a wrong media type, 429 for exhausted quota, 502 for a definite connector failure, 503 for unavailable dependencies and 504 for a target timeout. Provide `reason` in error bodies and the server request ID in the `Aegis-Request-ID` header of every response. Include `call_id` once assigned. A transport error carries no inferred policy verdict. Check status after any uncertainty, using a same-key retry in P1.
+- Use 400 for malformed input, 401 for invalid credentials, 403 for denied actions, 409 for mismatches, stale state or an unresolved write, 410 for expired review, 413 for size, 415 for a wrong media type, 429 for exhausted quota, 502 for a definite failure, also one that an operator confirmed, 503 for unavailable dependencies and 504 for a target timeout. Provide `reason` in error bodies and the server request ID in the `Aegis-Request-ID` header of every response. Include `call_id` once assigned: a body with it is a call result, whatever the status, and a body without it is an error. A transport error carries no inferred policy verdict. Check status after any uncertainty, using a same-key retry in P1.
 - Keep caller keys unique for at least 30 days and require clients never to reuse a key for a new intent. Reject replays past the supported retry window of 24 hours with 409 `retry_window_elapsed` while the tombstone exists. Never evict unresolved calls. Target receipts must survive the reconciliation period.
 
 ### Management listener
@@ -599,3 +599,4 @@ All plugins are compiled, reviewed Go components. Stable `v1` interfaces and a f
 8. [Settled contracts of P2 to P4](adr/0008-mvp-contracts.md), accepted 23 December 2026
 9. [Verifier and dispatch gate](adr/0009-verifier-and-gate.md), accepted 23 December 2026
 10. [Upgrades and rollback](adr/0010-upgrades.md), accepted 23 December 2026
+11. [Sign-ins and stalled transactions](adr/0011-sign-in-and-stalls.md), accepted 23 December 2026

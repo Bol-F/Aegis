@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"log/slog"
+	"sync"
 	"time"
 	"uuid"
 
@@ -47,6 +48,11 @@ type Service struct {
 	log        *slog.Logger
 	bindID     string
 	slots      *slots
+
+	mu sync.Mutex
+	// unsent waits for the next recovery pass. A restart leaves these
+	// reservations to the sweep.
+	unsent []unsent
 }
 
 // New returns a Service.
@@ -133,6 +139,9 @@ func (s *Service) Submit(ctx context.Context, caller model.Caller, req Request) 
 		defer out.permit.release()
 	}
 	if err != nil {
+		if out.permit != nil && errors.Is(err, ports.ErrCommitUncertain) {
+			s.withdraw(context.WithoutCancel(ctx), out.permit.call)
+		}
 		return s.fail(ctx, caller, req, err)
 	}
 	if out.permit == nil {
@@ -212,6 +221,16 @@ func (s *Service) admit(ctx context.Context, tx ports.EnforceTx, caller model.Ca
 			return out, err
 		}
 		if err := s.room(ctx, tx, integration.ID, req.Tool.Resource(req.Args.Summary()), agent.ID); err != nil {
+			if _, refused := errors.AsType[*refusal](err); refused {
+				// An equal request may have stored its call while this one waited.
+				// Its open review is then the answer and not an obstacle.
+				stored, missing := tx.CallByRetryKey(ctx, caller.AgentID, retry)
+				if missing == nil {
+					out.Result, err = s.replay(stored, agent, fingerprint, cfg.DatabaseTime)
+				} else if !errors.Is(missing, ports.ErrNotFound) {
+					err = missing
+				}
+			}
 			return out, err
 		}
 		state, kind, verdict.Reason = model.StatePending, model.KindApprovalRequested, model.ReasonApprovalRequired
@@ -225,7 +244,7 @@ func (s *Service) admit(ctx context.Context, tx ports.EnforceTx, caller model.Ca
 		State: state, Decision: verdict.Decision, Reason: verdict.Reason, MatchedRules: orEmpty(verdict.Matched),
 		RequestID: req.RequestID,
 	}
-	inserted, err := tx.InsertCall(ctx, call)
+	inserted, dispatched, err := tx.InsertCall(ctx, call)
 	if errors.Is(err, ports.ErrReviewOpen) {
 		return out, refuse(model.ReasonReviewPending)
 	}
@@ -241,6 +260,7 @@ func (s *Service) admit(ctx context.Context, tx ports.EnforceTx, caller model.Ca
 		out.Result, err = s.replay(stored, agent, fingerprint, cfg.DatabaseTime)
 		return out, err
 	}
+	call.DispatchedAt = dispatched
 	if state == model.StatePending {
 		if call, err = s.request(ctx, tx, call, agent, integration, req.Args); err != nil {
 			return out, err

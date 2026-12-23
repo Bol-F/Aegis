@@ -8,7 +8,11 @@ info:
     Rules for every endpoint:
     - Every response has an Aegis-Request-ID header and Cache-Control no-store.
     - Errors are {"reason": "<code>"}. 401 means no valid session, 403 means the
-      role does not permit it, 404 also covers records the caller may not see.
+      role does not permit it, 404 also covers records the caller may not see and
+      paths below /api that are not listed here.
+    - The remaining codes have one meaning everywhere. 400 is invalid_request or
+      invalid_host, 413 body_too_large, 415 unsupported_media_type, 500 internal,
+      503 overloaded or storage_unavailable.
     - Every POST, PATCH and DELETE needs a same-origin Origin header, otherwise
       it is 403 invalid_origin. All except sign-in also need the X-CSRF-Token
       header from GET /api/v1/me. A wrong or missing token is 403 csrf_required.
@@ -18,33 +22,71 @@ info:
       as a poll. It does not extend the session past its idle limit of 15 minutes.
     - Sequences are decimal strings. Times are UTC RFC 3339 with microseconds.
     - Absent values are null, never missing.
+    - The listener of the verifier job is not part of this document.
 servers:
   - url: http://127.0.0.1:8081
 paths:
   /auth/login:
     get:
       description: Starts OIDC sign-in. Redirects to the provider. Present when methods of GET /api/v1/session contains "oidc".
-      responses: { "302": { description: Redirect } }
+      responses:
+        "302": { description: Redirect, content: { text/html: { schema: { type: string } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error", description: "no identity provider is configured" }
+        "500": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
   /auth/callback:
     get:
       description: Finishes OIDC sign-in and redirects to /. On failure redirects to /?signin_error=<code>. The code is invalid_state, access_denied, provider_unavailable, no_membership, mfa_required or unavailable.
-      responses: { "302": { description: Redirect } }
+      responses:
+        "302": { description: Redirect, content: { text/html: { schema: { type: string } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error", description: "no identity provider is configured" }
+        "500": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
   /api/v1/session:
     get:
       description: Public. Tells the sign-in screen which methods exist. Reveals nothing else.
       responses:
         "200":
           content: { application/json: { schema: { type: object, required: [methods, demo], properties: { methods: { type: array, items: { enum: [reader_token, oidc] } }, demo: { type: boolean } } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "500": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
     post:
       description: Demo mode only. Exchanges the local reader token for a session cookie.
       requestBody: { content: { application/json: { schema: { type: object, additionalProperties: false, required: [reader_token], properties: { reader_token: { type: string } } } } } }
       responses:
         "200": { description: Signed in, content: { application/json: { schema: { $ref: "#/components/schemas/Me" } } } }
-        "401": { description: "reason unauthenticated" }
-        "429": { description: "reason rate_limited" }
-    delete: { responses: { "204": { description: Session revoked } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error", description: "not in demo mode" }
+        "413": { $ref: "#/components/responses/Error" }
+        "415": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error", description: "rate_limited with Retry-After" }
+        "500": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+    delete:
+      responses:
+        "204": { description: Session revoked }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "500": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
   /api/v1/me:
-    get: { responses: { "200": { content: { application/json: { schema: { $ref: "#/components/schemas/Me" } } } } } }
+    get:
+      responses:
+        "200": { content: { application/json: { schema: { $ref: "#/components/schemas/Me" } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "500": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
   /api/v1/events:
     get:
       description: >
@@ -64,62 +106,169 @@ paths:
         - { name: tool, in: query, schema: { type: string } }
         - { name: call_id, in: query, schema: { type: string, format: uuid } }
         - { name: decision, in: query, schema: { enum: [deny, allow, require_approval] } }
-      responses: { "200": { content: { application/json: { schema: { $ref: "#/components/schemas/EventPage" } } } } }
+      responses:
+        "200": { content: { application/json: { schema: { $ref: "#/components/schemas/EventPage" } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "500": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
   /api/v1/calls/{call_id}:
     get:
       description: Analyst and operator. A developer sees calls of owned agents. A reviewer sees calls that have a review. Anything else is 404.
-      responses: { "200": { content: { application/json: { schema: { $ref: "#/components/schemas/CallDetail" } } } } }
+      responses:
+        "200": { content: { application/json: { schema: { $ref: "#/components/schemas/CallDetail" } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "500": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
   /api/v1/calls/{call_id}/reconcile:
     post:
       description: Operator only. The call must be unknown. Never resends anything.
       requestBody: { content: { application/json: { schema: { type: object, additionalProperties: false, required: [effect, receipt_ref], properties: { effect: { enum: [effect_confirmed, no_effect] }, receipt_ref: { type: string, pattern: "^[A-Za-z0-9][A-Za-z0-9._:-]{2,127}$" } } } } } }
       responses:
         "200": { content: { application/json: { schema: { $ref: "#/components/schemas/CallDetail" } } } }
-        "409": { description: "reason not_unknown" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error", description: "reason not_unknown" }
+        "413": { $ref: "#/components/responses/Error" }
+        "415": { $ref: "#/components/responses/Error" }
+        "500": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
   /api/v1/agents:
     get:
       description: Analyst and operator see all agents, a developer sees owned agents.
-      responses: { "200": { content: { application/json: { schema: { type: object, properties: { items: { type: array, items: { $ref: "#/components/schemas/Agent" } } } } } } } }
+      responses:
+        "200": { content: { application/json: { schema: { type: object, properties: { items: { type: array, items: { $ref: "#/components/schemas/Agent" } } } } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "500": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
     post:
       description: Operator only. The credential appears once, in this response.
       requestBody: { content: { application/json: { schema: { type: object, additionalProperties: false, required: [name, owner_id], properties: { name: { type: string, pattern: "^[a-z][a-z0-9-]{1,62}$" }, owner_id: { type: string, format: uuid }, ttl_hours: { type: integer, minimum: 1, maximum: 24, default: 24 } } } } } }
       responses:
         "201": { content: { application/json: { schema: { $ref: "#/components/schemas/IssuedCredential" } } } }
-        "409": { description: "reason name_taken" }
-        "422": { description: "reason unknown_owner" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error", description: "reason name_taken" }
+        "413": { $ref: "#/components/responses/Error" }
+        "415": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error", description: "reason unknown_owner" }
+        "500": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
   /api/v1/agents/{agent_id}:
-    get: { responses: { "200": { content: { application/json: { schema: { $ref: "#/components/schemas/Agent" } } } } } }
+    get:
+      responses:
+        "200": { content: { application/json: { schema: { $ref: "#/components/schemas/Agent" } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "500": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
     patch:
       description: Operator only. Needs If-Match. Send status, owner_id or both.
-      requestBody: { content: { application/json: { schema: { type: object, additionalProperties: false, properties: { status: { enum: [active, disabled] }, owner_id: { type: string, format: uuid } } } } } }
-      responses: { "200": { content: { application/json: { schema: { $ref: "#/components/schemas/Agent" } } } } }
+      requestBody: { content: { application/json: { schema: { type: object, additionalProperties: false, minProperties: 1, properties: { status: { enum: [active, disabled] }, owner_id: { type: string, format: uuid } } } } } }
+      responses:
+        "200": { content: { application/json: { schema: { $ref: "#/components/schemas/Agent" } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "412": { $ref: "#/components/responses/Error" }
+        "413": { $ref: "#/components/responses/Error" }
+        "415": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error", description: "reason unknown_owner" }
+        "428": { $ref: "#/components/responses/Error" }
+        "500": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
   /api/v1/agents/{agent_id}/rotate:
     post:
       description: Operator only. Needs If-Match. Invalidates every earlier credential and MCP token.
       requestBody: { content: { application/json: { schema: { type: object, additionalProperties: false, properties: { ttl_hours: { type: integer, minimum: 1, maximum: 24, default: 24 } } } } } }
-      responses: { "200": { content: { application/json: { schema: { $ref: "#/components/schemas/IssuedCredential" } } } } }
+      responses:
+        "200": { content: { application/json: { schema: { $ref: "#/components/schemas/IssuedCredential" } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "412": { $ref: "#/components/responses/Error" }
+        "413": { $ref: "#/components/responses/Error" }
+        "415": { $ref: "#/components/responses/Error" }
+        "428": { $ref: "#/components/responses/Error" }
+        "500": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
   /api/v1/people:
     get:
       description: Operator only. Possible agent owners.
-      responses: { "200": { content: { application/json: { schema: { type: object, properties: { items: { type: array, items: { $ref: "#/components/schemas/Person" } } } } } } } }
+      responses:
+        "200": { content: { application/json: { schema: { type: object, properties: { items: { type: array, items: { $ref: "#/components/schemas/Person" } } } } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "500": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
   /api/v1/integrations:
     get:
       description: Read-only. Never returns a secret, an address or a secret file path.
-      responses: { "200": { content: { application/json: { schema: { type: object, properties: { items: { type: array, items: { $ref: "#/components/schemas/Integration" } } } } } } } }
+      responses:
+        "200": { content: { application/json: { schema: { type: object, properties: { items: { type: array, items: { $ref: "#/components/schemas/Integration" } } } } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "500": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
   /api/v1/policies:
     get:
       description: Newest first, without documents.
-      responses: { "200": { content: { application/json: { schema: { type: object, properties: { active_revision: { type: string }, items: { type: array, items: { $ref: "#/components/schemas/PolicySummary" } } } } } } } }
+      responses:
+        "200": { content: { application/json: { schema: { type: object, properties: { active_revision: { type: string }, items: { type: array, items: { $ref: "#/components/schemas/PolicySummary" } } } } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "500": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
     post:
       description: Operator only. Needs If-Match with the active policy etag. Publishes a new revision.
       requestBody: { content: { application/json: { schema: { type: object, additionalProperties: false, required: [document], properties: { document: { $ref: "#/components/schemas/PolicyDocument" } } } } } }
       responses:
         "201": { content: { application/json: { schema: { $ref: "#/components/schemas/Policy" } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "412": { $ref: "#/components/responses/Error" }
+        "413": { $ref: "#/components/responses/Error" }
+        "415": { $ref: "#/components/responses/Error" }
         "422": { content: { application/json: { schema: { $ref: "#/components/schemas/PolicyProblems" } } } }
+        "428": { $ref: "#/components/responses/Error" }
+        "500": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
   /api/v1/policies/active:
-    get: { responses: { "200": { content: { application/json: { schema: { $ref: "#/components/schemas/Policy" } } } } } }
+    get:
+      responses:
+        "200": { content: { application/json: { schema: { $ref: "#/components/schemas/Policy" } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "500": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
   /api/v1/policies/{revision}:
-    get: { responses: { "200": { content: { application/json: { schema: { $ref: "#/components/schemas/Policy" } } } } } }
+    get:
+      responses:
+        "200": { content: { application/json: { schema: { $ref: "#/components/schemas/Policy" } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "500": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
   /api/v1/policies/preview:
     post:
       description: Operator only. Validates a candidate and compares decisions with the active policy. Changes nothing.
@@ -149,13 +298,34 @@ paths:
                         before: { $ref: "#/components/schemas/Verdict" }
                         after: { $ref: "#/components/schemas/Verdict" }
                         widens: { type: boolean }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "413": { $ref: "#/components/responses/Error" }
+        "415": { $ref: "#/components/responses/Error" }
+        "500": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
   /api/v1/approvals:
     get:
       description: Reviewer, analyst and operator. Open reviews first, soonest expiry first, then recent decided ones.
       parameters: [{ name: state, in: query, schema: { enum: [open, decided] } }]
-      responses: { "200": { content: { application/json: { schema: { type: object, properties: { items: { type: array, items: { $ref: "#/components/schemas/Approval" } } } } } } } }
+      responses:
+        "200": { content: { application/json: { schema: { type: object, properties: { items: { type: array, items: { $ref: "#/components/schemas/Approval" } } } } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "500": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
   /api/v1/approvals/{approval_id}:
-    get: { responses: { "200": { content: { application/json: { schema: { $ref: "#/components/schemas/Approval" } } } } } }
+    get:
+      responses:
+        "200": { content: { application/json: { schema: { $ref: "#/components/schemas/Approval" } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "500": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
   /api/v1/approvals/{approval_id}/vote:
     post:
       description: |
@@ -166,16 +336,39 @@ paths:
       requestBody: { content: { application/json: { schema: { type: object, additionalProperties: false, required: [vote, reason], properties: { vote: { enum: [approve, reject] }, reason: { $ref: "#/components/schemas/VoteReason" } } } } } }
       responses:
         "200": { content: { application/json: { schema: { $ref: "#/components/schemas/Approval" } } } }
-        "403": { description: "reason owner_cannot_review, publisher_cannot_review, operator_cannot_review or forbidden" }
-        "409": { description: "reason already_decided or invalidated" }
-        "410": { description: "reason approval_expired" }
-        "412": { description: "reason stale" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error", description: "reason owner_cannot_review, publisher_cannot_review, operator_cannot_review or forbidden" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error", description: "reason already_decided or invalidated" }
+        "410": { $ref: "#/components/responses/Error", description: "reason approval_expired" }
+        "412": { $ref: "#/components/responses/Error" }
+        "413": { $ref: "#/components/responses/Error" }
+        "415": { $ref: "#/components/responses/Error" }
+        "428": { $ref: "#/components/responses/Error" }
+        "500": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
   /api/v1/health:
     get:
       description: Analyst and operator.
-      responses: { "200": { content: { application/json: { schema: { $ref: "#/components/schemas/Health" } } } } }
+      responses:
+        "200": { content: { application/json: { schema: { $ref: "#/components/schemas/Health" } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "500": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
 components:
+  responses:
+    Error:
+      description: Refused or unavailable
+      content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
   schemas:
+    Error:
+      type: object
+      required: [reason]
+      properties:
+        reason: { type: string }
     Me:
       type: object
       properties:

@@ -24,6 +24,10 @@ type Options struct {
 	MaxConns                                          int32
 	// Timeout bounds lock and statement waits.
 	Timeout time.Duration
+	// Stall ends a session that is idle inside a transaction for this long.
+	// Its locks would otherwise last as long as the stalled process. Zero sets
+	// no limit.
+	Stall time.Duration
 }
 
 // DB is one role's connection pool, bound to a single tenant.
@@ -67,6 +71,9 @@ func poolConfig(o Options) (*pgxpool.Config, error) {
 	// Never inherit a weaker durability default for this role.
 	base.RuntimeParams["synchronous_commit"] = "on"
 	base.RuntimeParams["timezone"] = "UTC"
+	if o.Stall > 0 {
+		base.RuntimeParams["idle_in_transaction_session_timeout"] = strconv.FormatInt(o.Stall.Milliseconds(), 10)
+	}
 	cfg.ConnConfig = base
 	if o.MaxConns > 0 {
 		cfg.MaxConns = o.MaxConns
@@ -128,8 +135,10 @@ func (d *DB) tx(ctx context.Context, fn func(context.Context, pgx.Tx) error) err
 		return classify(err)
 	}
 	if err := tx.Commit(ctx); err != nil {
-		if _, ok := errors.AsType[*pgconn.PgError](err); ok || errors.Is(err, pgx.ErrTxCommitRollback) {
-			return unavailable(err) // The server confirmed the rollback.
+		// Only a plain error confirms the rollback. A server that ends the session
+		// may have committed before.
+		if pg, ok := errors.AsType[*pgconn.PgError](err); (ok && pg.SeverityUnlocalized == "ERROR") || errors.Is(err, pgx.ErrTxCommitRollback) {
+			return unavailable(err)
 		}
 		_ = conn.Conn().Close(context.WithoutCancel(ctx))
 		return fmt.Errorf("%w: %w", ports.ErrCommitUncertain, err)

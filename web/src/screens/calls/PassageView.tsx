@@ -126,7 +126,7 @@ function StationFacts({
           <p className="station-fact">Dispatch reserved</p>
           <p className="muted">
             {call.reason === 'dispatch_expired'
-              ? 'Aegis waited too long and did not send it.'
+              ? 'It came too late or was never confirmed, so Aegis sent nothing.'
               : 'Permission to send, not proof that it happened.'}
           </p>
         </>

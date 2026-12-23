@@ -332,8 +332,14 @@ func CallStatus(c model.Call) int {
 	switch c.State {
 	case model.StateDenied, model.StateRejected:
 		return http.StatusForbidden
-	case model.StateSucceeded, model.StateReconciled:
+	case model.StateSucceeded:
 		return http.StatusOK
+	case model.StateReconciled:
+		if c.Reason == model.ReasonEffectConfirmed {
+			return http.StatusOK
+		}
+		// Whoever repeats the write must not take it for done.
+		return http.StatusBadGateway
 	case model.StatePending, model.StateApproved:
 		return http.StatusAccepted
 	case model.StateExpired:

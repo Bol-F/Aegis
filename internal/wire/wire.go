@@ -45,10 +45,7 @@ func StorageFailed(ctx context.Context, metrics *telemetry.Metrics) {
 
 // Error is the common error body.
 type Error struct {
-	Reason   model.Reason `json:"reason"`
-	CallID   *uuid.UUID   `json:"call_id,omitempty"`
-	State    string       `json:"state,omitempty"`
-	Decision string       `json:"decision,omitempty"`
+	Reason model.Reason `json:"reason"`
 }
 
 // JSON writes v with a status. Responses are never cacheable.
