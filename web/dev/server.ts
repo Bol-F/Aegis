@@ -174,16 +174,7 @@ async function serve(
         throw new Refusal(400, 'invalid_request');
       }
       if (call.state !== 'unknown') throw new Refusal(409, 'not_unknown');
-      const at = iso(Date.now());
-      Object.assign(call, {
-        state: 'reconciled',
-        reason: effect,
-        reconciliation: { effect, receipt_ref: receipt, by: world.me.display_name, at },
-      });
-      world.recordCall(call.call_id, 'call.reconciled', {
-        actor: world.me.display_name,
-        actor_type: 'person',
-      });
+      world.reconcile(call, effect, receipt, world.me.display_name);
       return [200, world.callDetail(call)];
     }
     case 'GET agents':
@@ -263,6 +254,7 @@ async function serve(
           active_revision: world.active.revision,
           items: world.policies
             .map(({ etag: _etag, document: _document, labels: _labels, ...summary }) => summary)
+            .slice(-100)
             .reverse(),
         },
       ];
@@ -397,13 +389,22 @@ function control(world: World, path: string, body: Json, endSession: () => void)
       if (agent) world.touch(agent);
       return [204];
     }
+    case '/agent/status': {
+      const agent = world.agents.find((each) => each.name === body['name']);
+      if (!agent) throw new Refusal(404, 'not_found');
+      agent.status = body['status'] as AgentStatus;
+      world.touch(agent);
+      return [204];
+    }
     case '/agent/expire': {
       const agent = world.agents.find((each) => each.name === body['name']);
       for (const credential of agent?.credentials ?? []) credential.expires_at = String(body['at']);
       return [204];
     }
     case '/policy/publish':
-      world.addPolicy(world.active.document, 'other-operator', Date.now());
+      for (let left = Number(body['count'] ?? 1); left > 0; left -= 1) {
+        world.addPolicy(world.active.document, 'other-operator', Date.now());
+      }
       return [204];
     case '/policy/large':
       world.addManyRules(Number(body['rules']));
@@ -411,8 +412,18 @@ function control(world: World, path: string, body: Json, endSession: () => void)
     case '/call/settle': {
       const call = world.calls.get(idOf(`call:${String(body['name'])}`));
       if (!call) throw new Refusal(404, 'not_found');
-      Object.assign(call, { state: 'succeeded', reason: 'completed' });
+      Object.assign(call, {
+        state: 'succeeded',
+        reason: 'completed',
+        completed_at: iso(Date.now()),
+      });
       world.recordCall(call.call_id, 'call.succeeded');
+      return [204];
+    }
+    case '/call/reconcile': {
+      const call = world.calls.get(idOf(`call:${String(body['name'])}`));
+      if (!call) throw new Refusal(404, 'not_found');
+      world.reconcile(call, String(body['effect']), 'rcpt-of-another', 'other-operator');
       return [204];
     }
     case '/health': {

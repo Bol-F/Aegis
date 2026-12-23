@@ -442,6 +442,14 @@ components:
             verified: { type: boolean, description: "Covered by a verified independent checkpoint, and the stored event still carries its valid signature." }
     CallState:
       enum: [denied, dispatching, succeeded, failed, abandoned, unknown, pending, approved, rejected, expired, invalidated, reconciled]
+    CompletedAt:
+      description: |
+        When the call ended. null while it can still go on, while its effect is
+        unknown, and for a review that ran out before Aegis stored its end. For
+        a reconciled call it is the time of the settlement. The event
+        call.unknown says when the effect became unknown.
+      type: [string, "null"]
+      format: date-time
     CallPage:
       type: object
       properties:
@@ -454,7 +462,7 @@ components:
         call_id: { type: string }
         created_at: { type: string, format: date-time }
         dispatched_at: { type: [string, "null"], format: date-time, description: When Aegis stored the permit. null means that nothing was sent. }
-        completed_at: { type: [string, "null"], format: date-time }
+        completed_at: { $ref: "#/components/schemas/CompletedAt" }
         state: { $ref: "#/components/schemas/CallState" }
         reason: { type: string }
         decision: { enum: [deny, allow, require_approval] }
@@ -472,7 +480,7 @@ components:
         request_id: { type: string }
         credential_id: { type: string, format: uuid, description: The agent token or the OAuth client binding that made the call. }
         created_at: { type: string, format: date-time }
-        completed_at: { type: [string, "null"], format: date-time }
+        completed_at: { $ref: "#/components/schemas/CompletedAt" }
         state: { $ref: "#/components/schemas/CallState" }
         decision: { enum: [deny, allow, require_approval] }
         reason: { type: string }

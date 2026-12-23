@@ -269,14 +269,19 @@ describe('the mock records events as the server does', () => {
     expect([...kinds].sort()).toEqual(Object.keys(table).sort());
   });
 
+  const seconds = (one: string | null, other: string | undefined) =>
+    Math.abs(Date.parse(one ?? '') - Date.parse(other ?? '')) / 1000;
+
   /** What a stored call and its last event have in common. */
   function settled(call: CallDetail): string[] {
     const last: TimelineEvent | undefined = call.events.at(-1);
-    const open = ['pending', 'approved', 'dispatching'].includes(call.state);
+    // Nobody knows when an unknown effect ended. A settlement is an end.
+    const open = ['pending', 'approved', 'dispatching', 'unknown'].includes(call.state);
     return [
       ...(last?.state === call.state ? [] : [`${call.state} after ${String(last?.kind)}`]),
       ...(last?.reason === call.reason ? [] : [`${call.reason} after ${String(last?.reason)}`]),
       ...(open === (call.completed_at === null) ? [] : ['the end does not fit the state']),
+      ...(open || seconds(call.completed_at, last?.at) < 1 ? [] : ['it ended at another time']),
       ...(call.reconciliation && call.target_receipt_ref ? ['two receipts'] : []),
     ];
   }

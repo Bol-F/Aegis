@@ -727,9 +727,8 @@ export class World {
     const close = tool === 'incident.close';
     const agent = this.agents.find((each) => each.name === spec.agent);
     const last = spec.steps.at(-1)?.[1] ?? 0;
-    // An operator who settles a call later does not change when it ended.
-    const end = spec.steps.findLast(([kind]) => kind !== 'call.reconciled')?.[1] ?? 0;
-    const unfinished = ['pending', 'approved', 'dispatching'].includes(spec.state);
+    // Nobody knows when an unknown effect ended. An operator who settles it ends it.
+    const unfinished = ['pending', 'approved', 'dispatching', 'unknown'].includes(spec.state);
     const reserved = spec.steps.some(([kind]) => kind === 'call.permitted');
     const summary = {
       incident_id: spec.resource,
@@ -744,7 +743,7 @@ export class World {
       request_id: idOf(`request:${spec.name}`),
       credential_id: idOf(`credential:${spec.agent}`),
       created_at: iso(start),
-      completed_at: unfinished ? null : iso(start + end),
+      completed_at: unfinished ? null : iso(start + last),
       state: spec.state,
       decision: spec.decision,
       reason: spec.reason,
@@ -977,6 +976,18 @@ export class World {
       target_receipt_ref: 'rcpt-synthetic-9',
     });
     this.recordCall(call.call_id, 'call.succeeded');
+  }
+
+  /** An operator records what a receipt shows, and that ends the call. */
+  reconcile(call: StoredCall, effect: string, receipt: string, by: string): void {
+    const at = iso(Date.now());
+    Object.assign(call, {
+      state: 'reconciled',
+      reason: effect,
+      completed_at: at,
+      reconciliation: { effect, receipt_ref: receipt, by, at },
+    });
+    this.recordCall(call.call_id, 'call.reconciled', { actor: by, actor_type: 'person' });
   }
 
   /** Someone changed a stored event, so its signature is no longer valid. */

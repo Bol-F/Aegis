@@ -658,13 +658,22 @@ func TestLostWrite(t *testing.T) {
 		for _, bad := range []string{`{"effect":"done","receipt_ref":"r-12345"}`, `{"effect":"no_effect","receipt_ref":""}`, `{"effect":"no_effect","receipt_ref":"<b>x</b>"}`, `{"effect":"no_effect"}`} {
 			want(t, c.otto.do("POST", path, bad), 400, "invalid_request")
 		}
-		if r := c.otto.do("GET", "/api/v1/calls/"+p.call, ""); r.json["can_reconcile"] != true {
+		// Nobody knows yet when it ended, so the call has no end.
+		if r := c.otto.do("GET", "/api/v1/calls/"+p.call, ""); r.json["can_reconcile"] != true || r.json["completed_at"] != nil {
 			t.Errorf("detail %s", r.body)
 		}
 		r := c.otto.do("POST", path, body)
 		done, _ := r.json["reconciliation"].(map[string]any)
 		if r.status != 200 || r.json["state"] != "reconciled" || r.json["reason"] != "effect_confirmed" || done["receipt_ref"] != receipt.Ref || done["by"] != "Otto Operator" {
 			t.Fatalf("reconcile: %d %s", r.status, r.body)
+		}
+		// The end is the settlement, and not the moment when the effect became unknown.
+		for _, e := range r.json["events"].([]any) {
+			event := e.(map[string]any)
+			ended, _ := r.json["completed_at"].(string)
+			if event["kind"] == "call.unknown" && ended <= event["at"].(string) {
+				t.Errorf("completed at %q, unknown at %s", ended, event["at"])
+			}
 		}
 		want(t, c.otto.do("POST", path, body), 409, "not_unknown")
 		if got := c.history(p.call); !strings.HasSuffix(got, "call.permitted call.unknown call.reconciled") {
