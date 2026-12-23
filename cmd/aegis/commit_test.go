@@ -152,19 +152,83 @@ func withCutter(t *testing.T) (*reviewed, *cutter) {
 }
 
 // P1-OUT-01. A commit whose confirmation is lost is never reported as a
-// decision. The same key then returns the one stored result.
+// decision, and nothing is sent. Repeating the request then shows what was
+// stored, once.
 func TestInterruptedCommit(t *testing.T) {
-	var cut *cutter
-	l := newLab(t, behind(t, &cut))
-	key := header("Idempotency-Key", uuid.New().String())
-	done := cut.cut(lost)
-	want(t, l.call(closeBody, key), 503, "storage_unavailable")
-	finished(t, done)
-	r := l.call(closeBody, key)
-	want(t, r, 403, "close_forbidden")
-	if l.calls() != 1 || l.kinds("call.denied") != 1 {
-		t.Fatal("the interrupted commit was duplicated or lost")
+	// interrupt loses the confirmation of a request and checks that the target
+	// received nothing for it.
+	interrupt := func(c *reviewed, cut *cutter, ask func() reply) {
+		c.t.Helper()
+		before := c.tickets.Stats().Requests
+		done := cut.cut(lost)
+		want(c.t, ask(), 503, "storage_unavailable")
+		finished(c.t, done)
+		if n := c.tickets.Stats().Requests - before; n != 0 {
+			c.t.Fatalf("the target received %d requests", n)
+		}
 	}
+	t.Run("denial", func(t *testing.T) {
+		var cut *cutter
+		l := newLab(t, behind(t, &cut))
+		key := header("Idempotency-Key", uuid.New().String())
+		done := cut.cut(lost)
+		want(t, l.call(closeBody, key), 503, "storage_unavailable")
+		finished(t, done)
+		want(t, l.call(closeBody, key), 403, "close_forbidden")
+		if l.calls() != 1 || l.kinds("call.denied") != 1 {
+			t.Fatal("the interrupted commit was duplicated or lost")
+		}
+	})
+	t.Run("allowed read", func(t *testing.T) {
+		c, cut := withCutter(t)
+		key := header("Idempotency-Key", uuid.New().String())
+		interrupt(c, cut, func() reply { return c.call(getBody, key) })
+		want(t, c.call(getBody, key), 502, "dispatch_expired")
+		if n := c.tickets.Stats().Requests; n != 0 || c.kinds("call.permitted") != 1 || c.kinds("call.failed") != 1 {
+			t.Errorf("the target received %d requests", n)
+		}
+		want(t, c.call(getBody), 200, "completed")
+	})
+	t.Run("review request", func(t *testing.T) {
+		c, cut := withCutter(t)
+		p := pending{key: header("Idempotency-Key", uuid.New().String())}
+		interrupt(c, cut, func() reply { return c.call(closeBody, p.key) })
+		r := c.call(closeBody, p.key)
+		if r.status != 202 || r.json["state"] != "pending" || r.json["replayed"] != true || c.kinds("approval.requested") != 1 {
+			t.Fatalf("repeated: %d %s", r.status, r.body)
+		}
+		p.call, p.approval = r.json["call_id"].(string), r.json["approval_id"].(string)
+		c.approve(p)
+		want(t, c.resume(p, closeBody), 200, "completed")
+	})
+	t.Run("vote", func(t *testing.T) {
+		c, cut := withCutter(t)
+		p := c.ask(closeBody)
+		vote := func() reply { return c.rita.vote(p.approval, "1", "approve", "matches_ticket") }
+		interrupt(c, cut, vote)
+		want(t, vote(), 409, "already_decided")
+		if n := c.kinds("approval.granted"); n != 1 || c.tickets.Stats().Requests != 0 {
+			t.Errorf("%d votes", n)
+		}
+		want(t, c.resume(p, closeBody), 200, "completed")
+	})
+	t.Run("publication", func(t *testing.T) {
+		c, cut := withCutter(t)
+		published := c.kinds("policy.published")
+		tag := c.otto.do("GET", "/api/v1/policies/active", "").json["etag"].(string)
+		publish := func() reply {
+			return c.otto.do("POST", "/api/v1/policies", c.document(denyClose), header("If-Match", `"`+tag+`"`))
+		}
+		interrupt(c, cut, publish)
+		want(t, publish(), 412, "stale")
+		if n := c.kinds("policy.published") - published; n != 1 {
+			t.Errorf("%d publications", n)
+		}
+		want(t, c.call(getBody), 403, "no_grant")
+		if n := c.tickets.Stats().Requests; n != 0 {
+			t.Errorf("the target received %d requests", n)
+		}
+	})
 }
 
 // A reservation whose confirmation is lost was never sent. Aegis ends exactly
