@@ -107,6 +107,10 @@ function Start-Lab {
 
 function Show-Demo {
     Assert-Running
+    # An earlier run closed an incident. The service keeps its tickets in memory.
+    Write-Host 'Putting the synthetic tickets back as they were'
+    Invoke-Compose restart tickets
+    Invoke-Compose up --detach --wait --wait-timeout 60 --no-deps --no-recreate tickets
     Write-Host "`n1. triage-bot tries to close an incident. The policy denies it."
     Invoke-Agent triage --tool incident.close --incident INC-1042 --version 7
     Write-Host "`n2. triage-bot reads the incident. The policy allows it."

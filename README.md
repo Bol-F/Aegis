@@ -16,7 +16,7 @@ deploy/lab.ps1 up
 deploy/lab.ps1 demo
 ```
 
-The demo makes four calls: a denied close, an allowed read, a read by the official MCP client, and a close that waits for you. To decide it, open <http://127.0.0.1:8081/approvals> and sign in as **Lab Reviewer**. The ticket service at <http://127.0.0.1:8090> shows what really happened at the target.
+The demo first puts the synthetic tickets back, so you can repeat it. Then it makes four calls: a denied close, an allowed read, a read by the official MCP client, and a close that waits for you. To decide it, open <http://127.0.0.1:8081/approvals> and sign in as **Lab Reviewer**. The ticket service at <http://127.0.0.1:8090> shows what really happened at the target.
 
 | Command | What it does |
 |---|---|

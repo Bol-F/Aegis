@@ -59,7 +59,7 @@ P1 passes when every check passes. Threat IDs refer to the [threat model](THREAT
 | **Step 5** | | | |
 | P1-LIVE-01 | A live model produced the arguments and received the structured denial. | C1, C2 | **Open.** No model provider key was available. No fixture replaces it. |
 | P1-LIVE-02 | The demo agent makes at most one call, stops on malformed output and counts connection failures. | C7, G6 | Passed with a synthetic provider: `cmd/demoagent` tests |
-| P1-CI-01 | Dependencies and image sources are pinned and scanned. The demo runs from a clean checkout. | G8 | Passed on this computer: sources are pinned by digest or commit, and govulncheck, `pnpm audit`, Trivy and gitleaks found nothing. The lab job of the workflow ran from a clean clone on Linux. Open: the workflow has not run on GitHub yet |
+| P1-CI-01 | Dependencies and image sources are pinned and scanned. The demo runs from a clean checkout. | G8 | Passed on this computer: sources are pinned by digest or commit, and govulncheck, `pnpm audit`, Trivy and gitleaks found nothing. The demo ran from a clean clone on Windows and the lab job of the workflow from one on Linux. Open: the workflow has not run on GitHub yet |
 
 
 Offline tests run on every change and cannot close P1. To close it, run `cmd/demoagent` once with a provider key, as the [README](../README.md) describes, and record the model, the time and the call ID here.
