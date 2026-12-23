@@ -25,7 +25,7 @@ The Aegis source license is undecided. The console ships the notices of its pack
 
 Use the Go 1.27 standard library for strict JSON. [encoding/json/v2](https://pkg.go.dev/encoding/json/v2) rejects duplicate names and invalid UTF-8 by default. Rejecting unknown fields is an explicit option and nulls need their own check. [jsontext](https://pkg.go.dev/encoding/json/jsontext) lists RFC 8785 and provides a canonicalization method. Tests confirm it with the published RFC 8785 vectors. Evidence is signed with the standard library's [crypto/ed25519](https://pkg.go.dev/crypto/ed25519).
 
-Package versions are locked in `go.sum` and `web/pnpm-lock.yaml`, images by digest and CI actions by commit. CI records an SBOM of the image. Compatibility with a customer's issuer is untested. No alternative in this table was benchmarked. Only the Go MCP SDK is installed, as the client in tests and in the lab.
+Package versions are locked in `go.sum` and `web/pnpm-lock.yaml`, images by digest and CI actions by commit. CI records an SBOM of the image. Compatibility with a customer's issuer is untested. No alternative in this table was benchmarked. Only the Go MCP SDK is installed, as the client in tests and in the lab. The tests also use [jsonschema-go](https://github.com/google/jsonschema-go) (MIT) and [yaml v3](https://github.com/yaml/go-yaml) (MIT and Apache-2.0) to compare answers with `contracts/rest`. Neither is part of the image.
 
 ## Comparable systems
 

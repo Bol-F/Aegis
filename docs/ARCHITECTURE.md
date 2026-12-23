@@ -255,7 +255,7 @@ Evaluate in this order and stop at the first match. Every JSON error body has `r
 - A request holds a slot only after its body has arrived. A slow sender therefore holds nothing that others need. One agent can use at most half of the dispatch slots.
 - A disabled agent still holds a valid credential, so it gets 403. A revoked credential or an old epoch gets 401.
 - A `request.rejected` event stores a fixed `validation_code` in `safe_summary`: `malformed_json`, `duplicate_key`, `unknown_field`, `invalid_value`, `unknown_tool`, `unknown_integration`, `bad_retry_key`, `bad_approval_id` or the refusal reason from the table. Fields that failed validation are null. If this append fails, still return the rejection and count the lost event. A rejection grants nothing.
-- After a 503 or a lost connection, repeat the same body with the same key. The retry either returns the stored result or makes the first decision. The caller never infers a verdict from a 503.
+- After a 503 or a lost connection, repeat the same body with the same key and, if one was sent, the same approval ID. The retry either returns the stored result or makes the first decision. The caller never infers a verdict from a 503.
 
 ### Call states
 
@@ -389,13 +389,13 @@ An event signed by any other key, or naming a key that no valid transition annou
 
 ## Interfaces
 
-The machine-readable schemas in `contracts/rest` are authoritative for fields. This section explains the behavior. Use JSON, UUID identifiers, UTC RFC 3339 timestamps, fixed reason codes and opaque cursor pagination. Never include stack traces, unfiltered tool responses or credentials in errors.
+The machine-readable schemas in `contracts/rest` are authoritative for fields and status codes. The integration tests compare every answer with them, and `TestContracts` causes every declared one. This section explains the behavior. Use JSON, UUID identifiers, UTC RFC 3339 timestamps, fixed reason codes and opaque cursor pagination. Never include stack traces, unfiltered tool responses or credentials in errors.
 
 ### Agent listener
 
 - `POST /v1/calls` requires Bearer authentication and `Idempotency-Key`. A new completed result returns 200 with `call_id, decision, state, reason, policy_revision, result`. A pending review returns 202 as above with `decision=require_approval`. A resumed grant has `decision=allow`. A repeat of a completed call returns status and `replayed=true` without a stored tool body. Repeat an identical denial as 403. Fetch data afresh with a new key if authorized.
 - From P2, `GET /v1/calls/{id}` returns only the caller's safe status, reason, approval reference and expiry if present. No tool payload or reviewer identity. Unknown and inaccessible IDs both return 404. P1 clients resolve uncertainty by repeating the request with the same key. Only this agent may supply the optional approval header. A retry without it never initiates dispatch.
-- Use 400 for malformed input, 401 for invalid credentials, 403 for denied actions, 409 for mismatches, stale state or an unresolved write, 410 for expired review, 413 for size, 415 for a wrong media type, 429 for exhausted quota, 502 for a definite failure, also one that an operator confirmed, 503 for unavailable dependencies and 504 for a target timeout. Provide `reason` in error bodies and the server request ID in the `Aegis-Request-ID` header of every response. Include `call_id` once assigned. A transport error carries no inferred policy verdict. Check status after any uncertainty, using a same-key retry in P1.
+- Use 400 for malformed input, 401 for invalid credentials, 403 for denied actions, 409 for mismatches, stale state or an unresolved write, 410 for expired review, 413 for size, 415 for a wrong media type, 429 for exhausted quota, 502 for a definite failure, also one that an operator confirmed, 503 for unavailable dependencies and 504 for a target timeout. Provide `reason` in error bodies and the server request ID in the `Aegis-Request-ID` header of every response. Include `call_id` once assigned: a body with it is a call result, whatever the status, and a body without it is an error. A transport error carries no inferred policy verdict. Check status after any uncertainty, using a same-key retry in P1.
 - Keep caller keys unique for at least 30 days and require clients never to reuse a key for a new intent. Reject replays past the supported retry window of 24 hours with 409 `retry_window_elapsed` while the tombstone exists. Never evict unresolved calls. Target receipts must survive the reconciliation period.
 
 ### Management listener

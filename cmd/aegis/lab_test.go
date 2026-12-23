@@ -34,6 +34,8 @@ type lab struct {
 	config Config
 	app    *app
 	logs   *bytes.Buffer
+	// answers keeps every checked answer if it is set.
+	answers *[]answered
 }
 
 func newConfig(t *testing.T, db *pgtest.Database) Config {
@@ -137,9 +139,7 @@ func (l *lab) call(body string, change ...func(*http.Request)) reply {
 	rec := httptest.NewRecorder()
 	l.app.agent.ServeHTTP(rec, r)
 	out := read(rec)
-	if out.header.Get("Aegis-Request-ID") == "" {
-		l.t.Errorf("%d response has no request ID", out.status)
-	}
+	l.conforms(agentContract, r.Method, r.URL.Path, body, out)
 	return out
 }
 
@@ -168,7 +168,12 @@ func (l *lab) manage(method, path, body string, change ...func(*http.Request)) r
 	}
 	rec := httptest.NewRecorder()
 	l.app.management.ServeHTTP(rec, r)
-	return read(rec)
+	out := read(rec)
+	// Everything else on this listener is the console.
+	if strings.HasPrefix(path, "/api/") || strings.HasPrefix(path, "/auth/") {
+		l.conforms(manageContract, method, path, body, out)
+	}
+	return out
 }
 
 func (l *lab) signIn() *browser {
@@ -234,7 +239,9 @@ func (l *lab) status(id string, change ...func(*http.Request)) reply {
 	}
 	rec := httptest.NewRecorder()
 	l.app.agent.ServeHTTP(rec, r)
-	return read(rec)
+	out := read(rec)
+	l.conforms(agentContract, r.Method, r.URL.Path, "", out)
+	return out
 }
 
 // agentID returns the ID of one of this tenant's agents.

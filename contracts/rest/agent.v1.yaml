@@ -2,10 +2,27 @@ openapi: 3.1.0
 info:
   title: Aegis agent API
   version: "1"
-  description: >
-    Agents request typed operations here. Every response carries Aegis-Request-ID.
+  description: |
+    Agents request typed operations here. Every answer is JSON and carries
+    Aegis-Request-ID. Only a request that is not valid HTTP, for example because
+    its header is too large, gets a plain answer without them.
+
     Requests are strict. Clients must tolerate new response fields and treat an
-    unknown state as unavailable.
+    unknown state as unavailable. A path that is not listed here is 404
+    not_found, another method on /v1/calls is 405 method_not_allowed.
+
+    An answer with a call_id is a CallResult, whatever its status. The call is
+    recorded and this key never sends it a second time. Its state can still change
+    while it is pending, approved, dispatching or unknown. An answer without a
+    call_id is an Error. Which of them to repeat:
+    - No answer, 429, 500 or 503: repeat the same key, the same body and, if you
+      sent one, the same Aegis-Approval-ID. The answer is then the stored call or
+      the first decision. A 429 rate_limited carries Retry-After.
+    - 401: do the same with a valid token.
+    - 409 review_pending or write_unresolved: the same request may be repeated
+      later, when the open review or write has ended.
+    - Any other: do not repeat it unchanged.
+    Never take a new key for the same intent while its outcome is open.
 servers:
   - url: http://127.0.0.1:8080
 security:
@@ -31,21 +48,33 @@ paths:
           application/json:
             schema: { $ref: "#/components/schemas/CallRequest" }
       responses:
-        "200": { description: The operation completed, content: { application/json: { schema: { $ref: "#/components/schemas/CallResult" } } } }
-        "202": { description: Held for review or still in progress, content: { application/json: { schema: { $ref: "#/components/schemas/CallResult" } } } }
-        "400": { $ref: "#/components/responses/Error" }
-        "401": { $ref: "#/components/responses/Error" }
+        "200": { $ref: "#/components/responses/Call", description: The operation completed. }
+        "202": { $ref: "#/components/responses/Call", description: Held for review or still in progress. }
+        "400": { $ref: "#/components/responses/Error", description: "invalid_request or invalid_host." }
+        "401": { $ref: "#/components/responses/Error", description: unauthenticated. }
         "403":
-          description: Denied by policy or rejected by a reviewer, or Error with reason agent_inactive when a disabled agent repeats a key.
-          content: { application/json: { schema: { oneOf: [{ $ref: "#/components/schemas/CallResult" }, { $ref: "#/components/schemas/Error" }] } } }
-        "409": { $ref: "#/components/responses/Error" }
-        "410": { $ref: "#/components/responses/Error" }
-        "413": { $ref: "#/components/responses/Error" }
-        "415": { $ref: "#/components/responses/Error" }
-        "429": { $ref: "#/components/responses/Error" }
-        "502": { $ref: "#/components/responses/Error" }
-        "503": { $ref: "#/components/responses/Error" }
-        "504": { $ref: "#/components/responses/Error" }
+          description: Denied by policy or rejected by a reviewer. As an Error, agent_inactive when a disabled agent repeats a key.
+          content: { application/json: { schema: { $ref: "#/components/schemas/CallOrError" } } }
+        "409":
+          description: >
+            The target refused the version or the approval lost its validity. As an
+            Error, idempotency_mismatch, retry_window_elapsed, approval_mismatch,
+            review_pending or write_unresolved.
+          content: { application/json: { schema: { $ref: "#/components/schemas/CallOrError" } } }
+        "410": { $ref: "#/components/responses/Call", description: The review expired. }
+        "413": { $ref: "#/components/responses/Error", description: body_too_large. }
+        "415": { $ref: "#/components/responses/Error", description: unsupported_media_type. }
+        "429": { $ref: "#/components/responses/Error", description: "rate_limited with Retry-After, or too_many_pending." }
+        "500": { $ref: "#/components/responses/Error", description: internal. }
+        "502": { $ref: "#/components/responses/Call", description: "A definite failure. Also a write that did not happen, as an operator confirmed." }
+        "503":
+          description: >
+            Never a policy verdict. As a CallResult, the target was called and the
+            outcome could not be recorded yet. As an Error, overloaded,
+            storage_unavailable, policy_unavailable, dispatch_disabled,
+            dispatch_frozen or awaiting_checkpoint.
+          content: { application/json: { schema: { $ref: "#/components/schemas/CallOrError" } } }
+        "504": { $ref: "#/components/responses/Call", description: The target did not answer in time or the outcome of the write is unknown. Never a policy verdict. }
   /v1/calls/{call_id}:
     get:
       operationId: getCall
@@ -53,32 +82,37 @@ paths:
       parameters:
         - { name: call_id, in: path, required: true, schema: { type: string, format: uuid } }
       responses:
-        "200": { description: Current status, content: { application/json: { schema: { $ref: "#/components/schemas/CallResult" } } } }
-        "400": { $ref: "#/components/responses/Error" }
-        "401": { $ref: "#/components/responses/Error" }
-        "403": { $ref: "#/components/responses/Error" }
-        "404": { $ref: "#/components/responses/Error" }
-        "429": { $ref: "#/components/responses/Error" }
-        "503": { $ref: "#/components/responses/Error" }
+        "200": { $ref: "#/components/responses/Call", description: "The current state, whatever it is." }
+        "400": { $ref: "#/components/responses/Error", description: invalid_host. }
+        "401": { $ref: "#/components/responses/Error", description: unauthenticated. }
+        "403": { $ref: "#/components/responses/Error", description: agent_inactive. }
+        "404": { $ref: "#/components/responses/Error", description: not_found. }
+        "429": { $ref: "#/components/responses/Error", description: rate_limited with Retry-After. }
+        "500": { $ref: "#/components/responses/Error", description: internal. }
+        "503": { $ref: "#/components/responses/Error", description: overloaded or storage_unavailable. }
 components:
   securitySchemes:
     agentToken: { type: http, scheme: bearer }
   responses:
+    Call:
+      description: A recorded call.
+      content: { application/json: { schema: { $ref: "#/components/schemas/CallResult" } } }
     Error:
-      description: Refused or unavailable. A 503 or 504 is never a policy verdict. A 429 for the request quota carries Retry-After.
+      description: Refused or unavailable, without a call_id.
       content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
   schemas:
     CallRequest:
       type: object
+      description: The tool decides which arguments are valid.
       additionalProperties: false
       required: [integration_id, tool, arguments]
       properties:
         integration_id: { type: string, pattern: "^[a-z][a-z0-9-]{1,62}$" }
         tool: { type: string, enum: [incident.get, incident.close] }
-        arguments:
-          oneOf:
-            - { $ref: "#/components/schemas/IncidentGet" }
-            - { $ref: "#/components/schemas/IncidentClose" }
+        arguments: { type: object }
+      oneOf:
+        - properties: { tool: { const: incident.get }, arguments: { $ref: "#/components/schemas/IncidentGet" } }
+        - properties: { tool: { const: incident.close }, arguments: { $ref: "#/components/schemas/IncidentClose" } }
     IncidentGet:
       type: object
       additionalProperties: false
@@ -108,14 +142,23 @@ components:
         result:
           type: object
           description: Validated target fields. Present only on the first successful response.
+          properties:
+            incident_id: { type: string }
+            version: { type: integer }
+            status: { type: string }
         approval_id: { type: string, format: uuid }
         expires_at: { type: string, format: date-time }
         status_url: { type: string }
+      if: { properties: { state: { enum: [pending, approved] } } }
+      then: { required: [approval_id, expires_at, status_url] }
     Error:
       type: object
       required: [reason]
+      not: { required: [call_id] }
       properties:
         reason: { type: string }
-        call_id: { type: string, format: uuid }
-        state: { type: string }
-        decision: { type: string }
+    CallOrError:
+      description: A body with a call_id is a CallResult.
+      oneOf:
+        - { $ref: "#/components/schemas/CallResult" }
+        - { $ref: "#/components/schemas/Error" }
