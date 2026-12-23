@@ -302,6 +302,18 @@
   }
 }
 
+/* The queue and the menu stay on one line, also with a two-digit number. */
+@media (width < 24rem) {
+  .masthead {
+    column-gap: 0.4rem;
+  }
+
+  .open-reviews,
+  .menu-button {
+    padding-inline: 0.6rem;
+  }
+}
+
 /*
  * Stacks are flex columns. WebKit measures a grid inside a grid again for each
  * level, and six levels froze the page of a review.
@@ -1609,7 +1621,9 @@ html:has(.decision-bar) {
       'target owner';
   }
 
+  /* Equal columns, so that a long name in one row does not move its time. */
   .open-queue .queue tbody tr {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     padding-inline-start: var(--space-4);
     border-inline-start: 4px solid var(--ink);
   }

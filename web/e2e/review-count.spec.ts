@@ -106,3 +106,25 @@ test('moves an ended review out of the open ones at once', async ({ page }) => {
   });
   await expect(ended.getByRole('row', { name: row })).toHaveCount(1);
 });
+
+test('keeps the queue and the menu on one line of a narrow phone', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 780 });
+  await open(page, 'demo-reviewer', '/approvals');
+  for (let i = 0; i < 8; i++) await world(page, '/approval/request', { name: `late-${String(i)}` });
+  const queue = page.getByRole('banner').getByRole('link', { name: '12 open reviews' });
+  await expect(queue).toBeVisible({ timeout: 10_000 });
+  const menu = page.getByRole('button', { name: 'Menu' });
+  expect((await menu.boundingBox())?.y).toBe((await queue.boundingBox())?.y);
+});
+
+test('lines up the times in the queue whatever the names are', async ({ page }) => {
+  await open(page, 'demo-reviewer', '/approvals');
+  for (const width of [360, 768]) {
+    await page.setViewportSize({ width, height: 900 });
+    const starts = await page
+      .locator('.open-queue tbody .cell-expiry')
+      .evaluateAll((cells) => cells.map((cell) => Math.round(cell.getBoundingClientRect().left)));
+    expect(starts).toHaveLength(4);
+    expect(new Set(starts).size, `${String(width)} px`).toBe(1);
+  }
+});
