@@ -365,15 +365,44 @@ func TestRestoreUnderGateway(t *testing.T) {
 	w.verified(false)
 	before := w.tickets.Stats().Requests
 
-	w.pg("dropdb", "-U", "postgres", "--force", w.db.Name)
-	w.pg("createdb", "-U", "postgres", "-T", "template0", "-O", "aegis_owner", w.db.Name)
-	w.pg("pg_restore", "-U", "postgres", "-d", w.db.Name, file)
+	restored := w.db.Name + "_restored"
+	w.pg("createdb", "-U", "postgres", "-T", "template0", "-O", "aegis_owner", restored)
+	w.pg("pg_restore", "-U", "postgres", "-d", restored, file)
+	// Use both pools now. A pool checks a connection only after a second without
+	// use, so the quick swap leaves it with cut connections that it still trusts.
+	w.as("lab-operator")
+	want(t, w.call(getBody), 403, "agent_inactive")
+	w.pg("psql", "-U", "postgres", "-v", "ON_ERROR_STOP=1", "-c", "DROP DATABASE "+w.db.Name+" WITH (FORCE)", "-c", "ALTER DATABASE "+restored+" RENAME TO "+w.db.Name)
+	// Each cut connection may refuse one request as unavailable. More refusals or
+	// any other answer is a fault.
+	refused := 0
 	// Sign-ins write first, so the restored ledger grows past the old end.
-	for range 40 {
-		w.as("lab-operator")
+	for signedIn := 0; signedIn < 40; {
+		location, cookie := w.begin()
+		callback, err := w.issuer.SignIn(location, "lab-operator")
+		if err != nil {
+			t.Fatal(err)
+		}
+		switch to := w.finish(callback, cookie).header.Get("Location"); {
+		case to == "/":
+			signedIn++
+		case to == "/?signin_error=unavailable" && refused < manageConns:
+			refused++
+		default:
+			t.Fatalf("sign-in after %d good ones and %d refusals: %s", signedIn, refused, to)
+		}
 	}
-	want(t, w.call(getBody), 503, "awaiting_checkpoint")
-	want(t, w.resume(p, closeBody), 503, "awaiting_checkpoint")
+	cut := enforceConns
+	closed := func(ask func() reply) {
+		t.Helper()
+		r := ask()
+		for ; r.json["reason"] == "storage_unavailable" && cut > 0; cut-- {
+			r = ask()
+		}
+		want(t, r, 503, "awaiting_checkpoint")
+	}
+	closed(func() reply { return w.call(getBody) })
+	closed(func() reply { return w.resume(p, closeBody) })
 	w.start()
 	w.listen()
 	want(t, w.call(getBody), 503, "awaiting_checkpoint")
