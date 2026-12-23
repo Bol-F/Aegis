@@ -24,6 +24,10 @@ type Options struct {
 	MaxConns                                          int32
 	// Timeout bounds lock and statement waits.
 	Timeout time.Duration
+	// Stall ends a session that is idle inside a transaction for this long.
+	// Its locks would otherwise last as long as the stalled process. Zero sets
+	// no limit.
+	Stall time.Duration
 }
 
 // DB is one role's connection pool, bound to a single tenant.
@@ -67,6 +71,9 @@ func poolConfig(o Options) (*pgxpool.Config, error) {
 	// Never inherit a weaker durability default for this role.
 	base.RuntimeParams["synchronous_commit"] = "on"
 	base.RuntimeParams["timezone"] = "UTC"
+	if o.Stall > 0 {
+		base.RuntimeParams["idle_in_transaction_session_timeout"] = strconv.FormatInt(o.Stall.Milliseconds(), 10)
+	}
 	cfg.ConnConfig = base
 	if o.MaxConns > 0 {
 		cfg.MaxConns = o.MaxConns

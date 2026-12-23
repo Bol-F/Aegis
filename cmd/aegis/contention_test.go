@@ -11,6 +11,11 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/Bol-F/Aegis/internal/evidence"
+	"github.com/Bol-F/Aegis/internal/model"
+	"github.com/Bol-F/Aegis/internal/ports"
+	"github.com/Bol-F/Aegis/internal/postgres"
 )
 
 // A revocation, an offline change and a freeze get through although agents
@@ -251,4 +256,66 @@ func TestIdentityChangeDuringSignIn(t *testing.T) {
 			t.Errorf("answer %d %s, %d sessions", r.status, r.body, c.live("ana"))
 		}
 	})
+}
+
+// A process that stalls inside a transaction keeps its locks. The database
+// ends it after five seconds, so that decisions recover.
+func TestStalledTransaction(t *testing.T) {
+	type stall func(context.Context, ports.LedgerTx) error
+	for _, x := range []struct {
+		role, password string
+		run            func(*postgres.DB, *reviewed, stall) error
+	}{
+		{roleEnforce, fileEnforcePassword, func(db *postgres.DB, _ *reviewed, hold stall) error {
+			return postgres.EnforceStore{DB: db}.InTx(context.Background(), func(ctx context.Context, tx ports.EnforceTx) error { return hold(ctx, tx) })
+		}},
+		{roleManage, fileManagePassword, func(db *postgres.DB, _ *reviewed, hold stall) error {
+			return postgres.ManageStore{DB: db}.InSessionTx(context.Background(), func(ctx context.Context, tx ports.SessionTx) error { return hold(ctx, tx) })
+		}},
+		{roleOwner, fileOwnerPassword, func(db *postgres.DB, c *reviewed, hold stall) error {
+			key, err := c.config.key(fileBindingKey)
+			if err != nil {
+				return err
+			}
+			_, err = postgres.OwnerStore{DB: db}.Apply(context.Background(), postgres.Changes{BindingKeyID: evidence.KeyID(key), Identify: func(string, string) string { return "" },
+				People: []postgres.PersonState{{Slug: "zoe", DisplayName: "Zoe", Active: true}}},
+				func(ctx context.Context, tx ports.LedgerTx, _ model.Event) error { return hold(ctx, tx) })
+			return err
+		}},
+	} {
+		t.Run(x.role, func(t *testing.T) {
+			c := newReviewed(t)
+			db, err := c.config.open(t.Context(), x.role, x.password, 1, 3*time.Second)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(db.Close)
+			held, resumed, ended := make(chan struct{}), make(chan struct{}), make(chan error, 1)
+			release := sync.OnceFunc(func() { close(resumed) })
+			t.Cleanup(release)
+			go func() {
+				ended <- x.run(db, c, func(ctx context.Context, tx ports.LedgerTx) error {
+					_, err := tx.LockHead(ctx)
+					close(held)
+					<-resumed
+					return err
+				})
+			}()
+			<-held
+			begin := time.Now()
+			want(t, c.call(getBody), 503, "storage_unavailable")
+			r := c.call(getBody)
+			for ; r.status != 200 && time.Since(begin) < 10*time.Second; r = c.call(getBody) {
+				want(t, r, 503, "storage_unavailable")
+			}
+			if after := time.Since(begin); r.status != 200 || after > 8*time.Second {
+				t.Errorf("after %s: %d %s", after, r.status, r.body)
+			}
+			release()
+			if err := <-ended; err == nil {
+				t.Error("the stalled transaction was committed")
+			}
+			c.checkLedger()
+		})
+	}
 }

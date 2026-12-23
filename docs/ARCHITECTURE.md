@@ -298,7 +298,7 @@ The PostgreSQL image's initial superuser creates these roles and the database, t
 
 1. Use Read Committed. Set the tenant locally, then take the shared configuration lock before reading any configuration. Later statements then see every change committed before the lock. Do not use Repeatable Read here because its snapshot can predate the lock. A fair advisory lock comes before the row lock. Row locks alone let new readers pass a waiting writer, so steady traffic could delay a revocation or a freeze without end. A sign-in and a sign-out take the same lock, and a sign-in checks identity, status and roles under it.
 2. Claim the retry key with an insert that does nothing on conflict. A concurrent duplicate waits for the first transaction. If no row was inserted, read the committed row in a new statement and compare fingerprints. Do the same before refusing a review request, because the open review may belong to an equal request.
-3. Lock in the order configuration, call, approval, agent, session, audit head. Bound lock and statement waits inside the 100 ms deadline.
+3. Lock in the order configuration, call, approval, agent, session, audit head. Bound lock and statement waits inside the 100 ms deadline. PostgreSQL ends a serving or administration session that is idle inside a transaction for five seconds, so a stalled process does not keep its locks.
 4. Require `synchronous_commit` to be on. Only a plain error of the server confirms a rollback. Treat a fatal error, a cancellation or a lost connection during commit as uncertain and discard that connection. Never send for an uncertain reservation. End it as `failed` with `dispatch_expired`, matched by its dispatch time, as [ADR 0008](adr/0008-mvp-contracts.md) describes.
 5. Take the event time from the head lock routine. Order events by sequence, never by time.
 
@@ -599,4 +599,4 @@ All plugins are compiled, reviewed Go components. Stable `v1` interfaces and a f
 8. [Settled contracts of P2 to P4](adr/0008-mvp-contracts.md), accepted 23 December 2026
 9. [Verifier and dispatch gate](adr/0009-verifier-and-gate.md), accepted 23 December 2026
 10. [Upgrades and rollback](adr/0010-upgrades.md), accepted 23 December 2026
-11. [Sign-ins and changes of people](adr/0011-sign-in-and-stalls.md), accepted 23 December 2026
+11. [Sign-ins and stalled transactions](adr/0011-sign-in-and-stalls.md), accepted 23 December 2026
