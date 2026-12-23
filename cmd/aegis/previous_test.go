@@ -190,7 +190,7 @@ func TestPreviousRelease(t *testing.T) {
 		t.Errorf("the upgrade wrote revision %d", n)
 	}
 	want(t, c.call(getBody), 200, "completed")
-	p, q := c.ask(closeBody), c.ask(closing("INC-1043", 1))
+	p, q := c.ask(closeBody), c.ask(closing("INC-1043", 3))
 	c.approve(p)
 	c.approve(q)
 
@@ -205,9 +205,7 @@ func TestPreviousRelease(t *testing.T) {
 		t.Errorf("migrate again: %v %v", done, err)
 	}
 	c.start()
-	if r := c.resume(q, closing("INC-1043", 1)); r.json["decision"] == nil || r.json["reason"] == "approval_invalidated" {
-		t.Errorf("the second review: %d %s", r.status, r.body)
-	}
+	want(t, c.resume(q, closing("INC-1043", 3)), 200, "completed")
 	want(t, c.call(getBody), 200, "completed")
 	c.checkLedger()
 }

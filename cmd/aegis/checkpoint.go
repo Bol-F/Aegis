@@ -155,6 +155,16 @@ func (w *watch) step(ctx context.Context, clock func() time.Time) time.Duration 
 func (w *watch) piece(ctx context.Context) (evidence.Report, error) {
 	report := evidence.Report{Status: evidence.Incomplete}
 	page, _, err := w.fetch(ctx, w.whole.At())
+	if ctx.Err() != nil {
+		// The job ends. That says nothing about the ledger.
+		return report, ctx.Err()
+	}
+	if err != nil && !w.reachable(ctx) {
+		// Aegis is down, not this range. The certificate stays for the next start.
+		w.stuck = true
+		w.print(true, report, err)
+		return report, err
+	}
 	if err == nil {
 		report = w.whole.Next(bytes.NewReader(page))
 		switch {
@@ -180,6 +190,15 @@ func (w *watch) piece(ctx context.Context) (evidence.Report, error) {
 	}
 	w.print(true, report, err)
 	return report, err
+}
+
+// reachable tells whether the newer events can be read now.
+func (w *watch) reachable(ctx context.Context) bool {
+	head, err := loadHead(w.headPath)
+	if err == nil {
+		_, _, err = w.fetch(ctx, head)
+	}
+	return err == nil
 }
 
 // once is the job without repetition. The report comes first, then the check
@@ -321,6 +340,7 @@ func (v *verifier) run(ctx context.Context, full bool) (evidence.Report, error) 
 		walk = evidence.Resume(v.trusted, head)
 	}
 	target := int64(-1)
+	frozen := false // as far as the replaced walker knew
 	for {
 		page, end, err := v.fetch(ctx, walk.At())
 		if err != nil {
@@ -351,6 +371,7 @@ func (v *verifier) run(ctx context.Context, full bool) (evidence.Report, error) 
 			// Without a saved position the first pass only establishes one. The
 			// next, possibly empty range is then checked against it.
 			head = report.Last
+			frozen, _ = walk.Freeze()
 			walk = evidence.Resume(v.trusted, head)
 		case report.Status == evidence.Verified:
 			if open, _ := walk.Freeze(); open && !whole {
@@ -361,8 +382,10 @@ func (v *verifier) run(ctx context.Context, full bool) (evidence.Report, error) 
 			if err := saveHead(v.headPath, *report.Last); err != nil {
 				return report, err
 			}
-			if open, seen := walk.Freeze(); seen || whole {
+			if open, seen := walk.Freeze(); seen {
 				v.frozen = open
+			} else if whole {
+				v.frozen = frozen
 			}
 			certify := v.certify
 			if whole {

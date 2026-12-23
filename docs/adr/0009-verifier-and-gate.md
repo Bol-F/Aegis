@@ -9,14 +9,14 @@ Dispatch stays closed after a start until the independent verifier reports. A re
 ## Decision
 
 1. **First report.** With a saved position and a valid certificate, the verifier reads the events since that position and reports. Then it reads the whole ledger in ranges between the reports. A mismatch freezes dispatch as before.
-2. **Certificate.** The file `<head>.whole` says when the whole ledger was last confirmed, and names the saved position. It is valid for twice `--full-every`. It is removed on a mismatch, on a range that cannot be read and during a freeze. Without it the verifier reads everything before it reports.
+2. **Certificate.** The file `<head>.whole` says when the whole ledger was last confirmed, and names the saved position. It is valid for twice `--full-every`. It is removed on a mismatch, during a freeze, and on a range that cannot be read while the newer events can. A stopped job or an outage of Aegis leaves it alone. Without it the verifier reads everything before it reports.
 3. **Freeze.** Newer valid events never clear a mismatch. Only a check of the whole ledger does.
 4. **Gate.** Each decision reads the identity of the database: start time, database and event table. If it changes, the gate closes until a report that is newer than the change.
 5. **Votes.** A vote from before the gate closed is not used after it reopens. The call ends as `invalidated` with the cause `unconfirmed`, and the agent asks again. A restored copy cannot tell whether such a vote was used after the backup.
 
 ## Consequences
 
-**Old tampering is noticed later.** Before, a restarted verifier found it before dispatch opened. Now dispatch can be open while the check of the whole ledger runs. The time depends on the size of the ledger. Tampering after the saved position, a shorter ledger and a changed event at that position are still found before the first report.
+**Old tampering is noticed later.** Before, a restarted verifier found it before dispatch opened. Now dispatch can be open while the check of the whole ledger runs. The time depends on the size of the ledger. Tampering after the saved position, a shorter ledger and another event at that position are still found before the first report. A changed payload under an unchanged signature at or before that position is found by the check of the whole ledger.
 
 A restart of the gateway or of PostgreSQL ends approvals that were given and not used, and dispatch waits for the next report. Both apply only where checkpoints are required.
 

@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"io"
 	"net/http"
@@ -409,4 +410,67 @@ func TestVoteBeforeRestart(t *testing.T) {
 	w.approve(q)
 	want(t, w.resume(q, closeBody), 200, "completed")
 	w.checkLedger()
+}
+
+// A stop of the job, or an outage of Aegis, during the check of the whole
+// ledger says nothing about the ledger. The next start is as fast as before.
+func TestInterruptedCheck(t *testing.T) {
+	for name, outage := range map[string]bool{"the job is stopped": false, "Aegis is down": true} {
+		t.Run(name, func(t *testing.T) {
+			w := newWatched(t)
+			w.fill(1200)
+			w.verified(true)
+			from := w.count(`SELECT max(seq) FROM aegis.checkpoints`)
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			down := false
+			trace := w.traced(func(request string) int {
+				if request == "GET 0" {
+					down = outage
+					if !outage {
+						cancel()
+					}
+				}
+				if down {
+					return http.StatusServiceUnavailable
+				}
+				return 0
+			})
+			var lines []string
+			job := w.job(&lines)
+			for range 3 {
+				job.step(ctx, time.Now)
+			}
+			if !slices.Contains(*trace, "GET 0") || !w.certified() {
+				t.Fatalf("requests %v, job %v, certificate %v", *trace, lines, w.certified())
+			}
+			if n := strings.Count(strings.Join(*trace, ","), "POST verified"); n != 1 {
+				t.Errorf("%d reports while a range could not be read", n)
+			}
+			down, *trace = false, nil
+			if _, err := w.job(&lines).recent(t.Context(), time.Now()); err != nil || (*trace)[0] == "GET 0" {
+				t.Errorf("after the restart: %v %v, saved position near %d", *trace, err, from)
+			}
+		})
+	}
+}
+
+// A first run without a position also sees that dispatch is frozen.
+func TestFirstRunWhileFrozen(t *testing.T) {
+	w := newWatched(t)
+	w.verified(true)
+	repair := w.damage(3)
+	if report, _ := w.check(true); report.Status != evidence.Mismatch {
+		t.Fatalf("%+v", report)
+	}
+	repair()
+	if err := os.Remove(w.head); err != nil {
+		t.Fatal(err)
+	}
+	if report, err := w.verifier(true).run(t.Context(), false); err != nil || report.Status != evidence.Verified {
+		t.Fatalf("%+v %v", report, err)
+	}
+	if w.certified() {
+		t.Error("a certificate exists during a freeze")
+	}
 }
