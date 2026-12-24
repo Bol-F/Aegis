@@ -466,6 +466,8 @@ for (const colorScheme of ['light', 'dark'] as const) {
     }
 
     test('axe finds nothing on pages that load', async ({ page }) => {
+      // It opens every page, and axe needs a while for each.
+      test.slow();
       await open(page, 'demo-lead-hostile', '/events');
       await page.route(isData, () => undefined);
       for (const path of dataPages) {
@@ -478,6 +480,8 @@ for (const colorScheme of ['light', 'dark'] as const) {
     });
 
     test('axe finds nothing on pages that failed', async ({ page, expected }) => {
+      // It opens every page, and axe needs a while for each.
+      test.slow();
       expected.refusals(503);
       await open(page, 'demo-lead-hostile', '/events');
       await page.route(isData, (route) =>
@@ -517,6 +521,8 @@ for (const colorScheme of ['light', 'dark'] as const) {
     }
 
     test('axe finds nothing on pages that lost the connection', async ({ page, expected }) => {
+      // It opens every page, and axe needs a while for each.
+      test.slow();
       expected.lostRequests();
       await open(page, 'demo-lead-hostile', '/events');
       // All at once, because each page notices the loss only with its next request.
@@ -540,6 +546,8 @@ for (const colorScheme of ['light', 'dark'] as const) {
 }
 
 test('counts no timer of any page as a person', async ({ page }) => {
+  // It opens every page and then waits for the slowest timer.
+  test.slow();
   await open(page, 'demo-lead', '/events');
   await Promise.all(
     livePages.map(async (path) => {

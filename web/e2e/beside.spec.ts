@@ -204,7 +204,10 @@ test('says a new unknown effect wherever someone is', async ({ page }) => {
     const body = (await response.json()) as { items: unknown[] };
     await route.fulfill({ response, json: hidden ? { ...body, items: [] } : body });
   });
+  const answered = page.waitForResponse('**/api/v1/calls?state=unknown*');
   await open(page, 'demo-operator', '/policies');
+  // What the first answer brings is not new.
+  await answered;
   await expect(page.getByRole('link', { name: /^Events/ })).toHaveText('Events');
   const said = await listen(page);
   hidden = false;

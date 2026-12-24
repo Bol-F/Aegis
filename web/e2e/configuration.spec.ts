@@ -1058,7 +1058,10 @@ test('says a new unknown effect inside an open dialog too', async ({
     const body = (await response.json()) as { items: unknown[] };
     await route.fulfill({ response, json: hidden ? { ...body, items: [] } : body });
   });
+  const answered = page.waitForResponse('**/api/v1/calls?state=unknown*');
   await open(page, 'demo-operator', agent('triage-bot'));
+  // What the first answer brings is not new.
+  await answered;
   await expect(page.getByRole('link', { name: /^Events/ })).toHaveText('Events');
   await page.getByRole('button', { name: 'Disable agent' }).click();
   const spoken = page.getByRole('dialog').locator('[aria-live="polite"]').last();

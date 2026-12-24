@@ -94,6 +94,8 @@ test('says that nobody knows the number while Aegis does not answer', async ({ p
 test('does not keep an old none when the numbers cannot be read', async ({ page, expected }) => {
   expected.refusals(503);
   await open(page, 'demo-operator', '/events');
+  // Before the first answer it says "Events" too.
+  await expect(page.locator(events)).toHaveText('Events 1 unknown with an unknown effect');
   await world(page, '/call/settle', { name: 'unknown' });
   await expect(page.locator(events)).toHaveText('Events', { timeout: 15_000 });
   for (const source of ['calls?*', 'approvals?*']) {

@@ -1053,7 +1053,9 @@ for (const persona of ['demo-reviewer', 'demo-owner']) {
 test('counts for an owner who reviews only what the lists of this person show', async ({
   page,
 }) => {
+  const answered = page.waitForResponse('**/api/v1/calls?state=unknown*');
   await open(page, 'demo-owner', '/calls?state=unknown');
+  await answered;
   await expect(page.getByRole('link', { name: /^Events/ })).toHaveText('Events');
   await expect(page.getByRole('link', { name: /^Effect unknown/ })).toHaveText('Effect unknown');
   await expect(page.locator('.feed tbody [data-kind="call"]')).toHaveCount(0);
