@@ -16,23 +16,24 @@ function sameRule(a: PolicyRule, b: PolicyRule): boolean {
   return requestsOf(a) === requestsOf(b) && a.effect === b.effect && a.reason === b.reason;
 }
 
-/** What one rule holds against a request. An allow and a missing rule hold back nothing. */
+/** What one rule permits for these requests, or null if it says nothing about them. */
 function lets(rule: PolicyRule | null, requests: string): number | null {
   return rule !== null && requestsOf(rule) === requests ? reach[rule.effect] : null;
 }
 
 /**
- * Whether this change brought these requests to what the rules permit `now`. It took
- * away what held them back, or it is the new rule that decides.
+ * Whether this change brought these requests to what the rules permit now. It took
+ * away what held them back, or it is the new rule that `decides`.
  */
 function brings(
   before: PolicyRule | null,
   after: PolicyRule | null,
   requests: string,
-  now: number,
+  decides: PolicyRule | undefined,
 ): boolean {
   const [was, is] = [lets(before, requests), lets(after, requests)];
-  if (was === null) return is === now;
+  if (was === null) return after !== null && after === decides;
+  const now = reach[decides?.effect ?? 'deny'];
   return was < now && (is === null || is > was);
 }
 
@@ -50,8 +51,8 @@ export function compareRules(before: PolicyDocument, after: PolicyDocument): Rul
     [from, to].some((rule) => {
       if (rule === null) return false;
       const requests = requestsOf(rule);
-      const now = permits(has, requests);
-      return now > permits(had, requests) && brings(from, to, requests, now);
+      const more = permits(has, requests) > permits(had, requests);
+      return more && brings(from, to, requests, has.get(requests));
     });
   const changes: RuleChange[] = [];
   for (const rule of after.rules) {

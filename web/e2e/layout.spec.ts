@@ -6,9 +6,11 @@ import {
   expect,
   open,
   openFromList,
+  resize,
   review,
   test,
   world,
+  type Expected,
 } from './support.ts';
 
 // What stands where, at sizes between the usual ones and with the settings of a
@@ -448,7 +450,8 @@ for (const [width, height] of [
 }
 
 /** Where the wall begins, read from the picture, because no element is the wall. */
-async function wallAt(page: Page): Promise<number> {
+async function wallAt(page: Page, expected: Expected): Promise<number> {
+  expected.picture();
   const picture = (await page.screenshot()).toString('base64');
   return page.evaluate(async (data) => {
     const image = new Image();
@@ -475,7 +478,10 @@ async function wallAt(page: Page): Promise<number> {
   }, picture);
 }
 
-test('keeps the wall in one place on every page of rules and reviews', async ({ page }) => {
+test('keeps the wall in one place on every page of rules and reviews', async ({
+  page,
+  expected,
+}) => {
   await open(page, 'demo-lead', '/health');
   for (const width of [1920, 1440]) {
     await page.setViewportSize({ width, height: 900 });
@@ -492,10 +498,73 @@ test('keeps the wall in one place on every page of rules and reviews', async ({ 
       await page.goto(path);
       await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
       await expect(page.locator('.loading')).toHaveCount(0);
-      places.push(await wallAt(page));
+      places.push(await wallAt(page, expected));
     }
     expect(places[0]).toBeGreaterThan(width / 2);
     expect(new Set(places).size, `${String(width)}: ${places.join(', ')}`).toBe(1);
+  }
+});
+
+test('breaks no name of the demo in the middle, and draws no wall without a target', async ({
+  page,
+}) => {
+  await open(page, 'demo-lead', '/policies');
+  for (const path of ['/policies', '/policies/p4', '/integrations']) {
+    await page.goto(path);
+    const names = page.locator('.rules .cell-tool, .rule-names > *, .rule-changes .untrusted');
+    if (path !== '/integrations') await expect(names.first()).toBeVisible();
+    await expect(page.locator('.gates').first()).toBeVisible();
+    for (const width of [390, 700, 844, 900, 1000, 1100, 1280, 1440]) {
+      await resize(page, width, 800);
+      const broken = await names.evaluateAll((all) =>
+        all.flatMap((name) => {
+          const range = document.createRange();
+          range.selectNodeContents(name);
+          const lines = new Set([...range.getClientRects()].map((box) => Math.round(box.bottom)));
+          return lines.size > 1 ? [name.textContent] : [];
+        }),
+      );
+      expect(broken, `${path} at ${String(width)} px`).toEqual([]);
+      // Below the last fact, a narrow page would show a piece of the wall.
+      const stubs = await page.locator('.integration > .gate-page').evaluateAll((pages) =>
+        pages.map((each) => {
+          const facts = each.querySelector('.gate-facts');
+          const whole = facts?.getBoundingClientRect().width === each.getBoundingClientRect().width;
+          return whole
+            ? each.getBoundingClientRect().bottom - facts.getBoundingClientRect().bottom
+            : 0;
+        }),
+      );
+      expect(
+        stubs.filter((height) => height > 1),
+        `${path} at ${String(width)} px`,
+      ).toEqual([]);
+    }
+  }
+});
+
+test('says what a value is either above its column or beside it', async ({ page }) => {
+  await open(page, 'demo-lead', '/approvals');
+  for (const path of ['/approvals', '/agents', '/policies']) {
+    await page.goto(path);
+    await expect(page.locator('.narrow-only').first()).toBeAttached();
+    await expect(page.locator('.loading')).toHaveCount(0);
+    for (const width of [390, 700, 844, 880, 920, 960, 1024, 1280]) {
+      await resize(page, width, 800);
+      const wrong = await page.locator('.narrow-only').evaluateAll((words) =>
+        words.flatMap((word) => {
+          const cell = word.closest('td');
+          const title = word.closest('table')?.querySelectorAll('thead th')[cell?.cellIndex ?? -1];
+          // On a phone the whole head is clipped, and on a tablet each title.
+          const above = [title, title?.closest('thead')].every(
+            (part) => part && getComputedStyle(part).clipPath === 'none',
+          );
+          const beside = getComputedStyle(word).display !== 'none';
+          return above === beside ? [cell?.textContent] : [];
+        }),
+      );
+      expect(wrong, `${path} at ${String(width)} px`).toEqual([]);
+    }
   }
 });
 

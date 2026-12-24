@@ -402,6 +402,7 @@ for (const [persona, name, text] of [
 
 test('links a ticket safely, and only a web address', async ({ page }) => {
   await open(page, 'demo-reviewer-hostile', review('pending'));
+  await expect(page.getByText('Aegis checked the form of its values, not whether')).toBeVisible();
   const link = page.getByRole('link', { name: 'Open the ticket at its source' });
   await expect(link).toHaveAttribute('rel', 'noopener noreferrer');
   await expect(link).toHaveAttribute('href', /^https:/);
@@ -643,11 +644,17 @@ test('covers nothing that has the focus with the decision on a phone', async ({ 
           window.scrollTo(0, top);
         }, scrolled);
         await control.focus();
-        const [bottom, top] = await Promise.all([
-          control.evaluate((element) => element.getBoundingClientRect().bottom),
-          panel.evaluate((element) => element.getBoundingClientRect().top),
-        ]);
-        expect(bottom, `${what}, scrolled by ${String(scrolled)}`).toBeLessThanOrEqual(top);
+        // WebKit moves it into view a moment later.
+        const covered = async () => {
+          const [bottom, top] = await Promise.all([
+            control.evaluate((element) => element.getBoundingClientRect().bottom),
+            panel.evaluate((element) => element.getBoundingClientRect().top),
+          ]);
+          return bottom - top;
+        };
+        await expect
+          .poll(covered, { message: `${what}, scrolled by ${String(scrolled)}` })
+          .toBeLessThanOrEqual(0);
       }
     }
   };
@@ -941,10 +948,75 @@ test('tells a reviewer of an unknown effect where the band is out of view', asyn
   await expect(line).toBeInViewport({ ratio: 1 });
 });
 
+test('says of an unknown effect in every low window what lies below it', async ({ page }) => {
+  await open(page, 'demo-reviewer', '/approvals');
+  await expect(page.locator('.unknown-below')).toHaveCount(1);
+  // A phone on its side, a laptop at 200 percent, and windows of a tablet and a laptop.
+  for (const [width, height] of [
+    [844, 390],
+    [683, 325],
+    [768, 600],
+    [960, 540],
+    [1024, 600],
+    [1280, 500],
+    [1366, 420],
+  ] as const) {
+    await resize(page, width, height);
+    const seen = await page.evaluate(() =>
+      ['.unknown-below a', '.pin a'].some((name) => {
+        const box = document.querySelector(name)?.getBoundingClientRect();
+        return box !== undefined && box.height > 0 && box.bottom <= innerHeight;
+      }),
+    );
+    expect(seen, `${String(width)} by ${String(height)}`).toBe(true);
+  }
+});
+
+test('keeps the keyboard when what it says of an unknown effect goes away', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await open(page, 'demo-reviewer', '/approvals');
+  for (const name of ['third', 'fourth', 'fifth']) await world(page, '/approval/request', { name });
+  await page.goto('/approvals');
+  const line = page.locator('.unknown-below').getByRole('link');
+  await expect(line).toBeVisible();
+  await line.focus();
+  // The seventh request ends, and the band is in view again.
+  await world(page, '/approval/decide', { name: 'fifth', vote: 'reject' });
+  await expect(page.locator('.open-queue tbody tr')).toHaveCount(6, { timeout: 15_000 });
+  await expect(line).toBeFocused();
+  // An operator settles the call, so nothing is left to say.
+  await world(page, '/call/settle', { name: 'unknown' });
+  await expect(line).toHaveCount(0, { timeout: 15_000 });
+  await expect(page.getByRole('heading', { level: 1 })).toBeFocused();
+});
+
+test('keeps the keyboard when the open reviews can be read again', async ({ page, expected }) => {
+  expected.refusals(503);
+  await page.route('**/api/v1/approvals?state=open', (route) =>
+    route.fulfill({ status: 503, json: { reason: 'storage_unavailable' } }),
+  );
+  await open(page, 'demo-reviewer', '/approvals');
+  const band = page.locator('.pin');
+  await band.getByRole('link').focus();
+  await expect(band.getByRole('link')).toBeFocused();
+  await page.unroute('**/api/v1/approvals?state=open');
+  await expect(page.locator('.open-queue tbody tr').first()).toBeVisible({ timeout: 15_000 });
+  // The band now stands below the queue.
+  await expect(band).toBeVisible();
+  await expect(page.locator(':focus')).toHaveText('Reviews');
+});
+
+test('says of a review that nobody decided that it was not decided', async ({ page }) => {
+  await open(page, 'demo-reviewer', '/approvals');
+  const row = page.locator('.decided tbody tr', { hasText: 'INC-1981' });
+  await expect(row.locator('.cell-left')).toHaveText('Not decided');
+  await expect(row).toContainText('No longer valid');
+});
+
 test('covers no request with the head of the page and its line', async ({ page }) => {
   await open(page, 'demo-reviewer', '/approvals');
   await expect(page.locator('.unknown-below')).toHaveCount(1);
-  for (const width of [320, 350, 360, 390, 640]) {
+  for (const width of [320, 350, 360, 390, 640, 700, 844, 900, 1000]) {
     await resize(page, width, 640);
     const { head, room } = await page.evaluate(() => ({
       head: document.querySelector('.page-head')?.getBoundingClientRect().height ?? Infinity,
@@ -1035,6 +1107,7 @@ test('leads to each unknown effect also when the open reviews cannot be read', a
 test('does not say that it is too late while a vote is on its way', async ({ page }) => {
   const { promise: waits, resolve: answer } = Promise.withResolvers<undefined>();
   await open(page, 'demo-reviewer', review('pending'));
+  const said = await listen(page);
   await page.route('**/vote', async (route) => {
     const response = await route.fetch();
     await waits;
@@ -1052,6 +1125,9 @@ test('does not say that it is too late while a vote is on its way', async ({ pag
   await expect(dialog.locator('.time-left')).toContainText('00:00', { timeout: 10_000 });
   await expect(dialog).toContainText('Recording your vote');
   await expect(dialog.getByRole('alert')).toHaveCount(0);
+  // Neither the page behind it nor the voice of the dialog says so.
+  await expect(page.getByText('The time to decide is over', { exact: true })).toHaveCount(0);
+  expect((await said()).join(' ')).not.toContain('time to decide is over');
   answer(undefined);
   await expect(page.getByText('Your vote is recorded')).toBeVisible();
 });
@@ -1163,7 +1239,7 @@ test('says on an empty page too that the ended reviews are not current', async (
   await expect(page.getByText('Nothing is waiting for a decision')).toBeVisible();
 });
 
-test('keeps names and times apart in the lists on a phone', async ({ page }) => {
+test('keeps names and times apart in the lists at every width', async ({ page }) => {
   await open(page, 'demo-reviewer', '/approvals');
   await page.route('**/api/v1/approvals?*', async (route) => {
     const response = await route.fetch();
@@ -1175,8 +1251,8 @@ test('keeps names and times apart in the lists on a phone', async ({ page }) => 
   });
   await page.goto('/approvals');
   await expect(page.locator('.decided tbody tr').first()).toBeVisible();
-  for (const width of [320, 360, 390, 480, 768]) {
-    await page.setViewportSize({ width, height: 844 });
+  for (const width of [320, 360, 390, 480, 768, 844, 900, 960, 1024, 1160, 1280, 1920]) {
+    await resize(page, width, 844);
     const faults = await page.evaluate(() => {
       const boxes = (cell: Element | null) => {
         if (!cell) return [];
@@ -1200,15 +1276,18 @@ test('keeps names and times apart in the lists on a phone', async ({ page }) => 
           .filter((cell) => boxes(cell).some((box) => box.right > wall + 1))
           .map((cell) => `over the wall: ${cell.textContent}`);
         const names = boxes(row.querySelector('.cell-request'));
-        const covered = boxes(row.querySelector('.cell-left')).some((time) =>
-          names.some(
-            (name) =>
-              name.right > time.left + 1 &&
-              name.left < time.right - 1 &&
-              name.bottom > time.top + 1 &&
-              name.top < time.bottom - 1,
-          ),
-        );
+        const beside = ['.cell-left', '.cell-owner', '.cell-expiry'];
+        const covered = beside
+          .flatMap((name) => boxes(row.querySelector(name)))
+          .some((time) =>
+            names.some(
+              (name) =>
+                name.right > time.left + 1 &&
+                name.left < time.right - 1 &&
+                name.bottom > time.top + 1 &&
+                name.top < time.bottom - 1,
+            ),
+          );
         return covered ? [...over, `covered: ${row.textContent}`] : over;
       });
     });

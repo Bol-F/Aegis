@@ -21,7 +21,8 @@ export default defineConfig({
   projects: [
     { name: 'chromium', use: { ...devices['Desktop Chrome'], viewport } },
     { name: 'firefox', use: { ...devices['Desktop Firefox'], viewport } },
-    { name: 'webkit', use: { ...devices['Desktop Safari'], viewport } },
+    // WebKit needs more than 30 seconds for the tests that open each page and ask axe.
+    { name: 'webkit', timeout: 60_000, use: { ...devices['Desktop Safari'], viewport } },
   ],
   webServer: {
     command: 'node dev/serve-build.ts',

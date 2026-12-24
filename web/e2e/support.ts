@@ -6,21 +6,24 @@ export { expect, idOf };
 /** What Firefox calls a request that opening another page ended. */
 const FIREFOX_ABORTED = 'status=2152398850';
 
-interface Expected {
+export interface Expected {
   /** Chrome reports each refused request as an error. A test must name them. */
   refusals: (status: number) => void;
   lostRequests: () => void;
   /** React reports what an error boundary caught as a console error. */
   renderErrors: () => void;
+  /** The policy of the page refuses the style that WebKit adds for each picture. */
+  picture: () => void;
 }
 
 export const test = base.extend<{ expected: Expected }>({
   // Any script error, policy violation or unexpected refusal fails the test.
   expected: [
-    async ({ context }, use) => {
+    async ({ context, browserName }, use) => {
       const statuses = new Set<number>();
       let lost = false;
       let broken = false;
+      let pictures = 0;
       const problems: string[] = [];
       // The context hears every page, also one that a test opens itself.
       context.on('weberror', (error) => problems.push(`Script error: ${error.error().message}`));
@@ -40,6 +43,10 @@ export const test = base.extend<{ expected: Expected }>({
         if (text.includes('downloadable font') && text.includes(FIREFOX_ABORTED)) return;
         // Firefox does not say in the console which error it was.
         if (broken && /^(TypeError|JSHandle@object)/.test(text)) return;
+        if (pictures > 0 && text.startsWith('Refused to apply a stylesheet because its hash')) {
+          pictures -= 1;
+          return;
+        }
         problems.push(text);
       });
       await use({
@@ -51,6 +58,9 @@ export const test = base.extend<{ expected: Expected }>({
         },
         renderErrors: () => {
           broken = true;
+        },
+        picture: () => {
+          if (browserName === 'webkit') pictures += 1;
         },
       });
       expect(problems).toEqual([]);

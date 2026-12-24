@@ -489,7 +489,11 @@ main > .focus-region > table {
     scroll-padding-block-start: calc(var(--bar) + 2.75rem);
   }
 
-  /* The line about an unknown effect takes one or two more. */
+  /* The line about an unknown effect takes one more, and on a phone two. */
+  html:has(.page-head[data-fixed='true'] .unknown-below) {
+    scroll-padding-block-start: calc(var(--bar) + 3rem);
+  }
+
   @media (width < 42rem) {
     html:has(.page-head[data-fixed='true'] .unknown-below) {
       scroll-padding-block-start: calc(var(--bar) + 5.5rem);

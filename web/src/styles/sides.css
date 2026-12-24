@@ -308,8 +308,7 @@ main > .focus-region > .gate-view {
 }
 
 @container list (width < 72rem) {
-  .gate-view .sides,
-  .queue-view > .sides {
+  .gate-view .sides {
     --outside-width: 22cqi;
   }
 }
@@ -401,6 +400,10 @@ main > .focus-region > .gate-view {
   /* The facts need the whole width, and all of them are inside. */
   .gate-page {
     gap: 0;
+  }
+
+  .gate-view .integration > .gate-page {
+    padding-block-end: 0;
   }
 
   .gate-page > :is(.gate-more, .gate-facts) {

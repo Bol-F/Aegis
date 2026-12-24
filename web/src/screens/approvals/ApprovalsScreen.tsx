@@ -2,7 +2,7 @@ import { Fragment, useEffect, useId, useRef, useState, type ReactNode } from 're
 import { flushSync } from 'react-dom';
 import type { Approval, Me } from '../../api/types.ts';
 import { Button } from '../../components/Button.tsx';
-import { useListFocus } from '../../components/focus.ts';
+import { useLeavingFocus, useListFocus } from '../../components/focus.ts';
 import { Icon } from '../../components/Icon.tsx';
 import type { IconName } from '../../components/icons.ts';
 import { AskedTo } from '../../components/Journey.tsx';
@@ -89,7 +89,10 @@ export function ApprovalsScreen() {
   const lost = decided.filter(
     ({ call_state: state, call_reason: reason }) => outcomeLabel(state, reason).form === 'unknown',
   );
-  const unknown = <ApprovedAndUnknown approvals={lost} listed={open.data !== undefined} />;
+  const unknown =
+    lost.length > 0 ? (
+      <ApprovedAndUnknown approvals={lost} listed={open.data !== undefined} />
+    ) : null;
 
   return (
     <Page
@@ -102,7 +105,7 @@ export function ApprovalsScreen() {
               ? 'Requests that wait for a person. The one that expires first is on top.'
               : 'Requests that wait for a reviewer. You can read them but not decide them.'}
           </p>
-          <UnknownBelow approvals={lost} />
+          {lost.length > 0 ? <UnknownBelow approvals={lost} /> : null}
         </>
       }
     >
@@ -153,10 +156,12 @@ function placeOf(approval: Approval, me: Me): string {
 /** The band about it can be a screen below, on a phone or under a long queue. */
 function UnknownBelow({ approvals }: { approvals: Approval[] }) {
   const me = useMe();
+  const region = useLeavingFocus<HTMLParagraphElement>();
+  const place = useListFocus();
   const [first] = approvals;
   if (!first) return null;
   return (
-    <p className="unknown-of unknown-below">
+    <p className="unknown-of unknown-below" ref={region} {...place}>
       <OutcomeGlyph form="unknown" />
       {approvals.length === 1 ? (
         <Link to={placeOf(first, me)}>1 approved change has an unknown effect</Link>
@@ -176,12 +181,14 @@ interface ApprovedAndUnknownProps {
 /** An approval that went on to an unknown effect. Whoever approved it hears of it here. */
 function ApprovedAndUnknown({ approvals, listed }: ApprovedAndUnknownProps) {
   const me = useMe();
+  const region = useLeavingFocus<HTMLDivElement>();
+  const place = useListFocus();
   const [first] = approvals;
   if (!first) return null;
   const settles = me.roles.includes('operator');
   const verb = toolWords(first.tool)?.verb;
   return (
-    <div className="pin">
+    <div className="pin" ref={region} {...place}>
       <OutcomeGlyph form="unknown" />
       {approvals.length === 1 ? (
         <p>
@@ -495,7 +502,7 @@ function DecidedTable({ approvals }: { approvals: Approval[] }) {
               >
                 <td role="cell" className="cell-left">
                   {decidedAt === null ? (
-                    <span className="note">Not recorded</span>
+                    <span className="note">Not decided</span>
                   ) : (
                     <RowTime value={decidedAt} today={today} />
                   )}

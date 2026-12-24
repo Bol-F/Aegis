@@ -93,11 +93,11 @@
   }
 
   .gates.rules .cell-first {
-    inline-size: clamp(9rem, 15cqi, 20rem);
+    inline-size: clamp(7.75rem, 15cqi, 20rem);
   }
 
   .gates.rules .cell-tool {
-    inline-size: clamp(8rem, 11cqi, 14rem);
+    inline-size: clamp(9.5rem, 11cqi, 14rem);
   }
 
   .gates.rules .cell-gate {
@@ -329,7 +329,7 @@
 
 .rule-changes li {
   display: grid;
-  grid-template-columns: 17rem minmax(0, 1fr) 6rem;
+  grid-template-columns: clamp(11rem, 22vw, 17rem) minmax(0, 1fr) 6rem;
   gap: var(--space-2) var(--space-5);
   padding-block: var(--space-3);
   border-block-start: 1px solid var(--line);
@@ -500,7 +500,22 @@
   }
 
   .health > .crossing > p:nth-of-type(2) {
+    padding-inline-end: var(--space-5);
     margin-inline-start: calc(50% + (var(--space-7) - var(--gutter)) / 2);
+  }
+}
+
+@media (width < 70rem) {
+  .health > .crossing {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: start;
+    gap: var(--space-4) var(--space-7);
+  }
+
+  .health > .crossing > p:nth-of-type(-n + 2) {
+    grid-area: auto;
+    text-align: start;
   }
 }
 
@@ -541,6 +556,7 @@
 }
 
 @media (width < 56.25rem) {
+  .health > .crossing,
   .health-inside {
     grid-template-columns: minmax(0, 1fr);
   }

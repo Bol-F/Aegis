@@ -250,7 +250,8 @@ function ReviewFacts({ approval }: { approval: Approval }) {
       >
         <p className="muted review-source">
           {ticket === null ? '' : 'Why the agent asks stands only in the ticket. '}
-          The agent named these values. Aegis checked their form, not whether they fit the ticket.
+          The agent named this change. Aegis checked the form of its values, not whether they fit
+          the ticket.
         </p>
         <Facts>
           <Fact label="Change">
@@ -557,7 +558,8 @@ function VotePanel({ approval, state, dispatch, onRecord, onExpire }: VotePanelP
           <Decided approval={approval} headingRef={ending} />
         </>
       )}
-      {expiredHere && state.step !== 'resolving' ? (
+      {/* A vote that is on its way can still have arrived in time. */}
+      {expiredHere && state.step !== 'resolving' && state.step !== 'sending' ? (
         <TimeIsOver asking={state.step === 'confirming'} />
       ) : null}
       {approval.state === 'pending' && !approval.can_vote ? (

@@ -469,10 +469,15 @@ main > .queue-view {
   display: flex;
 }
 
-@media (width < 42rem) {
+@media (width < 64rem), (height < 40rem) {
   .unknown-of.unknown-below {
     display: flex;
   }
+}
+
+/* A row that ends can hide it again, but not under the hands of a keyboard. */
+.unknown-of.unknown-below:focus-within {
+  display: flex;
 }
 
 /* It is about the target too, so it lies across both sides. */
@@ -603,6 +608,12 @@ main > .queue-view {
   font-size: var(--size-dense);
 }
 
+@container list (width < 72rem) {
+  .queue-view > .sides {
+    --outside-width: 22cqi;
+  }
+}
+
 @container list (width < 78rem) {
   .feed.queue .cell-left {
     inline-size: 7.5rem;
@@ -627,10 +638,6 @@ main > .queue-view {
 
 /* The request needs its room more than the line to the wall does. */
 @container list (52rem <= width < 67rem) {
-  .feed.queue .cell-left {
-    inline-size: 6.5rem;
-  }
-
   .feed.queue .cell-owner {
     inline-size: 7.5rem;
   }

@@ -253,7 +253,8 @@ function openOutcomes({ unknown, dispatching }: Health['calls']): [title: string
 /** The counter never goes back, and starts at zero again with Aegis. */
 function unknownSinceStart({ counters, calls }: Health, current: boolean): string {
   const count = counters['outcome_unknown'] ?? 0;
-  if (count === 0) return 'No call got an unknown effect.';
+  if (count === 0)
+    return `Aegis counted no new unknown effect${current ? '' : ' when last checked'}.`;
   const affected = count === 1 ? '1 call' : `${String(count)} calls`;
   // An open one can be older than the start, so nothing is subtracted.
   const open = calls.unknown === 0 ? 'None is open' : `${String(calls.unknown)} not settled`;
@@ -340,8 +341,11 @@ function Latency({ latency }: { latency: Health['latency_ms'] }) {
     <>
       <table className="grid latency" role="table">
         <caption>
-          Milliseconds, over {latency.samples > NEWEST ? `the newest ${String(NEWEST)} of ` : ''}
-          {latency.samples} {latency.samples === 1 ? 'call' : 'calls'} since Aegis started
+          Milliseconds, over {latency.samples} {latency.samples === 1 ? 'call' : 'calls'} since
+          Aegis started
+          {latency.samples > NEWEST
+            ? `. Each line covers its newest ${String(NEWEST)} at most`
+            : ''}
         </caption>
         <thead role="rowgroup">
           <tr role="row">

@@ -1123,6 +1123,22 @@ test('does not say that nothing is open now when Aegis stopped answering', async
   await expect(beyond).not.toContainText('open now');
 });
 
+test('says of no unknown effect only what Aegis counted, and when', async ({ page, expected }) => {
+  expected.lostRequests();
+  await changeHealth(page, (health) => {
+    health.calls.unknown = 0;
+    health.counters['outcome_unknown'] = 0;
+  });
+  await open(page, 'demo-operator', '/health');
+  const count = page.locator('.beyond').getByText('Aegis counted no new unknown effect');
+  await expect(count).toHaveText('Aegis counted no new unknown effect.');
+  await page.unroute('**/api/v1/health');
+  await page.route('**/api/v1/health', (route) => route.abort());
+  await expect(count).toHaveText('Aegis counted no new unknown effect when last checked.', {
+    timeout: 15_000,
+  });
+});
+
 test('says how many calls the times come from, and that no target was asked', async ({ page }) => {
   await changeHealth(page, (health) => {
     health.latency_ms.samples = 50_000;
@@ -1131,7 +1147,7 @@ test('says how many calls the times come from, and that no target was asked', as
   await open(page, 'demo-operator', '/health');
   const times = page.locator('.latency');
   await expect(times.locator('caption')).toHaveText(
-    'Milliseconds, over the newest 2048 of 50000 calls since Aegis started',
+    'Milliseconds, over 50000 calls since Aegis started. Each line covers its newest 2048 at most',
   );
   const target = times.getByRole('row', { name: /^Waiting for the target/ });
   await expect(target).toContainText('No call yet');

@@ -72,6 +72,35 @@ describe('compareRules on what a rule held back', () => {
       ['a-deny', true],
       ['b-review', false],
     ]);
+    // The first of two equal rules decides, so the new one changes nothing.
+    const later = { ...rule, id: 'z-new' };
+    expect(grants(policy(rule, deny), policy(rule, later))).toEqual([
+      ['a-deny', true],
+      ['z-new', false],
+    ]);
+  });
+
+  it('names a grant exactly when more is permitted, for every pair of small policies', () => {
+    const effects = [null, 'deny', 'require_approval', 'allow'] as const;
+    const all = effects.flatMap((a) => effects.flatMap((b) => effects.map((c) => [a, b, c])));
+    const policies = all.map((three) => ({
+      permits: three.includes('deny') ? 0 : three.includes('require_approval') ? 1 : 2,
+      any: three.some(Boolean),
+      document: policy(
+        ...three.flatMap((effect, index) =>
+          effect ? [{ ...rule, id: `rule-${String(index)}`, effect }] : [],
+        ),
+      ),
+    }));
+    const wrong = policies.flatMap((from) =>
+      policies.filter((to) => {
+        const more = (to.any ? to.permits : 0) > (from.any ? from.permits : 0);
+        const named = grants(from.document, to.document).filter(([, grant]) => grant).length;
+        return more ? named === 0 : named > 0;
+      }),
+    );
+    expect(policies).toHaveLength(64);
+    expect(wrong).toEqual([]);
   });
 
   it('does not blame a change that only came along', () => {
