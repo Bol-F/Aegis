@@ -39,4 +39,14 @@ describe('color', () => {
     }
     expect(raw).toEqual([]);
   });
+
+  it('uses no name that nothing defines', async () => {
+    const files = (await readdir(folder)).filter((name) => name.endsWith('.css'));
+    const all = await Promise.all(files.map((name) => readFile(new URL(name, folder), 'utf8')));
+    const css = all.join('\n').replace(/\/\*[^]*?\*\//g, '');
+    const defined = new Set([...css.matchAll(/(--[\w-]+)\s*:/g)].map(([, name]) => name));
+    const used = [...css.matchAll(/var\(\s*(--[\w-]+)\s*\)/g)].map(([, name]) => name);
+    expect(used.length).toBeGreaterThan(100);
+    expect(used.filter((name) => !defined.has(name))).toEqual([]);
+  });
 });

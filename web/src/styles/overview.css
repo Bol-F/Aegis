@@ -200,19 +200,27 @@
 /* What needs nobody */
 
 .all-clear ul {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--space-2) var(--space-6);
+}
+
+@media (width >= 80rem) {
+  .all-clear ul {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
 }
 
 .all-clear li {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 0.4375rem;
   color: var(--ink-soft);
 }
 
 .all-clear .icon {
+  flex: none;
+  margin-block-start: 0.1rem;
   color: var(--ink-quiet);
   font-size: var(--icon);
 }
@@ -241,14 +249,6 @@
   gap: var(--space-3) var(--space-6);
 }
 
-.all-clear[data-alone='true'] li {
-  align-items: flex-start;
-}
-
-.all-clear[data-alone='true'] .icon {
-  margin-block-start: 0.1rem;
-}
-
 .all-clear[data-alone='true'] a {
   display: block;
 }
@@ -273,15 +273,24 @@ main > .latest {
 
 .latest .section-head {
   justify-content: flex-start;
-  min-block-size: 2.25rem;
+  /* As high as its button, so that no row moves when that appears. */
+  min-block-size: var(--target);
 }
 
 .latest .more {
   margin-inline-start: auto;
 }
 
-.latest .feed thead th {
-  position: static;
+@container list (width >= 52rem) {
+  .latest .feed thead th {
+    position: static;
+  }
+}
+
+@container list (width < 52rem) {
+  .latest .feed thead {
+    position: static;
+  }
 }
 
 /* The way to the first call. Each step leads to the next one. */
@@ -434,15 +443,7 @@ main > .latest {
   }
 
   .all-clear ul {
-    display: grid;
-  }
-
-  .all-clear li {
-    align-items: flex-start;
-  }
-
-  .all-clear .icon {
-    margin-block-start: 0.15rem;
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 

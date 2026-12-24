@@ -270,7 +270,7 @@
 }
 
 .sides > *,
-.sides > div > * {
+.sides > div:where(:not(.notice)) > * {
   margin-inline: var(--gutter);
 }
 

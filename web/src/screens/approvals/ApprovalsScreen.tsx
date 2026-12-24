@@ -10,8 +10,9 @@ import { OutcomeGlyph } from '../../components/Outcome.tsx';
 import { Page, PageState, Section } from '../../components/Page.tsx';
 import { Text } from '../../components/Text.tsx';
 import { ClockTime, RowTime } from '../../components/Time.tsx';
-import { useServerNow } from '../../connection.ts';
+import { useNow, useServerNow } from '../../connection.ts';
 import { approvalStateText, cannotVoteText, outcomeLabel, toolWords } from '../../labels.ts';
+import { isLate } from '../../late.ts';
 import { useResource, type ResourceState } from '../../resource.ts';
 import { isCut, OPEN_LIMIT } from '../../reviewCount.ts';
 import { useOpenReviews } from '../../ReviewWatch.tsx';
@@ -98,31 +99,14 @@ export function ApprovalsScreen() {
       }
     >
       <StaleNotice of={open} what="The list of open reviews" />
-      {open.data && waiting.length === 0 && decided.length === 0 && !ended.error ? (
-        <PageState>
-          <NothingWaits cut={isCut(open.data)} />
-        </PageState>
-      ) : open.data ? (
-        <div className="queue-view">
-          <div className="sides">
-            <OpenQueue waiting={waiting} cut={isCut(open.data)} />
-            <StaleNotice of={ended} what="The list of ended reviews" />
-            {decided.length > 0 || (ended.error && !ended.data) ? (
-              <Section title="Decided and ended reviews">
-                {ended.error && !ended.data ? (
-                  <LoadError error={ended.error} onRetry={() => void ended.refresh()} />
-                ) : null}
-                {decided.length > 0 ? <DecidedTable approvals={decided} /> : null}
-                {(ended.data?.length ?? 0) >= ENDED_LIMIT ? (
-                  <p className="muted">
-                    Aegis lists the {ENDED_LIMIT} newest ended reviews here. There may be older
-                    ones.
-                  </p>
-                ) : null}
-              </Section>
-            ) : null}
-          </div>
-        </div>
+      {open.data ? (
+        <ReviewLists
+          waiting={waiting}
+          cut={isCut(open.data)}
+          decided={decided}
+          ended={ended}
+          onRetry={() => void ended.refresh()}
+        />
       ) : open.error ? (
         <PageState>
           <LoadError error={open.error} onRetry={() => void open.refresh()} />
@@ -151,18 +135,28 @@ function RequestLink({ approval }: { approval: Approval }) {
   );
 }
 
-function OpenQueue({
-  waiting,
-  cut,
-}: {
+interface ReviewListsProps {
   waiting: Approval[];
   /** The server may have more open reviews than it lists. */
   cut: boolean;
-}) {
+  decided: Approval[];
+  ended: ResourceState<Approval[]>;
+  onRetry: () => void;
+}
+
+/**
+ * The queue and what became of earlier requests. An empty page looks different, but
+ * it is the same elements. Otherwise a row in use would go away without a word.
+ */
+function ReviewLists({ waiting, cut, decided, ended, onRetry }: ReviewListsProps) {
   const { rows, fresh, use, release } = useSteadyRows(waiting);
   const place = useListFocus();
   const reviewer = useMe().roles.includes('reviewer');
   const queue = useRef<HTMLDivElement>(null);
+  const late = isLate(ended, useNow());
+  const unread = Boolean(ended.error) && !ended.data;
+  const empty = rows.length === 0 && fresh.length === 0;
+  const calm = empty && decided.length === 0 && !ended.error && !late;
 
   function show() {
     const first = fresh[0]?.id;
@@ -173,25 +167,50 @@ function OpenQueue({
       ?.focus();
   }
 
-  if (rows.length === 0 && fresh.length === 0) {
-    return <NothingWaits cut={cut} />;
-  }
   return (
-    <div className="open-queue" ref={queue} {...place}>
-      <div className="queue-bar">
-        <p>
-          {cut
-            ? `At least ${String(waiting.length)} open. Aegis lists the ones that expire first.`
-            : `${String(waiting.length)} open`}
-        </p>
-        {fresh.length > 0 ? (
-          <Button tone="primary" onClick={show}>
-            Show {fresh.length} new {fresh.length === 1 ? 'request' : 'requests'}
-          </Button>
+    <div className={calm ? 'page-state' : 'queue-view'}>
+      <div className="sides">
+        <div className="open-queue" ref={queue} {...place}>
+          {empty ? (
+            <NothingWaits cut={cut} />
+          ) : (
+            <>
+              <div className="queue-bar">
+                <p>
+                  {cut
+                    ? `At least ${String(waiting.length)} open. Aegis lists the ones that expire first.`
+                    : `${String(waiting.length)} open`}
+                </p>
+                {fresh.length > 0 ? (
+                  <Button tone="primary" onClick={show}>
+                    Show {fresh.length} new {fresh.length === 1 ? 'request' : 'requests'}
+                  </Button>
+                ) : null}
+              </div>
+              <div
+                onPointerMove={use}
+                onPointerDown={use}
+                onTouchMove={use}
+                onFocus={use}
+                onKeyDown={use}
+              >
+                <OpenTable rows={rows} reviewer={reviewer} />
+              </div>
+            </>
+          )}
+        </div>
+        <StaleNotice of={ended} what="The list of ended reviews" />
+        {decided.length > 0 || unread ? (
+          <Section title="Decided and ended reviews">
+            {unread ? <LoadError error={ended.error} onRetry={onRetry} /> : null}
+            {decided.length > 0 ? <DecidedTable approvals={decided} /> : null}
+            {(ended.data?.length ?? 0) >= ENDED_LIMIT ? (
+              <p className="muted">
+                Aegis lists the {ENDED_LIMIT} newest ended reviews here. There may be older ones.
+              </p>
+            ) : null}
+          </Section>
         ) : null}
-      </div>
-      <div onPointerMove={use} onPointerDown={use} onTouchMove={use} onFocus={use} onKeyDown={use}>
-        <OpenTable rows={rows} reviewer={reviewer} />
       </div>
     </div>
   );
@@ -249,7 +268,8 @@ function OpenTable({ rows, reviewer }: { rows: SteadyRow[]; reviewer: boolean })
                   <ClockTime value={approval.expires_at} />
                   <span className="narrow-only"> UTC</span>
                 </span>
-                <span className="way" data-track={ended ? 'stopped' : 'held'} />
+                {/* How it ended stands in the list below, not here. */}
+                {ended ? null : <span className="way" data-track="held" />}
               </div>
             </td>
             <td role="cell" className="cell-target cell-outcome">
@@ -298,12 +318,14 @@ function ReviewEnd({ approval }: { approval: Approval }) {
 function CallOutcome({ approval }: { approval: Approval }) {
   const { form, track, full } = outcomeLabel(approval.call_state, approval.call_reason);
   const sent = track === 'reached' || track === 'unconfirmed';
+  // Aegis ended this one after the approval, which the review alone does not say.
+  const lost = track === 'stopped' && approval.call_state === 'failed';
   return (
     <div className="journey" data-track={track} data-form={form}>
       {sent ? <OutcomeGlyph form={form} /> : null}
       <span className="journey-words">
         <span className="journey-end" data-form={form}>
-          {sent ? full : track === 'held' ? 'Nothing sent yet' : 'Nothing sent'}
+          {sent || lost ? full : track === 'held' ? 'Nothing sent yet' : 'Nothing sent'}
         </span>
       </span>
     </div>

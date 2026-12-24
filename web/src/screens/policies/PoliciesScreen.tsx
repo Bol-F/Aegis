@@ -30,7 +30,7 @@ export function PoliciesScreen() {
     <Page
       documentTitle="Policies"
       heading="Policies"
-      note={<p>What every agent may do. A published revision never changes.</p>}
+      note={<p>The rules for what agents may do. A published revision never changes.</p>}
       actions={
         me.roles.includes('operator') && policies.data ? (
           <Link

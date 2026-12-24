@@ -233,7 +233,7 @@
   font-size: var(--size-large);
 }
 
-.integration-head > .code {
+.integration-id {
   color: var(--ink-quiet);
 }
 
@@ -262,6 +262,12 @@
 }
 
 /* Policies */
+
+@media (width < 56.25rem) {
+  .policies .cell-target {
+    grid-column: 1 / -1;
+  }
+}
 
 .rules-bar {
   display: flex;

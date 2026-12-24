@@ -128,7 +128,7 @@ function AgentTable({ agents }: { agents: Agent[] }) {
             Tools by decision
           </th>
           <th role="columnheader" scope="col" className="cell-outcome">
-            Can reach
+            Integration
           </th>
         </tr>
       </thead>
@@ -142,9 +142,14 @@ function AgentTable({ agents }: { agents: Agent[] }) {
 }
 
 function AgentRow({ agent, today }: { agent: Agent; today: string }) {
-  const gate = widestGate(agent.access.map((entry) => gateOf(entry.verdict.decision)));
-  const reached = agent.access.filter((entry) => gateOf(entry.verdict.decision) !== 'stopped');
-  const targets = [...new Set(reached.map((entry) => entry.integration))];
+  const now = useServerNow();
+  // Without a credential that works nothing comes as far as a rule.
+  const known = agent.credentials.some((credential) => works(credential, now));
+  const gate = known
+    ? widestGate(agent.access.map((entry) => gateOf(entry.verdict.decision)))
+    : 'stopped';
+  const granted = agent.access.filter((entry) => gateOf(entry.verdict.decision) !== 'stopped');
+  const targets = [...new Set(granted.map((entry) => entry.integration))];
   return (
     <tr role="row" data-kind="call" data-off={agent.status !== 'active'}>
       <td role="cell" className="cell-first">
@@ -179,7 +184,7 @@ function AgentRow({ agent, today }: { agent: Agent; today: string }) {
       <td role="cell" className="cell-outcome">
         <BehindGate gate={gate}>
           {targets.length === 0
-            ? 'Nothing'
+            ? 'None'
             : targets.map((target) => (
                 <span key={target} className="listed">
                   <Text>{target}</Text>
@@ -200,6 +205,9 @@ const rulings = [
 /** How many tools the active policy allows, sends to a person or denies. */
 function AccessCounts({ agent }: { agent: Agent }) {
   if (agent.access.length === 0) return <span className="note">No tool is offered yet</span>;
+  const others = agent.access.filter(
+    ({ verdict }) => !rulings.some(({ decision }) => decision === verdict.decision),
+  ).length;
   return (
     <ul className="access-counts">
       {rulings.map(({ decision, icon, one, more }) => {
@@ -211,6 +219,12 @@ function AccessCounts({ agent }: { agent: Agent }) {
           </li>
         );
       })}
+      {others === 0 ? null : (
+        <li>
+          <Icon name="other" />
+          {others} with a decision this page does not know
+        </li>
+      )}
     </ul>
   );
 }

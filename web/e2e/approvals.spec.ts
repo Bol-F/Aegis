@@ -487,16 +487,35 @@ test('covers nothing that has the focus with the decision on a phone', async ({ 
   await page.setViewportSize({ width: 390, height: 844 });
   await open(page, 'demo-reviewer', review('pending'));
   const panel = page.locator('.vote-panel');
-  for (const control of [
-    page.getByRole('link', { name: /^Open the ticket/ }),
-    page.getByRole('button', { name: 'Show safe evidence' }),
-  ]) {
-    await control.focus();
-    const [bottom, top] = await Promise.all([
-      control.evaluate((element) => element.getBoundingClientRect().bottom),
-      panel.evaluate((element) => element.getBoundingClientRect().top),
-    ]);
-    expect(bottom).toBeLessThanOrEqual(top);
+  const check = async (what: string) => {
+    for (const control of [
+      page.getByRole('link', { name: /^Open the ticket/ }),
+      page.getByRole('button', { name: 'Show safe evidence' }),
+    ]) {
+      for (let scrolled = 0; scrolled <= 400; scrolled += 80) {
+        await page.evaluate((top) => {
+          if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+          window.scrollTo(0, top);
+        }, scrolled);
+        await control.focus();
+        const [bottom, top] = await Promise.all([
+          control.evaluate((element) => element.getBoundingClientRect().bottom),
+          panel.evaluate((element) => element.getBoundingClientRect().top),
+        ]);
+        expect(bottom, `${what}, scrolled by ${String(scrolled)}`).toBeLessThanOrEqual(top);
+      }
+    }
+  };
+  await check('nothing chosen');
+  // The reasons come with the choice, so the panel grows.
+  await page.getByRole('radio', { name: approve }).check();
+  for (const [width, height] of [
+    [390, 844],
+    [360, 740],
+    [320, 640],
+  ] as const) {
+    await page.setViewportSize({ width, height });
+    await check(`a choice at ${String(width)} by ${String(height)}`);
   }
 });
 
@@ -703,4 +722,153 @@ test('names the columns for a screen reader on a phone too', async ({ page }) =>
   await expect(first.locator('.cell-owner')).toHaveText('owned by ticket-team');
   await expect(first.locator('.cell-target')).toHaveText('at Lab ticket service');
   await expect(first.getByText('owned by')).toBeVisible();
+});
+
+test('shows an unknown effect after an approval as what it is', async ({ page }) => {
+  await open(page, 'demo-reviewer', '/approvals');
+  const row = (name: string) => page.locator('.decided tbody tr', { hasText: name });
+  const unknown = row('INC-1987');
+  await expect(unknown).toHaveAttribute('data-state', 'unknown');
+  await expect(unknown).toContainText('Effect unknown. Do not retry.');
+  await expect(unknown.locator('.glyph')).toHaveAttribute('data-form', 'unknown');
+  await expect(unknown.locator('.way')).toHaveAttribute('data-track', 'unconfirmed');
+  await expect(unknown).not.toContainText('Nothing sent');
+  // Aegis ended this one after the approval, and the review does not say so.
+  await expect(row('INC-1978')).toContainText('Too late to send. Nothing was sent.');
+
+  const beyond = page.locator('.beyond');
+  await page.goto(review('unknown'));
+  await expect(beyond.getByRole('heading')).toHaveText('Effect unknown. Do not retry.');
+  await expect(beyond).toHaveAttribute('data-form', 'unknown');
+  for (const name of ['rejected', 'expired']) {
+    await page.goto(review(name));
+    await expect(beyond.getByRole('heading'), name).toHaveText('Nothing sent');
+    await expect(beyond.locator('.glyph'), name).toHaveCount(0);
+  }
+});
+
+test('says of the target only what is known after a lost vote', async ({ page, expected }) => {
+  expected.lostRequests();
+  await open(page, 'demo-reviewer', review('pending'));
+  const beyond = page.locator('.beyond');
+  await expect(beyond.getByRole('heading', { level: 2 })).toHaveText('Nothing sent yet');
+  await expect(beyond).toContainText('If you approve');
+  await page.route('**/vote', async (route) => {
+    await route.fetch();
+    await page.route('**/api/v1/**', (other) => other.abort());
+    await route.abort();
+  });
+  await chooseAndAsk(page);
+  await confirm(page);
+  await expect(page.getByText('Your vote may have been recorded.')).toBeVisible();
+  await expect(beyond.getByRole('heading')).toHaveText('Not known now');
+  await expect(beyond).not.toContainText('If you approve');
+  await expect(page.locator('.review-status')).toContainText('Your vote is not confirmed');
+  await expect(page.locator('.review-status')).not.toContainText('No action sent');
+});
+
+test('offers no approval at the target after the time ran out', async ({ page, expected }) => {
+  expected.lostRequests();
+  await open(page, 'demo-reviewer', review('pending'));
+  await world(page, '/approval/expire-in', { name: 'pending', ms: 5000 });
+  await expect(page.locator('.decision-bar')).toContainText(/00:0\d left/);
+  await page.route('**/api/v1/**', (route) => route.abort());
+  await expect(page.getByText('The time to decide is over', { exact: true })).toBeVisible({
+    timeout: 10_000,
+  });
+  const beyond = page.locator('.beyond');
+  await expect(beyond).toContainText('nobody can approve this request any more');
+  await expect(beyond).not.toContainText('If you approve');
+});
+
+test('keeps the last request in its place, although nothing else is listed', async ({ page }) => {
+  await open(page, 'demo-reviewer', '/approvals');
+  // The first request of an installation, with no ended review beside it.
+  await page.route('**/api/v1/approvals?*', async (route) => {
+    const response = await route.fetch();
+    const { items } = (await response.json()) as { items: { resource: string }[] };
+    const only = items.filter(({ resource }) => resource === 'INC-2048');
+    const open = !route.request().url().includes('decided');
+    await route.fulfill({ response, json: { items: open ? only : [] } });
+  });
+  await page.goto('/approvals');
+  const row = page.locator('.open-queue tbody tr');
+  await expect(row).toHaveCount(1);
+  await row.getByRole('link').focus();
+  await world(page, '/approval/decide', { name: 'pending', vote: 'approve' });
+  await expect(row).toContainText('No longer open', { timeout: 10_000 });
+  await expect(row.getByRole('link')).toBeFocused();
+  // It was approved, so nothing here may say that Aegis ended it.
+  await expect(row.locator('.way')).toHaveCount(0);
+});
+
+test('says on an empty page too that the ended reviews are not current', async ({
+  page,
+  expected,
+}) => {
+  expected.refusals(503);
+  await page.clock.install();
+  await open(page, 'demo-empty', '/approvals');
+  await expect(page.locator('.page-state')).toContainText('Nothing is waiting for a decision');
+  const said = await listen(page);
+  await page.route('**/api/v1/approvals?*decided*', (route) =>
+    route.fulfill({ status: 503, json: { reason: 'storage_unavailable' } }),
+  );
+  await page.clock.runFor(11_000);
+  await expect(page.locator('.open-queue + .notice')).toContainText(
+    'The list of ended reviews is not current.',
+  );
+  await expect
+    .poll(said)
+    .toContainEqual(expect.stringContaining('The list of ended reviews is not current.'));
+  await expect(page.getByText('Nothing is waiting for a decision')).toBeVisible();
+});
+
+test('keeps names and times apart in the lists on a phone', async ({ page }) => {
+  await open(page, 'demo-reviewer', '/approvals');
+  await page.route('**/api/v1/approvals?*', async (route) => {
+    const response = await route.fetch();
+    const { items } = (await response.json()) as { items: { agent: string }[] };
+    await route.fulfill({
+      response,
+      json: { items: items.map((each) => ({ ...each, agent: 'payments-agent' })) },
+    });
+  });
+  await page.goto('/approvals');
+  await expect(page.locator('.decided tbody tr').first()).toBeVisible();
+  for (const width of [320, 360, 390, 480]) {
+    await page.setViewportSize({ width, height: 844 });
+    const faults = await page.evaluate(() => {
+      const boxes = (cell: Element | null) => {
+        if (!cell) return [];
+        const walker = document.createTreeWalker(cell, NodeFilter.SHOW_TEXT);
+        const found: DOMRect[] = [];
+        for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+          if (node.parentElement?.closest('.visually-hidden')) continue;
+          const range = document.createRange();
+          range.selectNodeContents(node);
+          found.push(...range.getClientRects());
+        }
+        return found.filter((box) => box.width > 1);
+      };
+      return [...document.querySelectorAll('.queue tbody tr')].flatMap((row) => {
+        const wall = row.querySelector('.cell-outcome')?.getBoundingClientRect().left ?? 0;
+        const over = [...row.querySelectorAll('.cell-left, .cell-owner, .cell-request')]
+          .filter((cell) => boxes(cell).some((box) => box.right > wall + 1))
+          .map((cell) => `over the wall: ${cell.textContent}`);
+        const names = boxes(row.querySelector('.cell-request'));
+        const covered = boxes(row.querySelector('.cell-left')).some((time) =>
+          names.some(
+            (name) =>
+              name.right > time.left + 1 &&
+              name.left < time.right - 1 &&
+              name.bottom > time.top + 1 &&
+              name.top < time.bottom - 1,
+          ),
+        );
+        return covered ? [...over, `covered: ${row.textContent}`] : over;
+      });
+    });
+    expect(faults, `${String(width)} px`).toEqual([]);
+  }
 });

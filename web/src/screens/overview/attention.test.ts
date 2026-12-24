@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Agent, Approval, CallSummary, Health, Me } from '../../api/types.ts';
-import { findNeeds, type Sources } from './attention.ts';
+import { findNeeds, joinGaps, type Sources } from './attention.ts';
 
 const now = Date.parse('2026-12-23T12:00:00Z');
 const at = (minutes: number) => new Date(now + minutes * 60_000).toISOString().replace('.000', '');
@@ -356,5 +356,35 @@ describe('findNeeds', () => {
   it('shows control characters in names', () => {
     const { needs } = find({ unknown: calls(lost('9', 1, { agent: 'ops\u202Etxt' })) });
     expect(needs[0]?.title).toContain('ops\\u{202E}txt');
+  });
+});
+
+describe('checks that failed', () => {
+  const gap = (what: string, loadedAt: number | null, cause = 'Aegis did not answer') => ({
+    what,
+    cause,
+    loadedAt,
+  });
+
+  it('are one line if they failed together, with the oldest time', () => {
+    const joined = joinGaps([
+      gap('Dispatch', 5000),
+      gap('Open reviews', 3000),
+      gap('Agents', 4000),
+    ]);
+    expect(joined).toEqual([gap('Dispatch, open reviews, agents', 3000)]);
+  });
+
+  it('stay apart if the cause or the time differs', () => {
+    const gaps = [
+      gap('Dispatch', 60_000),
+      gap('Open reviews', 30_000),
+      gap('Agents', null),
+      gap('Unknown effects', 60_000, 'Aegis has not answered yet'),
+    ];
+    expect(joinGaps(gaps)).toEqual(gaps);
+    expect(joinGaps([gap('Dispatch', null), gap('Agents', null)])).toEqual([
+      gap('Dispatch, agents', null),
+    ]);
   });
 });

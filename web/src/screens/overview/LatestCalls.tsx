@@ -1,4 +1,5 @@
-import { useMemo } from 'react';
+import { useMemo, useRef } from 'react';
+import { flushSync } from 'react-dom';
 import { useCheck } from '../../check.ts';
 import { Button } from '../../components/Button.tsx';
 import { FeedTable } from '../../components/FeedTable.tsx';
@@ -33,6 +34,13 @@ export function LatestCalls() {
   const shown = useMemo(() => rows.slice(0, MOST).map(({ item }) => item), [rows]);
   const today = utcDay(useServerNow());
   const place = useListFocus();
+  const table = useRef<HTMLDivElement>(null);
+
+  function show() {
+    // The button goes away, so focus moves on to what it showed.
+    flushSync(release);
+    table.current?.querySelector<HTMLElement>('tbody a[href]')?.focus();
+  }
 
   if (data === null || (data !== undefined && shown.length === 0)) return null;
   if (data === undefined && !events.error) return null;
@@ -41,7 +49,7 @@ export function LatestCalls() {
       <div className="section-head">
         <h2>Latest calls</h2>
         {fresh.length > 0 ? (
-          <Button icon="newer" onClick={release}>
+          <Button icon="newer" onClick={show}>
             Show {fresh.length} new {fresh.length === 1 ? 'call' : 'calls'}
           </Button>
         ) : null}
@@ -55,6 +63,7 @@ export function LatestCalls() {
         <LoadError error={events.error} onRetry={() => void events.refresh()} />
       ) : (
         <div
+          ref={table}
           className="sides"
           data-frozen={events.error ? true : undefined}
           onPointerMove={use}

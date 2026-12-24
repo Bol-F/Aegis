@@ -1,4 +1,5 @@
 import { useEffect, useEffectEvent, useId, useRef, type ReactNode, type RefObject } from 'react';
+import { Button } from './Button.tsx';
 
 interface DialogProps {
   title: string;
@@ -12,6 +13,8 @@ interface DialogProps {
   initialFocus?: RefObject<HTMLElement | null>;
   /** `top` keeps its place while what it lists gets shorter. */
   place?: 'middle' | 'top';
+  /** Closing it loses nothing, so a press beside it does that, and it has a button. */
+  light?: boolean;
 }
 
 /**
@@ -26,9 +29,12 @@ export function Dialog({
   dismissible = true,
   initialFocus,
   place = 'middle',
+  light = false,
 }: DialogProps) {
   const dialog = useRef<HTMLDialogElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
+  /** A press that starts beside it. One that only ends there marked some text. */
+  const beside = useRef(false);
   const titleId = useId();
   const target = useEffectEvent(() => returnFocus?.current);
   const start = useEffectEvent(() => initialFocus?.current ?? heading.current);
@@ -44,6 +50,11 @@ export function Dialog({
       if (!next?.isConnected) return;
       // A control in a title that stays in view would scroll the page to its top.
       next.focus({ preventScroll: true });
+      if (document.activeElement !== next) {
+        // It is hidden by now, such as a link in a menu that closed.
+        document.querySelector<HTMLElement>('h1')?.focus();
+        return;
+      }
       const { top, bottom } = next.getBoundingClientRect();
       if (bottom <= 0 || top >= window.innerHeight) next.scrollIntoView({ block: 'nearest' });
     };
@@ -54,6 +65,7 @@ export function Dialog({
       ref={dialog}
       className="dialog"
       data-place={place}
+      data-light={light}
       aria-labelledby={titleId}
       closedby={dismissible ? 'closerequest' : 'none'}
       onCancel={(event) => {
@@ -67,11 +79,33 @@ export function Dialog({
         if (dismissible) onClose();
         else element.showModal();
       }}
+      onPointerDown={(event) => {
+        beside.current = light && isBeside(event.currentTarget, event);
+      }}
+      onClick={(event) => {
+        if (beside.current && isBeside(event.currentTarget, event)) onClose();
+        beside.current = false;
+      }}
     >
       <h2 id={titleId} ref={heading} tabIndex={-1}>
         {title}
       </h2>
+      {light ? (
+        <Button tone="quiet" icon="close" label="hidden" onClick={onClose}>
+          Close
+        </Button>
+      ) : null}
       {children}
     </dialog>
   );
+}
+
+/** The dialog also gets what is pressed on its backdrop. */
+function isBeside(
+  dialog: HTMLElement,
+  { target, clientX: x, clientY: y }: { target: EventTarget; clientX: number; clientY: number },
+): boolean {
+  if (target !== dialog) return false;
+  const { left, right, top, bottom } = dialog.getBoundingClientRect();
+  return x < left || x > right || y < top || y > bottom;
 }

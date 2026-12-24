@@ -50,6 +50,14 @@ describe('findPlaces', () => {
     expect(found.agents[0]?.to).toBe('/agents/id%20of%20bot-one');
   });
 
+  it('finds a name with invisible characters as the pages show it', () => {
+    const agents = [agent('ops\u{202E}txt.exe'), agent('ops')];
+    for (const words of ['ops\\u{202E}txt', '\\u{202e}', 'ops\u{202E}t', 'TXT']) {
+      const found = findPlaces(words, { me: person('operator'), agents });
+      expect(names(found.agents)).toEqual(['ops\u{202E}txt.exe']);
+    }
+  });
+
   it('says how many agents have no line', () => {
     const agents = Array.from({ length: 11 }, (_, at) => agent(`bot-${String(at)}`));
     const found = findPlaces('bot', { me: person('operator'), agents });

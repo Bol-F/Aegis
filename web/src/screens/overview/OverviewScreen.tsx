@@ -17,7 +17,7 @@ import { Link } from '../../router.tsx';
 import { useUnknownEffects } from '../../UnknownWatch.tsx';
 import { useApi, useMe } from '../../session.tsx';
 import { age, utcClock } from '../../time.ts';
-import { findNeeds, type Clear, type Need, type Overview } from './attention.ts';
+import { findNeeds, joinGaps, type Clear, type Need, type Overview } from './attention.ts';
 import { FirstSteps } from './FirstSteps.tsx';
 import { LatestCalls } from './LatestCalls.tsx';
 
@@ -152,15 +152,22 @@ function headline({ needs, more, setup }: Overview, sure: ReadonlySet<string> | 
 function NotChecked({ failed }: { failed: Check[] }) {
   const now = useNow();
   const { clockOffset } = useConnection();
+  const gaps = joinGaps(
+    failed.map(({ what, source }) => ({
+      what,
+      cause: source.error ? describeError(source.error).title : LATE,
+      loadedAt: source.loadedAt,
+    })),
+  );
   return (
     <Notice tone="warn" title="Something that needs a person may be missing here">
       <ul className="stack-tight">
-        {failed.map(({ what, source }) => (
+        {gaps.map(({ what, cause, loadedAt }) => (
           <li key={what}>
-            {what}: {source.error ? describeError(source.error).title : LATE}.{' '}
-            {source.loadedAt === null
+            {what}: {cause}.{' '}
+            {loadedAt === null
               ? 'Not checked yet.'
-              : `Last checked at ${utcClock(source.loadedAt + clockOffset)} UTC, ${age(now - source.loadedAt)} ago.`}
+              : `Last checked at ${utcClock(loadedAt + clockOffset)} UTC, ${age(now - loadedAt)} ago.`}
           </li>
         ))}
       </ul>
@@ -227,7 +234,7 @@ function WhereItIs({ call }: { call: NonNullable<Need['call']> }) {
         </span>
       </p>
       <p>
-        Left Aegis{' '}
+        Dispatch reserved{' '}
         {call.dispatched_at === null ? null : (
           <span>
             at <ClockTime value={call.dispatched_at} /> UTC
@@ -235,7 +242,7 @@ function WhereItIs({ call }: { call: NonNullable<Need['call']> }) {
         )}
       </p>
       <p>
-        <Text>{call.integration_id}</Text> <span>no answer</span>
+        <Text>{call.integration_id}</Text> <span>no reliable answer</span>
       </p>
     </Crossing>
   );

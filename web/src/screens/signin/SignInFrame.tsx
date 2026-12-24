@@ -25,20 +25,14 @@ export function SignInFrame({ children }: { children: ReactNode }) {
 /** Five calls at the wall: two pass, one of them with an unknown effect. */
 function Calls() {
   return (
-    <svg
-      className="poster-calls"
-      viewBox="0 0 800 780"
-      preserveAspectRatio="xMaxYMid slice"
-      aria-hidden="true"
-      focusable="false"
-    >
+    <svg className="poster-calls" viewBox="0 0 800 780" aria-hidden="true" focusable="false">
       <path className="poster-far" data-form="ended" d="M-2000 200H372M372 176v48" />
       <path data-form="passed" d="M-2000 300H800" />
       <path data-form="ended" d="M-2000 400H300M300 376v48" />
       <path data-form="held" d="M-2000 500H560M572 476v48M592 476v48" />
       <path data-form="passed" d="M-2000 600H627" />
       <path data-form="unknown" d="M640 600H800" />
-      <path data-form="wall" d="M640-60V262M640 338V562M640 638V840" />
+      <path data-form="wall" d="M640-2000V262M640 338V562M640 638V2800" />
     </svg>
   );
 }

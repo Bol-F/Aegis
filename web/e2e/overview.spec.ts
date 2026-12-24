@@ -232,3 +232,61 @@ test('explains the way to the first governed call', async ({ page }) => {
   await expect(steps.nth(1)).toContainText('Done');
   await expect(steps.nth(2)).not.toContainText('Done');
 });
+
+test('says of an unknown effect only what Aegis knows', async ({ page }) => {
+  await open(page, 'demo-operator', '/overview');
+  const drawing = page.locator(items).first().locator('.crossing');
+  await expect(drawing).toContainText('Dispatch reserved');
+  await expect(drawing).toContainText('no reliable answer');
+  await expect(drawing).not.toContainText('Left Aegis');
+});
+
+test('does not call dispatch open while Aegis is not ready', async ({ page }) => {
+  await open(page, 'demo-operator', '/overview');
+  const clear = page.locator('.all-clear');
+  await expect(clear).toContainText('Open, except for what is switched off.');
+  await world(page, '/health', { ready: false });
+  await page.reload();
+  await expect(page.locator(items).first()).toContainText('Find out why Aegis is not ready');
+  await expect(clear).toContainText('Evidence');
+  await expect(clear).not.toContainText('Dispatch');
+});
+
+test('moves no call under the pointer, and shows the new ones on request', async ({ page }) => {
+  await page.clock.install();
+  await open(page, 'demo-operator', '/overview');
+  const latest = page.locator('.latest');
+  await expect(latest.getByRole('heading', { name: 'Latest calls' })).toBeVisible();
+  const second = latest.locator('tbody tr').nth(1);
+  await second.hover();
+  const [before, text] = [await second.boundingBox(), await second.textContent()];
+  await world(page, '/events', { count: 3 });
+  await page.clock.runFor(5000);
+  const fresh = latest.getByRole('button', { name: 'Show 3 new calls' });
+  // Another ten seconds without a sign of use would let the rows go.
+  for (let more = 0; more < 4 && !(await fresh.isVisible()); more += 1) {
+    await page.mouse.move(700 + more, (before?.y ?? 0) + 20);
+    await page.clock.runFor(4000);
+  }
+  await expect(fresh).toBeVisible();
+  expect(await second.boundingBox()).toEqual(before);
+  expect(await second.textContent()).toBe(text);
+  await fresh.press('Enter');
+  await expect(fresh).toHaveCount(0);
+  await expect(latest.locator('tbody tr').first().getByRole('link')).toBeFocused();
+  expect(await second.textContent()).not.toBe(text);
+});
+
+test('shows a failed read of the latest calls as failed', async ({ page, expected }) => {
+  expected.refusals(503);
+  await open(page, 'demo-operator', '/health');
+  await page.route('**/api/v1/events?*', (route) =>
+    route.fulfill({ status: 503, json: { reason: 'storage_unavailable' } }),
+  );
+  await page.goto('/overview');
+  const latest = page.locator('.latest');
+  await expect(latest.getByRole('button', { name: 'Try again' })).toBeVisible();
+  await page.unroute('**/api/v1/events?*');
+  await latest.getByRole('button', { name: 'Try again' }).click();
+  await expect(latest.locator('tbody tr').first()).toBeVisible();
+});

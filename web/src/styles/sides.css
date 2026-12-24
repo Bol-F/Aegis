@@ -125,7 +125,8 @@ main > .focus-region > .gate-view {
 }
 
 .integration:not(:last-child) > .sides {
-  padding-block-end: var(--space-5);
+  --below: var(--space-5);
+  padding-block-end: var(--below);
 }
 
 .gate-view .sides {
@@ -219,7 +220,7 @@ main > .focus-region > .gate-view {
   padding-inline: var(--edge-start) var(--gutter);
 }
 
-.gate-more > * {
+.sides > .gate-more > * {
   margin-inline: 0;
 }
 
@@ -263,9 +264,12 @@ main > .focus-region > .gate-view {
     grid-area: 1 / 2 / span 2;
     align-self: stretch;
     justify-self: start;
+    position: relative;
+    z-index: 1;
     inline-size: 1px;
-    margin-block: calc(-1 * var(--space-4)) calc(-1 * var(--page-end));
+    margin-block: calc(-1 * var(--space-4)) calc(-1 * var(--below, var(--page-end)));
     background: var(--line);
+    pointer-events: none;
   }
 
   .gate-page > .gate-facts {
@@ -354,6 +358,10 @@ main > .focus-region > .gate-view {
     background: linear-gradient(var(--wall), var(--wall)) 0 0 / var(--wall-width) 100% no-repeat;
   }
 
+  .feed.gates thead {
+    position: static;
+  }
+
   .gates .cell-gate .journey,
   .gates .cell-outcome .journey {
     min-block-size: 1.75rem;
@@ -361,12 +369,16 @@ main > .focus-region > .gate-view {
     padding-block: 0;
   }
 
+  .feed.gates .way {
+    margin-block-start: 0;
+  }
+
   .gates .cell-outcome .journey[data-track]::before {
     inline-size: calc(var(--wall-width) + 0.875rem);
   }
 
   .feed.gates th.cell-outcome {
-    padding-inline-start: calc(var(--wall-width) + 0.875rem);
+    padding-inline-start: calc(var(--wall-width) + 1.375rem);
   }
 
   /* The facts need the whole width, and all of them are inside. */

@@ -102,10 +102,6 @@ export function PolicyScreen({ revision }: { revision: string }) {
       <div className="gate-view">
         <Section title="Rules">
           <RuleTable key={data.revision} rules={data.document.rules} labels={data.labels} />
-          <p className="muted gate-foot">
-            Order does not matter. A deny beats a review, and a review beats an allow. Without a
-            matching rule, Aegis denies.
-          </p>
         </Section>
       </div>
       <Comparison policy={data} />

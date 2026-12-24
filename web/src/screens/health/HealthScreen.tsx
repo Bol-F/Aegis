@@ -78,15 +78,15 @@ function Reach({ of }: { of: ResourceState<unknown> }) {
   );
 }
 
-/** Whether a call that Aegis permits leaves it now. Only a known answer says yes. */
-function gateNow({ ready, dispatch }: Health): Gate {
-  if (!ready) return 'stopped';
-  if (dispatch.status === 'open') return 'open';
-  return dispatch.status === 'awaiting_checkpoint' ? 'held' : 'stopped';
+/** Whether a call that Aegis permits leaves it now. Only a current answer says yes. */
+function gateNow({ ready, dispatch }: Health, current: boolean): Gate {
+  return current && ready && dispatch.status === 'open' ? 'open' : 'stopped';
 }
 
 function HealthDetail({ health, source }: { health: Health; source: ResourceState<unknown> }) {
   const now = useServerNow();
+  const late = isLate(source, useNow());
+  const current = !source.error && !late;
   const [dispatchTitle, dispatchDetail] = dispatchText(health.dispatch.status);
   const { last_event_at: lastEvent } = health.evidence;
   return (
@@ -119,14 +119,25 @@ function HealthDetail({ health, source }: { health: Health; source: ResourceStat
         </Notice>
       ) : null}
       <div className="two-sides health">
-        <Crossing track={gateNow(health)}>
+        <Crossing track={gateNow(health, current)} old={!current}>
           <p>
-            <strong>{health.ready ? 'Ready' : 'Not ready'}</strong>
-            <span>{health.ready ? 'Aegis answers the agents.' : 'New calls fail.'}</span>
+            <strong>
+              {current ? '' : 'When last checked: '}
+              {health.ready ? 'Ready' : 'Not ready'}
+            </strong>
+            <span>
+              {current
+                ? health.ready
+                  ? 'Aegis answers the agents.'
+                  : 'New calls fail.'
+                : 'Nobody knows what is true now.'}
+            </span>
           </p>
           <p>
-            <strong>Dispatch: {visible(dispatchTitle)}</strong>
-            <span>{dispatchDetail}</span>
+            <strong>
+              Dispatch{current ? '' : ' when last checked'}: {visible(dispatchTitle)}
+            </strong>
+            {current ? <span>{dispatchDetail}</span> : null}
             {health.dispatch.since === null && health.dispatch.reason === null ? null : (
               <span>
                 {health.dispatch.since === null ? null : (
@@ -158,6 +169,16 @@ function HealthDetail({ health, source }: { health: Health; source: ResourceStat
               <Fact label="Started">
                 <DateTime value={health.started_at} />
                 <span className="fact-note">{age(now - toMillis(health.started_at))} ago</span>
+              </Fact>
+              <Fact label="Waiting for review">
+                {health.calls.pending_review === 0 ? (
+                  'No call'
+                ) : (
+                  <>
+                    {health.calls.pending_review}
+                    <span className="fact-note">nothing sent yet</span>
+                  </>
+                )}
               </Fact>
             </Facts>
           </Section>
@@ -195,7 +216,6 @@ function HealthDetail({ health, source }: { health: Health; source: ResourceStat
                 form={health.calls.unknown > 0 ? 'unknown' : undefined}
               />
               <Tally count={health.calls.dispatching} label="Dispatch reserved, no result yet" />
-              <Tally count={health.calls.pending_review} label="Waiting for review" />
             </ul>
           </Section>
         </div>

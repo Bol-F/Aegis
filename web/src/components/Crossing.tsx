@@ -11,6 +11,8 @@ interface CrossingProps {
    */
   track: Track | Gate;
   form?: OutcomeForm;
+  /** This was true, and nobody knows whether it still is. So nothing here is red. */
+  old?: boolean;
   /** What stands below the agent, the wall and the target. */
   children?: ReactNode;
 }
@@ -19,10 +21,10 @@ interface CrossingProps {
  * The way of one call as a drawing: the agent, the wall of Aegis and the target.
  * It is for the eye. The words beside it say the same.
  */
-export function Crossing({ track, form, children }: CrossingProps) {
+export function Crossing({ track, form, old = false, children }: CrossingProps) {
   const sent = track === 'reached' || track === 'unconfirmed';
   return (
-    <div className="crossing" data-track={track} data-form={form}>
+    <div className="crossing" data-track={track} data-form={form} data-old={old ? true : undefined}>
       <span className="crossing-mark">
         <Icon name="agents" />
       </span>

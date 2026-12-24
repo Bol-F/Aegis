@@ -79,8 +79,8 @@ export function RuleTable({ rules, labels, limit }: RuleTableProps) {
               </tr>
             </thead>
             <tbody role="rowgroup">
-              {found.slice(0, limit).map(({ rule, agent, integration }, index) => {
-                const gate = gateOf(rule.effect);
+              {found.slice(0, limit).map(({ rule, agent, integration, overruledBy }, index) => {
+                const gate = overruledBy === null ? gateOf(rule.effect) : 'stopped';
                 return (
                   <tr
                     key={rule.id}
@@ -99,6 +99,11 @@ export function RuleTable({ rules, labels, limit }: RuleTableProps) {
                       <span className="rule-names">
                         <Code>{rule.id}</Code> <Code>{rule.reason}</Code>
                       </span>
+                      {overruledBy === null ? null : (
+                        <span className="cell-note">
+                          Never decides, because <Code>{overruledBy}</Code> is stricter
+                        </span>
+                      )}
                     </td>
                     <td role="cell" className="cell-gate">
                       <BeforeGate gate={gate}>
@@ -117,6 +122,10 @@ export function RuleTable({ rules, labels, limit }: RuleTableProps) {
           </table>
         </div>
       )}
+      <p className="muted gate-foot">
+        Order does not matter. A deny beats a review, and a review beats an allow. Without a
+        matching rule, Aegis denies. It also denies everything to a disabled agent.
+      </p>
     </>
   );
 }

@@ -69,11 +69,15 @@
   line-height: 1.35;
 }
 
+/* The width alone sets its size, so the wall never comes near the words. */
 .poster-calls {
   position: absolute;
-  inset: 0;
+  inset-block-start: 50%;
+  inset-inline: 0;
   inline-size: 100%;
-  block-size: 100%;
+  aspect-ratio: 800 / 780;
+  translate: 0 -50%;
+  overflow: visible;
 }
 
 .poster-calls path {
@@ -145,6 +149,14 @@
 .sign-in-foot {
   color: var(--ink-quiet);
   font-size: var(--size-dense);
+}
+
+/* A low window has room for the name and the lines alone. */
+@media (width >= 56.25rem) and (min-aspect-ratio: 2 / 1) {
+  .poster-text,
+  .poster-far {
+    display: none;
+  }
 }
 
 @media (width < 56.25rem) {

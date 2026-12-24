@@ -1,4 +1,5 @@
 import type { Agent, Approval, CallPage, CallSummary, Health, Me } from '../../api/types.ts';
+import { CHECK_MS } from '../../check.ts';
 import { endsSoon, works } from '../../credentials.ts';
 import type { IconName } from '../../components/icons.ts';
 import { visible } from '../../components/visible.ts';
@@ -79,6 +80,36 @@ const SERVER = 'Needs the person who runs the server';
 const NOW = { span: 'Now', words: '' };
 
 type Person = Pick<Me, 'roles' | 'features'>;
+
+export interface Gap {
+  what: string;
+  cause: string;
+  loadedAt: number | null;
+}
+
+/** Checks of one moment, which ended for one reason, are one line. */
+export function joinGaps(gaps: Gap[]): Gap[] {
+  const joined: Gap[] = [];
+  for (const gap of gaps) {
+    const same = joined.find(
+      ({ cause, loadedAt }) =>
+        cause === gap.cause &&
+        (loadedAt === null || gap.loadedAt === null
+          ? loadedAt === gap.loadedAt
+          : Math.abs(loadedAt - gap.loadedAt) < CHECK_MS),
+    );
+    if (!same) {
+      joined.push({ ...gap });
+      continue;
+    }
+    same.what += `, ${gap.what.charAt(0).toLowerCase()}${gap.what.slice(1)}`;
+    // The line never says that something was seen later than it was.
+    if (same.loadedAt !== null && gap.loadedAt !== null) {
+      same.loadedAt = Math.min(same.loadedAt, gap.loadedAt);
+    }
+  }
+  return joined;
+}
 
 export function findNeeds(sources: Sources, me: Person, now: number): Overview {
   const { health, reviews, unknown, agents } = sources;
@@ -486,8 +517,13 @@ function tools({ outdated_integrations: outdated }: Health): Need[] {
 }
 
 function clearDispatch(health: Health): Clear | null {
-  if (health.dispatch.status !== 'open') return null;
-  return { label: 'Dispatch', icon: 'send', text: 'Open.', to: paths.health() };
+  if (!health.ready || health.dispatch.status !== 'open') return null;
+  return {
+    label: 'Dispatch',
+    icon: 'send',
+    text: 'Open, except for what is switched off.',
+    to: paths.health(),
+  };
 }
 
 function clearEvidence(health: Health, now: number): Clear | null {

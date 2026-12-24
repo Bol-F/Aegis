@@ -287,8 +287,12 @@
     display: none;
   }
 
-  .review-request :is(a, button) {
+  .review-request :is(a, button, summary) {
     scroll-margin-block-end: 18rem;
+  }
+
+  .review:has(.vote-choices :checked) .review-request :is(a, button, summary) {
+    scroll-margin-block-end: 27rem;
   }
 }
 
@@ -366,16 +370,32 @@ main > .queue-view {
   gap: var(--space-5);
 }
 
-.queue-view > .sides > .open-queue > div:not(.queue-bar),
+/* Without a request there is no table, and the wall still stands. */
+.queue-view > .sides {
+  padding-block-end: var(--page-end);
+  margin-block-end: calc(-1 * var(--page-end));
+  background: var(--planes);
+}
+
+.queue-view > .sides > .open-queue > div:not(.queue-bar, .notice),
 .queue-view > .sides > .open-queue,
-.queue-view > .sides > .section {
+.queue-view > .sides > .section,
+.page-state > .sides > .open-queue,
+.page-state > .sides > .open-queue > .notice {
   margin-inline: 0;
 }
 
-.queue-view .section > :is(.section-head, .notice, p),
+/* The words stay inside, so that nothing lies across the wall. */
+.queue-view .section > :is(.section-head, p, div),
+.queue-view > .sides > .notice,
+.queue-view > .sides > .open-queue > .notice,
 .queue-bar {
   max-inline-size: calc(100% - var(--outside-width) - 2 * var(--gutter));
   margin-inline: var(--gutter);
+}
+
+.queue-view > .sides > .open-queue > .notice {
+  margin-block-start: var(--space-4);
 }
 
 /* It has its height before a button is in it, so that nothing below moves. */
@@ -508,11 +528,13 @@ main > .queue-view {
   }
 
   .feed.decided tbody tr {
-    grid-template-columns: auto minmax(0, 1fr) var(--outside-width);
+    grid-template-rows: auto auto auto auto;
+    grid-template-columns: minmax(0, 1fr) var(--outside-width);
     grid-template-areas:
-      'request request outcome'
-      'left owner outcome'
-      'expiry expiry outcome';
+      'request outcome'
+      'left outcome'
+      'owner outcome'
+      'expiry outcome';
   }
 
   .feed.queue tbody :is(.cell-request, .cell-left, .cell-owner, .cell-expiry, .cell-outcome) {
@@ -547,8 +569,12 @@ main > .queue-view {
     padding: 0.125rem 0.75rem 0 var(--gutter);
   }
 
-  .feed.decided tbody .cell-owner {
-    padding-inline-start: 0.375rem;
+  /* A name moves to the next line as a whole, and only one too long for that is split. */
+  .feed.queue tbody :is(.cell-request, .cell-owner) .untrusted {
+    display: inline-block;
+    max-inline-size: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
 
   .feed.queue tbody .cell-expiry {
@@ -570,16 +596,53 @@ main > .queue-view {
     padding-block: 0.25rem 0.625rem;
   }
 
+  .feed.decided .cell-outcome .journey {
+    grid-row: 4;
+  }
+
   .open-queue .queue .cell-outcome .journey {
     align-self: end;
   }
 
-  .queue-view .section > :is(.section-head, .notice, p) {
+  .queue-view .section > :is(.section-head, p, div),
+  .queue-view > .sides > .notice,
+  .queue-view > .sides > .open-queue > .notice {
     max-inline-size: none;
+  }
+
+  /* As wide as the page it lies on the wall, so nothing shows through. */
+  .queue-view > .sides > .notice {
+    background: var(--outside);
   }
 
   .queue-view .section > .section-head {
     margin-inline-end: calc(var(--outside-width) + 0.75rem);
+  }
+}
+
+/* Beside the time a small phone has no room for the request. */
+@container list (width < 24rem) {
+  .open-queue .feed.queue tbody tr {
+    grid-template-rows: auto auto auto auto;
+    grid-template-columns: minmax(0, 1fr) var(--outside-width);
+    grid-template-areas:
+      'request outcome'
+      'left outcome'
+      'owner outcome'
+      'expiry outcome';
+  }
+
+  .open-queue .feed.queue tbody .cell-left {
+    padding: 0.25rem 0 0 var(--gutter);
+    text-align: start;
+  }
+
+  .open-queue .feed.queue tbody [data-ended] .cell-left {
+    max-inline-size: none;
+  }
+
+  .open-queue .queue .cell-outcome .journey {
+    grid-row: 4;
   }
 }
 

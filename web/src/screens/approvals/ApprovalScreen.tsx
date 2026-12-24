@@ -16,7 +16,7 @@ import { Heading, Page, PageState, Section } from '../../components/Page.tsx';
 import { Code, Text } from '../../components/Text.tsx';
 import { ClockTime, DateTime } from '../../components/Time.tsx';
 import { visible } from '../../components/visible.ts';
-import { useServerNow } from '../../connection.ts';
+import { useNow, useServerNow } from '../../connection.ts';
 import {
   answer,
   approvalStateText,
@@ -30,6 +30,7 @@ import {
   toolWords,
   voteReasonText,
 } from '../../labels.ts';
+import { isLate } from '../../late.ts';
 import { useOwnChanges } from '../../ownChanges.ts';
 import { useResource } from '../../resource.ts';
 import { isCut, OPEN_LIMIT } from '../../reviewCount.ts';
@@ -52,7 +53,9 @@ import {
   stillTrue,
   ticketLink,
   voteReducer,
+  type VoteAction,
   type VoteNote,
+  type VoteState,
 } from './vote.ts';
 import { VoteDialog } from './VoteDialog.tsx';
 
@@ -60,6 +63,8 @@ const POLL_MS = 2000;
 
 export function ApprovalScreen({ id }: { id: string }) {
   const api = useApi();
+  const now = useNow();
+  const [vote, dispatch] = useReducer(voteReducer, idle);
   const approval = useResource(
     `approval:${id}`,
     (read) => api.approval(id, read),
@@ -101,6 +106,9 @@ export function ApprovalScreen({ id }: { id: string }) {
   const data = approval.data;
   const words = toolWords(data.tool);
   const outcome = outcomeLabel(data.call_state, data.call_reason);
+  // A vote without an answer may have changed what this page still shows.
+  const lost = vote.step === 'resolving';
+  const current = !approval.error && !isLate(approval, now);
   return (
     <Page
       documentTitle={documentTitle}
@@ -127,7 +135,7 @@ export function ApprovalScreen({ id }: { id: string }) {
               asked at <ClockTime value={data.created_at} /> UTC
             </span>
           </p>
-          <ReviewStatus approval={data} />
+          <ReviewStatus approval={data} lost={lost} />
           <p>
             <Text>{data.target_label}</Text>{' '}
             <span>
@@ -136,9 +144,11 @@ export function ApprovalScreen({ id }: { id: string }) {
           </p>
         </Crossing>
         <ReviewFacts approval={data} />
-        <Beyond approval={data} />
+        <Beyond approval={data} lost={lost} current={current} />
         <VotePanel
           approval={data}
+          state={vote}
+          dispatch={dispatch}
           onRecord={approval.replace}
           onExpire={() => void approval.refresh({ background: true })}
         />
@@ -147,7 +157,7 @@ export function ApprovalScreen({ id }: { id: string }) {
   );
 }
 
-function ReviewStatus({ approval }: { approval: Approval }) {
+function ReviewStatus({ approval, lost }: { approval: Approval; lost: boolean }) {
   // Whoever changed the state, it is said once and focus stays where it is.
   useAnnounceChange(visible(reviewEndText(approval)));
   if (approval.state !== 'pending') {
@@ -166,7 +176,7 @@ function ReviewStatus({ approval }: { approval: Approval }) {
   return (
     <p className="review-status">
       <Decision value="require_approval" />
-      <strong>No action sent</strong>
+      <strong>{lost ? 'Your vote is not confirmed' : 'No action sent'}</strong>
       <span>
         Expires <ClockTime value={approval.expires_at} /> UTC
       </span>
@@ -265,8 +275,18 @@ function ReviewFacts({ approval }: { approval: Approval }) {
   );
 }
 
+interface BeyondProps {
+  approval: Approval;
+  /** A vote was sent, and nobody knows yet what became of it. */
+  lost: boolean;
+  /** False while Aegis does not answer, because the call may have gone on. */
+  current: boolean;
+}
+
 /** What the target got, or what it would get after each decision. */
-function Beyond({ approval }: { approval: Approval }) {
+function Beyond({ approval, lost, current }: BeyondProps) {
+  const over = toMillis(approval.expires_at) <= useServerNow();
+  const nothingYet = current ? 'Nothing sent yet' : 'Nothing sent when last checked';
   const call = { state: approval.call_state, reason: approval.call_reason };
   if (approval.state !== 'pending') {
     const { form, track } = outcomeLabel(call.state, call.reason);
@@ -274,7 +294,7 @@ function Beyond({ approval }: { approval: Approval }) {
       <div className="beyond" data-form={form}>
         <h2>
           {track === 'held' ? (
-            'Nothing sent yet'
+            nothingYet
           ) : track === 'stopped' ? (
             'Nothing sent'
           ) : (
@@ -285,10 +305,29 @@ function Beyond({ approval }: { approval: Approval }) {
       </div>
     );
   }
+  if (lost) {
+    return (
+      <div className="beyond">
+        <h2>Not known now</h2>
+        <p>
+          Nothing was sent before your vote. If Aegis recorded an approval, the agent may have used
+          it.
+        </p>
+      </div>
+    );
+  }
+  if (over) {
+    return (
+      <div className="beyond">
+        <h2>Nothing sent when last checked</h2>
+        <p>The time to decide is over, so nobody can approve this request any more.</p>
+      </div>
+    );
+  }
   const you = approval.can_vote;
   return (
     <div className="beyond">
-      <h2>Nothing sent yet</h2>
+      <h2>{nothingYet}</h2>
       <ul>
         <li>
           <Icon name="approved" />
@@ -316,16 +355,17 @@ function Beyond({ approval }: { approval: Approval }) {
 
 interface VotePanelProps {
   approval: Approval;
+  state: VoteState;
+  dispatch: (action: VoteAction) => void;
   onRecord: (approval: Approval) => void;
   onExpire: () => void;
 }
 
-function VotePanel({ approval, onRecord, onExpire }: VotePanelProps) {
+function VotePanel({ approval, state, dispatch, onRecord, onExpire }: VotePanelProps) {
   const api = useApi();
   const me = useMe();
   const own = useOwnChanges();
   const now = useServerNow();
-  const [state, dispatch] = useReducer(voteReducer, idle);
   const [vote, setVote] = useState<Vote | null>(null);
   const [reason, setReason] = useState<VoteReason | ''>('');
   const [missing, setMissing] = useState<'vote' | 'reason' | null>(null);

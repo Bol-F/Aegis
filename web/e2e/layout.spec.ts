@@ -78,7 +78,7 @@ test('keeps the names of the pages apart at 400 percent', async ({ page }) => {
     await page.setViewportSize({ width, height });
     const size = `${String(width)} by ${String(height)}`;
     const { over, together } = await page.evaluate(() => {
-      const boxes = [...document.querySelectorAll('.rail-menu a, .menu-button')]
+      const boxes = [...document.querySelectorAll('.rail-menu a, .menu-button, .go-to')]
         .map((each) => each.getBoundingClientRect())
         .filter((box) => box.width > 1)
         .sort((one, other) => one.left - other.left);
@@ -293,11 +293,15 @@ for (const colorScheme of ['light', 'dark'] as const) {
   });
 }
 
-/** How far the middle of a dialog is from the middle of the window. */
+/** How far the middle of a dialog is from the middle of the window, and its top from the edge. */
 const aside = (page: Page) =>
   page.getByRole('dialog').evaluate((dialog) => {
-    const { left, right } = dialog.getBoundingClientRect();
-    return Math.abs(left + right - document.documentElement.clientWidth) / 2;
+    const { left, right, top, bottom } = dialog.getBoundingClientRect();
+    return {
+      across: Math.abs(left + right - document.documentElement.clientWidth) / 2,
+      down: Math.abs(top + bottom - window.innerHeight) / 2,
+      top,
+    };
   });
 
 for (const { name, persona, path, opener } of [
@@ -316,12 +320,16 @@ for (const { name, persona, path, opener } of [
     await expect(page.getByRole('dialog')).toBeVisible();
     for (const width of [360, 1024, 1920]) {
       await page.setViewportSize({ width, height: 800 });
-      expect(await aside(page), `${String(width)} px`).toBeLessThanOrEqual(1);
+      const { across, down, top } = await aside(page);
+      expect(across, `${String(width)} px`).toBeLessThanOrEqual(1);
+      // The list below its field gets shorter, so this one hangs from the top.
+      if (name === 'Go to') expect(top, `${String(width)} px`).toBeCloseTo(96, 0);
+      else expect(down, `${String(width)} px`).toBeLessThanOrEqual(1);
     }
   });
 }
 
-test('keeps the two sides of a page that is empty, up to its edges', async ({ page }) => {
+test('fills an empty page to its edges, with two sides on a large screen', async ({ page }) => {
   await open(page, 'demo-empty', '/agents');
   for (const path of ['/agents', '/approvals', '/integrations', '/nowhere']) {
     await page.goto(path);
@@ -335,6 +343,110 @@ test('keeps the two sides of a page that is empty, up to its edges', async ({ pa
         return [box.left - (main?.left ?? 0), (main?.right ?? 0) - box.right];
       });
       expect(gaps, `${path} at ${String(width)} px`).toEqual([0, 0]);
+      const ground = await state.evaluate((element) => getComputedStyle(element).backgroundImage);
+      if (width === 1440) expect(ground, path).toContain('linear-gradient');
+      else expect(ground, path).toBe('none');
     }
+  }
+});
+
+test('shows the way out at every height of a laptop', async ({ page }) => {
+  // This person has the most pages.
+  await open(page, 'demo-lead', '/overview');
+  const button = page.getByRole('button', { name: 'Sign out' });
+  for (const height of [900, 800, 768, 720, 650, 600]) {
+    await page.setViewportSize({ width: 1280, height });
+    await expect(button, `${String(height)} px`).toBeInViewport({ ratio: 1 });
+  }
+});
+
+test('keeps the words of the sign-in clear of its drawing', async ({ page }) => {
+  await page.goto('/');
+  await expect(page.locator('.poster-calls')).toBeVisible();
+  for (const [width, height] of [
+    [900, 700],
+    [912, 1368],
+    [1024, 768],
+    [1024, 1366],
+    [1280, 400],
+    [1280, 720],
+    [1440, 900],
+    [1920, 750],
+    [1920, 1080],
+    [2560, 1300],
+    [390, 844],
+    [320, 640],
+  ] as const) {
+    await page.setViewportSize({ width, height });
+    const covered = await page.evaluate(() => {
+      const shown = (selector: string) =>
+        [...document.querySelectorAll(selector)].filter((each) => each.checkVisibility());
+      const lines = shown('.poster-calls path').flatMap((path) => {
+        // Each stroke of a drawing without its ends, which lie far outside.
+        const matrix = (path as SVGPathElement).getScreenCTM();
+        const strokes = (path.getAttribute('d') ?? '').matchAll(
+          /M(-?\d+)[ ]?(-?\d+)([HVhv])(-?\d+)/g,
+        );
+        return [...strokes].map(([, x = '', y = '', way = '', to = '']) => {
+          const end = {
+            H: [Number(to), Number(y)],
+            V: [Number(x), Number(to)],
+            h: [Number(x) + Number(to), Number(y)],
+            v: [Number(x), Number(y) + Number(to)],
+          }[way] ?? [0, 0];
+          const at = (px: number, py: number) => new DOMPoint(px, py).matrixTransform(matrix ?? {});
+          const [one, two] = [at(Number(x), Number(y)), at(end[0] ?? 0, end[1] ?? 0)];
+          return [
+            Math.min(one.x, two.x) - 4,
+            Math.max(one.x, two.x) + 4,
+            Math.min(one.y, two.y) - 4,
+            Math.max(one.y, two.y) + 4,
+          ] as const;
+        });
+      });
+      return shown('.poster > p').flatMap((words) => {
+        const range = document.createRange();
+        range.selectNodeContents(words);
+        return [...range.getClientRects()].flatMap((box) =>
+          lines
+            .filter(
+              ([left, right, top, bottom]) =>
+                box.left < right && box.right > left && box.top < bottom && box.bottom > top,
+            )
+            .map(() => words.textContent),
+        );
+      });
+    });
+    expect(covered, `${String(width)} by ${String(height)}`).toEqual([]);
+  }
+});
+
+test('meets the wall of the rows with the wall above them', async ({ page }) => {
+  await open(page, 'demo-operator', '/overview');
+  for (const width of [320, 390, 768, 900, 1024, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    const [above, below] = await page.locator('.latest table').evaluate((table) => {
+      const left = (selector: string) =>
+        table.querySelector(selector)?.getBoundingClientRect().left ?? -1;
+      return [left('thead .cell-outcome'), left('tbody .cell-outcome')];
+    });
+    expect(Math.abs(above - below), `${String(width)} px`).toBeLessThanOrEqual(1);
+  }
+});
+
+test('lets no row show above the names of the columns', async ({ page }) => {
+  for (const [persona, path] of [
+    ['demo-operator', '/policies/p4'],
+    ['demo-operator', agent('triage-bot')],
+  ] as const) {
+    await open(page, persona, path);
+    await page.setViewportSize({ width: 390, height: 500 });
+    const head = page.locator('.gates thead');
+    await head.evaluate((element) => {
+      window.scrollTo(0, element.getBoundingClientRect().bottom + 60);
+    });
+    await expect(head).not.toBeInViewport();
+    await page.context().clearCookies();
+    await page.setViewportSize({ width: 1280, height: 800 });
   }
 });

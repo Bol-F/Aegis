@@ -7,7 +7,7 @@ import { Mark } from './components/Mark.tsx';
 import { Text } from './components/Text.tsx';
 import { connectionState, useConnection, useNow } from './connection.ts';
 import { GO_TO_KEY, GoTo, useGoToKey } from './GoTo.tsx';
-import { Link } from './router.tsx';
+import { Link, useLocation } from './router.tsx';
 import { UNKNOWN_COUNT, useReviewCount } from './reviewCount.ts';
 import { navigationFor, type NavItem } from './routes.ts';
 import { useSession } from './session.tsx';
@@ -24,10 +24,13 @@ interface ShellProps {
 const TABS = 3;
 
 export function Shell({ me, current, children }: ShellProps) {
-  const [going, setGoing] = useState<{ from: HTMLElement | null } | null>(null);
+  const { key: entry } = useLocation();
+  const [going, setGoing] = useState<{ from: HTMLElement | null; entry: string } | null>(null);
+  // Going back in the history is an answer too.
+  if (going !== null && going.entry !== entry) setGoing(null);
   const goTo = () => {
     const from = document.activeElement;
-    setGoing({ from: from instanceof HTMLElement ? from : null });
+    setGoing({ from: from instanceof HTMLElement ? from : null, entry });
   };
   useGoToKey(goTo);
   return (

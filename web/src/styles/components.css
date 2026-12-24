@@ -803,6 +803,15 @@ fieldset legend {
     var(--line) 0 50% / calc(100% - 1rem) var(--thick) no-repeat;
 }
 
+.crossing[data-old='true'] {
+  --line: repeating-linear-gradient(90deg, var(--line-way) 0 5px, transparent 5px 11px);
+}
+
+.crossing[data-old='true'] .crossing-way[data-side='inside'] {
+  margin-inline-end: 0.25rem;
+  background: var(--line) 0 50% / 100% var(--thick) no-repeat;
+}
+
 /* Calls can pass, and none is meant. */
 .crossing[data-track='open'] {
   --line: repeating-linear-gradient(90deg, var(--ink-soft) 0 8px, transparent 8px 13px);
@@ -1126,6 +1135,16 @@ tr:hover .row-link {
 
 .dialog[data-place='top'] {
   margin-block-start: min(12dvb, 6rem);
+}
+
+.dialog[data-light='true'] > h2 {
+  padding-inline-end: var(--target);
+}
+
+.dialog[data-light='true'] > .button {
+  position: absolute;
+  inset-block-start: 0.875rem;
+  inset-inline-end: 0.875rem;
 }
 
 .dialog-actions {

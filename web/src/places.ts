@@ -1,5 +1,6 @@
 import type { Agent, Me } from './api/types.ts';
 import type { IconName } from './components/icons.ts';
+import { visible } from './components/visible.ts';
 import { canOpen, navigationFor, paths } from './routes.ts';
 
 /** Something with an address that a person can go to by its name. */
@@ -35,9 +36,15 @@ export function pagesFor(me: Pick<Me, 'roles' | 'features'>): Place[] {
   ];
 }
 
-/** What starts with the words comes before what only contains them. */
+/**
+ * What starts with the words comes before what only contains them. A name with
+ * invisible characters is also found as the pages show it.
+ */
 function matching(places: Place[], words: string): Place[] {
-  const at = (place: Place) => place.name.toLowerCase().indexOf(words);
+  const at = ({ name }: Place) => {
+    const raw = name.toLowerCase().indexOf(words);
+    return raw < 0 ? visible(name).toLowerCase().indexOf(words) : raw;
+  };
   return [...places.filter((place) => at(place) === 0), ...places.filter((place) => at(place) > 0)];
 }
 

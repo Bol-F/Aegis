@@ -87,7 +87,9 @@ function IntegrationEntry({ integration }: { integration: Integration }) {
         <h2>
           <Text>{integration.target_label}</Text>
         </h2>
-        <Code>{integration.id}</Code>
+        <p className="integration-id">
+          ID in requests <Code>{integration.id}</Code>
+        </p>
         <p className="integration-dispatch" data-enabled={integration.dispatch_enabled}>
           <Icon name={integration.dispatch_enabled ? 'connected' : 'deny'} />
           {integration.dispatch_enabled
