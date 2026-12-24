@@ -12,6 +12,7 @@ import { LoadError, Loading, Notice, StaleNotice } from '../../components/Notice
 import { Page, PageState, Section } from '../../components/Page.tsx';
 import { Code, Text } from '../../components/Text.tsx';
 import { DateTime } from '../../components/Time.tsx';
+import { UnknownOf } from '../../components/UnknownOf.tsx';
 import { useServerNow } from '../../connection.ts';
 import { endsSoon, works } from '../../credentials.ts';
 import { reasonText, toolWords } from '../../labels.ts';
@@ -21,7 +22,6 @@ import { canOpen, paths } from '../../routes.ts';
 import { useApi, useMe } from '../../session.tsx';
 import { age, toMillis } from '../../time.ts';
 import { AgentStatus } from './AgentStatus.tsx';
-import { UnknownOf } from './UnknownOf.tsx';
 import { ChangeOwner, ChangeStatus, RotateCredential, type ActionProps } from './AgentActions.tsx';
 import { RequestExample } from './RequestExample.tsx';
 import { TokenDialog } from './TokenDialog.tsx';

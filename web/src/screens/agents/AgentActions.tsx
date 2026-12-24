@@ -4,7 +4,7 @@ import { isUncertain, statusOf } from '../../api/errors.ts';
 import type { Agent, IssuedCredential } from '../../api/types.ts';
 import { useAnnounce } from '../../components/Announcer.tsx';
 import { Button } from '../../components/Button.tsx';
-import { Dialog } from '../../components/Dialog.tsx';
+import { ConfirmButton, Dialog } from '../../components/Dialog.tsx';
 import { InputField, SelectField } from '../../components/Field.tsx';
 import { focusFirstError, holdFocus } from '../../components/focus.ts';
 import { ActionError, LoadError, Loading, Notice } from '../../components/Notice.tsx';
@@ -165,9 +165,9 @@ export function RotateCredential({
           <Button onClick={onClose} disabled={busy}>
             Cancel
           </Button>
-          <Button type="submit" tone="strong" busy={busy}>
+          <ConfirmButton type="submit" tone="strong" busy={busy}>
             {busy ? 'Rotating' : 'Rotate credential'}
-          </Button>
+          </ConfirmButton>
         </div>
       </form>
     </Dialog>
@@ -204,7 +204,7 @@ export function ChangeStatus({ agent, returnFocus, onRecord, reread, onClose }: 
         <Button onClick={onClose} disabled={busy}>
           Cancel
         </Button>
-        <Button
+        <ConfirmButton
           tone={disabling ? 'danger' : 'primary'}
           busy={busy}
           onClick={() =>
@@ -222,7 +222,7 @@ export function ChangeStatus({ agent, returnFocus, onRecord, reread, onClose }: 
           }
         >
           {disabling ? 'Disable agent' : 'Enable agent'}
-        </Button>
+        </ConfirmButton>
       </div>
     </Dialog>
   );
@@ -291,14 +291,14 @@ export function ChangeOwner({ agent, returnFocus, onRecord, reread, onClose }: A
           <Button onClick={onClose} disabled={busy}>
             Cancel
           </Button>
-          <Button
+          <ConfirmButton
             type="submit"
             tone="primary"
             busy={busy}
             disabled={!people.data || owner === asked.owner_id}
           >
             {busy ? 'Changing owner' : 'Change owner'}
-          </Button>
+          </ConfirmButton>
         </div>
       </form>
     </Dialog>

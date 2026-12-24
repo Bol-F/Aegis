@@ -193,7 +193,7 @@ function ToolTable({ integration }: { integration: Integration }) {
                     <span>
                       {reviewed ? 'Only after a review' : 'Without a review'}
                       {integration.dispatch_enabled && !tool.dispatch_enabled ? (
-                        <span className="cell-note">Switched off</span>
+                        <span className="cell-note">Switched off on the server</span>
                       ) : null}
                     </span>
                   </span>

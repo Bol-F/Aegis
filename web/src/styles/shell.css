@@ -488,6 +488,13 @@ main > .focus-region > table {
   html:has(.page-head[data-fixed='true']) {
     scroll-padding-block-start: calc(var(--bar) + 2.75rem);
   }
+
+  /* The line about an unknown effect takes one or two more. */
+  @media (width < 42rem) {
+    html:has(.page-head[data-fixed='true'] .unknown-below) {
+      scroll-padding-block-start: calc(var(--bar) + 5.5rem);
+    }
+  }
 }
 
 @media (height < 30rem) {

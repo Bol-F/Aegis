@@ -1,54 +1,84 @@
 import type { Decision, PolicyDocument, PolicyRule, Problem } from '../../api/types.ts';
+import { decidingRules, requestsOf } from './rules.ts';
 
 export interface RuleChange {
   id: string;
   kind: 'added' | 'removed' | 'changed';
   before: PolicyRule | null;
   after: PolicyRule | null;
-  /** The new text permits more than the old text did. */
+  /** With this change the rules permit more for some request than before. */
   grants: boolean;
 }
 
 const reach: Record<Decision, number> = { deny: 0, require_approval: 1, allow: 2 };
 
-function sameTarget(a: PolicyRule, b: PolicyRule): boolean {
-  return a.agent_id === b.agent_id && a.integration_id === b.integration_id && a.tool === b.tool;
+function sameRule(a: PolicyRule, b: PolicyRule): boolean {
+  return requestsOf(a) === requestsOf(b) && a.effect === b.effect && a.reason === b.reason;
 }
 
-function sameRule(a: PolicyRule, b: PolicyRule): boolean {
-  return sameTarget(a, b) && a.effect === b.effect && a.reason === b.reason;
+/** What one rule holds against a request. An allow and a missing rule hold back nothing. */
+function lets(rule: PolicyRule | null, requests: string): number | null {
+  return rule !== null && requestsOf(rule) === requests ? reach[rule.effect] : null;
 }
 
 /**
- * Compares rule texts, with new grants first. This is not the effect on any
- * agent. Only the server preview evaluates the whole policy.
+ * Whether this change brought these requests to what the rules permit `now`. It took
+ * away what held them back, or it is the new rule that decides.
+ */
+function brings(
+  before: PolicyRule | null,
+  after: PolicyRule | null,
+  requests: string,
+  now: number,
+): boolean {
+  const [was, is] = [lets(before, requests), lets(after, requests)];
+  if (was === null) return is === now;
+  return was < now && (is === null || is > was);
+}
+
+/**
+ * Compares rules, with what grants more first. Without a deny that is gone, another
+ * rule may decide, so both documents are read as a whole. This is still not the
+ * effect on any agent, because only the server knows what else holds a call back.
  */
 export function compareRules(before: PolicyDocument, after: PolicyDocument): RuleChange[] {
   const old = new Map(before.rules.map((rule) => [rule.id, rule]));
+  const [had, has] = [decidingRules(before.rules), decidingRules(after.rules)];
+  const permits = (deciding: Map<string, PolicyRule>, requests: string) =>
+    reach[deciding.get(requests)?.effect ?? 'deny'];
+  const grantsMore = (from: PolicyRule | null, to: PolicyRule | null) =>
+    [from, to].some((rule) => {
+      if (rule === null) return false;
+      const requests = requestsOf(rule);
+      const now = permits(has, requests);
+      return now > permits(had, requests) && brings(from, to, requests, now);
+    });
   const changes: RuleChange[] = [];
   for (const rule of after.rules) {
     const previous = old.get(rule.id) ?? null;
     old.delete(rule.id);
     if (previous && sameRule(previous, rule)) continue;
-    const grants =
-      reach[rule.effect] > 0 &&
-      (previous === null ||
-        !sameTarget(previous, rule) ||
-        reach[rule.effect] > reach[previous.effect]);
     changes.push({
       id: rule.id,
       kind: previous ? 'changed' : 'added',
       before: previous,
       after: rule,
-      grants,
+      grants: grantsMore(previous, rule),
     });
   }
   for (const rule of old.values()) {
-    changes.push({ id: rule.id, kind: 'removed', before: rule, after: null, grants: false });
+    changes.push({
+      id: rule.id,
+      kind: 'removed',
+      before: rule,
+      after: null,
+      grants: grantsMore(rule, null),
+    });
   }
-  return changes.sort(
-    (a, b) => Number(b.grants) - Number(a.grants) || a.id.localeCompare(b.id, 'en'),
-  );
+  // Without a review comes before after a review, and both before what is gone.
+  const weight = ({ grants, after: rule }: RuleChange) =>
+    grants ? 1 + (rule === null ? 0 : reach[rule.effect]) : 0;
+  return changes.sort((a, b) => weight(b) - weight(a) || a.id.localeCompare(b.id, 'en'));
 }
 
 const IDENTIFIER = /^[a-z][a-z0-9-]{1,62}$/;

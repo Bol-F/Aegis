@@ -6,6 +6,8 @@
   display: grid;
   grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
   gap: 0.875rem;
+  /* A name can be one word of 63 letters. */
+  overflow-wrap: anywhere;
 }
 
 .open-items > li {
@@ -72,6 +74,21 @@
 
 .open-item-list .time-left {
   text-align: end;
+}
+
+/* The number of an incident stays on one line of the narrowest phones. */
+@media (width < 24rem) {
+  .open-item-list > li {
+    grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr) max-content;
+    column-gap: var(--space-2);
+  }
+}
+
+/* It hurries only the people who can decide. */
+.open-item-list[data-yours='false'] .time-left[data-urgent] .time {
+  padding: 0;
+  background: none;
+  color: var(--ink);
 }
 
 .open-item-what {
@@ -196,6 +213,13 @@
   grid-column: 1 / -1;
   align-self: center;
   margin-block: var(--space-4) var(--space-2);
+}
+
+/* A long name leaves room for when the call was sent. */
+@media (width >= 40rem) {
+  .open-items .crossing > p:first-of-type {
+    margin-inline-end: 8.5rem;
+  }
 }
 
 /* What needs nobody */
@@ -328,7 +352,9 @@ main > .latest {
   font-size: var(--icon-large);
 }
 
-.first-steps [data-now='true'] .step-mark {
+/* The step that this person can take. If there is none, the one that comes next. */
+.first-steps [data-can='true'] .step-mark,
+.first-steps:not(:has([data-can='true'])) [data-now='true'] .step-mark {
   border-color: transparent;
   background: var(--action);
   color: var(--on-action);
@@ -366,7 +392,8 @@ main > .latest {
   font-weight: var(--weight-strong);
 }
 
-.first-steps [data-now='true'] .step-state {
+.first-steps [data-can='true'] .step-state,
+.first-steps:not(:has([data-can='true'])) [data-now='true'] .step-state {
   color: var(--link);
 }
 

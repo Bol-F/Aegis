@@ -9,6 +9,7 @@ import { LoadError, Loading, Notice, StaleNotice } from '../../components/Notice
 import { Page, PageState } from '../../components/Page.tsx';
 import { Text } from '../../components/Text.tsx';
 import { RowTime } from '../../components/Time.tsx';
+import { UnknownOf } from '../../components/UnknownOf.tsx';
 import { useServerNow } from '../../connection.ts';
 import { endsSoon, works } from '../../credentials.ts';
 import { useResource } from '../../resource.ts';
@@ -18,7 +19,6 @@ import { useApi, useMe } from '../../session.tsx';
 import { age, toMillis, utcDay } from '../../time.ts';
 import { AgentStatus } from './AgentStatus.tsx';
 import { RegisterAgent } from './RegisterAgent.tsx';
-import { UnknownOf } from './UnknownOf.tsx';
 
 export function AgentsScreen() {
   const api = useApi();
@@ -112,6 +112,8 @@ export function AgentsScreen() {
 
 function AgentTable({ agents }: { agents: Agent[] }) {
   const today = utcDay(useServerNow());
+  const off = ({ status }: Agent) => Number(status !== 'active');
+  const sorted = [...agents].sort((a, b) => off(a) - off(b) || a.name.localeCompare(b.name, 'en'));
   return (
     <table className="grid feed gates agents" role="table">
       <caption className="visually-hidden">Agents</caption>
@@ -135,7 +137,7 @@ function AgentTable({ agents }: { agents: Agent[] }) {
         </tr>
       </thead>
       <tbody role="rowgroup">
-        {agents.map((agent) => (
+        {sorted.map((agent) => (
           <AgentRow key={agent.id} agent={agent} today={today} />
         ))}
       </tbody>

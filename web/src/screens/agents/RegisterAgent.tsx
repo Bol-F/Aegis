@@ -3,7 +3,7 @@ import { flushSync } from 'react-dom';
 import { isUncertain, reasonOf } from '../../api/errors.ts';
 import type { IssuedCredential } from '../../api/types.ts';
 import { Button } from '../../components/Button.tsx';
-import { Dialog } from '../../components/Dialog.tsx';
+import { ConfirmButton, Dialog } from '../../components/Dialog.tsx';
 import { InputField, SelectField } from '../../components/Field.tsx';
 import { focusFirstError } from '../../components/focus.ts';
 import { ActionError, LoadError, Loading, Notice } from '../../components/Notice.tsx';
@@ -138,9 +138,9 @@ export function RegisterAgent({ returnFocus, onChanged, onClose }: RegisterAgent
             <Button onClick={onClose} disabled={busy}>
               Cancel
             </Button>
-            <Button type="submit" tone="primary" busy={busy}>
+            <ConfirmButton type="submit" tone="primary" busy={busy}>
               {busy ? 'Registering' : 'Register agent'}
-            </Button>
+            </ConfirmButton>
           </div>
         </form>
       ) : (

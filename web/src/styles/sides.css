@@ -174,7 +174,7 @@ main > .focus-region > .gate-view {
   padding-inline-start: calc(var(--wall-width) + 1.875rem);
 }
 
-/* A thin arrow. A thick line is for a call, and a dashed one for an unknown effect. */
+/* A thin arrow. A thick line is for a call, and a dashed one for a call without an answer. */
 .gates [data-track='open'] {
   --way-width: 1.5px;
 }
@@ -489,6 +489,13 @@ main > .focus-region > .gate-view {
 
   .feed.gates.agents .cell-outcome .journey {
     min-block-size: 0;
+  }
+
+  .feed.gates.agents tbody .cell-status {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0 0.625rem;
   }
 }
 

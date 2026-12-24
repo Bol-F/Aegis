@@ -94,7 +94,7 @@ test('stops asking about a call once its outcome is recorded', async ({ page }) 
   const form = panel(page);
   await form.getByRole('radio', { name: 'It happened' }).check();
   await form.getByLabel('Receipt reference').fill('rcpt-synthetic-1');
-  await form.getByRole('button', { name: 'Record the outcome' }).click();
+  await form.getByRole('button', { name: 'Continue' }).click();
   await page.getByRole('dialog').getByRole('button', { name: 'Record that it happened' }).click();
   // The form is gone. The title of the call answers, not that of the list.
   await expect(form.getByRole('heading', { name: /Happened, by receipt/ })).toBeFocused();
@@ -136,12 +136,19 @@ test('says that the last answer about an unknown effect is old', async ({ page, 
   expected.refusals(503);
   await open(page, 'demo-operator', '/events');
   const line = page.locator('.pin');
-  await expect(line).toContainText('without an answer. Do not retry.');
+  await expect(line).toContainText(/^Effect unknown\. Do not retry\..*without an answer\./);
   await page.route('**/api/v1/calls?*', (route) =>
     route.fulfill({ json: { reason: 'storage_unavailable' }, status: 503 }),
   );
-  await expect(line).toContainText('This may be old. Do not retry.', { timeout: 15_000 });
-  await expect(page.locator('.views a[href="/calls?state=unknown"]')).toContainText('?');
+  await expect(line).toContainText('This may be old.', { timeout: 15_000 });
+  await expect(line).toContainText('Do not retry.');
+  // The number stays, because an unknown effect does not go away by itself.
+  const view = page.locator('.views a[href="/calls?state=unknown"]');
+  await expect(view).toHaveText('Effect unknown 1? when last checked');
+  await expect(view).toHaveAttribute('data-alarm', 'true');
+  const badge = page.getByRole('link', { name: /^Events/ }).locator('.count');
+  await expect(badge).toHaveText('1? unknown with an unknown effect when last checked');
+  await expect(badge).toHaveAttribute('data-alarm', 'true');
 });
 
 test('does not take a history that was read in part for one without unknown effects', async ({
@@ -430,7 +437,7 @@ test('keeps the frame in its place while a dialog is open', async ({ page }) => 
       }),
     );
   const before = await places();
-  await panel(page).getByRole('button', { name: 'Record the outcome' }).click();
+  await panel(page).getByRole('button', { name: 'Continue' }).click();
   await expect(page.getByRole('dialog')).toBeVisible();
   expect(await places()).toEqual(before);
 });
@@ -498,7 +505,7 @@ test('keeps the words of a busy button readable under the pointer', async ({ pag
   await page.route('**/reconcile', () => undefined);
   await page.getByRole('radio', { name: 'It happened' }).check();
   await page.getByLabel('Receipt reference').fill('rcpt-synthetic-1');
-  await page.getByRole('button', { name: 'Record the outcome' }).click();
+  await page.getByRole('button', { name: 'Continue' }).click();
   const button = page.getByRole('dialog').locator('.button[data-tone="primary"]');
   await button.click();
   await expect(button).toHaveAttribute('aria-busy', 'true');
@@ -523,4 +530,12 @@ test('keeps the mark of the open page under the pointer', async ({ page }) => {
   const before = await look();
   await link.hover();
   expect(await look()).toEqual(before);
+});
+
+test('gives a frame to no arrow that leads nowhere', async ({ page }) => {
+  await open(page, 'demo-operator', '/events');
+  await page.locator('.feed tbody [data-kind="call"] a').first().click();
+  const none = page.getByRole('button', { name: 'Previous call' });
+  await expect(none).toHaveAttribute('aria-disabled', 'true');
+  await expect(none).toHaveCSS('border-top-color', 'rgba(0, 0, 0, 0)');
 });

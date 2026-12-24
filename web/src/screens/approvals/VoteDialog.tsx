@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, type RefObject } from 'react';
 import type { Approval, Vote, VoteReason } from '../../api/types.ts';
 import { Button } from '../../components/Button.tsx';
-import { Dialog } from '../../components/Dialog.tsx';
+import { ConfirmButton, Dialog } from '../../components/Dialog.tsx';
 import { Fact, Facts } from '../../components/Facts.tsx';
 import { Notice } from '../../components/Notice.tsx';
 import { Code, Text } from '../../components/Text.tsx';
@@ -103,7 +103,7 @@ export function VoteDialog({
             : 'This ends the request. The agent must ask again to try later.'}
         </p>
       )}
-      {expired && !ended ? (
+      {closed && !ended ? (
         <p className="field-error" role="alert">
           The review expired. You can no longer decide it.
         </p>
@@ -112,7 +112,7 @@ export function VoteDialog({
         <Button ref={cancel} onClick={onCancel} disabled={sending}>
           {closed ? 'Close' : 'Cancel'}
         </Button>
-        <Button
+        <ConfirmButton
           ref={confirm}
           tone={vote === 'approve' ? 'primary' : 'strong'}
           onClick={onConfirm}
@@ -124,7 +124,7 @@ export function VoteDialog({
             : vote === 'approve'
               ? 'Approve this exact change'
               : 'Reject request'}
-        </Button>
+        </ConfirmButton>
       </div>
     </Dialog>
   );

@@ -79,16 +79,10 @@ export function RuleTable({ rules, labels, limit }: RuleTableProps) {
               </tr>
             </thead>
             <tbody role="rowgroup">
-              {found.slice(0, limit).map(({ rule, agent, integration, overruledBy }, index) => {
+              {found.slice(0, limit).map(({ rule, agent, integration, overruledBy }) => {
                 const gate = overruledBy === null ? gateOf(rule.effect) : 'stopped';
                 return (
-                  <tr
-                    key={rule.id}
-                    role="row"
-                    data-first={
-                      found[index - 1]?.rule.agent_id === rule.agent_id ? undefined : true
-                    }
-                  >
+                  <tr key={rule.id} role="row">
                     <td role="cell" className="cell-first">
                       <Text>{agent}</Text>
                     </td>

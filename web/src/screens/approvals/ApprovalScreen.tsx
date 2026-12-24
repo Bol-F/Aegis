@@ -2,7 +2,7 @@ import { flushSync } from 'react-dom';
 import { useEffect, useEffectEvent, useId, useReducer, useRef, useState, type Ref } from 'react';
 import { describeError, isUncertain } from '../../api/errors.ts';
 import type { Approval, Vote, VoteReason } from '../../api/types.ts';
-import { useAnnounceChange } from '../../components/Announcer.tsx';
+import { useAnnounce, useAnnounceChange } from '../../components/Announcer.tsx';
 import { Button } from '../../components/Button.tsx';
 import { Crossing } from '../../components/Crossing.tsx';
 import { Decision } from '../../components/Decision.tsx';
@@ -17,6 +17,7 @@ import { Heading, Page, PageState, Section } from '../../components/Page.tsx';
 import { Code, Text } from '../../components/Text.tsx';
 import { ClockTime, DateTime } from '../../components/Time.tsx';
 import { TimeLeft } from '../../components/TimeLeft.tsx';
+import { UnknownBefore } from '../../components/UnknownOf.tsx';
 import { visible } from '../../components/visible.ts';
 import { useNow, useServerNow } from '../../connection.ts';
 import {
@@ -40,6 +41,7 @@ import { useOpenReviews } from '../../ReviewWatch.tsx';
 import { BackLink, Link } from '../../router.tsx';
 import { canOpen, paths } from '../../routes.ts';
 import { useApi, useMe } from '../../session.tsx';
+import { ticketLink } from '../../ticket.ts';
 import { toMillis } from '../../time.ts';
 import { CallEvidence } from './CallEvidence.tsx';
 import { ChangeList } from './ChangeList.tsx';
@@ -52,7 +54,6 @@ import {
   reasonsFor,
   resourceOf,
   stillTrue,
-  ticketLink,
   voteReducer,
   type VoteAction,
   type VoteNote,
@@ -136,7 +137,12 @@ export function ApprovalScreen({ id }: { id: string }) {
               asked at <ClockTime value={data.created_at} /> UTC
             </span>
           </p>
-          <ReviewStatus approval={data} lost={lost} />
+          <ReviewStatus
+            approval={data}
+            lost={lost}
+            current={current}
+            asking={vote.step === 'confirming'}
+          />
           <p>
             <Text>{data.target_label}</Text>{' '}
             <span>
@@ -158,9 +164,14 @@ export function ApprovalScreen({ id }: { id: string }) {
   );
 }
 
-function ReviewStatus({ approval, lost }: { approval: Approval; lost: boolean }) {
+interface ReviewStatusProps extends BeyondProps {
+  /** The dialog is open. It says by itself that the review ended. */
+  asking: boolean;
+}
+
+function ReviewStatus({ approval, lost, current, asking }: ReviewStatusProps) {
   // Whoever changed the state, it is said once and focus stays where it is.
-  useAnnounceChange(visible(reviewEndText(approval)));
+  useAnnounceChange(visible(reviewEndText(approval)), asking);
   if (approval.state !== 'pending') {
     return (
       <p className="review-status">
@@ -177,7 +188,13 @@ function ReviewStatus({ approval, lost }: { approval: Approval; lost: boolean })
   return (
     <p className="review-status">
       <Decision value="require_approval" />
-      <strong>{lost ? 'Your vote is not confirmed' : 'No action sent'}</strong>
+      <strong>
+        {lost
+          ? 'Your vote is not confirmed'
+          : current
+            ? 'No action sent'
+            : 'No action sent when last checked'}
+      </strong>
       <span className="review-expiry">
         Expires <ClockTime value={approval.expires_at} /> UTC
       </span>
@@ -233,8 +250,7 @@ function ReviewFacts({ approval }: { approval: Approval }) {
       >
         <p className="muted review-source">
           {ticket === null ? '' : 'Why the agent asks stands only in the ticket. '}
-          Aegis checked these values itself. It shows no ticket text and nothing that the agent
-          wrote.
+          The agent named these values. Aegis checked their form, not whether they fit the ticket.
         </p>
         <Facts>
           <Fact label="Change">
@@ -245,6 +261,9 @@ function ReviewFacts({ approval }: { approval: Approval }) {
           {Object.entries(approval.facts).map(([name, value]) => (
             <Fact key={name} label={fieldLabel(name)}>
               <Text>{fieldValue(value)}</Text>
+              {name === 'expected_version' ? (
+                <span className="fact-note">At any other version the target refuses it.</span>
+              ) : null}
             </Fact>
           ))}
           <Fact label="Destination">
@@ -259,6 +278,7 @@ function ReviewFacts({ approval }: { approval: Approval }) {
         <Facts>
           <Fact label="Requester">
             <Text>{approval.agent}</Text>
+            <UnknownBefore agent={approval.agent} call={approval.call_id} />
           </Fact>
           <Fact label="Owner">
             <Text>{approval.owner}</Text>
@@ -538,9 +558,7 @@ function VotePanel({ approval, state, dispatch, onRecord, onExpire }: VotePanelP
         </>
       )}
       {expiredHere && state.step !== 'resolving' ? (
-        <Notice tone="warn" title="The time to decide is over" role="status">
-          <p>Aegis is confirming that this review expired. The agent must ask again.</p>
-        </Notice>
+        <TimeIsOver asking={state.step === 'confirming'} />
       ) : null}
       {approval.state === 'pending' && !approval.can_vote ? (
         <Notice title="You cannot decide this review">
@@ -654,6 +672,19 @@ function VotePanel({ approval, state, dispatch, onRecord, onExpire }: VotePanelP
   );
 }
 
+function TimeIsOver({ asking }: { asking: boolean }) {
+  const announce = useAnnounce();
+  const [said] = useState(asking);
+  useEffect(() => {
+    if (!said) announce('The time to decide is over.');
+  }, [announce, said]);
+  return (
+    <Notice tone="warn" title="The time to decide is over">
+      <p>Aegis is confirming that this review expired. The agent must ask again.</p>
+    </Notice>
+  );
+}
+
 /** The way on for a reviewer. Nobody else decides anything after this. */
 function NextReview({ after }: { after: string }) {
   const reviewer = useMe().roles.includes('reviewer');
@@ -711,6 +742,12 @@ function VoteResult({ note, approval }: { note: VoteNote; approval: Approval }) 
       return (
         <Notice tone="warn" title="The answer was lost, and Aegis has no vote">
           <p>This review is still open. You can decide it again.</p>
+        </Notice>
+      );
+    case 'lost-ended':
+      return (
+        <Notice tone="warn" title="The answer was lost, and your approval ended unused">
+          <p>Aegis recorded your approval. It ended before the agent used it. Nothing was sent.</p>
         </Notice>
       );
     case 'lost-other':

@@ -12,11 +12,11 @@ export interface RuleRow {
 /** A deny beats a review, and a review beats an allow. */
 const strictness: Record<Decision, number> = { allow: 0, require_approval: 1, deny: 2 };
 
-const requestsOf = (rule: PolicyRule) =>
+export const requestsOf = (rule: PolicyRule) =>
   JSON.stringify([rule.agent_id, rule.integration_id, rule.tool]);
 
 /** The rule that decides each kind of request. Of two that say the same, the first ID does. */
-function decidingRules(rules: readonly PolicyRule[]): Map<string, PolicyRule> {
+export function decidingRules(rules: readonly PolicyRule[]): Map<string, PolicyRule> {
   const deciding = new Map<string, PolicyRule>();
   for (const rule of rules) {
     const key = requestsOf(rule);

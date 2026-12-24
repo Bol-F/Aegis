@@ -11,6 +11,10 @@ import type { Setup } from './attention.ts';
 export function FirstSteps({ setup }: { setup: Setup }) {
   const operator = useMe().roles.includes('operator');
   // The first step that is still open is the one to take now.
+  const missing = [
+    ...(setup.connected === false ? ['step 1'] : []),
+    ...(setup.registered ? [] : ['step 2']),
+  ];
   const next = [setup.connected, setup.registered, setup.permitted, false].indexOf(false);
   return (
     <Section title="Steps to the first governed call">
@@ -33,11 +37,7 @@ export function FirstSteps({ setup }: { setup: Setup }) {
           can={operator}
           action={
             operator && !setup.registered ? (
-              <Link
-                className="button"
-                data-tone={next === 1 ? 'primary' : 'plain'}
-                to={paths.agents()}
-              >
+              <Link className="button" data-tone="primary" to={paths.agents()}>
                 Go to Agents
               </Link>
             ) : null
@@ -56,7 +56,7 @@ export function FirstSteps({ setup }: { setup: Setup }) {
           title="Publish a rule for it"
           done={setup.permitted}
           now={next === 2}
-          after={next === 0 ? 'step 1' : null}
+          after={missing.length === 0 ? null : missing.join(' and ')}
         >
           Without a rule Aegis denies every call. A rule in{' '}
           <Link to={paths.policies()}>Policies</Link> can allow a read, or hold a change until a
@@ -98,7 +98,7 @@ function Step({
   children: ReactNode;
 }) {
   return (
-    <li data-done={done === true} data-now={now}>
+    <li data-done={done === true} data-now={now} data-can={can && done === false}>
       <span className="step-mark" aria-hidden="true">
         {done === true ? <Icon name="copied" /> : number}
       </span>

@@ -1,5 +1,18 @@
-import { useEffect, useEffectEvent, useId, useRef, type ReactNode, type RefObject } from 'react';
+import {
+  useEffect,
+  useEffectEvent,
+  useId,
+  useRef,
+  useState,
+  type ComponentProps,
+  type ReactNode,
+  type RefObject,
+} from 'react';
+import { AnnouncedHere } from './Announcer.tsx';
 import { Button } from './Button.tsx';
+
+/** The time in which a second press still belongs to a double-click. */
+const DOUBLE_MS = 500;
 
 interface DialogProps {
   title: string;
@@ -96,7 +109,37 @@ export function Dialog({
         </Button>
       ) : null}
       {children}
+      <AnnouncedHere />
     </dialog>
+  );
+}
+
+/**
+ * The button of a dialog that cannot be taken back. A dialog can open under the
+ * pointer, so the second press of a double-click would confirm what nobody has read.
+ * It looks the same from the start, because a button that changes by itself draws
+ * the eye. One that is disabled for another reason shows that at once.
+ */
+export function ConfirmButton({ onClick, ...rest }: ComponentProps<typeof Button>) {
+  const [ready, setReady] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setReady(true);
+    }, DOUBLE_MS);
+    return () => {
+      clearTimeout(timer);
+    };
+  }, []);
+  return (
+    <Button
+      {...rest}
+      aria-disabled={ready ? undefined : true}
+      data-soon={ready || rest.disabled || rest.busy ? undefined : true}
+      onClick={(event) => {
+        if (ready) onClick?.(event);
+        else event.preventDefault();
+      }}
+    />
   );
 }
 

@@ -257,11 +257,15 @@
 .button[data-tone='waiting'] {
   border-color: transparent;
   background: var(--action-soft);
-  color: var(--link);
+  color: var(--ink);
 }
 
 .button[data-tone='waiting']:hover {
   background: var(--action-soft-hover);
+}
+
+.button[data-tone='waiting']:active {
+  background: var(--action-soft-pressed);
 }
 
 /* Refuses or restricts. That is safe, so it is firm and not red. */
@@ -303,6 +307,10 @@
   background: var(--failed-soft);
 }
 
+.button[data-tone='risk']:active {
+  background: var(--failed-soft-pressed);
+}
+
 .button[data-tone='quiet'] {
   border-color: transparent;
   background: transparent;
@@ -319,7 +327,7 @@
 }
 
 /* Also under the pointer, which often still rests on what it pressed. */
-.button[data-tone]:is(:disabled, [aria-disabled='true']) {
+.button[data-tone]:where(:not([data-soon])):is(:disabled, [aria-disabled='true']) {
   border-color: var(--line);
   background: transparent;
   color: var(--ink-quiet);
@@ -943,6 +951,10 @@ fieldset legend {
   .facts {
     --fact-label: 7.75rem;
   }
+}
+
+.facts[data-wide='true'] {
+  --fact-label: 15rem;
 }
 
 /* A tag is higher than a line of text, and its word stands beside the label. */

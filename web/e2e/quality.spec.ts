@@ -165,7 +165,7 @@ const screens: Screen[] = [
     act: async (page) => {
       await page.getByRole('radio', { name: 'Nothing happened' }).check();
       await page.getByLabel('Receipt reference').fill('rcpt-synthetic-1');
-      await page.getByRole('button', { name: 'Record the outcome' }).click();
+      await page.getByRole('button', { name: 'Continue' }).click();
       await page.getByRole('dialog').waitFor();
     },
   },
@@ -190,6 +190,20 @@ const screens: Screen[] = [
   { name: 'hostile agents', persona: 'demo-operator-hostile', path: '/agents' },
   { name: 'hostile integrations', persona: 'demo-operator-hostile', path: '/integrations' },
   { name: 'hostile policy', persona: 'demo-operator-hostile', path: '/policies/p4' },
+  {
+    name: 'hostile policy editor',
+    persona: 'demo-operator-hostile',
+    path: '/policies/p4?mode=edit',
+  },
+  {
+    name: 'hostile registration',
+    persona: 'demo-operator-hostile',
+    path: '/agents',
+    act: async (page) => {
+      await page.getByRole('button', { name: 'Register agent' }).click();
+      await page.getByRole('dialog').waitFor();
+    },
+  },
   {
     name: 'hostile call beside its list',
     persona: 'demo-operator-hostile',
@@ -219,7 +233,7 @@ const screens: Screen[] = [
       await openFromList(page, 'unknown');
       await page.getByRole('radio', { name: 'Nothing happened' }).check();
       await page.getByLabel('Receipt reference').fill('rcpt-synthetic-1');
-      await page.getByRole('button', { name: 'Record the outcome' }).click();
+      await page.getByRole('button', { name: 'Continue' }).click();
       await page.getByRole('dialog').waitFor();
     },
   },

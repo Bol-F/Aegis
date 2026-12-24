@@ -17,7 +17,7 @@ import { isLate } from '../../late.ts';
 import { useResource, type ResourceState } from '../../resource.ts';
 import { Link } from '../../router.tsx';
 import { paths } from '../../routes.ts';
-import { useApi } from '../../session.tsx';
+import { useApi, useMe } from '../../session.tsx';
 import { age, toMillis } from '../../time.ts';
 
 const POLL_MS = 5000;
@@ -86,11 +86,13 @@ function gateNow({ ready, dispatch }: Health, current: boolean): Gate {
 
 function HealthDetail({ health, source }: { health: Health; source: ResourceState<unknown> }) {
   const now = useServerNow();
+  const me = useMe();
+  const settles = me.roles.includes('operator') && me.features.includes('reconcile');
   const late = isLate(source, useNow());
   const current = !source.error && !late;
   const [dispatchTitle, dispatchDetail] = dispatchText(health.dispatch.status);
   const { last_event_at: lastEvent } = health.evidence;
-  const unresolved = health.calls.unknown + health.calls.dispatching;
+  const [openTitle, openDetail] = openOutcomes(health.calls);
   return (
     <>
       {health.calls.unknown > 0 ? (
@@ -99,12 +101,12 @@ function HealthDetail({ health, source }: { health: Health; source: ResourceStat
           <p>
             <strong>
               {health.calls.unknown === 1
-                ? '1 call has an unknown effect.'
-                : `${String(health.calls.unknown)} calls have an unknown effect.`}
+                ? '1 call has an unknown effect. Do not retry it.'
+                : `${String(health.calls.unknown)} calls have an unknown effect. Do not retry them.`}
             </strong>{' '}
             <span className="pin-note">
-              Do not retry. An operator must look up the receipt at the target and record the
-              outcome.
+              {settles ? 'Look' : 'An operator must look'} up the receipt at the target and record
+              what it shows.
             </span>
           </p>
           <Link className="button" to={paths.calls('unknown')}>
@@ -128,6 +130,7 @@ function HealthDetail({ health, source }: { health: Health; source: ResourceStat
         <Crossing track={gateNow(health, current)} old={!current}>
           <p>
             <strong>
+              <Icon name={health.ready ? 'connected' : 'alert'} />
               {current ? '' : 'When last checked: '}
               {health.ready ? 'Ready' : 'Not ready'}
             </strong>
@@ -141,6 +144,7 @@ function HealthDetail({ health, source }: { health: Health; source: ResourceStat
           </p>
           <p>
             <strong>
+              <Icon name={health.dispatch.status === 'open' ? 'send' : 'deny'} />
               Dispatch{current ? '' : ' when last checked'}: {visible(dispatchTitle)}
             </strong>
             {current ? <span>{dispatchDetail}</span> : null}
@@ -163,19 +167,8 @@ function HealthDetail({ health, source }: { health: Health; source: ResourceStat
             )}
           </p>
           <p>
-            <strong>
-              {current ? '' : 'When last checked: '}
-              {unresolved === 0
-                ? 'Nothing unresolved'
-                : `${String(unresolved)} ${unresolved === 1 ? 'call' : 'calls'} unresolved`}
-            </strong>
-            {current ? (
-              <span>
-                {unresolved === 0
-                  ? 'Every call that Aegis sent has an outcome.'
-                  : 'No target gave a reliable answer yet.'}
-              </span>
-            ) : null}
+            <strong>The targets</strong>
+            <span>What became of the calls that Aegis sent them.</span>
           </p>
         </Crossing>
         <div className="health-inside">
@@ -223,30 +216,48 @@ function HealthDetail({ health, source }: { health: Health; source: ResourceStat
           <Section title="Time per call">
             <Latency latency={health.latency_ms} />
           </Section>
-          <Counters counters={health.counters} unsettled={health.calls.unknown} />
+          <Counters counters={health.counters} />
         </div>
         <div className="beyond">
-          <Section title="Open outcomes">
-            <Facts>
-              <Fact label="Effect unknown">
-                {health.calls.unknown === 0 ? (
-                  'No call'
-                ) : (
-                  <span className="outcome" data-form="unknown">
-                    <OutcomeGlyph form="unknown" />
-                    {health.calls.unknown}
-                  </span>
-                )}
-              </Fact>
-              <Fact label="No answer yet">
-                {health.calls.dispatching === 0 ? 'No call' : health.calls.dispatching}
-              </Fact>
-            </Facts>
+          <h2>
+            {current ? '' : 'When last checked: '}
+            {openTitle}
+          </h2>
+          {current ? <p>{openDetail}</p> : null}
+          <Section title="Since Aegis started">
+            <p>{unknownSinceStart(health, current)}</p>
           </Section>
         </div>
       </div>
     </>
   );
+}
+
+/** What nobody knows yet about calls that Aegis sent. An unknown effect comes first. */
+function openOutcomes({ unknown, dispatching }: Health['calls']): [title: string, detail: string] {
+  const waiting = dispatching === 1 ? '1 call' : `${String(dispatching)} calls`;
+  const waits = dispatching === 1 ? 'waits for its answer' : 'wait for their answers';
+  if (unknown > 0) {
+    return [
+      unknown === 1 ? '1 unknown effect' : `${String(unknown)} unknown effects`,
+      dispatching === 0
+        ? 'Every other call that Aegis sent has an outcome.'
+        : `Besides, ${waiting} ${waits}.`,
+    ];
+  }
+  return dispatching === 0
+    ? ['Nothing unresolved', 'Every call that Aegis sent has an outcome.']
+    : [`${waiting} ${waits}`, 'No call has an unknown effect.'];
+}
+
+/** The counter never goes back, and starts at zero again with Aegis. */
+function unknownSinceStart({ counters, calls }: Health, current: boolean): string {
+  const count = counters['outcome_unknown'] ?? 0;
+  if (count === 0) return 'No call got an unknown effect.';
+  const affected = count === 1 ? '1 call' : `${String(count)} calls`;
+  // An open one can be older than the start, so nothing is subtracted.
+  const open = calls.unknown === 0 ? 'None is open' : `${String(calls.unknown)} not settled`;
+  return `${affected} got an unknown effect. ${open} ${current ? 'now' : 'when last checked'}.`;
 }
 
 /** Requests turned away at the door. They say nothing is wrong with Aegis. */
@@ -266,33 +277,26 @@ const faults = new Map([
   ['policy_unavailable', 'No usable policy'],
   ['rejection_not_logged', 'Refusal left no evidence'],
   ['completion_unwritten', 'Result not recorded'],
-  ['outcome_unknown', 'Unknown effects, settled or not'],
   ['dispatch_refused', 'Dispatch closed or too late, not sent'],
   ['sweep_failed', 'Cleanup of old calls failed'],
   ['token_unverifiable', 'Provider token could not be checked'],
   ['unexpected_permit', 'Permit stopped by a safety check'],
 ]);
 
-function Counters({
-  counters,
-  unsettled,
-}: {
-  counters: Health['counters'];
-  /** How many unknown effects there are now. The counter never goes back. */
-  unsettled: number;
-}) {
+function Counters({ counters }: { counters: Health['counters'] }) {
   const refused = [...refusals].flatMap(([name, label]) => {
     const count = counters[name];
     return count === undefined ? [] : [{ name, label, count }];
   });
-  // A counter this page does not know is shown under its own name, never hidden.
+  // A counter this page does not know is shown under its own name, never hidden. What
+  // became unknown is not a fault of Aegis, and stands on the side of the target.
   const failed = Object.entries(counters)
-    .filter(([name, count]) => !refusals.has(name) && count > 0)
+    .filter(([name, count]) => !refusals.has(name) && name !== 'outcome_unknown' && count > 0)
     .map(([name, count]) => ({ name, label: faults.get(name) ?? name, count }));
   return (
     <>
       <Section title="Refused before a decision">
-        <Facts>
+        <Facts wide>
           {refused.map(({ name, label, count }) => (
             <Fact key={name} label={label}>
               {count}
@@ -305,21 +309,16 @@ function Counters({
         {failed.length === 0 ? (
           <p className="muted">None since Aegis started.</p>
         ) : (
-          <Facts>
+          <Facts wide>
             {failed.map(({ name, label, count }) => (
               <Fact key={name} label={label}>
                 <strong>{count}</strong>
-                {name === 'outcome_unknown' ? (
-                  <span className="fact-note">
-                    {unsettled === 0 ? 'none is open now' : `${String(unsettled)} not settled now`}
-                  </span>
-                ) : null}
               </Fact>
             ))}
           </Facts>
         )}
         {failed.length === 0 ? null : (
-          <p className="muted">Counted since Aegis started, also if it is settled by now.</p>
+          <p className="muted">These counts start again at zero too.</p>
         )}
       </Section>
     </>
@@ -331,6 +330,9 @@ const milliseconds = new Intl.NumberFormat('en', {
   maximumFractionDigits: 1,
 });
 
+/** Aegis works out the percentiles from the newest calls only. */
+const NEWEST = 2048;
+
 function Latency({ latency }: { latency: Health['latency_ms'] }) {
   if (latency.samples === 0)
     return <p className="muted">No call has finished since Aegis started.</p>;
@@ -338,8 +340,8 @@ function Latency({ latency }: { latency: Health['latency_ms'] }) {
     <>
       <table className="grid latency" role="table">
         <caption>
-          Milliseconds, over {latency.samples} {latency.samples === 1 ? 'call' : 'calls'} since
-          Aegis started
+          Milliseconds, over {latency.samples > NEWEST ? `the newest ${String(NEWEST)} of ` : ''}
+          {latency.samples} {latency.samples === 1 ? 'call' : 'calls'} since Aegis started
         </caption>
         <thead role="rowgroup">
           <tr role="row">
@@ -367,11 +369,25 @@ function Latency({ latency }: { latency: Health['latency_ms'] }) {
 }
 
 function LatencyRow({ label, values }: { label: string; values: Percentiles }) {
+  const name = (
+    <th role="rowheader" scope="row">
+      {label}
+    </th>
+  );
+  // Aegis answers zeros for a part that no call has reached yet.
+  if (values.p99 === 0) {
+    return (
+      <tr role="row">
+        {name}
+        <td role="cell" colSpan={3} aria-colspan={3} className="num">
+          No call yet
+        </td>
+      </tr>
+    );
+  }
   return (
     <tr role="row">
-      <th role="rowheader" scope="row">
-        {label}
-      </th>
+      {name}
       <td role="cell" className="num">
         {milliseconds.format(values.p50)}
       </td>

@@ -39,6 +39,49 @@ describe('compareRules', () => {
   });
 });
 
+describe('compareRules on what a rule held back', () => {
+  const deny = { ...rule, id: 'a-deny', effect: 'deny' as const };
+  const review = { ...rule, id: 'a-review', effect: 'require_approval' as const };
+  const grants = (before: PolicyDocument, after: PolicyDocument) =>
+    compareRules(before, after).map((change) => [change.id, change.grants]);
+
+  it('says that more is permitted when a deny goes and another rule then decides', () => {
+    expect(grants(policy(rule, deny), policy(rule))).toEqual([['a-deny', true]]);
+    expect(grants(policy(rule, review), policy(rule))).toEqual([['a-review', true]]);
+    expect(grants(policy(rule, deny), policy(rule, { ...deny, tool: 'incident.close' }))).toEqual([
+      ['a-deny', true],
+    ]);
+    expect(grants(policy(rule, deny), policy(rule, { ...deny, effect: 'allow' }))).toEqual([
+      ['a-deny', true],
+    ]);
+  });
+
+  it('does not say it while nothing allows the request, or a deny still holds it', () => {
+    expect(grants(policy(deny), policy())).toEqual([['a-deny', false]]);
+    expect(grants(policy(deny), policy(deny, rule))).toEqual([['triage-read', false]]);
+    expect(grants(policy(rule, deny), policy(deny))).toEqual([['triage-read', false]]);
+  });
+
+  it('names the rule that decides, not one that decides nothing', () => {
+    expect(grants(policy(), policy(rule, review))).toEqual([
+      ['a-review', true],
+      ['triage-read', false],
+    ]);
+    const second = { ...review, id: 'b-review' };
+    expect(grants(policy(rule, deny, review, second), policy(rule, review))).toEqual([
+      ['a-deny', true],
+      ['b-review', false],
+    ]);
+  });
+
+  it('does not blame a change that only came along', () => {
+    expect(grants(policy(rule, deny), policy({ ...rule, reason: 'other_reason' }))).toEqual([
+      ['a-deny', true],
+      ['triage-read', false],
+    ]);
+  });
+});
+
 describe('problems', () => {
   it('finds values the server could not read', () => {
     const broken = { ...rule, id: 'Bad ID', tool: '', reason: 'x' };

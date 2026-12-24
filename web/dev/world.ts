@@ -77,6 +77,8 @@ export const personas: Record<string, Persona> = {
   'demo-reviewer': { name: 'demo-reviewer', roles: ['reviewer'], features: allFeatures },
   'demo-developer': { name: 'demo-developer', roles: ['developer'], features: allFeatures },
   'demo-lead': { name: 'demo-lead', roles: ['analyst', 'reviewer'], features: allFeatures },
+  /** Owns agents and reviews those of others, so the own calls are not the approved ones. */
+  'demo-owner': { name: 'demo-reviewer', roles: ['developer', 'reviewer'], features: allFeatures },
   'demo-p1': { name: 'demo-analyst', roles: ['analyst'], features: ['events'] },
   /** An installation without reviews. Its pages ask for no number in the navigation. */
   'demo-p2': {

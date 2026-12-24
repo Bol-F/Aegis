@@ -144,7 +144,7 @@ for (const width of [1024, 1280, 1440, 1920]) {
       const head = await page.locator('.feed thead .cell-outcome').boundingBox();
       expect(Math.abs((head?.x ?? 0) - (walls[0] ?? 0))).toBeLessThan(2);
       // Why a call failed is the longest text at the target.
-      await expect(page.locator('.feed tbody')).toContainText('the target had a newer version');
+      await expect(page.locator('.feed tbody')).toContainText('the target had another version');
       expect(await brokenRows(page)).toEqual({ broken: [], over: [] });
     }
   });

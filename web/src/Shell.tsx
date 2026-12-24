@@ -217,7 +217,7 @@ function ReviewCount() {
 
 /** How many calls have an unknown effect. It stays in view on every page. */
 function UnknownEffectCount() {
-  const { count } = useUnknownEffects();
+  const { count, old } = useUnknownEffects();
   if (count === '') return null;
   const known = count !== UNKNOWN_COUNT;
   return (
@@ -225,6 +225,7 @@ function UnknownEffectCount() {
       {' '}
       <span className="count" data-alarm={known}>
         {count}
+        {old ? '?' : ''}
         {/* The rail has room for the word, and a number alone says too little. */}
         {known ? (
           <span className="count-word" aria-hidden="true">
@@ -233,7 +234,9 @@ function UnknownEffectCount() {
           </span>
         ) : null}
         <span className="visually-hidden">
-          {known ? ' with an unknown effect' : ', number of unknown effects not known'}
+          {known
+            ? ` with an unknown effect${old ? ' when last checked' : ''}`
+            : ', number of unknown effects not known'}
         </span>
       </span>
     </>

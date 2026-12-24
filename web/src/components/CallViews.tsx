@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 import type { CallSummary } from '../api/types.ts';
-import { useNow } from '../connection.ts';
+import { useServerNow } from '../connection.ts';
 import { toolWords } from '../labels.ts';
 import { UNKNOWN_COUNT } from '../reviewCount.ts';
 import { Link } from '../router.tsx';
@@ -23,7 +23,7 @@ export function CallViews({ address }: { address: string }) {
       ? DENIED
       : paths.events()
     : address;
-  const { count: unknown } = useUnknownEffects();
+  const { count: unknown, old } = useUnknownEffects();
   const waiting = useWaitingCount();
   const views = [
     { to: paths.events(), label: 'All', more: ' events', count: '' },
@@ -32,6 +32,7 @@ export function CallViews({ address }: { address: string }) {
       label: 'Effect unknown',
       count: unknown,
       alarm: unknown !== '' && unknown !== UNKNOWN_COUNT,
+      old,
     },
     {
       to: paths.calls('pending'),
@@ -43,7 +44,7 @@ export function CallViews({ address }: { address: string }) {
   ];
   return (
     <nav className="views" aria-label="Lists of calls">
-      {views.map(({ to, label, more, count, alarm }) => (
+      {views.map(({ to, label, more, count, alarm, old: before = false }) => (
         <Link
           key={to}
           to={to}
@@ -62,6 +63,11 @@ export function CallViews({ address }: { address: string }) {
                 {count}
                 {count === UNKNOWN_COUNT ? (
                   <span className="visually-hidden">, number not known</span>
+                ) : null}
+                {before ? (
+                  <>
+                    ?<span className="visually-hidden"> when last checked</span>
+                  </>
                 ) : null}
               </span>
             </>
@@ -142,7 +148,7 @@ function Line({
   old: boolean;
 }) {
   const region = useLeavingFocus<HTMLDivElement>();
-  const now = useNow();
+  const now = useServerNow();
   const verb = toolWords(first.tool)?.verb;
   return (
     <div className="pin" ref={region}>
@@ -150,24 +156,20 @@ function Line({
       {count === 1 ? (
         <>
           <p>
-            <strong>Effect unknown.</strong> Did <Text>{first.agent}</Text>{' '}
+            <strong>Effect unknown. Do not retry.</strong> Did <Text>{first.agent}</Text>{' '}
             {verb ?? (
               <>
                 run <Text>{first.tool}</Text> on
               </>
             )}{' '}
             <Text>{first.resource}</Text>?{' '}
-            <span className="pin-note">
-              {old ? (
-                'This may be old. '
-              ) : (
-                <span className="pin-age">
-                  {age(now - toMillis(first.dispatched_at ?? first.created_at))} without an
-                  answer.{' '}
-                </span>
-              )}
-              <span className="nowrap">Do not retry.</span>
-            </span>
+            {old ? (
+              <span className="pin-note">This may be old.</span>
+            ) : (
+              <span className="pin-note pin-age">
+                {age(now - toMillis(first.dispatched_at ?? first.created_at))} without an answer.
+              </span>
+            )}
           </p>
           {shown ? (
             <p className="pin-shown">Shown on the right</p>
@@ -184,9 +186,9 @@ function Line({
           <p>
             <strong>
               {count}
-              {more ? '+' : ''} calls have an unknown effect.
-            </strong>{' '}
-            <span className="pin-note">{old ? 'This may be old. ' : ''}Do not retry them.</span>
+              {more ? '+' : ''} calls have an unknown effect. Do not retry them.
+            </strong>
+            {old ? <span className="pin-note"> This may be old.</span> : null}
           </p>
           <Link className="button" to={paths.calls('unknown')}>
             <span>

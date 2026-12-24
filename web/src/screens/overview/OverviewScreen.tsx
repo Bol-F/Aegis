@@ -203,7 +203,8 @@ function NeedItem({ need, old, first }: { need: Need; old: boolean; first: boole
         {need.icon === undefined ? null : <Icon name={need.icon} />}
         {need.title}
       </h2>
-      {need.time === null ? null : (
+      {/* Each of several requests has its own time below. */}
+      {need.time === null || need.waiting !== undefined ? null : (
         <p className="open-item-time">
           <strong>
             {need.time.until === undefined ? (
@@ -223,7 +224,7 @@ function NeedItem({ need, old, first }: { need: Need; old: boolean; first: boole
         {old ? <p>This could not be checked again. It may be settled by now.</p> : null}
       </div>
       {need.waiting === undefined ? null : (
-        <ul className="open-item-list">
+        <ul className="open-item-list" data-yours={need.yours}>
           {need.waiting.map(({ id: key, what, agent, until }) => (
             <li key={key}>
               <span className="open-item-what">{what}</span> <span>{agent}</span>{' '}

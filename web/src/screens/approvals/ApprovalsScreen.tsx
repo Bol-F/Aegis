@@ -1,6 +1,6 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { Fragment, useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
-import type { Approval } from '../../api/types.ts';
+import type { Approval, Me } from '../../api/types.ts';
 import { Button } from '../../components/Button.tsx';
 import { useListFocus } from '../../components/focus.ts';
 import { Icon } from '../../components/Icon.tsx';
@@ -86,25 +86,24 @@ export function ApprovalsScreen() {
     ...(ended.data ?? []).filter((approval) => !listed.has(approval.id)),
   ];
   const reviewer = me.roles.includes('reviewer');
-  const unknown = (
-    <ApprovedAndUnknown
-      approvals={decided.filter(
-        ({ call_state: state, call_reason: reason }) =>
-          outcomeLabel(state, reason).form === 'unknown',
-      )}
-    />
+  const lost = decided.filter(
+    ({ call_state: state, call_reason: reason }) => outcomeLabel(state, reason).form === 'unknown',
   );
+  const unknown = <ApprovedAndUnknown approvals={lost} listed={open.data !== undefined} />;
 
   return (
     <Page
       documentTitle="Reviews"
       heading="Reviews"
       note={
-        <p>
-          {reviewer
-            ? 'Requests that wait for a person. The one that expires first is on top.'
-            : 'Requests that wait for a reviewer. You can read them but not decide them.'}
-        </p>
+        <>
+          <p>
+            {reviewer
+              ? 'Requests that wait for a person. The one that expires first is on top.'
+              : 'Requests that wait for a reviewer. You can read them but not decide them.'}
+          </p>
+          <UnknownBelow approvals={lost} />
+        </>
       }
     >
       <StaleNotice of={open} what="The list of open reviews" />
@@ -146,8 +145,36 @@ function Request({ approval }: { approval: Approval }) {
   );
 }
 
+/** Where the call is told, or its review for someone who may not see calls. */
+function placeOf(approval: Approval, me: Me): string {
+  return canOpen('call', me) ? paths.call(approval.call_id) : paths.approval(approval.id);
+}
+
+/** The band about it can be a screen below, on a phone or under a long queue. */
+function UnknownBelow({ approvals }: { approvals: Approval[] }) {
+  const me = useMe();
+  const [first] = approvals;
+  if (!first) return null;
+  return (
+    <p className="unknown-of unknown-below">
+      <OutcomeGlyph form="unknown" />
+      {approvals.length === 1 ? (
+        <Link to={placeOf(first, me)}>1 approved change has an unknown effect</Link>
+      ) : (
+        `${String(approvals.length)} approved changes have an unknown effect`
+      )}
+    </p>
+  );
+}
+
+interface ApprovedAndUnknownProps {
+  approvals: Approval[];
+  /** The page shows them in a list too. */
+  listed: boolean;
+}
+
 /** An approval that went on to an unknown effect. Whoever approved it hears of it here. */
-function ApprovedAndUnknown({ approvals }: { approvals: Approval[] }) {
+function ApprovedAndUnknown({ approvals, listed }: ApprovedAndUnknownProps) {
   const me = useMe();
   const [first] = approvals;
   if (!first) return null;
@@ -158,7 +185,7 @@ function ApprovedAndUnknown({ approvals }: { approvals: Approval[] }) {
       <OutcomeGlyph form="unknown" />
       {approvals.length === 1 ? (
         <p>
-          <strong>Effect unknown.</strong> Did <Text>{first.agent}</Text>{' '}
+          <strong>Effect unknown. Do not retry.</strong> Did <Text>{first.agent}</Text>{' '}
           {verb ?? (
             <>
               run <Text>{first.tool}</Text> on
@@ -171,17 +198,26 @@ function ApprovedAndUnknown({ approvals }: { approvals: Approval[] }) {
         </p>
       ) : (
         <p>
-          <strong>{approvals.length} approved changes have an unknown effect.</strong>{' '}
+          <strong>
+            {approvals.length} approved changes have an unknown effect. Do not retry them.
+          </strong>{' '}
           <span className="pin-note">
-            {settles ? 'You can settle them.' : 'An operator settles them.'} They are marked below.
+            {settles ? 'You can settle them.' : 'An operator settles them.'}{' '}
+            {listed
+              ? 'They are marked below.'
+              : approvals.map((each, index) => (
+                  <Fragment key={each.id}>
+                    {index === 0 ? '' : ', '}
+                    <Link to={placeOf(each, me)}>
+                      <AskedTo tool={each.tool} resource={each.resource} />
+                    </Link>
+                  </Fragment>
+                ))}
           </span>
         </p>
       )}
       {approvals.length > 1 ? null : (
-        <Link
-          className="button"
-          to={canOpen('call', me) ? paths.call(first.call_id) : paths.approval(first.id)}
-        >
+        <Link className="button" to={placeOf(first, me)}>
           {canOpen('call', me) ? 'Open the call' : 'Open the review'}
         </Link>
       )}
@@ -436,7 +472,7 @@ function DecidedTable({ approvals }: { approvals: Approval[] }) {
         </caption>
         <thead role="rowgroup">
           <tr role="row">
-            <Column name="cell-left">Decided, UTC</Column>
+            <Column name="cell-left">Decided or expired, UTC</Column>
             <Column name="cell-request">Request</Column>
             <Column name="cell-owner">Decided by</Column>
             <Column name="cell-end">Review</Column>
@@ -446,6 +482,10 @@ function DecidedTable({ approvals }: { approvals: Approval[] }) {
         <tbody role="rowgroup">
           {approvals.map((approval) => {
             const { form, track } = outcomeLabel(approval.call_state, approval.call_reason);
+            // Nobody voted on one that expired, and its end is still known. An approval
+            // that ended later shows the time of the vote.
+            const decidedAt =
+              approval.voted_at ?? (approval.state === 'expired' ? approval.expires_at : null);
             return (
               <tr
                 key={approval.id}
@@ -454,10 +494,10 @@ function DecidedTable({ approvals }: { approvals: Approval[] }) {
                 data-state={form === 'unknown' ? 'unknown' : undefined}
               >
                 <td role="cell" className="cell-left">
-                  {approval.voted_at === null ? (
-                    <span className="note">Not decided</span>
+                  {decidedAt === null ? (
+                    <span className="note">Not recorded</span>
                   ) : (
-                    <RowTime value={approval.voted_at} today={today} />
+                    <RowTime value={decidedAt} today={today} />
                   )}
                 </td>
                 <td role="cell" className="cell-request">

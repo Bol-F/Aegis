@@ -243,17 +243,19 @@ function ComparisonBody({ policy, other }: { policy: Policy; other: string }) {
     agents: { ...before.data.labels.agents, ...policy.labels.agents },
     integrations: { ...before.data.labels.integrations, ...policy.labels.integrations },
   };
-  // What grants more is what a person has to see first.
-  const changes = compareRules(before.data.document, policy.document).sort(
-    (a, b) => Number(b.grants) - Number(a.grants),
-  );
+  const changes = compareRules(before.data.document, policy.document);
   if (changes.length === 0) {
     return <p className="muted">Both revisions have the same rules.</p>;
   }
   const list = (
     <ul className="rule-changes">
       {changes.map((change) => (
-        <RuleChangeEntry key={change.id} change={change} labels={labels} />
+        <RuleChangeEntry
+          key={change.id}
+          change={change}
+          revision={policy.revision}
+          labels={labels}
+        />
       ))}
     </ul>
   );
@@ -280,18 +282,23 @@ function ComparisonBody({ policy, other }: { policy: Policy; other: string }) {
 
 const changeWords = { added: 'Added', removed: 'Removed', changed: 'Changed' };
 
-function RuleChangeEntry({ change, labels }: { change: RuleChange; labels: PolicyLabels }) {
+interface RuleChangeEntryProps {
+  change: RuleChange;
+  /** What the change led to. It need not be the active one. */
+  revision: string;
+  labels: PolicyLabels;
+}
+
+function RuleChangeEntry({ change, revision, labels }: RuleChangeEntryProps) {
   return (
     <li data-kind={change.kind}>
       <p className="rule-change">
         <strong>{changeWords[change.kind]}</strong> <Code>{change.id}</Code>
-        {change.grants ? (
-          <span className="badge" data-tone="strong">
-            Grants more
-          </span>
-        ) : null}
         {change.kind === 'removed' && change.before?.effect === 'deny' ? (
-          <span className="cell-note">Another rule may now apply.</span>
+          <span className="cell-note">
+            {change.grants ? 'Another rule decides in ' : 'Still denied in '}
+            {visible(revision)}.
+          </span>
         ) : null}
       </p>
       {change.before ? (
@@ -306,6 +313,7 @@ function RuleChangeEntry({ change, labels }: { change: RuleChange; labels: Polic
           <RuleLine rule={change.after} labels={labels} />
         </p>
       ) : null}
+      {change.grants ? <p className="rule-grants">Grants more</p> : null}
     </li>
   );
 }

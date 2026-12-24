@@ -211,8 +211,8 @@ function TokenForm({ primary }: { primary: boolean }) {
         label="Reader token"
         hint={
           <>
-            It can read and change nothing. It is in <Code>reader.token</Code>, in the folder that
-            holds the Aegis keys.
+            With it you can read everything and change nothing. The person who runs the Aegis server
+            finds it in the file <Code>reader.token</Code>.
           </>
         }
         type="password"

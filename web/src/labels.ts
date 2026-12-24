@@ -222,7 +222,7 @@ const shortReasons: Record<string, string> = {
   target_unavailable: 'not available',
   target_rejected: 'refused by the target',
   target_not_found: 'no such resource',
-  target_conflict: 'the target had a newer version',
+  target_conflict: 'the target had another version',
   target_response_invalid: 'unusable answer',
 };
 
@@ -355,7 +355,8 @@ const reasons: Record<string, string> = {
   target_unavailable: 'The target was not available.',
   target_rejected: 'The target refused the operation.',
   target_not_found: 'The target does not have this resource.',
-  target_conflict: 'The resource changed after it was reviewed. The target changed nothing.',
+  target_conflict:
+    'The resource did not have the version that the request named. The target changed nothing.',
   target_response_invalid: 'The target sent an answer that Aegis could not accept.',
   outcome_unknown: 'The request may have reached the target. No reliable answer came back.',
   interrupted: 'Aegis recorded no answer. It stopped, or it could not store the answer.',

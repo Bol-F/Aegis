@@ -120,8 +120,11 @@ function expectedStatus(path: string, me: Me, persona: string): number {
     ).test(path)
   )
     return 404;
-  const empty = personas[persona]?.empty === true;
-  return empty && path.startsWith('/agents/') ? 404 : 200;
+  // Only its owner and the people who see every agent know that this one exists.
+  const all = me.roles.includes('analyst') || me.roles.includes('operator');
+  const known = all || me.display_name === 'demo-developer';
+  const hidden = !known || personas[persona]?.empty === true;
+  return hidden && path.startsWith('/agents/') ? 404 : 200;
 }
 
 describe('the mock follows the contract', () => {

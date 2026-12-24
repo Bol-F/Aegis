@@ -1,40 +1,56 @@
-import { useId, useRef, useState, type RefObject, type SubmitEvent } from 'react';
+import { useEffect, useId, useRef, useState, type RefObject, type SubmitEvent } from 'react';
 import { flushSync } from 'react-dom';
 import { isUncertain, statusOf } from '../../api/errors.ts';
 import type { CallDetail, ReconcileEffect } from '../../api/types.ts';
 import { useCheck } from '../../check.ts';
 import { Button } from '../../components/Button.tsx';
+import { useAnnounce } from '../../components/Announcer.tsx';
 import { CopyButton } from '../../components/CopyButton.tsx';
-import { Dialog } from '../../components/Dialog.tsx';
+import { ConfirmButton, Dialog } from '../../components/Dialog.tsx';
 import { Fact, Facts } from '../../components/Facts.tsx';
 import { InputField } from '../../components/Field.tsx';
-import { focusFirstError } from '../../components/focus.ts';
+import { focusFirstError, useLeavingFocus } from '../../components/focus.ts';
 import { ActionError, Notice } from '../../components/Notice.tsx';
 import { OutcomeGlyph } from '../../components/Outcome.tsx';
 import { Section } from '../../components/Page.tsx';
-import { useNow } from '../../connection.ts';
+import { useServerNow } from '../../connection.ts';
 import { Code, Text } from '../../components/Text.tsx';
 import type { OutcomeForm } from '../../labels.ts';
 import { useOwnChanges } from '../../ownChanges.ts';
 import { useApi, useMe } from '../../session.tsx';
+import { ticketLink } from '../../ticket.ts';
 import { age, toMillis } from '../../time.ts';
 
 const RECEIPT = /^[A-Za-z0-9][A-Za-z0-9._:-]{2,127}$/;
 
-const choices: { effect: ReconcileEffect; form: OutcomeForm; label: string; record: string }[] = [
+interface Choice {
+  effect: ReconcileEffect;
+  form: OutcomeForm;
+  label: string;
+  /** What a person must have seen to choose it. */
+  proof: string;
+  record: string;
+}
+
+const choices: Choice[] = [
   {
     effect: 'effect_confirmed',
     form: 'done',
     label: 'It happened',
+    proof: 'The receipt says that the change was made.',
     record: 'Record that it happened',
   },
   {
     effect: 'no_effect',
     form: 'undone',
     label: 'Nothing happened',
+    proof: 'The target confirms that it changed nothing for this ID.',
     record: 'Record that nothing happened',
   },
 ];
+
+/** What a person found. Without a receipt there is nothing to record. */
+type Finding = ReconcileEffect | 'no receipt';
 
 /** What this person sent, while Aegis did not confirm it. */
 export interface OwnAttempt {
@@ -62,7 +78,7 @@ export function ReconcileForm({ call, onChanged, reread, onAttempt }: ReconcileF
     (read) => api.integrations(read),
     null,
   );
-  const [effect, setEffect] = useState<ReconcileEffect | null>(null);
+  const [finding, setFinding] = useState<Finding | null>(null);
   const [receipt, setReceipt] = useState('');
   const [tried, setTried] = useState(false);
   const [asking, setAsking] = useState(false);
@@ -73,11 +89,14 @@ export function ReconcileForm({ call, onChanged, reread, onAttempt }: ReconcileF
   const missingId = useId();
 
   const receiptOk = RECEIPT.test(receipt);
-  const choice = choices.find((each) => each.effect === effect);
+  const choice = choices.find((each) => each.effect === finding);
+  const effect = choice?.effect ?? null;
+  const nothingFound = finding === 'no receipt';
   const target = integrations.data?.find((each) => each.id === call.integration_id)?.target_label;
 
   function submit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (nothingFound) return;
     if (effect === null || !receiptOk) {
       flushSync(() => {
         setTried(true);
@@ -130,62 +149,80 @@ export function ReconcileForm({ call, onChanged, reread, onAttempt }: ReconcileF
             Look it up at {target === undefined ? 'the target' : <Text>{target}</Text>}. Its receipt
             has this ID as its key.
           </p>
-          <p className="muted">
-            No receipt? Ask the person who runs the target, and leave this open.
-          </p>
+          <TicketOf call={call} />
         </li>
       </ol>
       <form className="reconcile" onSubmit={submit} noValidate>
         <fieldset
-          data-invalid={tried && effect === null ? true : undefined}
-          aria-describedby={tried && effect === null ? missingId : undefined}
+          data-invalid={tried && finding === null ? true : undefined}
+          aria-describedby={tried && finding === null ? missingId : undefined}
         >
-          <legend>What does the receipt show?</legend>
+          <legend>What did you find?</legend>
           <div className="choices">
-            {choices.map((each) => (
-              <label key={each.effect} className="choice">
+            {[
+              ...choices.map(({ effect: found, label, proof }) => ({ found, label, proof })),
+              {
+                found: 'no receipt' as const,
+                label: 'I found no receipt',
+                proof: 'The change may still have been made.',
+              },
+            ].map(({ found, label, proof }) => (
+              <label key={found} className="choice">
                 <input
                   type="radio"
                   name="effect"
-                  checked={effect === each.effect}
+                  checked={finding === found}
                   onChange={() => {
-                    setEffect(each.effect);
+                    setFinding(found);
                   }}
                 />
-                {each.label}
+                <span>
+                  {label} <span className="choice-note">{proof}</span>
+                </span>
               </label>
             ))}
           </div>
-          {tried && effect === null ? (
+          {tried && finding === null ? (
             <p className="field-error" id={missingId}>
-              Choose what the receipt shows.
+              Choose what you found.
             </p>
           ) : null}
         </fieldset>
-        <InputField
-          label="Receipt reference"
-          hint="The receipt’s own ID at the target, never its content."
-          maxLength={128}
-          value={receipt}
-          error={
-            tried && !receiptOk
-              ? 'Use 3 to 128 letters, digits, dots, colons, hyphens or underscores.'
-              : null
-          }
-          onChange={(event) => {
-            setReceipt(event.target.value);
-          }}
-        />
-        <p className="reconcile-next">
-          You check it on the next step. Recording it sends nothing to the target.
-        </p>
-        <Button
-          type="submit"
-          tone={effect !== null && receiptOk ? 'primary' : 'waiting'}
-          ref={opener}
-        >
-          Record the outcome
-        </Button>
+        {nothingFound ? (
+          <LeaveOpen target={target} />
+        ) : (
+          <>
+            <InputField
+              label="Receipt reference"
+              hint="The receipt’s own ID at the target, never its content."
+              maxLength={128}
+              value={receipt}
+              error={
+                tried && !receiptOk
+                  ? 'Use 3 to 128 letters, digits, dots, colons, hyphens or underscores.'
+                  : null
+              }
+              onChange={(event) => {
+                setReceipt(event.target.value);
+              }}
+            />
+            <Button
+              type="submit"
+              tone={effect !== null && receiptOk ? 'primary' : 'waiting'}
+              ref={opener}
+            >
+              Continue
+            </Button>
+            <p className="reconcile-next">
+              {effect === null
+                ? 'Choose what you found first. '
+                : receiptOk
+                  ? 'You check it on the next step. '
+                  : 'The reference of the receipt is still missing. '}
+              Recording it sends nothing to the target.
+            </p>
+          </>
+        )}
       </form>
       {lost ? (
         <Notice tone="warn" title="The answer was lost" role="alert">
@@ -216,9 +253,55 @@ export function ReconcileForm({ call, onChanged, reread, onAttempt }: ReconcileF
   );
 }
 
+/** Takes the place of the field and the button, while the focus stays on the choice. */
+function LeaveOpen({ target }: { target: string | undefined }) {
+  const announce = useAnnounce();
+  useEffect(() => {
+    announce('Leave this call open. There is nothing to record.');
+  }, [announce]);
+  return (
+    <p className="reconcile-open">
+      <strong>Leave this call open.</strong> Ask the person who runs{' '}
+      {target === undefined ? 'the target' : <Text>{target}</Text>}. The change may have been made
+      without a receipt that you can find.
+    </p>
+  );
+}
+
+/** If a person reviewed the change, its ticket is the nearest way to the target. */
+function TicketOf({ call }: { call: CallDetail }) {
+  const api = useApi();
+  const id = call.approval_id;
+  const { data, error, refresh } = useCheck(
+    'approval',
+    `ticket:${id ?? ''}`,
+    (read) => (id === null ? Promise.resolve(null) : api.approval(id, read)),
+    null,
+  );
+  const ticket = ticketLink(data?.ticket_url ?? null);
+  if (error && ticket === null) return <TicketUnread onRetry={() => void refresh()} />;
+  return ticket === null ? null : (
+    <p>
+      <a href={ticket} target="_blank" rel="noopener noreferrer">
+        Open the ticket at its source (new tab)
+      </a>
+    </p>
+  );
+}
+
+function TicketUnread({ onRetry }: { onRetry: () => void }) {
+  const region = useLeavingFocus<HTMLParagraphElement>();
+  return (
+    <p className="reconcile-ticket" ref={region}>
+      The link to its ticket could not be read.
+      <Button onClick={onRetry}>Try again</Button>
+    </p>
+  );
+}
+
 /** How long nobody knows. */
 export function Unanswered({ call }: { call: CallDetail }) {
-  const now = useNow();
+  const now = useServerNow();
   const sent = call.events.find(({ kind }) => kind === 'call.permitted')?.at ?? call.created_at;
   return <p className="unanswered">{age(now - toMillis(sent))} without an answer</p>;
 }
@@ -285,7 +368,7 @@ function ConfirmDialog({
   onConfirm,
 }: {
   call: CallDetail;
-  choice: (typeof choices)[number];
+  choice: Choice;
   receipt: string;
   busy: boolean;
   returnFocus: RefObject<HTMLElement | null>;
@@ -324,9 +407,9 @@ function ConfirmDialog({
         <Button onClick={onCancel} disabled={busy}>
           Cancel
         </Button>
-        <Button tone="primary" onClick={onConfirm} busy={busy}>
+        <ConfirmButton tone="primary" onClick={onConfirm} busy={busy}>
           {busy ? 'Recording' : choice.record}
-        </Button>
+        </ConfirmButton>
       </div>
     </Dialog>
   );

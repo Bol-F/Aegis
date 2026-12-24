@@ -1,4 +1,4 @@
-import { agent, call, expect, listen, open, test, world } from './support.ts';
+import { agent, call, expect, listen, open, resize, test, world } from './support.ts';
 
 const items = '.open-items > li';
 const later = (minutes: number) => new Date(Date.now() + minutes * 60_000).toISOString();
@@ -128,11 +128,14 @@ test('does not pass old checks off as the present while Aegis is slow', async ({
     await page.route(`**/api/v1/${source}`, () => undefined);
   }
   await page.getByRole('link', { name: 'Overview' }).click();
-  await page.clock.runFor(13_000);
+  // Two seconds are enough to see that these answers are old.
+  await page.clock.runFor(4_000);
   await expect(heading).toHaveText('Not everything could be checked');
   const missing = page.locator('.notice');
-  await expect(missing).toContainText('Unknown effects: Aegis has not answered yet.');
+  await expect(missing).toContainText('credentials: Aegis has not answered yet.');
   await expect(missing).toContainText('Last checked at');
+  await page.clock.runFor(9_000);
+  await expect(missing).toContainText('Unknown effects: Aegis has not answered yet.');
   await expect(page.getByText('Checked, and nothing to do')).toHaveCount(0);
   await expect(page.getByText('and again every')).toHaveCount(0);
 });
@@ -289,4 +292,46 @@ test('shows a failed read of the latest calls as failed', async ({ page, expecte
   await page.unroute('**/api/v1/events?*');
   await latest.getByRole('button', { name: 'Try again' }).click();
   await expect(latest.locator('tbody tr').first()).toBeVisible();
+});
+
+test('keeps a name of one long word inside its box', async ({ page }) => {
+  const long = 'customersupportticketresolverforthewesterneuropeanregionofficeab';
+  expect(long.length).toBeGreaterThanOrEqual(63);
+  await page.route('**/api/v1/**', async (route) => {
+    const response = await route.fetch();
+    const body = (await response.text()).replaceAll('resolver-bot', long.slice(0, 63));
+    await route.fulfill({ response, body });
+  });
+  await open(page, 'demo-operator', '/overview');
+  await expect(page.locator('.open-items h2').first()).toContainText('customersupport');
+  for (const width of [320, 390, 768, 1024, 1440, 1920]) {
+    await resize(page, width, 900);
+    const out = await page.evaluate(() => {
+      const boxes = [...document.querySelectorAll('.open-items > li')];
+      const over = boxes.filter((box) => box.scrollWidth > box.clientWidth + 1).length;
+      const { scrollWidth, clientWidth } = document.documentElement;
+      return { over, page: scrollWidth - clientWidth };
+    });
+    expect(out, `${String(width)} px`).toEqual({ over: 0, page: 0 });
+    // The name under the drawing leaves room for when the call was sent.
+    const together = await page.locator('.open-items .crossing').evaluate((drawing) => {
+      const [name, sent] = [...drawing.querySelectorAll(':scope > p')].map((caption) => {
+        const lines: DOMRect[] = [];
+        const walker = document.createTreeWalker(caption, NodeFilter.SHOW_TEXT);
+        for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+          const range = document.createRange();
+          range.selectNodeContents(node);
+          lines.push(...range.getClientRects());
+        }
+        return lines;
+      });
+      return (name ?? []).some((a) =>
+        (sent ?? []).some(
+          (b) =>
+            a.right > b.left && a.left < b.right && a.bottom > b.top + 1 && a.top < b.bottom - 1,
+        ),
+      );
+    });
+    expect(together, `${String(width)} px`).toBe(false);
+  }
 });

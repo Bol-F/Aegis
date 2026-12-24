@@ -1,5 +1,17 @@
 import type { Page } from '@playwright/test';
-import { call, expect, hideServerTime, listen, open, review, test, world } from './support.ts';
+import type { Approval } from '../src/api/types.ts';
+import {
+  call,
+  expect,
+  hideServerTime,
+  listen,
+  open,
+  pressAtOnce,
+  resize,
+  review,
+  test,
+  world,
+} from './support.ts';
 
 const approve = 'Approve this exact change';
 
@@ -172,7 +184,10 @@ test('can be decided with the keyboard alone', async ({ page, browserName }) => 
   await expect(dialog).toBeVisible();
   await tabTo(/^Cancel$/);
   await tabTo(/^Reject request$/);
-  await expect(dialog.getByRole('button', { name: 'Reject request' })).toBeFocused();
+  const reject = dialog.getByRole('button', { name: 'Reject request' });
+  await expect(reject).toBeFocused();
+  // It confirms nothing in the first moment, so that a second press does no harm.
+  await expect(reject).not.toHaveAttribute('aria-disabled');
   await page.keyboard.press('Space');
   await expect(page.getByText('Your vote is recorded')).toBeVisible();
   await expect(page.locator('.vote-result')).toBeFocused();
@@ -851,7 +866,8 @@ test('names the columns for a screen reader on a phone too', async ({ page }) =>
   for (const name of ['Time left', 'Request', 'Owner', 'Expires, UTC', 'Action', 'Target']) {
     await expect(queue.getByRole('columnheader', { name, exact: true }), name).toHaveCount(1);
   }
-  for (const name of ['Decided, UTC', 'Request', 'Decided by', 'Review', 'At the target']) {
+  const columns = ['Decided or expired, UTC', 'Request', 'Decided by', 'Review', 'At the target'];
+  for (const name of columns) {
     await expect(ended.getByRole('columnheader', { name, exact: true }), name).toHaveCount(1);
   }
   // The eye has no columns there, so a word says what each name is.
@@ -886,6 +902,188 @@ test('shows an unknown effect after an approval as what it is', async ({ page })
     await expect(beyond.getByRole('heading'), name).toHaveText('Nothing sent');
     await expect(beyond.locator('.glyph'), name).toHaveCount(0);
   }
+});
+
+test('approves nothing with a double-click on the button before', async ({ page }) => {
+  let votes = 0;
+  await page.route('**/vote', async (route) => {
+    votes += 1;
+    await route.abort();
+  });
+  await open(page, 'demo-reviewer', review('pending'));
+  await pressAtOnce(page);
+  await chooseAndAsk(page);
+  const button = page.getByRole('dialog').getByRole('button', { name: approve });
+  await expect(button).toHaveAttribute('data-tried', 'true');
+  await expect(button).not.toHaveAttribute('aria-disabled');
+  await expect(page.getByRole('dialog')).toBeVisible();
+  expect(votes).toBe(0);
+});
+
+test('tells a reviewer of an unknown effect where the band is out of view', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await open(page, 'demo-reviewer', '/approvals');
+  const line = page.locator('.page-note').getByRole('link', {
+    name: '1 approved change has an unknown effect',
+  });
+  await expect(line).toBeInViewport({ ratio: 1 });
+  await line.click();
+  await expect(page).toHaveURL(call('unknown'));
+  // The band says it where there is room, so nothing is said twice.
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/approvals');
+  await expect(page.locator('.pin')).toBeInViewport({ ratio: 1 });
+  await expect(line).toBeHidden();
+  // A long queue pushes the band down, and then the line is there again.
+  for (const name of ['third', 'fourth', 'fifth']) await world(page, '/approval/request', { name });
+  await page.goto('/approvals');
+  await expect(page.locator('.open-queue tbody tr')).toHaveCount(7);
+  await expect(line).toBeInViewport({ ratio: 1 });
+});
+
+test('covers no request with the head of the page and its line', async ({ page }) => {
+  await open(page, 'demo-reviewer', '/approvals');
+  await expect(page.locator('.unknown-below')).toHaveCount(1);
+  for (const width of [320, 350, 360, 390, 640]) {
+    await resize(page, width, 640);
+    const { head, room } = await page.evaluate(() => ({
+      head: document.querySelector('.page-head')?.getBoundingClientRect().height ?? Infinity,
+      room: Number.parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop),
+    }));
+    expect(room, `${String(width)} px`).toBeGreaterThanOrEqual(head);
+  }
+});
+
+for (const persona of ['demo-reviewer', 'demo-owner']) {
+  test(`says that a change got an unknown effect to the reviewer: ${persona}`, async ({ page }) => {
+    let known = false;
+    await page.route('**/api/v1/approvals?state=decided', async (route) => {
+      const response = await route.fetch();
+      const { items } = (await response.json()) as { items: Approval[] };
+      const settled = items.filter((each) => each.call_state !== 'unknown');
+      await route.fulfill({ response, json: { items: known ? items : settled } });
+    });
+    await open(page, persona, review('pending'));
+    const requester = page.locator('.fact', { hasText: 'Requester' });
+    await expect(requester).toContainText('resolver-bot');
+    await expect(requester).not.toContainText('unknown effect');
+    const said = await listen(page);
+    known = true;
+    await expect(requester).toContainText('Its change to INC-1987 has an unknown effect.', {
+      timeout: 15_000,
+    });
+    expect((await said()).filter((text) => text !== '')).toEqual([
+      'A call has an unknown effect. Do not retry it.',
+    ]);
+  });
+}
+
+test('counts for an owner who reviews only what the lists of this person show', async ({
+  page,
+}) => {
+  await open(page, 'demo-owner', '/calls?state=unknown');
+  await expect(page.getByRole('link', { name: /^Events/ })).toHaveText('Events');
+  await expect(page.getByRole('link', { name: /^Effect unknown/ })).toHaveText('Effect unknown');
+  await expect(page.locator('.feed tbody [data-kind="call"]')).toHaveCount(0);
+  const waiting = page.getByRole('link', { name: 'Waiting for a reviewer' });
+  await expect(waiting).toHaveText('Waiting for a reviewer 1');
+  await waiting.click();
+  await expect(page.locator('.feed tbody [data-kind="call"]')).toHaveCount(1);
+});
+
+for (const name of ['pending', 'approved']) {
+  test(`says only what was true when Aegis last answered: ${name}`, async ({ page, expected }) => {
+    expected.lostRequests();
+    await open(page, 'demo-reviewer', review(name));
+    const beyond = page.locator('.beyond').getByRole('heading', { level: 2 });
+    const status = page.locator('.review-status');
+    await expect(beyond).toHaveText('Nothing sent yet');
+    if (name === 'pending') await expect(status).toContainText(/No action sent(?! when)/);
+    await page.route('**/api/v1/**', (route) => route.abort());
+    await expect(beyond).toHaveText('Nothing sent when last checked');
+    if (name === 'pending') await expect(status).toContainText('No action sent when last checked');
+  });
+}
+
+test('leads to each unknown effect also when the open reviews cannot be read', async ({
+  page,
+  expected,
+}) => {
+  expected.refusals(503);
+  await page.route('**/api/v1/approvals?state=open', (route) =>
+    route.fulfill({ status: 503, json: { reason: 'storage_unavailable' } }),
+  );
+  await page.route('**/api/v1/approvals?state=decided', async (route) => {
+    const response = await route.fetch();
+    const { items } = (await response.json()) as { items: Approval[] };
+    const twice = items.map((each) =>
+      each.resource === 'INC-2012'
+        ? { ...each, call_state: 'unknown', call_reason: 'outcome_unknown' }
+        : each,
+    );
+    await route.fulfill({ response, json: { items: twice } });
+  });
+  await open(page, 'demo-reviewer', '/approvals');
+  const band = page.locator('.pin');
+  await expect(band).toContainText('2 approved changes have an unknown effect.');
+  await expect(band).not.toContainText('marked below');
+  await expect(band.getByRole('link', { name: 'Close INC-2012' })).toBeVisible();
+  await band.getByRole('link', { name: 'Close INC-1987' }).click();
+  await expect(page).toHaveURL(call('unknown'));
+});
+
+test('does not say that it is too late while a vote is on its way', async ({ page }) => {
+  const { promise: waits, resolve: answer } = Promise.withResolvers<undefined>();
+  await open(page, 'demo-reviewer', review('pending'));
+  await page.route('**/vote', async (route) => {
+    const response = await route.fetch();
+    await waits;
+    await route.fulfill({ response });
+  });
+  // The page behind the dialog must not learn of the vote before the answer.
+  await world(page, '/approval/expire-in', { name: 'pending', ms: 6000 });
+  await chooseAndAsk(page);
+  await page.route('**/api/v1/approvals/*', async (route) => {
+    await waits;
+    await route.fallback();
+  });
+  await confirm(page);
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.locator('.time-left')).toContainText('00:00', { timeout: 10_000 });
+  await expect(dialog).toContainText('Recording your vote');
+  await expect(dialog.getByRole('alert')).toHaveCount(0);
+  answer(undefined);
+  await expect(page.getByText('Your vote is recorded')).toBeVisible();
+});
+
+test('says that a lost approval was recorded and ended unused', async ({ page, expected }) => {
+  expected.lostRequests();
+  await open(page, 'demo-reviewer', review('pending'));
+  await page.route('**/vote', async (route) => {
+    await route.fetch();
+    await page.route('**/api/v1/approvals/*', async (read) => {
+      const response = await read.fetch();
+      const record = (await response.json()) as Approval;
+      const ended = { state: 'expired', call_state: 'expired', call_reason: 'approval_expired' };
+      await read.fulfill({ response, json: { ...record, ...ended } });
+    });
+    await route.abort();
+  });
+  await chooseAndAsk(page);
+  await confirm(page);
+  const result = page.locator('.vote-result');
+  await expect(result).toContainText('Aegis recorded your approval.');
+  await expect(result).not.toContainText('does not count');
+  await expect(result).toBeFocused();
+});
+
+test('says before a decision that nobody knows an earlier effect', async ({ page }) => {
+  await open(page, 'demo-reviewer', review('pending'));
+  const requester = page.locator('.fact', { hasText: 'Requester' });
+  await expect(requester).toContainText('Its change to INC-1987 has an unknown effect.');
+  // It goes once somebody settles that call.
+  await world(page, '/call/settle', { name: 'unknown' });
+  await expect(requester).not.toContainText('unknown effect', { timeout: 15_000 });
 });
 
 test('says of the target only what is known after a lost vote', async ({ page, expected }) => {
@@ -1016,4 +1214,29 @@ test('keeps names and times apart in the lists on a phone', async ({ page }) => 
     });
     expect(faults, `${String(width)} px`).toEqual([]);
   }
+});
+
+test('says once, inside the dialog, that someone else decided', async ({ page }) => {
+  await open(page, 'demo-reviewer', review('pending'));
+  const said = await listen(page);
+  await chooseAndAsk(page);
+  const dialog = page.getByRole('dialog');
+  await world(page, '/approval/decide', { name: 'pending', vote: 'approve' });
+  await expect(dialog.getByRole('alert')).toContainText('other-reviewer approved this request.');
+  await expect(dialog.getByText('other-reviewer approved this request.')).toHaveCount(1);
+  expect((await said()).join(' ')).not.toContain('approved this request');
+});
+
+test('says once, inside the dialog, that the time is over', async ({ page }) => {
+  await open(page, 'demo-reviewer', review('pending'));
+  const said = await listen(page);
+  await world(page, '/approval/expire-in', { name: 'pending', ms: 5000 });
+  await chooseAndAsk(page);
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByRole('alert')).toContainText('can no longer decide', {
+    timeout: 10_000,
+  });
+  await expect(dialog.getByRole('alert')).toContainText('expired');
+  await expect(dialog.locator('[aria-live="polite"]').last()).toHaveText('');
+  expect((await said()).join(' ')).not.toContain('time to decide is over');
 });

@@ -10,7 +10,7 @@ test('shows a call that this person settled as settled, also while the rows are 
   await expect(page).toHaveURL(call('unknown'));
   await page.getByLabel('Nothing happened').check();
   await page.getByLabel('Receipt reference').fill('rcpt-42');
-  await page.getByRole('button', { name: /^Record (the )?outcome$/ }).click();
+  await page.getByRole('button', { name: 'Continue' }).click();
   await page
     .getByRole('dialog')
     .getByRole('button', { name: 'Record that nothing happened' })

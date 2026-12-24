@@ -1,8 +1,15 @@
 import type { ReactNode } from 'react';
 
-export function Facts({ children, columns = 1 }: { children: ReactNode; columns?: 1 | 2 }) {
+interface FactsProps {
+  children: ReactNode;
+  columns?: 1 | 2;
+  /** For long labels with short values, so that the values still stand in one column. */
+  wide?: boolean;
+}
+
+export function Facts({ children, columns = 1, wide = false }: FactsProps) {
   return (
-    <dl className="facts" data-columns={columns}>
+    <dl className="facts" data-columns={columns} data-wide={wide}>
       {children}
     </dl>
   );

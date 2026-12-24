@@ -110,7 +110,8 @@ export async function world(page: Page, path: string, data: object = {}): Promis
 export async function listen(page: Page): Promise<() => Promise<string[]>> {
   const said = await page.evaluateHandle(() => {
     const texts: string[] = [];
-    const region = document.querySelector('[aria-live="polite"]');
+    // An open dialog has one more, without a role.
+    const region = document.querySelector('[role="status"][aria-live="polite"]');
     if (!region) throw new Error('No live region');
     new MutationObserver(() => texts.push(region.textContent)).observe(region, {
       childList: true,
@@ -120,6 +121,21 @@ export async function listen(page: Page): Promise<() => Promise<string[]>> {
     return texts;
   });
   return () => said.evaluate((texts) => texts);
+}
+
+/**
+ * Presses the button of every dialog that does something as soon as it is there, as
+ * the second press of a double-click can. The button then has `data-tried`.
+ */
+export async function pressAtOnce(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    new MutationObserver(() => {
+      const button = document.querySelector<HTMLElement>('dialog[open] .button[data-soon]');
+      if (!button || button.dataset['tried']) return;
+      button.dataset['tried'] = 'true';
+      button.click();
+    }).observe(document, { childList: true, subtree: true, attributes: true });
+  });
 }
 
 /**

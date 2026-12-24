@@ -15,6 +15,7 @@ test('explains a denied call', async ({ page }) => {
   await expect(passage).toContainText('Nothing was sent');
   // What the verifier covers elsewhere is no news about this call.
   await expect(page.locator('.verification .badge')).toHaveText(['Not verified yet']);
+  await expect(page.locator('.verification .badge')).toHaveAttribute('data-tone', 'plain');
   await expect(page.locator('.verification')).toContainText('These events are newer.');
   await expect(page.getByRole('link', { name: 'View policy revision p4' })).toHaveAttribute(
     'href',
@@ -51,7 +52,7 @@ test('warns above the timeline about an unknown effect, and never offers a resen
 test('lets an operator record the outcome from a receipt', async ({ page }) => {
   await open(page, 'demo-operator', call('unknown'));
   await expect(page.getByRole('radio', { checked: true })).toHaveCount(0);
-  const record = page.getByRole('button', { name: 'Record the outcome' });
+  const record = page.getByRole('button', { name: 'Continue' });
   await record.click();
   await expect(page.getByLabel('Receipt reference')).toHaveAttribute('aria-invalid', 'true');
   await expect(page.getByRole('dialog')).toHaveCount(0);
@@ -87,14 +88,37 @@ test('leads to the receipt in steps, and says how long nobody knows', async ({ p
   await expect(steps).toHaveCount(2);
   await expect(steps.first()).toContainText(call('unknown').replace('/calls/', ''));
   await expect(steps.last()).toContainText('Look it up at Lab ticket service.');
-  // Not finding a receipt proves nothing, so it must not end in a record.
-  await expect(steps.last()).toContainText('leave this open');
-  const record = form.getByRole('button', { name: 'Record the outcome' });
+  // Somebody reviewed this change, so its ticket is known.
+  await expect(steps.last().getByRole('link', { name: /^Open the ticket/ })).toHaveAttribute(
+    'href',
+    /^https:\/\/tickets\.example\.test\//,
+  );
+  const record = form.getByRole('button', { name: 'Continue' });
   await expect(record).toHaveAttribute('data-tone', 'waiting');
   await form.getByRole('radio', { name: 'Nothing happened' }).check();
   await expect(record).toHaveAttribute('data-tone', 'waiting');
   await form.getByLabel('Receipt reference').fill('rcpt-synthetic-1');
   await expect(record).toHaveAttribute('data-tone', 'primary');
+});
+
+test('has no way to record anything when someone found no receipt', async ({ page }) => {
+  const sent: string[] = [];
+  page.on('request', (request) => {
+    if (request.method() !== 'GET') sent.push(request.url());
+  });
+  await open(page, 'demo-operator', call('unknown'));
+  sent.length = 0;
+  await page.getByRole('radio', { name: 'I found no receipt' }).check();
+  await expect(page.locator('.reconcile')).toContainText('Leave this call open.');
+  await expect(page.locator('.reconcile').getByRole('button')).toHaveCount(0);
+  await expect(page.getByLabel('Receipt reference')).toHaveCount(0);
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  // Someone who then finds it goes on where they were.
+  await page.getByRole('radio', { name: 'It happened' }).check();
+  await expect(page.getByLabel('Receipt reference')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Continue' })).toBeVisible();
+  expect(sent).toEqual([]);
 });
 
 test('shows in words and in shape whether a settled change happened', async ({ page }) => {
@@ -151,13 +175,13 @@ test('keeps the receipt when the answer is lost, and checks before asking again'
   });
   await page.getByRole('radio', { name: 'Nothing happened' }).check();
   await page.getByLabel('Receipt reference').fill('rcpt-synthetic-2');
-  await page.getByRole('button', { name: 'Record the outcome' }).click();
+  await page.getByRole('button', { name: 'Continue' }).click();
   await page
     .getByRole('dialog')
     .getByRole('button', { name: /^Record that nothing/ })
     .click();
   await expect(page.locator('.answer')).toContainText('It did not happen.');
-  await expect(page.getByRole('button', { name: 'Record the outcome' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Continue' })).toHaveCount(0);
 });
 
 test('says that it could not check when nothing answers after a lost record', async ({
@@ -168,7 +192,7 @@ test('says that it could not check when nothing answers after a lost record', as
   await open(page, 'demo-operator', call('unknown'));
   await page.getByRole('radio', { name: 'Nothing happened' }).check();
   await page.getByLabel('Receipt reference').fill('rcpt-synthetic-3');
-  await page.getByRole('button', { name: 'Record the outcome' }).click();
+  await page.getByRole('button', { name: 'Continue' }).click();
   await page.route('**/api/v1/calls/**', (route) => route.abort());
   await page
     .getByRole('dialog')
@@ -180,7 +204,7 @@ test('says that it could not check when nothing answers after a lost record', as
   await expect(page.getByLabel('Receipt reference')).toHaveValue('rcpt-synthetic-3');
   await page.unroute('**/api/v1/calls/**');
   await page.route('**/reconcile', (route) => route.abort());
-  await page.getByRole('button', { name: 'Record the outcome' }).click();
+  await page.getByRole('button', { name: 'Continue' }).click();
   await page
     .getByRole('dialog')
     .getByRole('button', { name: /^Record that nothing/ })
@@ -453,13 +477,13 @@ test('says when an effect became unknown, and when someone settled it', async ({
 
 test('leads to the first missing answer, and connects its error', async ({ page }) => {
   await open(page, 'demo-operator', call('unknown'));
-  const record = page.getByRole('button', { name: 'Record the outcome' });
+  const record = page.getByRole('button', { name: 'Continue' });
   await record.focus();
   await page.keyboard.press('Enter');
   await expect(page.getByRole('radio', { name: 'It happened' })).toBeFocused();
-  await expect(
-    page.getByRole('group', { name: 'What does the receipt show?' }),
-  ).toHaveAccessibleDescription('Choose what the receipt shows.');
+  await expect(page.getByRole('group', { name: 'What did you find?' })).toHaveAccessibleDescription(
+    'Choose what you found.',
+  );
   await page.getByRole('radio', { name: 'It happened' }).check();
   await page.getByLabel('Receipt reference').fill('no');
   await record.focus();
@@ -475,7 +499,7 @@ for (const lost of [false, true]) {
     await open(page, 'demo-operator', call('unknown'));
     await page.getByRole('radio', { name: 'Nothing happened' }).check();
     await page.getByLabel('Receipt reference').fill('rcpt-of-mine');
-    await page.getByRole('button', { name: 'Record the outcome' }).click();
+    await page.getByRole('button', { name: 'Continue' }).click();
     await page.route('**/reconcile', async (route) => {
       await world(page, '/call/reconcile', { name: 'unknown', effect: 'effect_confirmed' });
       if (lost) await route.abort();
@@ -504,7 +528,7 @@ test('says that the own record was not stored when someone settles the call late
   await page.route('**/reconcile', (route) => route.abort());
   await page.getByRole('radio', { name: 'Nothing happened' }).check();
   await page.getByLabel('Receipt reference').fill('rcpt-of-mine');
-  await page.getByRole('button', { name: 'Record the outcome' }).click();
+  await page.getByRole('button', { name: 'Continue' }).click();
   await page
     .getByRole('dialog')
     .getByRole('button', { name: /^Record that nothing/ })
@@ -525,7 +549,7 @@ test('knows an earlier record of the same person', async ({ page, expected }) =>
   const record = async (receipt: string) => {
     await page.getByRole('radio', { name: 'It happened' }).check();
     await page.getByLabel('Receipt reference').fill(receipt);
-    await page.getByRole('button', { name: 'Record the outcome' }).click();
+    await page.getByRole('button', { name: 'Continue' }).click();
     await page.getByRole('dialog').getByRole('button', { name: 'Record that it happened' }).click();
   };
   let first: Request | null = null;
@@ -569,7 +593,7 @@ test('never puts an unknown effect back over a recorded outcome', async ({ page,
   });
   await page.getByRole('radio', { name: 'It happened' }).check();
   await page.getByLabel('Receipt reference').fill('rcpt-of-mine');
-  await page.getByRole('button', { name: 'Record the outcome' }).click();
+  await page.getByRole('button', { name: 'Continue' }).click();
   await page.getByRole('dialog').getByRole('button', { name: 'Record that it happened' }).click();
   const answer = page.locator('.answer');
   await expect(answer).toContainText('It happened.', { timeout: 10_000 });
@@ -593,7 +617,7 @@ test('says that the record of someone else agrees with the own one', async ({ pa
   await open(page, 'demo-operator', call('unknown'));
   await page.getByRole('radio', { name: 'It happened' }).check();
   await page.getByLabel('Receipt reference').fill('rcpt-of-mine');
-  await page.getByRole('button', { name: 'Record the outcome' }).click();
+  await page.getByRole('button', { name: 'Continue' }).click();
   await world(page, '/call/reconcile', { name: 'unknown', effect: 'effect_confirmed' });
   await page.getByRole('dialog').getByRole('button', { name: 'Record that it happened' }).click();
   const notice = page.getByRole('alert').filter({ hasText: 'recorded the outcome first' });
@@ -613,7 +637,7 @@ test('says that the own record is stored although its answer was lost', async ({
   });
   await page.getByRole('radio', { name: 'It happened' }).check();
   await page.getByLabel('Receipt reference').fill('rcpt-synthetic-4');
-  await page.getByRole('button', { name: 'Record the outcome' }).click();
+  await page.getByRole('button', { name: 'Continue' }).click();
   await page.getByRole('dialog').getByRole('button', { name: 'Record that it happened' }).click();
   await expect(page.getByRole('alert')).toContainText('your record is stored');
   await expect(page.getByText('recorded the outcome first')).toHaveCount(0);
@@ -683,15 +707,15 @@ test('does not call an old page current before Aegis has answered', async ({ pag
   await page.clock.runFor(14_000);
   await page.getByRole('link', { name: 'Health' }).click();
   await expect(page.getByText('This page reaches Aegis')).toBeVisible();
-  await page.clock.runFor(20_000);
-  // Health may miss an answer while the clock jumps, and says so about itself.
-  await expect(page.locator('.notice')).toHaveCount(0);
-  const before = (await said()).length;
+  // Only the clock of the page ticks meanwhile. Otherwise Health could miss an answer
+  // and speak of itself.
+  await page.clock.setSystemTime(await page.evaluate(() => Date.now() + 20_000));
+  await page.clock.runFor(1000);
   await page.goBack();
   await expect(page.getByText('triage-bot').first()).toBeVisible();
   await page.clock.runFor(4000);
   await expect(page.locator('.notice').getByText(/^Aegis has not answered yet/)).toBeVisible();
-  expect((await said()).slice(before).join(' ')).not.toContain('current again');
+  expect((await said()).join(' ')).not.toContain('current again');
 });
 
 test('puts the call that waits longest on top', async ({ page }) => {
@@ -712,4 +736,49 @@ test('keeps the keyboard on the page when someone else decides a review', async 
   await world(page, '/approval/decide', { name: 'pending', vote: 'approve' });
   await expect(page.getByText('Waits for the agent')).toBeVisible();
   await expect(page.getByRole('heading', { level: 1 })).toBeFocused();
+});
+
+for (const [how, hours] of [
+  ['behind', -1],
+  ['ahead', 1],
+] as const) {
+  test(`says how long nobody knows with a clock that is ${how}`, async ({ page }) => {
+    await page.addInitScript((shift) => {
+      const now = Date.now.bind(Date);
+      Date.now = () => now() + shift;
+    }, hours * 3_600_000);
+    await open(page, 'demo-operator', '/events');
+    await expect(page.locator('.pin-age')).toHaveText(/^1\d min without an answer\.$/);
+    await page.goto(call('unknown'));
+    await expect(page.locator('.unanswered').first()).toHaveText(/^1\d min without an answer$/);
+  });
+}
+
+test('says that the link to the ticket could not be read, and reads it again', async ({
+  page,
+  expected,
+}) => {
+  expected.lostRequests();
+  let lost = true;
+  await page.route('**/api/v1/approvals/*', (route) => (lost ? route.abort() : route.fallback()));
+  await open(page, 'demo-operator', call('unknown'));
+  const steps = page.locator('.reconcile-steps');
+  await expect(steps).toContainText('The link to its ticket could not be read.');
+  lost = false;
+  await steps.getByRole('button', { name: 'Try again' }).click();
+  await expect(steps.getByRole('link', { name: /^Open the ticket at its source/ })).toBeVisible();
+  await expect(steps).not.toContainText('could not be read');
+  await expect(page.locator('body')).not.toBeFocused();
+});
+
+test('says that there is nothing to record when someone found no receipt', async ({ page }) => {
+  await open(page, 'demo-operator', call('unknown'));
+  const said = await listen(page);
+  await page.getByRole('radio', { name: 'It happened' }).check();
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('ArrowDown');
+  const none = page.getByRole('radio', { name: 'I found no receipt' });
+  await expect(none).toBeChecked();
+  await expect(none).toBeFocused();
+  await expect.poll(said).toContain('Leave this call open. There is nothing to record.');
 });

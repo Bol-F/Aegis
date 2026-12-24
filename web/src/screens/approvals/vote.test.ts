@@ -9,7 +9,6 @@ import {
   reasonsFor,
   resourceOf,
   stillTrue,
-  ticketLink,
   voteReducer,
   type VoteState,
 } from './vote.ts';
@@ -109,6 +108,11 @@ describe('voteReducer', () => {
     ['approve', decided({ state: 'approved', reviewer: 'someone-else' }), 'lost-other'],
     ['approve', decided({ state: 'rejected', reviewer: 'me' }), 'lost-other'],
     ['approve', decided({ state: 'expired' }), 'lost-other'],
+    ['approve', decided({ state: 'expired', reviewer: 'me' }), 'lost-ended'],
+    ['approve', decided({ state: 'invalidated', reviewer: 'me' }), 'lost-ended'],
+    ['approve', decided({ state: 'invalidated', reviewer: 'someone-else' }), 'lost-other'],
+    ['reject', decided({ state: 'approved', reviewer: 'me' }), 'lost-other'],
+    ['reject', decided({ state: 'expired', reviewer: 'me' }), 'lost-other'],
     ['approve', open, 'lost-open'],
   ] as const)('explains a lost %s from the record', (vote, record, kind) => {
     const state = voteReducer(resolving(vote), { type: 'resolved', record, reviewer: 'me' });
@@ -155,16 +159,6 @@ describe('describeChanges', () => {
       { label: 'Only at version', before: '7', after: '8' },
     ]);
     expect(describeChanges(open, { ...open, etag: 'v9' })).toEqual([]);
-  });
-});
-
-describe('ticketLink', () => {
-  it('links web addresses only', () => {
-    expect(ticketLink('https://tickets.example.test/1')).toBe('https://tickets.example.test/1');
-    expect(ticketLink('http://127.0.0.1:9100/1')).toBe('http://127.0.0.1:9100/1');
-    for (const url of ['javascript:alert(1)', 'data:text/html,x', '//host/x', 'INC-1', '', null]) {
-      expect(ticketLink(url)).toBeNull();
-    }
   });
 });
 

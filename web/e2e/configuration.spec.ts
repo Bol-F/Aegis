@@ -8,7 +8,18 @@ import type {
   PolicyList,
   PolicyPreview,
 } from '../src/api/types.ts';
-import { agent, comeBack, expect, hideServerTime, listen, open, test, world } from './support.ts';
+import {
+  agent,
+  call,
+  comeBack,
+  expect,
+  hideServerTime,
+  listen,
+  open,
+  pressAtOnce,
+  test,
+  world,
+} from './support.ts';
 
 test('registers an agent and shows its token once', async ({ page, expected }) => {
   expected.refusals(409);
@@ -105,6 +116,21 @@ test('shows an integration, its tools and how to connect a client', async ({ pag
   await expect(page.locator('.reference[data-value="missing"]')).toHaveCount(0);
   await page.getByText('Connect an MCP client').click();
   await expect(page.getByText('https://aegis.example.test/mcp')).toBeVisible();
+});
+
+test('shows a credential that an enabled integration lacks as a fault', async ({ page }) => {
+  await page.route('**/api/v1/integrations', async (route) => {
+    const response = await route.fetch();
+    const body = (await response.json()) as { items: Integration[] };
+    const [first] = body.items;
+    if (first) first.write_credential = 'missing';
+    await route.fulfill({ response, json: body });
+  });
+  await open(page, 'demo-operator', '/integrations');
+  const first = page.locator('.reference[data-value="missing"]');
+  await expect(first).toHaveCount(1);
+  await expect(first).toContainText('Missing');
+  await expect(first).not.toContainText('not used');
 });
 
 test('previews a change that gives more access before it can be published', async ({ page }) => {
@@ -420,7 +446,7 @@ test('tells reachable, stale and verified apart', async ({ page, expected }) => 
   await expect(page.getByText('This page reaches Aegis')).toBeVisible();
   await expect(page.getByText('Verified through sequence')).toBeVisible();
   // Only counters above zero count as faults, so a row there always means something.
-  await expect(page.getByText('Unknown effects, settled or not')).toBeVisible();
+  await expect(page.getByText('3 calls got an unknown effect. 1 not settled now.')).toBeVisible();
   await expect(page.getByText('Database not reached')).toBeHidden();
   await world(page, '/verification', { status: 'mismatch' });
   await expect(page.getByText(/mismatch/i).first()).toBeVisible({ timeout: 8000 });
@@ -733,6 +759,7 @@ test('leads to the field that keeps an agent from being registered', async ({ pa
   const dialog = page.getByRole('dialog');
   const register = dialog.getByRole('button', { name: 'Register agent' });
   await register.focus();
+  await expect(register).not.toHaveAttribute('aria-disabled');
   await page.keyboard.press('Enter');
   await expect(dialog.getByLabel('Name')).toBeFocused();
   await dialog.getByLabel('Name').fill('triage-bot');
@@ -770,7 +797,7 @@ test('names a decision it does not know, and the year of an old call', async ({ 
   await page.route('**/api/v1/agents', async (route) => {
     const response = await route.fetch();
     const { items } = (await response.json()) as { items: Agent[] };
-    const [first] = items;
+    const first = items.find((each) => each.name === 'triage-bot');
     if (first) {
       first.last_call_at = `${String(new Date().getUTCFullYear() - 1)}-01-02T12:00:02Z`;
       for (const entry of first.access) entry.verdict.decision = 'allow_with_limits' as 'allow';
@@ -778,7 +805,7 @@ test('names a decision it does not know, and the year of an old call', async ({ 
     await route.fulfill({ response, json: { items } });
   });
   await page.goto('/agents');
-  const row = page.locator('.agents tbody tr').first();
+  const row = page.locator('.agents tbody tr', { hasText: 'triage-bot' });
   await expect(row.locator('.cell-gate')).toContainText('with a decision this page does not know');
   await expect(wall(row)).toHaveAttribute('data-track', 'stopped');
   await expect(row.locator('.cell-last')).toContainText(
@@ -931,6 +958,186 @@ test('names the agent whose call has an unknown effect', async ({ page }) => {
   await expect(page.locator('.unknown-of')).toHaveCount(0, { timeout: 15_000 });
 });
 
+test('confirms nothing with the second press of a double-click', async ({ page, expected }) => {
+  expected.lostRequests();
+  await open(page, 'demo-operator', agent('triage-bot'));
+  const sent: string[] = [];
+  await page.route('**/api/v1/**', async (route) => {
+    if (route.request().method() === 'GET') return route.fallback();
+    sent.push(route.request().url());
+    await route.abort();
+  });
+  await pressAtOnce(page);
+  const dialog = page.getByRole('dialog');
+  /** The dialog is there, its button was pressed, and nothing happened. */
+  const holds = async (name: string) => {
+    const button = dialog.locator('.button[data-tried]');
+    await expect(button, name).toHaveCount(1);
+    await expect(button, name).not.toHaveAttribute('aria-disabled');
+    await expect(dialog, name).toBeVisible();
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+    await expect(dialog, name).toHaveCount(0);
+  };
+  for (const name of ['Disable agent', 'Rotate credential']) {
+    await page.getByRole('button', { name }).first().click();
+    await holds(name);
+  }
+  await page.goto('/agents');
+  await pressAtOnce(page);
+  await page.getByRole('button', { name: 'Register agent' }).click();
+  await holds('Register agent');
+
+  await page.goto(call('unknown'));
+  await pressAtOnce(page);
+  await page.getByRole('radio', { name: 'It happened' }).check();
+  await page.getByLabel('Receipt reference').fill('rcpt-synthetic-1');
+  await page.getByRole('button', { name: 'Continue' }).click();
+  await holds('Record the outcome');
+  expect(sent).toEqual([]);
+
+  await page.unroute('**/api/v1/**');
+  await page.goto('/policies/p2?mode=edit');
+  await pressAtOnce(page);
+  await page.getByRole('button', { name: 'Preview changes' }).click();
+  await page.getByRole('button', { name: 'Publish' }).click();
+  await holds('Publish');
+  await page.goto('/policies');
+  await expect(page.getByRole('link', { name: 'p5' })).toHaveCount(0);
+  await page.goto(agent('triage-bot'));
+  await page.route('**/api/v1/**', async (route) => {
+    if (route.request().method() === 'GET') return route.fallback();
+    sent.push(route.request().url());
+    await route.abort();
+  });
+  // A moment later the same press counts.
+  await page.getByRole('button', { name: 'Disable agent' }).first().click();
+  await dialog.getByRole('button', { name: 'Disable agent' }).click();
+  await expect.poll(() => sent.length).toBe(1);
+});
+
+test('does not close a new token with the second press of a double-click', async ({ page }) => {
+  await open(page, 'demo-operator', agent('triage-bot'));
+  await page.getByRole('button', { name: 'Rotate credential' }).click();
+  const dialog = page.getByRole('dialog');
+  const rotate = dialog.getByRole('button', { name: 'Rotate credential' });
+  await expect(rotate).not.toHaveAttribute('aria-disabled');
+  await pressAtOnce(page);
+  await rotate.click();
+  const close = dialog.getByRole('button', { name: 'I stored it, close' });
+  await expect(close).toHaveAttribute('data-tried', 'true');
+  await expect(close).not.toHaveAttribute('aria-disabled');
+  await expect(page.getByTestId('agent-token')).toBeVisible();
+  await close.click();
+  await expect(dialog).toHaveCount(0);
+});
+
+test('shows at once that a button cannot be pressed yet', async ({ page }) => {
+  await open(page, 'demo-operator', agent('triage-bot'));
+  await page.evaluate(() => {
+    new MutationObserver(() => {
+      if (!document.querySelector('dialog[open] .button[data-soon]')) return;
+      document.documentElement.dataset['looked'] = 'ready';
+    }).observe(document, { childList: true, subtree: true, attributes: true });
+  });
+  // The owner is chosen already, so nothing would change.
+  await page.getByRole('button', { name: 'Change owner' }).click();
+  await expect(
+    page.getByRole('dialog').getByRole('button', { name: 'Change owner' }),
+  ).toBeDisabled();
+  await expect(page.locator('html')).not.toHaveAttribute('data-looked');
+});
+
+test('says a new unknown effect inside an open dialog too', async ({
+  page,
+  context,
+  browserName,
+}) => {
+  let hidden = true;
+  await page.route('**/api/v1/calls?state=unknown*', async (route) => {
+    const response = await route.fetch();
+    const body = (await response.json()) as { items: unknown[] };
+    await route.fulfill({ response, json: hidden ? { ...body, items: [] } : body });
+  });
+  await open(page, 'demo-operator', agent('triage-bot'));
+  await expect(page.getByRole('link', { name: /^Events/ })).toHaveText('Events');
+  await page.getByRole('button', { name: 'Disable agent' }).click();
+  const spoken = page.getByRole('dialog').locator('[aria-live="polite"]').last();
+  await expect(spoken).toHaveText('');
+  hidden = false;
+  const words = 'A call has an unknown effect. Do not retry it.';
+  await expect(spoken).toHaveText(words, { timeout: 15_000 });
+  // Only Chromium gives a test the tree that a screen reader reads.
+  if (browserName !== 'chromium') return;
+  const session = await context.newCDPSession(page);
+  const { nodes } = await session.send('Accessibility.getFullAXTree');
+  expect(nodes.some((node) => !node.ignored && node.name?.value === words)).toBe(true);
+});
+
+test('has a place for the number of found rules before it says one', async ({ page }) => {
+  await open(page, 'demo-operator', '/policies');
+  await world(page, '/policy/large', { rules: 100 });
+  await page.goto('/policies/p5');
+  // A role finds only what a screen reader finds.
+  const found = page.locator('.rules-bar').getByRole('status');
+  await expect(found).toHaveCount(1);
+  await expect(found).toHaveText('');
+  await page.getByLabel('Find rules').fill('triage');
+  await expect(found).toContainText('shown');
+});
+
+test('says of the revision on the page whether a removed rule still holds', async ({ page }) => {
+  await page.route('**/api/v1/policies/p4', async (route) => {
+    const response = await route.fetch();
+    const policy = (await response.json()) as Policy;
+    const { rules } = policy.document;
+    const deny = (id: string, from: string) => {
+      const rule = rules.find((each) => each.id === from);
+      if (rule) rules.push({ ...rule, id, effect: 'deny', reason: 'on_hold' });
+    };
+    deny('hold-triage', 'triage-read');
+    deny('hold-report', 'report-read');
+    await route.fulfill({ response, json: policy });
+  });
+  await open(page, 'demo-operator', '/policies/p3');
+  await page.getByLabel('Compare with').selectOption('p4');
+  const change = (id: string) => page.locator('.rule-changes > li', { hasText: id });
+  await expect(change('hold-triage')).toContainText('Another rule decides in p3.');
+  await expect(change('hold-report')).toContainText('Still denied in p3.');
+});
+
+test('does not say that nothing is open now when Aegis stopped answering', async ({
+  page,
+  expected,
+}) => {
+  expected.lostRequests();
+  await changeHealth(page, (health) => {
+    health.calls.unknown = 0;
+    health.counters['outcome_unknown'] = 1;
+  });
+  await open(page, 'demo-operator', '/health');
+  const beyond = page.locator('.beyond');
+  await expect(beyond).toContainText('1 call got an unknown effect. None is open now.');
+  await page.unroute('**/api/v1/health');
+  await page.route('**/api/v1/health', (route) => route.abort());
+  await expect(beyond).toContainText('None is open when last checked.', { timeout: 15_000 });
+  await expect(beyond).not.toContainText('open now');
+});
+
+test('says how many calls the times come from, and that no target was asked', async ({ page }) => {
+  await changeHealth(page, (health) => {
+    health.latency_ms.samples = 50_000;
+    health.latency_ms.target = { p50: 0, p95: 0, p99: 0 };
+  });
+  await open(page, 'demo-operator', '/health');
+  const times = page.locator('.latency');
+  await expect(times.locator('caption')).toHaveText(
+    'Milliseconds, over the newest 2048 of 50000 calls since Aegis started',
+  );
+  const target = times.getByRole('row', { name: /^Waiting for the target/ });
+  await expect(target).toContainText('No call yet');
+  await expect(target).not.toContainText('0.0');
+});
+
 test('offers to register an agent only when it knows the agents', async ({ page, expected }) => {
   expected.lostRequests();
   await open(page, 'demo-operator', '/policies');
@@ -959,10 +1166,11 @@ test('starts a revision with what it changed, new rights first', async ({ page }
 
 test('says on the health page what is unresolved, also when nothing is', async ({ page }) => {
   await open(page, 'demo-operator', '/health');
-  await expect(page.getByText('2 calls unresolved', { exact: true })).toBeVisible();
-  await expect(page.locator('.beyond')).toContainText('Effect unknown');
+  const beyond = page.locator('.beyond');
+  await expect(beyond.getByRole('heading').first()).toHaveText('1 unknown effect');
+  await expect(beyond).toContainText('Besides, 1 call waits for its answer.');
   await world(page, '/call/settle', { name: 'dispatching' });
-  await expect(page.getByText('1 call unresolved', { exact: true })).toBeVisible({
+  await expect(beyond).toContainText('Every other call that Aegis sent has an outcome.', {
     timeout: 15_000,
   });
   await world(page, '/call/settle', { name: 'unknown' });

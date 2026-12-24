@@ -598,7 +598,7 @@ function clearCredentials(agents: Agent[], others: boolean, now: number): Clear 
   if (next === undefined) return null;
   return {
     label: others ? 'Other credentials' : 'Credentials',
-    icon: 'agents',
+    icon: 'credential',
     text: `The next one expires in ${age(toMillis(next) - now)}.`,
     to: paths.agents(),
   };
