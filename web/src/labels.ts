@@ -448,7 +448,7 @@ export function byActorText(actorType: string): string {
 
 const fields: Record<string, string> = {
   incident_id: 'Incident',
-  expected_version: 'Match version',
+  expected_version: 'Only at version',
   // What the agent asked for. It does not say that anything was resolved.
   resolution: 'Requested resolution',
   status: 'Status',

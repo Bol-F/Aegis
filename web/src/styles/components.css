@@ -120,6 +120,12 @@
   border-color: var(--line-control);
 }
 
+/* What nobody may read over, although nothing is wrong. */
+.badge[data-tone='strong'] {
+  background: var(--ink);
+  color: var(--outside);
+}
+
 .badge[data-tone='bad'] {
   background: var(--failed);
   color: var(--on-mark);
@@ -245,6 +251,17 @@
 
 .button[data-tone='primary']:active {
   background: var(--action-pressed);
+}
+
+/* The same action while an answer is missing. Pressed, it leads to that answer. */
+.button[data-tone='waiting'] {
+  border-color: transparent;
+  background: var(--action-soft);
+  color: var(--link);
+}
+
+.button[data-tone='waiting']:hover {
+  background: var(--action-soft-hover);
 }
 
 /* Refuses or restricts. That is safe, so it is firm and not red. */
@@ -1062,6 +1079,26 @@ tr:hover .row-link {
   inset: 0;
 }
 
+/* A row that opens something says so at its end, where it is one line. */
+@container list (width >= 72rem) {
+  .grid tbody tr:has(.row-link:not(.button)) > td:last-child::after {
+    content: '';
+    position: absolute;
+    inset-block-start: calc(50% - 0.25rem);
+    inset-inline-end: 1.25rem;
+    inline-size: 0.4375rem;
+    block-size: 0.4375rem;
+    border: solid var(--line-control);
+    border-width: 1.75px 1.75px 0 0;
+    rotate: 45deg;
+    pointer-events: none;
+  }
+
+  .grid tbody tr:has(.row-link:not(.button)):hover > td:last-child::after {
+    border-color: var(--ink);
+  }
+}
+
 .row-link:focus-visible {
   outline: none;
 }
@@ -1116,6 +1153,14 @@ tr:hover .row-link {
   .grid:not(.latency, .feed) tbody .num {
     text-align: start;
   }
+}
+
+/* What lies above both sides. In the dark it is lighter than they are. */
+.dialog,
+.vote-panel {
+  --outside: var(--raised);
+  --inside: var(--raised-tint);
+  --inside-strong: var(--raised-strong);
 }
 
 /* Dialogs */

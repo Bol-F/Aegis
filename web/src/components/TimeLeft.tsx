@@ -1,5 +1,5 @@
-import { useServerNow } from '../../connection.ts';
-import { countdown, toMillis } from '../../time.ts';
+import { useServerNow } from '../connection.ts';
+import { countdown, toMillis } from '../time.ts';
 
 /** Reading a request, choosing a reason and confirming takes a minute or two. */
 const URGENT_MS = 2 * 60_000;

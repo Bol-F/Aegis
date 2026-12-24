@@ -99,12 +99,12 @@ export function PolicyScreen({ revision }: { revision: string }) {
     >
       <StaleNotice of={policy} />
       <DraftNotice revision={data.revision} />
+      <Comparison policy={data} />
       <div className="gate-view">
         <Section title="Rules">
           <RuleTable key={data.revision} rules={data.document.rules} labels={data.labels} />
         </Section>
       </div>
-      <Comparison policy={data} />
       <Section title="Record">
         <Facts>
           <Fact label="Policy ID">
@@ -131,7 +131,7 @@ export function PolicyScreen({ revision }: { revision: string }) {
 function RuleTarget({ rule, labels }: { rule: PolicyRule; labels: PolicyLabels }) {
   return (
     <>
-      <Text>{labels.agents[rule.agent_id] ?? rule.agent_id}</Text> using <Text>{rule.tool}</Text> on{' '}
+      <Text>{labels.agents[rule.agent_id] ?? rule.agent_id}</Text> using <Code>{rule.tool}</Code> on{' '}
       <Text>{labels.integrations[rule.integration_id] ?? rule.integration_id}</Text>
     </>
   );
@@ -243,7 +243,10 @@ function ComparisonBody({ policy, other }: { policy: Policy; other: string }) {
     agents: { ...before.data.labels.agents, ...policy.labels.agents },
     integrations: { ...before.data.labels.integrations, ...policy.labels.integrations },
   };
-  const changes = compareRules(before.data.document, policy.document);
+  // What grants more is what a person has to see first.
+  const changes = compareRules(before.data.document, policy.document).sort(
+    (a, b) => Number(b.grants) - Number(a.grants),
+  );
   if (changes.length === 0) {
     return <p className="muted">Both revisions have the same rules.</p>;
   }
@@ -254,17 +257,23 @@ function ComparisonBody({ policy, other }: { policy: Policy; other: string }) {
       ))}
     </ul>
   );
-  if (changes.length <= FEW) return list;
   const grants = changes.filter((change) => change.grants).length;
   return (
     <>
       <p>
-        {changes.length} rules differ, and {grants} of them grant more than before.
+        {changes.length === 1 ? '1 rule differs. ' : `${String(changes.length)} rules differ. `}
+        {grants === 0
+          ? 'None grants more than before.'
+          : `${String(grants)} ${grants === 1 ? 'grants' : 'grant'} more than before.`}
       </p>
-      <details className="disclosure">
-        <summary>Show all {changes.length} changes</summary>
-        {list}
-      </details>
+      {changes.length <= FEW ? (
+        list
+      ) : (
+        <details className="disclosure">
+          <summary>Show all {changes.length} changes</summary>
+          {list}
+        </details>
+      )}
     </>
   );
 }
@@ -277,7 +286,7 @@ function RuleChangeEntry({ change, labels }: { change: RuleChange; labels: Polic
       <p className="rule-change">
         <strong>{changeWords[change.kind]}</strong> <Code>{change.id}</Code>
         {change.grants ? (
-          <span className="badge" data-tone="warn">
+          <span className="badge" data-tone="strong">
             Grants more
           </span>
         ) : null}

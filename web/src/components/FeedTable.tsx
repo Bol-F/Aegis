@@ -43,7 +43,7 @@ export const FeedTable = memo(function FeedTable({
   return (
     <table className="grid feed" role="table">
       <caption className="visually-hidden">{caption}</caption>
-      <CallTableHead time="Time, UTC" seq />
+      <CallTableHead time="Updated" seq />
       <tbody role="rowgroup">
         {rows.map((row) => (
           <Fragment key={row.key}>
@@ -174,7 +174,7 @@ const RecordRow = memo(function RecordRow({ event, today }: { event: EventRow; t
           <>
             {' '}
             <span className="note">
-              <Text>{event.reason}</Text>
+              <Code>{event.reason}</Code>
             </span>
           </>
         )}

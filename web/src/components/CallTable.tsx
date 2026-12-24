@@ -10,7 +10,10 @@ export function CallTableHead({ time, seq = false }: { time: string; seq?: boole
             <span>Seq</span>
           </Column>
         ) : null}
-        <Column name="cell-time">{time}</Column>
+        <Column name="cell-time">
+          {time}
+          <span className="cell-utc">, UTC</span>
+        </Column>
         <Column name="cell-agent">Agent</Column>
         <Column name="cell-ask">Asked to</Column>
         <Column name="cell-decision">Inside Aegis</Column>

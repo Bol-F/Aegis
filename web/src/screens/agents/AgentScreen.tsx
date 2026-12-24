@@ -21,6 +21,7 @@ import { canOpen, paths } from '../../routes.ts';
 import { useApi, useMe } from '../../session.tsx';
 import { age, toMillis } from '../../time.ts';
 import { AgentStatus } from './AgentStatus.tsx';
+import { UnknownOf } from './UnknownOf.tsx';
 import { ChangeOwner, ChangeStatus, RotateCredential, type ActionProps } from './AgentActions.tsx';
 import { RequestExample } from './RequestExample.tsx';
 import { TokenDialog } from './TokenDialog.tsx';
@@ -117,6 +118,7 @@ function AgentDetail({ agent, back, stale, onRecord, reread }: AgentDetailProps)
           <p>
             <AgentStatus status={agent.status} /> and owned by <Text>{agent.owner}</Text>
           </p>
+          <UnknownOf agent={agent.name} />
           {canOpen('events', me) ? (
             <Link className="more" to={`${paths.events()}?agent=${encodeURIComponent(agent.name)}`}>
               See its calls
@@ -222,7 +224,7 @@ function AccessTable({ agent }: { agent: Agent }) {
             Decision
           </th>
           <th role="columnheader" scope="col" className="cell-outcome">
-            Integration
+            Target
           </th>
         </tr>
       </thead>
@@ -234,25 +236,22 @@ function AccessTable({ agent }: { agent: Agent }) {
             <tr key={`${entry.integration}/${entry.tool}`} role="row">
               <td role="cell" className="cell-first">
                 {words?.operation ?? <Text>{entry.tool}</Text>}
-                <span className="cell-note">
-                  {words ? (
-                    <>
-                      <Code>{entry.tool}</Code>{' '}
-                    </>
-                  ) : null}
-                  at <Text>{entry.integration}</Text>
-                </span>
+                {words ? (
+                  <span className="cell-note">
+                    <Code>{entry.tool}</Code>
+                  </span>
+                ) : null}
               </td>
               <td role="cell" className="cell-why">
                 <Verdict verdict={entry.verdict} />
               </td>
               <td role="cell" className="cell-gate">
-                <BeforeGate gate={gate} behind={null}>
+                <BeforeGate gate={gate}>
                   <Decision value={entry.verdict.decision} />
                 </BeforeGate>
               </td>
               <td role="cell" className="cell-outcome">
-                <BehindGate gate={gate}>
+                <BehindGate gate={gate} place>
                   <Text>{entry.integration}</Text>
                 </BehindGate>
               </td>

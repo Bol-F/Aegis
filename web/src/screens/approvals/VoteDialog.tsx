@@ -5,11 +5,11 @@ import { Dialog } from '../../components/Dialog.tsx';
 import { Fact, Facts } from '../../components/Facts.tsx';
 import { Notice } from '../../components/Notice.tsx';
 import { Code, Text } from '../../components/Text.tsx';
+import { TimeLeft } from '../../components/TimeLeft.tsx';
 import { useServerNow } from '../../connection.ts';
 import { changeText, fieldLabel, fieldValue, reviewEndText, voteReasonText } from '../../labels.ts';
 import { toMillis } from '../../time.ts';
 import { ChangeList } from './ChangeList.tsx';
-import { TimeLeft } from './TimeLeft.tsx';
 import { resourceOf, type Change } from './vote.ts';
 
 interface VoteDialogProps {

@@ -103,7 +103,7 @@ function IntegrationEntry({ integration }: { integration: Integration }) {
           <Icon name={integration.dispatch_enabled ? 'connected' : 'deny'} />
           {integration.dispatch_enabled
             ? 'Dispatch enabled'
-            : 'Dispatch disabled. Aegis sends nothing here.'}
+            : 'Dispatch disabled on the server. Aegis sends nothing here.'}
         </p>
       </div>
       {attention === null ? null : (
@@ -166,7 +166,7 @@ function ToolTable({ integration }: { integration: Integration }) {
             Policies can allow it
           </th>
           <th role="columnheader" scope="col" className="cell-outcome">
-            Effect
+            At the target
           </th>
         </tr>
       </thead>
@@ -187,10 +187,7 @@ function ToolTable({ integration }: { integration: Integration }) {
                 ) : null}
               </td>
               <td role="cell" className="cell-gate">
-                <BeforeGate
-                  gate={gate}
-                  behind={tool.effect === 'write' ? 'Changes the target' : 'Only reads'}
-                >
+                <BeforeGate gate={gate}>
                   <span className="least" data-form={tool.minimum_decision}>
                     <Icon name={reviewed ? 'review' : 'allow'} />
                     <span>

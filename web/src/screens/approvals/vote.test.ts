@@ -152,7 +152,7 @@ describe('describeChanges', () => {
     const after = { ...open, policy_revision: 'p5', facts: { ...open.facts, expected_version: 8 } };
     expect(describeChanges(open, after)).toEqual([
       { label: 'Policy', before: 'p4', after: 'p5' },
-      { label: 'Match version', before: '7', after: '8' },
+      { label: 'Only at version', before: '7', after: '8' },
     ]);
     expect(describeChanges(open, { ...open, etag: 'v9' })).toEqual([]);
   });

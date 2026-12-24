@@ -174,7 +174,7 @@ test('stays on a decided review while the agent uses the approval', async ({ pag
     return seen;
   });
   await world(page, '/approval/use', { name: 'approved' });
-  await expect(row).toContainText('Approval used', { timeout: 15_000 });
+  await expect(row).toContainText('ApprovedSucceeded', { timeout: 15_000 });
   await expect(row.getByRole('link')).toBeFocused();
   expect(await rows.evaluate(({ missing }) => missing)).toBe(0);
 });

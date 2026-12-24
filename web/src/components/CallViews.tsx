@@ -170,10 +170,12 @@ function Line({
             </span>
           </p>
           {shown ? (
-            <p className="pin-shown">Open beside this list</p>
+            <p className="pin-shown">Shown on the right</p>
           ) : (
             <Link className="button" to={paths.call(first.call_id)} list={list}>
-              Open the call
+              <span>
+                Open<span className="pin-more"> the call</span>
+              </span>
             </Link>
           )}
         </>
@@ -187,7 +189,9 @@ function Line({
             <span className="pin-note">{old ? 'This may be old. ' : ''}Do not retry them.</span>
           </p>
           <Link className="button" to={paths.calls('unknown')}>
-            Show these calls
+            <span>
+              Show<span className="pin-more"> these calls</span>
+            </span>
           </Link>
         </>
       )}

@@ -32,6 +32,7 @@ import { PassageView } from './PassageView.tsx';
 import {
   OwnRecord,
   ReconcileForm,
+  Unanswered,
   type OwnAttempt,
   type ReconcileFormProps,
 } from './ReconcileForm.tsx';
@@ -179,7 +180,7 @@ function NextStep({ call, onChanged, reread }: Omit<ReconcileFormProps, 'onAttem
               onAttempt={setAttempt}
             />
           ) : (
-            <Section title="Needs an operator">
+            <Section title="Needs an operator" actions={<Unanswered call={call} />}>
               <p>
                 Sending this again could repeat the change. Aegis blocks new changes to{' '}
                 <Text>{call.resource}</Text> until an operator finds the receipt at the target and

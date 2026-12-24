@@ -8,6 +8,19 @@
   font-weight: var(--weight-text);
 }
 
+.unknown-of {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+  color: var(--unknown);
+  font-weight: var(--weight-strong);
+}
+
+.unknown-of .glyph {
+  inline-size: 1.05rem;
+  block-size: 1.05rem;
+}
+
 .cell-note .badge,
 .rule-change .badge {
   margin-inline-start: var(--space-2);
@@ -32,8 +45,7 @@
 }
 
 .reference[data-value='missing'] .icon,
-.agent-status[data-active='false'] .icon,
-.integration-dispatch[data-enabled='false'] .icon {
+.agent-status[data-active='false'] .icon {
   color: var(--failed);
 }
 
@@ -206,10 +218,6 @@
   flex-direction: column;
 }
 
-.integration:last-child {
-  flex: 1;
-}
-
 .integration > .notice {
   margin: 0 var(--gutter) var(--space-4);
 }
@@ -287,12 +295,11 @@
 }
 
 .rules tbody .cell-first {
-  color: var(--ink-soft);
+  font-weight: var(--weight-text);
 }
 
 /* The first rule of each agent stands out, so that the agents can be counted. */
 .rules [data-first] .cell-first {
-  color: inherit;
   font-weight: var(--weight-strong);
 }
 
@@ -448,6 +455,12 @@
   }
 }
 
+.health > .beyond h2 {
+  font-size: var(--size-section);
+  letter-spacing: normal;
+  line-height: inherit;
+}
+
 .health > .crossing > p {
   color: var(--ink-soft);
 }
@@ -481,40 +494,8 @@
   grid-column: 1 / -1;
 }
 
-.latency {
-  max-inline-size: 48rem;
-}
-
 .latency tbody th {
   font-weight: var(--weight-text);
-}
-
-.tally li {
-  display: grid;
-  grid-template-columns: 2.75rem minmax(0, 1fr);
-  align-items: baseline;
-  gap: var(--space-3);
-  padding-block: var(--space-2);
-  border-block-start: 1px solid var(--line);
-}
-
-.tally strong {
-  font-size: var(--size-title);
-  font-weight: var(--weight-title);
-  letter-spacing: -0.02em;
-}
-
-.tally li[data-none='true'] {
-  color: var(--ink-quiet);
-}
-
-.tally li[data-none='true'] strong {
-  font-weight: var(--weight-text);
-}
-
-.tally li[data-form='unknown'] {
-  color: var(--unknown);
-  font-weight: var(--weight-strong);
 }
 
 @media (width >= 75rem) {

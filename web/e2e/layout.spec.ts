@@ -68,6 +68,31 @@ for (const beside of [null, 'denied']) {
   });
 }
 
+test('cuts off no name of a column', async ({ page }) => {
+  await open(page, 'demo-operator', '/events');
+  await openFromList(page, 'closed');
+  for (const path of [null, '/events', '/calls?state=unknown', '/agents', '/policies']) {
+    if (path !== null) await page.goto(path);
+    await page.locator('.feed tbody tr').first().waitFor();
+    for (const width of [1920, 1440, 1280, 1024, 768]) {
+      // Below that, the open call takes the place of the list.
+      if (path === null && width < 1024) continue;
+      await page.setViewportSize({ width, height: 900 });
+      const cut = await page.locator('.feed thead').evaluate((head) =>
+        [...head.querySelectorAll('th')]
+          .filter((name) => {
+            const words = document.createRange();
+            words.selectNodeContents(name.firstChild ?? name);
+            const [box, text] = [name.getBoundingClientRect(), words.getBoundingClientRect()];
+            return box.width > 1 && text.right > box.right + 0.5;
+          })
+          .map((name) => name.textContent),
+      );
+      expect(cut, `${path ?? 'beside a call'} at ${String(width)} px`).toEqual([]);
+    }
+  }
+});
+
 test('keeps the names of the pages apart at 400 percent', async ({ page }) => {
   await open(page, 'demo-operator', '/events');
   for (const [width, height] of [
@@ -244,6 +269,7 @@ test('puts each label beside the first line of its value', async ({ page }) => {
 test('stays where it was when a dialog closes', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 700 });
   await open(page, 'demo-reviewer', review('pending'));
+  await page.getByRole('button', { name: 'Decide', exact: true }).click();
   await page.getByRole('radio', { name: 'Reject request' }).check();
   await page.getByLabel('Review reason').selectOption({ index: 1 });
   await page.evaluate(() => {
@@ -420,6 +446,87 @@ for (const [width, height] of [
     }
   });
 }
+
+/** Where the wall begins, read from the picture, because no element is the wall. */
+async function wallAt(page: Page): Promise<number> {
+  const picture = (await page.screenshot()).toString('base64');
+  return page.evaluate(async (data) => {
+    const image = new Image();
+    image.src = `data:image/png;base64,${data}`;
+    await image.decode();
+    const canvas = document.createElement('canvas');
+    [canvas.width, canvas.height] = [image.width, image.height];
+    const paint = canvas.getContext('2d', { willReadFrequently: true });
+    if (!paint) throw new Error('no canvas');
+    paint.fillStyle = getComputedStyle(document.documentElement).getPropertyValue('--wall');
+    paint.fillRect(0, 0, 1, 1);
+    const wall = [...paint.getImageData(0, 0, 1, 1).data];
+    paint.drawImage(image, 0, 0);
+    const main = document.querySelector('main')?.getBoundingClientRect().left ?? 0;
+    for (let x = Math.ceil(main) + 1; x < image.width; x += 1) {
+      const { data: column } = paint.getImageData(x, 0, 1, image.height);
+      let found = 0;
+      for (let at = 0; at < column.length; at += 4) {
+        if (wall.every((part, index) => Math.abs(part - (column[at + index] ?? 0)) < 6)) found += 1;
+      }
+      if (found > image.height / 5) return x;
+    }
+    return -1;
+  }, picture);
+}
+
+test('keeps the wall in one place on every page of rules and reviews', async ({ page }) => {
+  await open(page, 'demo-lead', '/health');
+  for (const width of [1920, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    const places: number[] = [];
+    for (const path of [
+      '/agents',
+      agent('triage-bot'),
+      '/integrations',
+      '/policies',
+      '/health',
+      '/approvals',
+      review('pending'),
+    ]) {
+      await page.goto(path);
+      await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+      await expect(page.locator('.loading')).toHaveCount(0);
+      places.push(await wallAt(page));
+    }
+    expect(places[0]).toBeGreaterThan(width / 2);
+    expect(new Set(places).size, `${String(width)}: ${places.join(', ')}`).toBe(1);
+  }
+});
+
+test('names the target in words where a phone has no room for the wall', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await open(page, 'demo-operator', '/health');
+  for (const path of ['/agents', agent('triage-bot'), '/policies']) {
+    await page.goto(path);
+    const row = page.locator('.gates tbody tr').first();
+    await expect(row.locator('.cell-outcome'), path).toHaveText('at lab-tickets');
+    await expect(row.locator('.way').first(), path).toBeHidden();
+    // Nothing is squeezed into a strip beside the rest.
+    const [line, cell] = [await row.boundingBox(), await row.locator('td').first().boundingBox()];
+    expect((cell?.width ?? 0) / (line?.width ?? 1), path).toBeGreaterThan(0.6);
+  }
+});
+
+test('marks a row that opens something, where there is room', async ({ page }) => {
+  await open(page, 'demo-operator', '/agents');
+  const sign = () =>
+    page
+      .locator('.grid tbody tr')
+      .first()
+      .locator('td')
+      .last()
+      .evaluate((cell) => getComputedStyle(cell, '::after').content);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await expect.poll(sign).not.toBe('none');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect.poll(sign).toBe('none');
+});
 
 test('keeps the wall of a call where it is from call to call', async ({ page }) => {
   await open(page, 'demo-operator', call('denied'));

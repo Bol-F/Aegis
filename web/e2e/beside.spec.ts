@@ -90,7 +90,7 @@ test('stops asking about a call once its outcome is recorded', async ({ page }) 
   await expect(line).toContainText('Do not retry.');
   await line.getByRole('link', { name: 'Open the call' }).click();
   await expect(page).toHaveURL(call('unknown'));
-  await expect(line).toContainText('Open beside this list');
+  await expect(line).toContainText('Shown on the right');
   const form = panel(page);
   await form.getByRole('radio', { name: 'It happened' }).check();
   await form.getByLabel('Receipt reference').fill('rcpt-synthetic-1');

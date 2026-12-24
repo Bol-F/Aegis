@@ -499,7 +499,10 @@ for (const [persona, links] of [
   test(`shows ${persona} only the pages of that role`, async ({ page }) => {
     await open(page, persona, '/');
     const navigation = page.getByRole('navigation', { name: 'Main' }).getByRole('link');
-    await expect(navigation).toHaveText([...links]);
+    await expect(navigation).toHaveCount(links.length);
+    for (const [place, name] of links.entries()) {
+      await expect(navigation.nth(place)).toHaveAccessibleName(name);
+    }
     await expect(navigation.first()).toHaveAttribute('aria-current', 'page');
   });
 }

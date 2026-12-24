@@ -12,10 +12,12 @@ import { focusFirstError } from '../../components/focus.ts';
 import { ActionError, Notice } from '../../components/Notice.tsx';
 import { OutcomeGlyph } from '../../components/Outcome.tsx';
 import { Section } from '../../components/Page.tsx';
+import { useNow } from '../../connection.ts';
 import { Code, Text } from '../../components/Text.tsx';
 import type { OutcomeForm } from '../../labels.ts';
 import { useOwnChanges } from '../../ownChanges.ts';
 import { useApi, useMe } from '../../session.tsx';
+import { age, toMillis } from '../../time.ts';
 
 const RECEIPT = /^[A-Za-z0-9][A-Za-z0-9._:-]{2,127}$/;
 
@@ -110,21 +112,29 @@ export function ReconcileForm({ call, onChanged, reread, onAttempt }: ReconcileF
   }
 
   return (
-    <Section title="Record the outcome">
-      <div className="reconcile-how">
-        <p>
-          Sending this again could repeat the change. Aegis blocks new changes to{' '}
-          <Text>{call.resource}</Text> until you record what happened.
-        </p>
-        <p>
-          Find the receipt {target === undefined ? 'at the target' : 'at '}
-          {target === undefined ? null : <Text>{target}</Text>}. Its key there is this call ID:
-        </p>
-        <p className="reconcile-key with-copy">
-          <Code>{call.call_id}</Code>
-          <CopyButton value={call.call_id} label="Copy the key" compact />
-        </p>
-      </div>
+    <Section title="Record the outcome" actions={<Unanswered call={call} />}>
+      <p className="reconcile-why">
+        Sending this again could repeat the change. Aegis blocks new changes to{' '}
+        <Text>{call.resource}</Text> until you record what happened.
+      </p>
+      <ol className="reconcile-steps">
+        <li>
+          <p>Copy this call ID.</p>
+          <p className="reconcile-key with-copy">
+            <Code>{call.call_id}</Code>
+            <CopyButton value={call.call_id} label="Copy the call ID" compact />
+          </p>
+        </li>
+        <li>
+          <p>
+            Look it up at {target === undefined ? 'the target' : <Text>{target}</Text>}. Its receipt
+            has this ID as its key.
+          </p>
+          <p className="muted">
+            No receipt? Ask the person who runs the target, and leave this open.
+          </p>
+        </li>
+      </ol>
       <form className="reconcile" onSubmit={submit} noValidate>
         <fieldset
           data-invalid={tried && effect === null ? true : undefined}
@@ -166,21 +176,17 @@ export function ReconcileForm({ call, onChanged, reread, onAttempt }: ReconcileF
             setReceipt(event.target.value);
           }}
         />
+        <p className="reconcile-next">
+          You check it on the next step. Recording it sends nothing to the target.
+        </p>
         <Button
           type="submit"
-          tone={effect !== null && receiptOk ? 'primary' : 'plain'}
+          tone={effect !== null && receiptOk ? 'primary' : 'waiting'}
           ref={opener}
         >
           Record the outcome
         </Button>
       </form>
-      <div className="reconcile-else muted">
-        <p>You check it once more before Aegis stores it. After that, nobody can change it.</p>
-        <p>
-          No receipt? Ask the person who runs the target, and leave this open. Recording the outcome
-          sends nothing to the target.
-        </p>
-      </div>
       {lost ? (
         <Notice tone="warn" title="The answer was lost" role="alert">
           <p>
@@ -208,6 +214,13 @@ export function ReconcileForm({ call, onChanged, reread, onAttempt }: ReconcileF
       ) : null}
     </Section>
   );
+}
+
+/** How long nobody knows. */
+export function Unanswered({ call }: { call: CallDetail }) {
+  const now = useNow();
+  const sent = call.events.find(({ kind }) => kind === 'call.permitted')?.at ?? call.created_at;
+  return <p className="unanswered">{age(now - toMillis(sent))} without an answer</p>;
 }
 
 /** What became of a record that Aegis refused, or whose answer was lost. */

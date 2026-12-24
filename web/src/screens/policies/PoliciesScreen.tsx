@@ -4,6 +4,7 @@ import { LoadError, Loading, StaleNotice } from '../../components/Notice.tsx';
 import { Page, PageState, Section } from '../../components/Page.tsx';
 import { Code, Text } from '../../components/Text.tsx';
 import { DateTime } from '../../components/Time.tsx';
+import { visible } from '../../components/visible.ts';
 import type { PolicyList } from '../../api/types.ts';
 import { useResource } from '../../resource.ts';
 import { Link } from '../../router.tsx';
@@ -78,7 +79,7 @@ function InForce({ revision }: { revision: string }) {
   return (
     <div className="gate-view">
       <Section
-        title="Rules in force"
+        title={`Rules in force: ${visible(revision)}`}
         actions={
           count > RULE_LIMIT ? (
             <Link className="more" to={paths.policy(revision)}>

@@ -10,6 +10,7 @@ import { OutcomeGlyph } from '../../components/Outcome.tsx';
 import { Page, PageState } from '../../components/Page.tsx';
 import { Text } from '../../components/Text.tsx';
 import { ClockTime } from '../../components/Time.tsx';
+import { TimeLeft } from '../../components/TimeLeft.tsx';
 import { useConnection, useNow, useServerNow } from '../../connection.ts';
 import { isLate, LATE } from '../../late.ts';
 import type { LiveResource, ResourceState } from '../../resource.ts';
@@ -199,11 +200,19 @@ function NeedItem({ need, old, first }: { need: Need; old: boolean; first: boole
       <h2 id={`${id}title`}>
         {need.tone === 'alarm' ? <OutcomeGlyph form="unknown" /> : null}
         {need.tone === 'bad' ? <Icon name="alert" /> : null}
+        {need.icon === undefined ? null : <Icon name={need.icon} />}
         {need.title}
       </h2>
       {need.time === null ? null : (
         <p className="open-item-time">
-          <strong>{need.time.span}</strong> {need.time.words}
+          <strong>
+            {need.time.until === undefined ? (
+              need.time.span
+            ) : (
+              <TimeLeft expiresAt={need.time.until} />
+            )}
+          </strong>{' '}
+          {need.time.words}
         </p>
       )}
       <div className="open-item-text">
@@ -215,10 +224,10 @@ function NeedItem({ need, old, first }: { need: Need; old: boolean; first: boole
       </div>
       {need.waiting === undefined ? null : (
         <ul className="open-item-list">
-          {need.waiting.map(({ id: key, what, agent, left }) => (
+          {need.waiting.map(({ id: key, what, agent, until }) => (
             <li key={key}>
               <span className="open-item-what">{what}</span> <span>{agent}</span>{' '}
-              <span className="time">{left}</span>
+              <TimeLeft expiresAt={until} />
             </li>
           ))}
         </ul>

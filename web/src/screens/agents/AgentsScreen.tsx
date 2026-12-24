@@ -18,6 +18,7 @@ import { useApi, useMe } from '../../session.tsx';
 import { age, toMillis, utcDay } from '../../time.ts';
 import { AgentStatus } from './AgentStatus.tsx';
 import { RegisterAgent } from './RegisterAgent.tsx';
+import { UnknownOf } from './UnknownOf.tsx';
 
 export function AgentsScreen() {
   const api = useApi();
@@ -45,7 +46,8 @@ export function AgentsScreen() {
         </p>
       }
       actions={
-        operator ? (
+        // Without the list nobody can see whether the agent exists already.
+        operator && agents.data ? (
           <Button
             ref={opener}
             tone="primary"
@@ -128,7 +130,7 @@ function AgentTable({ agents }: { agents: Agent[] }) {
             Access by policy
           </th>
           <th role="columnheader" scope="col" className="cell-outcome">
-            Integration
+            Target
           </th>
         </tr>
       </thead>
@@ -185,12 +187,15 @@ function AgentRow({ agent, today }: { agent: Agent; today: string }) {
         )}
       </td>
       <td role="cell" className="cell-gate">
-        <BeforeGate gate={gate} behind={targets.length === 0 ? null : <>at {behind}</>}>
+        <BeforeGate gate={gate}>
           <AccessCounts agent={agent} />
         </BeforeGate>
       </td>
       <td role="cell" className="cell-outcome">
-        <BehindGate gate={gate}>{behind}</BehindGate>
+        <BehindGate gate={gate} place={targets.length > 0}>
+          {behind}
+          <UnknownOf agent={agent.name} />
+        </BehindGate>
       </td>
     </tr>
   );

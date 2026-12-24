@@ -19,7 +19,7 @@ import { useFocusRescue, useLeavingFocus } from '../../components/focus.ts';
 import { Icon } from '../../components/Icon.tsx';
 import { LoadError, Loading, Notice } from '../../components/Notice.tsx';
 import { Page } from '../../components/Page.tsx';
-import { describeError, wasAnswered } from '../../api/errors.ts';
+import { describeError, reasonOf, wasAnswered } from '../../api/errors.ts';
 import { serverNow, useConnection, useNow, useServerNow } from '../../connection.ts';
 import { groupEvents, searchedDownTo, type FeedRow, type FeedState } from '../../feed.ts';
 import { useOwnChanges } from '../../ownChanges.ts';
@@ -203,7 +203,7 @@ export function EventsScreen() {
       <div className="sides" data-frozen={ready && Boolean(feed.error)}>
         <div ref={table}>
           {rows.length > 0 ? null : (
-            <CallTablePlaceholder time="Time, UTC" rows={feed.phase === 'loading' ? 12 : 0} />
+            <CallTablePlaceholder time="Updated" rows={feed.phase === 'loading' ? 12 : 0} />
           )}
           {feed.phase === 'failed' ? (
             <LoadError
@@ -329,9 +329,13 @@ function Connection({ feed }: { feed: FeedState }) {
     <Notice tone="warn" title={`${problem}. These rows are frozen.`}>
       <p>
         {describeError(feed.error).title}. The last update came at{' '}
-        {utcClock(feed.lastUpdateAt + clockOffset)} UTC, {age(now - feed.lastUpdateAt)} ago. Newer
-        events may exist, and this page tries again every two seconds. Aegis sends no call that it
-        has not recorded first.
+        {utcClock(feed.lastUpdateAt + clockOffset)} UTC, {age(now - feed.lastUpdateAt)} ago. This
+        page tries again every two seconds.
+      </p>
+      <p>
+        {reasonOf(feed.error) === 'storage_unavailable'
+          ? 'Without its database Aegis permits no new call. If this lasts, the person who runs the server must act.'
+          : 'Aegis records every call before it sends it, so none will be missing here later.'}
       </p>
     </Notice>
   );

@@ -143,20 +143,25 @@ describe('findNeeds', () => {
     const tickets = target('Payments tickets', true, ['incident.get', true]);
     const archive = target('Ticket archive', false, ['incident.get', false]);
 
-    expect(find({}).clear[0]?.text).toBe('Open, except for what is switched off.');
-    expect(dispatch(tickets)).toMatchObject({ text: 'Open for every tool.', to: '/health' });
+    expect(find({}).clear[0]?.text).toBe(
+      'Aegis sends what it permits, except to what is switched off.',
+    );
+    expect(dispatch(tickets)).toMatchObject({
+      text: 'Aegis sends what it permits.',
+      to: '/health',
+    });
     expect(dispatch(tickets, archive)).toMatchObject({
-      text: 'Open, but switched off for Ticket archive.',
+      text: 'Aegis sends what it permits, except to Ticket archive.',
       to: '/integrations',
     });
     expect(dispatch(tickets, archive, target('Old wiki', false))?.text).toBe(
-      'Open, but switched off for 2 of 3 integrations.',
+      'Aegis sends what it permits, except to 2 of 3 integrations.',
     );
     expect(dispatch(target('Pager', true, ['page.send', false]), archive)?.text).toBe(
-      'Open, but switched off for Ticket archive and page.send.',
+      'Aegis sends what it permits, except to Ticket archive and page.send.',
     );
     expect(dispatch(target('Pager', true, ['a', false], ['b', false]))?.text).toBe(
-      'Open, but switched off for 2 tools.',
+      'Aegis sends what it permits, except to 2 tools.',
     );
   });
 

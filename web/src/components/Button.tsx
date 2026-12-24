@@ -4,10 +4,12 @@ import type { IconName } from './icons.ts';
 
 interface ButtonProps extends ComponentProps<'button'> {
   /**
-   * `primary` for the main action, `strong` for one that restricts or refuses,
-   * `danger` for one that stops something, and `risk` for what leads there.
+   * `primary` for the main action, and `waiting` for the same one while its form
+   * lacks an answer. It can be pressed and leads there. `strong` is for one that
+   * restricts or refuses, `danger` for one that stops something, and `risk` for
+   * what leads there.
    */
-  tone?: 'primary' | 'plain' | 'strong' | 'danger' | 'risk' | 'quiet';
+  tone?: 'primary' | 'waiting' | 'plain' | 'strong' | 'danger' | 'risk' | 'quiet';
   busy?: boolean;
   icon?: IconName;
   /** Shows only the icon, always or on a small screen. The text still names it. */

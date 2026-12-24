@@ -225,6 +225,13 @@ function UnknownEffectCount() {
       {' '}
       <span className="count" data-alarm={known}>
         {count}
+        {/* The rail has room for the word, and a number alone says too little. */}
+        {known ? (
+          <span className="count-word" aria-hidden="true">
+            {' '}
+            unknown
+          </span>
+        ) : null}
         <span className="visually-hidden">
           {known ? ' with an unknown effect' : ', number of unknown effects not known'}
         </span>

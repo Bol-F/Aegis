@@ -90,6 +90,7 @@ function HealthDetail({ health, source }: { health: Health; source: ResourceStat
   const current = !source.error && !late;
   const [dispatchTitle, dispatchDetail] = dispatchText(health.dispatch.status);
   const { last_event_at: lastEvent } = health.evidence;
+  const unresolved = health.calls.unknown + health.calls.dispatching;
   return (
     <>
       {health.calls.unknown > 0 ? (
@@ -162,7 +163,19 @@ function HealthDetail({ health, source }: { health: Health; source: ResourceStat
             )}
           </p>
           <p>
-            <strong>Targets</strong>
+            <strong>
+              {current ? '' : 'When last checked: '}
+              {unresolved === 0
+                ? 'Nothing unresolved'
+                : `${String(unresolved)} ${unresolved === 1 ? 'call' : 'calls'} unresolved`}
+            </strong>
+            {current ? (
+              <span>
+                {unresolved === 0
+                  ? 'Every call that Aegis sent has an outcome.'
+                  : 'No target gave a reliable answer yet.'}
+              </span>
+            ) : null}
           </p>
         </Crossing>
         <div className="health-inside">
@@ -210,40 +223,29 @@ function HealthDetail({ health, source }: { health: Health; source: ResourceStat
           <Section title="Time per call">
             <Latency latency={health.latency_ms} />
           </Section>
-          <Counters counters={health.counters} />
+          <Counters counters={health.counters} unsettled={health.calls.unknown} />
         </div>
         <div className="beyond">
-          <Section title="Unresolved calls">
-            <ul className="tally">
-              <Tally
-                count={health.calls.unknown}
-                label="Effect unknown"
-                form={health.calls.unknown > 0 ? 'unknown' : undefined}
-              />
-              <Tally count={health.calls.dispatching} label="No answer yet" />
-            </ul>
+          <Section title="Open outcomes">
+            <Facts>
+              <Fact label="Effect unknown">
+                {health.calls.unknown === 0 ? (
+                  'No call'
+                ) : (
+                  <span className="outcome" data-form="unknown">
+                    <OutcomeGlyph form="unknown" />
+                    {health.calls.unknown}
+                  </span>
+                )}
+              </Fact>
+              <Fact label="No answer yet">
+                {health.calls.dispatching === 0 ? 'No call' : health.calls.dispatching}
+              </Fact>
+            </Facts>
           </Section>
         </div>
       </div>
     </>
-  );
-}
-
-/** A count that somebody may have to act on. A zero steps back. */
-function Tally({
-  count,
-  label,
-  form,
-}: {
-  count: number;
-  label: string;
-  form?: 'unknown' | undefined;
-}) {
-  return (
-    <li data-none={count === 0} data-form={form}>
-      <strong>{count}</strong>
-      <span>{label}</span>
-    </li>
   );
 }
 
@@ -271,7 +273,14 @@ const faults = new Map([
   ['unexpected_permit', 'Permit stopped by a safety check'],
 ]);
 
-function Counters({ counters }: { counters: Health['counters'] }) {
+function Counters({
+  counters,
+  unsettled,
+}: {
+  counters: Health['counters'];
+  /** How many unknown effects there are now. The counter never goes back. */
+  unsettled: number;
+}) {
   const refused = [...refusals].flatMap(([name, label]) => {
     const count = counters[name];
     return count === undefined ? [] : [{ name, label, count }];
@@ -300,6 +309,11 @@ function Counters({ counters }: { counters: Health['counters'] }) {
             {failed.map(({ name, label, count }) => (
               <Fact key={name} label={label}>
                 <strong>{count}</strong>
+                {name === 'outcome_unknown' ? (
+                  <span className="fact-note">
+                    {unsettled === 0 ? 'none is open now' : `${String(unsettled)} not settled now`}
+                  </span>
+                ) : null}
               </Fact>
             ))}
           </Facts>

@@ -221,7 +221,7 @@ test('explains the way to the first governed call', async ({ page }) => {
     'Let the agent ask',
   ]);
   await expect(steps.getByText('Done')).toHaveCount(0);
-  await steps.getByRole('link', { name: 'Agents' }).click();
+  await steps.getByRole('link', { name: 'Go to Agents' }).click();
   await page.getByRole('button', { name: 'Register agent' }).click();
   await page.getByLabel('Name').fill('first-bot');
   await page.getByLabel('Owner').selectOption({ index: 1 });
@@ -244,7 +244,7 @@ test('says of an unknown effect only what Aegis knows', async ({ page }) => {
 test('does not call dispatch open while Aegis is not ready', async ({ page }) => {
   await open(page, 'demo-operator', '/overview');
   const clear = page.locator('.all-clear');
-  await expect(clear).toContainText('Open, but switched off for Ticket archive.');
+  await expect(clear).toContainText('Aegis sends what it permits, except to Ticket archive.');
   await world(page, '/health', { ready: false });
   await page.reload();
   await expect(page.locator(items).first()).toContainText('Find out why Aegis is not ready');

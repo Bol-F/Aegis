@@ -3,7 +3,15 @@ import { call, expect, hideServerTime, listen, open, review, test, world } from 
 
 const approve = 'Approve this exact change';
 
+/** A phone shows the request first, and the choices when someone asks for them. */
+async function unfold(page: Page) {
+  await expect(page.locator('.vote-panel')).toBeVisible();
+  const button = page.getByRole('button', { name: 'Decide', exact: true });
+  if (await button.isVisible()) await button.click();
+}
+
 async function chooseAndAsk(page: Page, decision = approve, reason = 'matches_ticket') {
+  await unfold(page);
   await page.getByRole('radio', { name: decision }).check();
   await page.getByLabel('Review reason').selectOption(reason);
   await next(page).click();
@@ -19,7 +27,9 @@ const confirm = (page: Page, name = approve) =>
 test('orders the queue by expiry', async ({ page }) => {
   await open(page, 'demo-reviewer', '/approvals');
   const requests = page.locator('.queue').first().getByRole('link');
-  await expect(requests.first()).toHaveAccessibleName('Review resolver-bot asks to close INC-2051');
+  await expect(requests.first()).toHaveAccessibleName(
+    'Review Close INC-2051 asked by resolver-bot',
+  );
   await requests.nth(1).click();
   await expect(page.getByRole('heading', { level: 1 })).toHaveText(
     'resolver-bot asks to close INC-2048',
@@ -45,7 +55,7 @@ test('needs a decision and then a reason, and preselects neither', async ({ page
   await expect(page.getByRole('radio', { checked: true })).toHaveCount(0);
   await expect(reason).toBeDisabled();
   await next(page).click();
-  await expect(page.getByText('Choose a decision first.')).toBeVisible();
+  await expect(page.getByText('Choose a decision and a reason first.')).toBeVisible();
   await expect(page.getByRole('radio').first()).toBeFocused();
 
   for (const name of ['Reject request', approve]) {
@@ -405,7 +415,9 @@ test('moves no row while someone uses the queue', async ({ page }) => {
   await expect(fresh).toHaveCount(0);
   await expect(rows).toHaveCount(4);
   await expect(rows.filter({ hasText: 'No longer open' })).toHaveCount(0);
-  await expect(page.locator(':focus')).toHaveAccessibleName(/^Review .* INC-70\d\d$/);
+  await expect(page.locator(':focus')).toHaveAccessibleName(
+    /^Review Close INC-70\d\d asked by resolver-bot$/,
+  );
 });
 
 test('shows new requests by itself once the queue is left alone', async ({ page }) => {
@@ -432,6 +444,7 @@ test('keeps the target, the change and the time in view on a phone', async ({ pa
   await page.setViewportSize({ width: 390, height: 844 });
   await open(page, 'demo-reviewer', review('pending'));
   const bar = page.locator('.decision-bar');
+  await unfold(page);
   await page.getByRole('radio', { name: approve }).check();
   for (const step of [
     page.getByRole('radio', { name: approve }),
@@ -467,6 +480,7 @@ for (const [width, height] of [
     await open(page, 'demo-reviewer', review('pending'));
     await expect(page.locator('.decision-bar')).toBeInViewport({ ratio: 1 });
     await expect(page.getByText('Status to closed')).toBeInViewport({ ratio: 1 });
+    await unfold(page);
     await expect(page.getByRole('radio', { checked: true })).toHaveCount(0);
     await page.getByRole('radio', { name: approve }).check();
     await page.getByLabel('Review reason').selectOption('matches_ticket');
@@ -485,11 +499,45 @@ for (const [width, height] of [
 test('keeps the choices where they are when a person chooses on a phone', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await open(page, 'demo-reviewer', review('pending'));
+  await unfold(page);
   const other = page.locator('.choice').first();
   const before = await other.boundingBox();
   await page.getByRole('radio', { name: approve }).check();
   await expect(page.getByLabel('Review reason')).toBeEnabled();
   expect(await other.boundingBox()).toEqual(before);
+});
+
+test('opens the decision on a phone in its place, and keeps what was chosen', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await open(page, 'demo-reviewer', review('pending'));
+  const decide = page.getByRole('button', { name: 'Decide', exact: true });
+  const choices = page.getByRole('radio');
+  await expect(decide).toBeInViewport({ ratio: 1 });
+  await expect(decide).toHaveAttribute('aria-expanded', 'false');
+  await expect(choices.first()).toBeHidden();
+  // The request can be read before anyone is asked to decide.
+  for (const fact of ['Status to closed', 'ticket-team']) {
+    await expect(page.getByText(fact, { exact: true }).first()).toBeInViewport({ ratio: 1 });
+  }
+  await decide.focus();
+  await page.keyboard.press('Enter');
+  await expect(choices.first()).toBeFocused();
+  await expect(page.getByRole('radio', { checked: true })).toHaveCount(0);
+  await page.getByRole('radio', { name: approve }).check();
+  await page.getByLabel('Review reason').selectOption('matches_ticket');
+  const hide = page.getByRole('button', { name: 'Hide the decision' });
+  await expect(hide).toHaveAttribute('aria-expanded', 'true');
+  await hide.focus();
+  await page.keyboard.press('Enter');
+  await expect(choices.first()).toBeHidden();
+  await expect(decide).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('radio', { name: approve })).toBeChecked();
+  await expect(page.getByLabel('Review reason')).toHaveValue('matches_ticket');
+  // A large screen has room for both, so it has nothing to unfold.
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await expect(hide).toBeHidden();
+  await expect(choices.first()).toBeVisible();
 });
 
 test('has the way to the ticket beside the request, also on a phone', async ({ page }) => {
@@ -514,9 +562,9 @@ test('gives the main button its weight only when a decision and a reason are the
   page,
 }) => {
   await open(page, 'demo-reviewer', review('pending'));
-  await expect(next(page)).toHaveAttribute('data-tone', 'plain');
+  await expect(next(page)).toHaveAttribute('data-tone', 'waiting');
   await page.getByRole('radio', { name: approve }).check();
-  await expect(next(page)).toHaveAttribute('data-tone', 'plain');
+  await expect(next(page)).toHaveAttribute('data-tone', 'waiting');
   await page.getByLabel('Review reason').selectOption('matches_ticket');
   await expect(next(page)).toHaveAttribute('data-tone', 'primary');
 });
@@ -554,7 +602,13 @@ test('tells the reviewers that an approval led to an unknown effect', async ({ p
   await open(page, 'demo-reviewer', '/approvals');
   const line = page.locator('.pin');
   await expect(line).toContainText('Did resolver-bot close INC-1987?');
-  await expect(line).toContainText('An operator must settle it.');
+  await expect(line).toContainText('An operator settles it.');
+  // What waits for a decision runs out, so it stays above.
+  const [queue, band, ended] = await Promise.all(
+    [page.locator('.open-queue'), line, page.locator('.decided')].map((part) => part.boundingBox()),
+  );
+  expect(band?.y ?? 0).toBeGreaterThanOrEqual((queue?.y ?? 0) + (queue?.height ?? 0));
+  expect(ended?.y ?? 0).toBeGreaterThanOrEqual((band?.y ?? 0) + (band?.height ?? 0));
   await line.getByRole('link').click();
   await expect(page).toHaveURL(new RegExp(`${review('unknown')}$|${call('unknown')}$`));
 });
@@ -583,7 +637,8 @@ test('covers nothing that has the focus with the decision on a phone', async ({ 
     }
   };
   await check('nothing chosen');
-  // The reasons come with the choice, so the panel grows.
+  // The choices need more room than the button that asks for them.
+  await unfold(page);
   await page.getByRole('radio', { name: approve }).check();
   for (const [width, height] of [
     [390, 844],
@@ -763,7 +818,7 @@ test('keeps the keyboard when the next review or a decided one goes away', async
   await row.focus();
   await world(page, '/approval/use', { name: 'approved' });
   await expect(page.locator('.decided tr').filter({ hasText: 'INC-2039' })).toContainText(
-    'Approval used',
+    'ApprovedSucceeded',
     { timeout: 15_000 },
   );
   await expect(page.locator('.decided :focus')).toHaveCount(1);
@@ -792,16 +847,22 @@ test('does not say that nothing waits when the list was cut', async ({ page }) =
 test('names the columns for a screen reader on a phone too', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await open(page, 'demo-reviewer', '/approvals');
-  await expect(page.getByRole('columnheader', { name: 'Destination' })).toHaveCount(1);
-  await expect(page.getByRole('columnheader', { name: 'Decided by' })).toHaveCount(1);
-  const first = page.locator('.open-queue tbody tr').first();
-  await expect(first.locator('.cell-owner')).toHaveText(
-    'owned by ticket-team at Lab ticket service',
-  );
-  // Only the eye needs the target there. A screen reader has it in its own column.
-  await expect(first.getByText('at Lab ticket service')).toHaveAttribute('aria-hidden', 'true');
-  await expect(first.locator('.cell-target')).toHaveText('Lab ticket service');
+  const [queue, ended] = [page.locator('.open-queue'), page.locator('.decided')];
+  for (const name of ['Time left', 'Request', 'Owner', 'Expires, UTC', 'Action', 'Target']) {
+    await expect(queue.getByRole('columnheader', { name, exact: true }), name).toHaveCount(1);
+  }
+  for (const name of ['Decided, UTC', 'Request', 'Decided by', 'Review', 'At the target']) {
+    await expect(ended.getByRole('columnheader', { name, exact: true }), name).toHaveCount(1);
+  }
+  // The eye has no columns there, so a word says what each name is.
+  const first = queue.locator('tbody tr').first();
+  await expect(first.locator('.cell-owner')).toHaveText('owned by ticket-team');
+  await expect(first.locator('.cell-outcome')).toHaveText('at Lab ticket service');
   await expect(first.getByText('owned by')).toBeVisible();
+  await expect(first.getByText('at', { exact: true })).toBeVisible();
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await expect(first.getByText('owned by')).toBeHidden();
+  await expect(first.getByText('at', { exact: true })).toBeHidden();
 });
 
 test('shows an unknown effect after an approval as what it is', async ({ page }) => {
@@ -916,7 +977,7 @@ test('keeps names and times apart in the lists on a phone', async ({ page }) => 
   });
   await page.goto('/approvals');
   await expect(page.locator('.decided tbody tr').first()).toBeVisible();
-  for (const width of [320, 360, 390, 480]) {
+  for (const width of [320, 360, 390, 480, 768]) {
     await page.setViewportSize({ width, height: 844 });
     const faults = await page.evaluate(() => {
       const boxes = (cell: Element | null) => {
@@ -932,7 +993,11 @@ test('keeps names and times apart in the lists on a phone', async ({ page }) => 
         return found.filter((box) => box.width > 1);
       };
       return [...document.querySelectorAll('.queue tbody tr')].flatMap((row) => {
-        const wall = row.querySelector('.cell-outcome')?.getBoundingClientRect().left ?? 0;
+        // Without a wall, the names have the row up to the time.
+        const walled = getComputedStyle(row.querySelector('.wall-less') ?? row).display === 'none';
+        const wall = walled
+          ? (row.querySelector('.cell-outcome')?.getBoundingClientRect().left ?? 0)
+          : row.getBoundingClientRect().right;
         const over = [...row.querySelectorAll('.cell-left, .cell-owner, .cell-request')]
           .filter((cell) => boxes(cell).some((box) => box.right > wall + 1))
           .map((cell) => `over the wall: ${cell.textContent}`);

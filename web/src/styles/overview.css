@@ -14,7 +14,7 @@
   grid-template-columns: minmax(0, 1fr) auto;
   grid-template-rows: auto 1fr;
   gap: 0.25rem var(--space-5);
-  padding: 1.125rem 1.25rem;
+  padding: 1.25rem 1.5rem;
   border: 2px solid transparent;
   border-radius: var(--radius-card);
   background: var(--inside);
@@ -35,6 +35,10 @@
   inline-size: 1.2em;
   block-size: 1.2em;
   translate: 0 0.2em;
+}
+
+.open-items h2 > .icon {
+  color: var(--ink-soft);
 }
 
 .open-item-text {
@@ -59,14 +63,14 @@
 
 .open-item-list > li {
   display: grid;
-  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) minmax(3.5rem, max-content);
   gap: 0 var(--space-4);
   padding-block: 0.4375rem;
   border-block-start: 1px solid var(--line);
   color: var(--ink-soft);
 }
 
-.open-item-list .time {
+.open-item-list .time-left {
   text-align: end;
 }
 
@@ -93,9 +97,15 @@
   white-space: nowrap;
 }
 
+.open-item-time .time-left[data-urgent] {
+  display: inline-block;
+  margin-block-end: 0.1875rem;
+}
+
 .open-item-who {
   align-self: end;
-  padding-block: 0.3125rem;
+  /* Its words stand on the line of the button. */
+  padding-block: 0.625rem;
   color: var(--ink-quiet);
   font-size: var(--size-dense);
 }
@@ -104,6 +114,7 @@
   grid-column: 2;
   align-self: end;
   justify-self: end;
+  min-block-size: 2.5rem;
 }
 
 .open-items .row-link:hover {
@@ -118,7 +129,6 @@
 
 .open-items > li:first-child {
   grid-template-rows: auto auto 1fr auto;
-  padding: 1.375rem 1.625rem;
 }
 
 .open-items > li:first-child h2 {
@@ -135,15 +145,6 @@
 
 .open-items > li:first-child .open-item-time strong {
   font-size: var(--size-verdict);
-}
-
-.open-items > li:first-child .button {
-  min-block-size: 2.75rem;
-  padding-inline: 1.25rem;
-}
-
-.open-items > li:first-child .open-item-who {
-  padding-block: 0.75rem;
 }
 
 .open-items > li:only-child {
@@ -239,7 +240,7 @@
 .all-clear[data-alone='true'] {
   display: grid;
   gap: var(--space-4);
-  padding: 1.375rem 1.625rem;
+  padding: 1.25rem 1.5rem;
   border-radius: var(--radius-card);
   background: var(--inside);
 }
@@ -369,6 +370,11 @@ main > .latest {
   color: var(--link);
 }
 
+.first-steps .button {
+  justify-self: start;
+  margin-block-start: var(--space-2);
+}
+
 @media (width < 72rem) {
   .open-items,
   .open-items:has(> :nth-child(5)) {
@@ -417,8 +423,7 @@ main > .latest {
     padding: 1rem;
   }
 
-  .open-items .open-item-who,
-  .open-items > li:first-child .open-item-who {
+  .open-items .open-item-who {
     grid-column: 1 / -1;
     padding-block: 0;
   }

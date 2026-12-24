@@ -304,6 +304,9 @@ for (const [status, reason, title, header] of [
     await expect(page.getByText(`${title}. These rows are frozen.`)).toBeVisible();
     await expect(page.getByRole('status')).toContainText([`${title}. The rows are frozen.`]);
     await expect(page.getByRole('banner')).toContainText(header);
+    // Without its database Aegis stops the agents too, and otherwise it does not.
+    const stopped = page.getByText('Without its database Aegis permits no new call.');
+    await expect(stopped).toHaveCount(reason === 'storage_unavailable' ? 1 : 0);
     await page.unroute('**/api/v1/events*');
     await expect(page.getByText('These rows are frozen.')).toHaveCount(0);
   });

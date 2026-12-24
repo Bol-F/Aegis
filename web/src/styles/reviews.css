@@ -30,7 +30,12 @@
   align-items: center;
   justify-content: flex-end;
   gap: var(--space-1) var(--space-3);
-  padding-inline-end: var(--gutter);
+  /* Ends where the decision below it does. */
+  padding-inline-end: calc(var(--gutter) + var(--wall-width));
+}
+
+.review > .crossing:is([data-track='held'], [data-track='stopped']) > [data-side='inside'] {
+  margin-inline-end: var(--gutter);
 }
 
 .review-status strong {
@@ -55,6 +60,10 @@
 .review-request .muted {
   max-inline-size: var(--measure);
   font-size: var(--size-dense);
+}
+
+.review-request .review-source {
+  margin-block-start: calc(-1 * var(--space-2));
 }
 
 .review-request .facts + .facts {
@@ -162,6 +171,12 @@
   line-height: 1.1;
 }
 
+.decision-bar-note {
+  display: block;
+  color: var(--ink-soft);
+  font-size: var(--size-dense);
+}
+
 .decision-bar-change dd {
   font-size: var(--size-large);
   font-weight: var(--weight-title);
@@ -191,6 +206,11 @@
 .vote-hint {
   color: var(--ink-soft);
   font-size: var(--size-dense);
+}
+
+/* Only a phone folds the form, because it hides the facts there. */
+.vote-unfold {
+  display: none;
 }
 
 .next-review {
@@ -240,6 +260,17 @@
     order: -2;
   }
 
+  /* The title and the facts name the agent, and the time left stands below. */
+  .review > .crossing > p:first-of-type,
+  .review-expiry {
+    display: none;
+  }
+
+  .review-request .review-source {
+    order: 1;
+    margin: 0;
+  }
+
   .vote-choices {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
@@ -250,19 +281,40 @@
 }
 
 /*
- * The decision stays at the edge of the screen that a thumb reaches. A low
- * window has no room for that, so there only the three facts stay.
+ * The decision stays at the edge of the screen that a thumb reaches. Folded it is
+ * one line, so that a person reads the facts first. A low window has no room for
+ * that, so there only the three facts stay.
  */
 @media (width < 56.25rem) and (height >= 36rem) {
   .vote-panel[data-offer='true'] {
     position: sticky;
     inset-block-end: calc(4.125rem + env(safe-area-inset-bottom));
     z-index: 3;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
     gap: var(--space-3);
-    padding: var(--space-3) var(--gutter) var(--space-3);
+    align-items: center;
+    padding: var(--space-3) var(--gutter);
     margin: 0 calc(-1 * var(--gutter));
     border-radius: var(--radius-panel) var(--radius-panel) 0 0;
     box-shadow: var(--shadow-dialog);
+  }
+
+  .vote-panel[data-offer='true'] > * {
+    grid-column: 1 / -1;
+  }
+
+  .vote-panel[data-offer='true'] > .decision-bar {
+    grid-column: 1;
+  }
+
+  .vote-panel[data-offer='true'] > .vote-unfold {
+    display: block;
+    grid-column: 2;
+  }
+
+  .vote-panel[data-offer='true'][data-unfolded='false'] > .vote-form {
+    display: none;
   }
 
   .review:has(.vote-panel[data-offer='true']) .beyond {
@@ -282,8 +334,8 @@
     clip-path: inset(50%);
   }
 
-  /* The next step says it again. All else keeps its place when a person chooses. */
-  .vote-panel[data-offer='true'] :is(.vote-hint, .field-hint) {
+  /* The next step says the rest, so nothing here moves when a person chooses. */
+  .vote-panel[data-offer='true'] :is(.vote-hint-more, .field-hint) {
     position: absolute;
     inline-size: 1px;
     block-size: 1px;
@@ -292,7 +344,11 @@
   }
 
   .review-request :is(a, button, summary) {
-    scroll-margin-block-end: 25rem;
+    scroll-margin-block-end: 10rem;
+  }
+
+  .review:has([data-unfolded='true']) .review-request :is(a, button, summary) {
+    scroll-margin-block-end: 26rem;
   }
 }
 
@@ -364,7 +420,7 @@ main > .queue-view {
 }
 
 .queue-view > .sides {
-  --outside-width: 27cqi;
+  --outside-width: calc(var(--far-side) + var(--wall-width));
   display: flex;
   flex-direction: column;
   gap: var(--space-5);
@@ -394,6 +450,16 @@ main > .queue-view {
   margin-inline: var(--gutter);
 }
 
+/* It is about the target too, so it lies across both sides. */
+.queue-view > .sides > .pin,
+.queue-view > .sides > .pin > * {
+  margin-inline: 0;
+}
+
+.queue-view > .sides > .pin > .button {
+  margin-inline-start: auto;
+}
+
 .queue-view > .sides > .open-queue > .notice {
   margin-block-start: var(--space-4);
 }
@@ -416,17 +482,14 @@ main > .queue-view {
   block-size: 3rem;
 }
 
+/* Both tables have these columns, so that they stand on one grid. */
 .feed.queue .cell-left {
   inline-size: 9.5rem;
   padding-inline-start: var(--edge-start);
 }
 
-.feed.decided .cell-left {
-  inline-size: 17rem;
-}
-
-.decided .cell-expiry .note {
-  flex: none;
+.decided tbody .cell-left {
+  color: var(--ink-quiet);
 }
 
 .feed.queue .cell-owner {
@@ -439,13 +502,14 @@ main > .queue-view {
   color: var(--ink-quiet);
 }
 
-.feed.decided .cell-expiry {
-  inline-size: 15rem;
+.feed.queue .cell-open {
+  inline-size: 12rem;
   padding-inline-end: 0;
 }
 
-.feed.queue .cell-open {
-  inline-size: 12rem;
+/* As wide as the time and the button above it. */
+.feed.queue .cell-end {
+  inline-size: 19.5rem;
   padding-inline-end: 0;
 }
 
@@ -453,12 +517,15 @@ main > .queue-view {
   min-inline-size: 5.5rem;
 }
 
-.open-queue tbody [data-yours='false'] {
-  color: var(--ink-soft);
+.queue-change {
+  margin-inline-end: 0.375rem;
+  color: var(--ink);
+  font-weight: var(--weight-strong);
 }
 
-.queue-request {
-  font-weight: var(--weight-strong);
+.queue-agent {
+  color: var(--ink-soft);
+  font-weight: var(--weight-text);
 }
 
 .feed.queue .cell-outcome {
@@ -491,22 +558,21 @@ main > .queue-view {
   color: var(--ink-quiet);
 }
 
+/* Two lines fit into the height of the row, so no row below it moves. */
+.feed.queue tbody [data-ended] .cell-left {
+  padding-block: 0;
+  font-size: var(--size-dense);
+  line-height: 1.3;
+}
+
 .queue-note {
   color: var(--ink-soft);
   font-size: var(--size-dense);
 }
 
-@container list (width < 67rem) {
-  .queue-view > .sides {
-    --outside-width: 25cqi;
-  }
-
+@container list (width < 78rem) {
   .feed.queue .cell-left {
     inline-size: 7.5rem;
-  }
-
-  .feed.decided .cell-left {
-    inline-size: 12.5rem;
   }
 
   .feed.queue .cell-owner {
@@ -517,12 +583,39 @@ main > .queue-view {
     inline-size: 6rem;
   }
 
-  .feed.decided .cell-expiry {
-    inline-size: 10.5rem;
+  .feed.queue .cell-open {
+    inline-size: 9.75rem;
+  }
+
+  .feed.queue .cell-end {
+    inline-size: 15.75rem;
+  }
+}
+
+/* The request needs its room more than the line to the wall does. */
+@container list (52rem <= width < 67rem) {
+  .feed.queue .cell-left {
+    inline-size: 6.5rem;
+  }
+
+  .feed.queue .cell-owner {
+    inline-size: 7.5rem;
+  }
+
+  .feed.queue .cell-expiry {
+    inline-size: 5.5rem;
   }
 
   .feed.queue .cell-open {
-    inline-size: 9.75rem;
+    inline-size: 7.5rem;
+  }
+
+  .feed.queue .cell-end {
+    inline-size: 13rem;
+  }
+
+  .cell-open .way {
+    display: none;
   }
 }
 
@@ -542,7 +635,7 @@ main > .queue-view {
     grid-template-areas: 'decision outcome';
   }
 
-  .queue thead :is(.cell-left, .cell-owner, .cell-expiry, .cell-open) {
+  .queue thead :is(.cell-left, .cell-owner, .cell-expiry, .cell-open, .cell-end) {
     position: absolute;
     inline-size: 1px;
     block-size: 1px;
@@ -561,18 +654,14 @@ main > .queue-view {
   }
 
   .feed.decided tbody tr {
-    grid-template-rows: auto auto auto auto;
-    grid-template-columns: minmax(0, 1fr) var(--outside-width);
     grid-template-areas:
-      'request outcome'
-      'left outcome'
-      'owner outcome'
-      'expiry outcome';
+      'request left outcome'
+      'owner owner outcome'
+      'end end outcome';
   }
 
-  .feed.queue
-    tbody
-    :is(.cell-request, .cell-left, .cell-owner, .cell-expiry, .cell-open, .cell-outcome) {
+  /* The widths of the columns are for a table, and these are lines. */
+  .queue-view .feed.queue tbody td {
     inline-size: auto;
     block-size: auto;
   }
@@ -591,12 +680,12 @@ main > .queue-view {
 
   .feed.queue tbody [data-ended] .cell-left {
     max-inline-size: 4.25rem;
-    font-size: var(--size-dense);
+    padding-block-start: 0.5rem;
   }
 
   .feed.decided tbody .cell-left {
-    padding: 0.125rem 0 0 var(--gutter);
-    text-align: start;
+    padding-block-start: 0.625rem;
+    font-size: var(--size-dense);
   }
 
   .feed.queue tbody .cell-owner {
@@ -605,7 +694,7 @@ main > .queue-view {
   }
 
   /* A name moves to the next line as a whole, and only one too long for that is split. */
-  .feed.queue tbody :is(.cell-request, .cell-owner) .untrusted {
+  .feed.queue tbody :is(.cell-request, .cell-owner, .cell-outcome) .untrusted {
     display: inline-block;
     max-inline-size: 100%;
     white-space: normal;
@@ -624,6 +713,11 @@ main > .queue-view {
     padding: 0.5rem 0 0.75rem;
   }
 
+  .feed.queue tbody .cell-end {
+    grid-area: end;
+    padding: 0.25rem 0 0.75rem var(--gutter);
+  }
+
   .feed.queue tbody .cell-outcome {
     grid-row: 1 / -1;
     display: grid;
@@ -635,10 +729,6 @@ main > .queue-view {
   .feed.queue .cell-outcome .journey {
     grid-row: 3;
     padding-block: 0.25rem 0.625rem;
-  }
-
-  .feed.decided .cell-outcome .journey {
-    grid-row: 4;
   }
 
   .open-queue .queue :is(.cell-open, .cell-outcome) .journey {
@@ -666,48 +756,76 @@ main > .queue-view {
   }
 }
 
-/* The other side is a strip here too. */
+/* One plane on a phone. The time and the button stand at its edge. */
 @container list (width < 42rem) {
   .queue-view > .sides {
-    --outside-width: 2.75rem;
+    --outside-width: 0px;
   }
 
-  .feed.queue th.cell-outcome {
-    padding-inline: 0;
-  }
-}
-
-/* Beside the time a small phone has no room for the request. */
-@container list (width < 24rem) {
-  .open-queue .feed.queue tbody tr {
-    grid-template-rows: auto auto auto auto;
-    grid-template-columns: minmax(0, 1fr) var(--outside-width);
+  .feed.queue tbody tr {
+    grid-template-columns: auto minmax(0, 1fr) auto;
     grid-template-areas:
-      'request outcome'
-      'left outcome'
-      'owner outcome'
-      'open outcome';
+      'request request left'
+      'owner outcome outcome'
+      'expiry expiry open';
   }
 
-  .open-queue .feed.queue tbody .cell-expiry {
+  .feed.decided tbody tr {
+    grid-template-areas:
+      'request request left'
+      'end outcome outcome'
+      'owner owner owner';
+  }
+
+  .feed.queue tbody .cell-left {
+    padding-inline-end: var(--gutter);
+  }
+
+  .feed.queue tbody [data-ended] .cell-left {
+    max-inline-size: 6rem;
+  }
+
+  .feed.queue tbody .cell-outcome {
+    grid-area: outcome;
+    padding: 0.125rem var(--gutter) 0 0;
+  }
+
+  .feed.queue tbody .cell-outcome .journey {
+    padding-block: 0;
+  }
+
+  .open-queue .queue tbody .cell-owner {
+    max-inline-size: 60cqi;
+    padding-inline-end: 0.375rem;
+  }
+
+  .open-queue .queue tbody .cell-outcome {
+    color: var(--ink-soft);
+  }
+
+  .feed.queue tbody .cell-open {
+    padding-inline-end: var(--gutter);
+  }
+
+  .feed.decided tbody .cell-end {
+    padding: 0.25rem 0.875rem 0 var(--gutter);
+  }
+
+  .feed.decided tbody .cell-outcome {
+    padding-block-start: 0.25rem;
+  }
+
+  .feed.decided tbody .cell-owner {
+    padding-block: 0.125rem 0.75rem;
+    font-size: var(--size-dense);
+  }
+
+  .feed.decided tbody [data-none='true'] {
     display: none;
   }
 
-  .open-queue .feed.queue tbody .cell-open {
-    padding-inline-start: var(--gutter);
-  }
-
-  .open-queue .feed.queue tbody .cell-left {
-    padding: 0.25rem 0 0 var(--gutter);
-    text-align: start;
-  }
-
-  .open-queue .feed.queue tbody [data-ended] .cell-left {
-    max-inline-size: none;
-  }
-
-  .open-queue .queue .cell-outcome .journey {
-    grid-row: 4;
+  .feed.decided tbody tr:has([data-none='true']) > td {
+    padding-block-end: 0.75rem;
   }
 }
 

@@ -161,7 +161,7 @@ export function CallsScreen() {
             </Notice>
           ) : data.items.length === 0 ? (
             <div className="sides">
-              <CallTablePlaceholder time="Asked, UTC" rows={0} />
+              <CallTablePlaceholder time="Asked" rows={0} />
               <div>
                 <Notice title={emptyTitle(state, all)}>
                   <p>The events still show the calls that were in this state before.</p>
@@ -178,7 +178,7 @@ export function CallsScreen() {
         </div>
       ) : (
         <div className="sides">
-          <CallTablePlaceholder time="Asked, UTC" rows={calls.error ? 0 : 12} />
+          <CallTablePlaceholder time="Asked" rows={calls.error ? 0 : 12} />
           {calls.error ? (
             <LoadError error={calls.error} onRetry={() => void calls.refresh()} />
           ) : null}
@@ -247,7 +247,7 @@ function CallTable({
   return (
     <table className="grid feed calls" role="table">
       <caption className="visually-hidden">Calls in this state</caption>
-      <CallTableHead time="Asked, UTC" />
+      <CallTableHead time="Asked" />
       <tbody role="rowgroup">
         {calls.map((call) => (
           <tr

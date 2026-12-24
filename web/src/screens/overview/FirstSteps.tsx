@@ -25,12 +25,39 @@ export function FirstSteps({ setup }: { setup: Setup }) {
           They add it with <Code>aegis admin apply</Code> on that computer. See{' '}
           <Link to={paths.integrations()}>what is connected</Link>.
         </Step>
-        <Step number={2} title="Register an agent" done={setup.registered} now={next === 1}>
-          {operator ? 'You do this in ' : 'An operator does this in '}
-          <Link to={paths.agents()}>Agents</Link>. Aegis shows its token once, with an example
-          request.
+        <Step
+          number={2}
+          title="Register an agent"
+          done={setup.registered}
+          now={next === 1}
+          can={operator}
+          action={
+            operator && !setup.registered ? (
+              <Link
+                className="button"
+                data-tone={next === 1 ? 'primary' : 'plain'}
+                to={paths.agents()}
+              >
+                Go to Agents
+              </Link>
+            ) : null
+          }
+        >
+          {operator && !setup.registered ? null : (
+            <>
+              {operator ? 'You do this in ' : 'An operator does this in '}
+              <Link to={paths.agents()}>Agents</Link>.{' '}
+            </>
+          )}
+          Aegis shows its token once, with an example request.
         </Step>
-        <Step number={3} title="Publish a rule for it" done={setup.permitted} now={next === 2}>
+        <Step
+          number={3}
+          title="Publish a rule for it"
+          done={setup.permitted}
+          now={next === 2}
+          after={next === 0 ? 'step 1' : null}
+        >
           Without a rule Aegis denies every call. A rule in{' '}
           <Link to={paths.policies()}>Policies</Link> can allow a read, or hold a change until a
           reviewer decides.
@@ -51,6 +78,9 @@ function Step({
   done,
   now,
   who,
+  can = false,
+  after = null,
+  action,
   children,
 }: {
   number: number;
@@ -60,6 +90,11 @@ function Step({
   now: boolean;
   /** Set if it is a step for someone else. */
   who?: string;
+  /** This person can take the step, also before the ones above it are done. */
+  can?: boolean;
+  /** The step that has to be done before this one. */
+  after?: string | null;
+  action?: ReactNode;
   children: ReactNode;
 }) {
   return (
@@ -71,7 +106,10 @@ function Step({
       {done === true ? <p className="step-state">Done</p> : null}
       {done === null ? <p className="step-state">Not known while dispatch is closed</p> : null}
       {now ? <p className="step-state">Next{who === undefined ? '' : `, ${who}`}</p> : null}
+      {can && done === false && !now ? <p className="step-state">You can do this now</p> : null}
+      {after !== null && done === false ? <p className="step-state">After {after}</p> : null}
       <p>{children}</p>
+      {action}
     </li>
   );
 }

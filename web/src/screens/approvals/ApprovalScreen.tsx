@@ -1,3 +1,4 @@
+import { flushSync } from 'react-dom';
 import { useEffect, useEffectEvent, useId, useReducer, useRef, useState, type Ref } from 'react';
 import { describeError, isUncertain } from '../../api/errors.ts';
 import type { Approval, Vote, VoteReason } from '../../api/types.ts';
@@ -15,6 +16,7 @@ import { Outcome } from '../../components/Outcome.tsx';
 import { Heading, Page, PageState, Section } from '../../components/Page.tsx';
 import { Code, Text } from '../../components/Text.tsx';
 import { ClockTime, DateTime } from '../../components/Time.tsx';
+import { TimeLeft } from '../../components/TimeLeft.tsx';
 import { visible } from '../../components/visible.ts';
 import { useNow, useServerNow } from '../../connection.ts';
 import {
@@ -41,7 +43,6 @@ import { useApi, useMe } from '../../session.tsx';
 import { toMillis } from '../../time.ts';
 import { CallEvidence } from './CallEvidence.tsx';
 import { ChangeList } from './ChangeList.tsx';
-import { TimeLeft } from './TimeLeft.tsx';
 import {
   describeChanges,
   fittingReason,
@@ -177,7 +178,7 @@ function ReviewStatus({ approval, lost }: { approval: Approval; lost: boolean })
     <p className="review-status">
       <Decision value="require_approval" />
       <strong>{lost ? 'Your vote is not confirmed' : 'No action sent'}</strong>
-      <span>
+      <span className="review-expiry">
         Expires <ClockTime value={approval.expires_at} /> UTC
       </span>
     </p>
@@ -192,7 +193,9 @@ function DecisionBar({ approval }: { approval: Approval }) {
         <dt>Time left</dt>
         <dd>
           <TimeLeft expiresAt={approval.expires_at} spelled />{' '}
-          <span className="decision-bar-more">to decide</span>
+          <span className="decision-bar-more">
+            to decide <span className="decision-bar-note">The agent must send it by then too.</span>
+          </span>
         </dd>
       </div>
       <div className="decision-bar-change">
@@ -228,6 +231,11 @@ function ReviewFacts({ approval }: { approval: Approval }) {
           )
         }
       >
+        <p className="muted review-source">
+          {ticket === null ? '' : 'Why the agent asks stands only in the ticket. '}
+          Aegis checked these values itself. It shows no ticket text and nothing that the agent
+          wrote.
+        </p>
         <Facts>
           <Fact label="Change">
             <strong>
@@ -269,10 +277,6 @@ function ReviewFacts({ approval }: { approval: Approval }) {
             , rule <Code>{approval.matched_rule}</Code>
           </Fact>
         </Facts>
-        <p className="muted">
-          Aegis checked these values itself. It does not show ticket text or anything the agent
-          wrote.
-        </p>
       </Section>
       {canOpen('call', me) ? <CallEvidence callId={approval.call_id} /> : null}
     </div>
@@ -373,12 +377,15 @@ function VotePanel({ approval, state, dispatch, onRecord, onExpire }: VotePanelP
   const [vote, setVote] = useState<Vote | null>(null);
   const [reason, setReason] = useState<VoteReason | ''>('');
   const [missing, setMissing] = useState<'vote' | 'reason' | null>(null);
+  // A phone has no room for the facts and the form at once, so there it unfolds.
+  const [unfolded, setUnfolded] = useState(false);
   const opener = useRef<HTMLElement | null>(null);
   const result = useRef<HTMLDivElement>(null);
   const firstChoice = useRef<HTMLInputElement>(null);
   const reasonField = useRef<HTMLSelectElement>(null);
   const ending = useRef<HTMLHeadingElement>(null);
   const missingVoteId = useId();
+  const formId = useId();
 
   const latest = state.step === 'idle' ? state.note : null;
   const note = latest !== null && stillTrue(latest, approval, now) ? latest : null;
@@ -407,6 +414,14 @@ function VotePanel({ approval, state, dispatch, onRecord, onExpire }: VotePanelP
     setVote(next);
     setReason(fittingReason(next, reason));
     setMissing(null);
+  }
+
+  function unfold() {
+    flushSync(() => {
+      setUnfolded(true);
+    });
+    // The choices open where the button was, so the request behind them stays.
+    firstChoice.current?.focus({ preventScroll: true });
   }
 
   async function ask(button: HTMLElement) {
@@ -470,8 +485,35 @@ function VotePanel({ approval, state, dispatch, onRecord, onExpire }: VotePanelP
   }
 
   return (
-    <div className="vote-panel" data-offer={offer && note === null} {...region}>
+    <div
+      className="vote-panel"
+      data-offer={offer && note === null}
+      data-unfolded={unfolded}
+      {...region}
+    >
       {approval.state === 'pending' ? <DecisionBar approval={approval} /> : null}
+      {offer ? (
+        <div className="vote-unfold">
+          {unfolded ? (
+            <Button
+              tone="quiet"
+              icon="close"
+              label="hidden"
+              aria-expanded
+              aria-controls={formId}
+              onClick={() => {
+                setUnfolded(false);
+              }}
+            >
+              Hide the decision
+            </Button>
+          ) : (
+            <Button tone="primary" aria-expanded={false} aria-controls={formId} onClick={unfold}>
+              Decide
+            </Button>
+          )}
+        </div>
+      ) : null}
       {note ? (
         <div ref={result} tabIndex={-1} className="vote-result">
           <VoteResult note={note} approval={approval} />
@@ -506,7 +548,7 @@ function VotePanel({ approval, state, dispatch, onRecord, onExpire }: VotePanelP
         </Notice>
       ) : null}
       {offer ? (
-        <div className="vote-form">
+        <div className="vote-form" id={formId}>
           <Heading depth={2} className="visually-hidden">
             Your decision
           </Heading>
@@ -570,7 +612,7 @@ function VotePanel({ approval, state, dispatch, onRecord, onExpire }: VotePanelP
                 ))}
           </SelectField>
           <Button
-            tone={vote === null || reason === '' ? 'plain' : 'primary'}
+            tone={vote === null || reason === '' ? 'waiting' : 'primary'}
             disabled={busy}
             onClick={(event) => void ask(event.currentTarget)}
           >
@@ -579,9 +621,17 @@ function VotePanel({ approval, state, dispatch, onRecord, onExpire }: VotePanelP
           <p className="vote-hint">
             {state.step === 'checking'
               ? 'Reading the current record first.'
-              : vote === 'approve'
-                ? 'You confirm on the next step. If the agent does not come back in time, nothing is sent.'
-                : 'You confirm on the next step.'}
+              : vote === null
+                ? 'Choose a decision and a reason first.'
+                : reason === ''
+                  ? 'Now select a reason.'
+                  : 'You confirm on the next step.'}
+            {vote === 'approve' && state.step !== 'checking' ? (
+              <span className="vote-hint-more">
+                {' '}
+                If the agent does not come back in time, nothing is sent.
+              </span>
+            ) : null}
           </p>
         </div>
       ) : null}

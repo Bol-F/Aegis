@@ -57,9 +57,12 @@ const events = 'nav[aria-label="Main"] a[href="/events"]';
 
 test('says on every page that a call has an unknown effect', async ({ page }) => {
   await open(page, 'demo-operator', '/policies');
-  await expect(page.locator(events)).toHaveText('Events 1 with an unknown effect');
+  await expect(page.locator(events)).toHaveAccessibleName('Events 1 with an unknown effect');
+  // Where there is room, the sign says in a word what it counts.
+  await expect(page.locator(events).getByText('unknown', { exact: true })).toBeVisible();
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(page.locator(events).locator('.count')).toBeVisible();
+  await expect(page.locator(events).getByText('unknown', { exact: true })).toBeHidden();
   // It goes when somebody settles the call.
   await world(page, '/call/settle', { name: 'unknown' });
   await expect(page.locator(events)).toHaveText('Events', { timeout: 15_000 });
@@ -160,7 +163,7 @@ test('moves an ended review out of the open ones at once', async ({ page }) => {
   await expect(ended.getByRole('row', { name: row })).toContainText('waiting for agent');
   await expect(waiting.getByRole('row', { name: row })).toHaveCount(0);
   await world(page, '/approval/use', { name: 'pending' });
-  await expect(ended.getByRole('row', { name: row })).toContainText('Approval used', {
+  await expect(ended.getByRole('row', { name: row })).toContainText('ApprovedSucceeded', {
     timeout: 6000,
   });
   await expect(ended.getByRole('row', { name: row })).toHaveCount(1);

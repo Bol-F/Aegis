@@ -74,7 +74,7 @@ export function RuleTable({ rules, labels, limit }: RuleTableProps) {
                   Decision
                 </th>
                 <th role="columnheader" scope="col" className="cell-outcome">
-                  Integration
+                  Target
                 </th>
               </tr>
             </thead>
@@ -106,19 +106,12 @@ export function RuleTable({ rules, labels, limit }: RuleTableProps) {
                       )}
                     </td>
                     <td role="cell" className="cell-gate">
-                      <BeforeGate
-                        gate={gate}
-                        behind={
-                          <>
-                            at <Text>{integration}</Text>
-                          </>
-                        }
-                      >
+                      <BeforeGate gate={gate}>
                         <Decision value={rule.effect} />
                       </BeforeGate>
                     </td>
                     <td role="cell" className="cell-outcome">
-                      <BehindGate gate={gate}>
+                      <BehindGate gate={gate} place>
                         <Text>{integration}</Text>
                       </BehindGate>
                     </td>

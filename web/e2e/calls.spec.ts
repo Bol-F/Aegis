@@ -77,6 +77,26 @@ test('lets an operator record the outcome from a receipt', async ({ page }) => {
   await expect(page.getByRole('heading', { level: 1 })).toBeFocused();
 });
 
+test('leads to the receipt in steps, and says how long nobody knows', async ({ page }) => {
+  await open(page, 'demo-operator', call('unknown'));
+  const form = page.locator('.section', {
+    has: page.getByRole('heading', { name: 'Record the outcome' }),
+  });
+  await expect(form.locator('.unanswered')).toHaveText(/^\d+ min without an answer$/);
+  const steps = form.getByRole('listitem');
+  await expect(steps).toHaveCount(2);
+  await expect(steps.first()).toContainText(call('unknown').replace('/calls/', ''));
+  await expect(steps.last()).toContainText('Look it up at Lab ticket service.');
+  // Not finding a receipt proves nothing, so it must not end in a record.
+  await expect(steps.last()).toContainText('leave this open');
+  const record = form.getByRole('button', { name: 'Record the outcome' });
+  await expect(record).toHaveAttribute('data-tone', 'waiting');
+  await form.getByRole('radio', { name: 'Nothing happened' }).check();
+  await expect(record).toHaveAttribute('data-tone', 'waiting');
+  await form.getByLabel('Receipt reference').fill('rcpt-synthetic-1');
+  await expect(record).toHaveAttribute('data-tone', 'primary');
+});
+
 test('shows in words and in shape whether a settled change happened', async ({ page }) => {
   await open(page, 'demo-analyst', call('reconciled-none'));
   const outside = page.locator('.passage-side[data-side="outside"]');
@@ -664,11 +684,14 @@ test('does not call an old page current before Aegis has answered', async ({ pag
   await page.getByRole('link', { name: 'Health' }).click();
   await expect(page.getByText('This page reaches Aegis')).toBeVisible();
   await page.clock.runFor(20_000);
+  // Health may miss an answer while the clock jumps, and says so about itself.
+  await expect(page.locator('.notice')).toHaveCount(0);
+  const before = (await said()).length;
   await page.goBack();
   await expect(page.getByText('triage-bot').first()).toBeVisible();
   await page.clock.runFor(4000);
   await expect(page.locator('.notice').getByText(/^Aegis has not answered yet/)).toBeVisible();
-  expect((await said()).join(' ')).not.toContain('current again');
+  expect((await said()).slice(before).join(' ')).not.toContain('current again');
 });
 
 test('puts the call that waits longest on top', async ({ page }) => {

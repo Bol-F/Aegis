@@ -6,6 +6,7 @@ import { Button } from '../../components/Button.tsx';
 import { InputField } from '../../components/Field.tsx';
 import { focusFirstError } from '../../components/focus.ts';
 import { ActionError, LoadError, Loading, Notice } from '../../components/Notice.tsx';
+import { Code } from '../../components/Text.tsx';
 import { lookup } from '../../lookup.ts';
 import { rememberReturnPath } from '../../returnPath.ts';
 import { useApi, useSession } from '../../session.tsx';
@@ -208,7 +209,12 @@ function TokenForm({ primary }: { primary: boolean }) {
     <form className="stack" onSubmit={(event) => void submit(event)} noValidate>
       <InputField
         label="Reader token"
-        hint="It is in the reader.token file in the folder that holds the Aegis keys."
+        hint={
+          <>
+            It can read and change nothing. It is in <Code>reader.token</Code>, in the folder that
+            holds the Aegis keys.
+          </>
+        }
         type="password"
         maxLength={256}
         disabled={busy}

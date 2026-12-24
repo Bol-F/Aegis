@@ -199,14 +199,53 @@
   min-block-size: 0;
 }
 
-.reconcile-how {
-  display: grid;
-  align-content: start;
-  gap: var(--space-2);
+.unanswered {
+  color: var(--unknown);
+  font-weight: var(--weight-strong);
 }
 
-.reconcile-how p {
+.reconcile-why {
   max-inline-size: var(--measure);
+}
+
+/* Two steps lead to the form, which is the third one. */
+.reconcile-steps {
+  display: grid;
+  align-content: start;
+  gap: var(--space-3);
+}
+
+.reconcile-steps li {
+  position: relative;
+  display: grid;
+  gap: var(--space-1);
+  max-inline-size: var(--measure);
+  padding-inline-start: 2rem;
+}
+
+.reconcile-steps {
+  counter-reset: step;
+}
+
+.reconcile-steps li::before,
+.reconcile legend::before {
+  content: counter(step);
+  counter-increment: step;
+  position: absolute;
+  inset: 0 auto auto 0;
+  inline-size: 1.375rem;
+  block-size: 1.375rem;
+  border-radius: var(--radius-round);
+  background: var(--inside-strong);
+  color: var(--ink);
+  font-size: var(--size-dense);
+  font-weight: var(--weight-title);
+  line-height: 1.375rem;
+  text-align: center;
+}
+
+.reconcile-steps .muted {
+  font-size: var(--size-dense);
 }
 
 .reconcile-key .code {
@@ -219,8 +258,15 @@
   gap: var(--space-4);
 }
 
+.reconcile {
+  position: relative;
+  counter-reset: step 2;
+}
+
 .reconcile legend {
-  margin-block-end: 0.375rem;
+  min-block-size: 1.375rem;
+  padding-inline-start: 2rem;
+  margin-block-end: var(--space-2);
 }
 
 /* What the ID is comes after the field, so that the question leads to it. */
@@ -228,10 +274,8 @@
   order: 1;
 }
 
-.reconcile-else {
-  display: grid;
-  gap: var(--space-1);
-  max-inline-size: var(--measure);
+.reconcile-next {
+  color: var(--ink-soft);
   font-size: var(--size-dense);
 }
 
@@ -258,22 +302,23 @@
   /* How to find the receipt stands beside the form, so the path stays in view. */
   .now > .section:has(.reconcile) {
     display: grid;
-    grid-template-rows: auto auto 1fr;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr);
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr);
     gap: var(--space-2) var(--space-7);
     padding: 1.125rem 1.5rem 1.375rem;
   }
 
-  .now > .section > .reconcile {
-    grid-area: 1 / 2 / span 3;
-  }
-
-  .now > .section > :is(.notice, div:not(.section-head, .reconcile-how, .reconcile-else)) {
+  .now > .section > * {
     grid-column: 1 / -1;
   }
 
-  .now > .section > .reconcile-else {
+  .now > .section > .reconcile-steps {
     grid-column: 1;
+    margin-block-start: var(--space-3);
+  }
+
+  .now > .section > .reconcile {
+    grid-column: 2;
+    margin-block-start: var(--space-3);
   }
 
   .reconcile {
@@ -281,8 +326,13 @@
     align-items: start;
   }
 
-  .reconcile > fieldset {
+  .reconcile > :is(fieldset, .reconcile-next) {
     grid-column: 1 / -1;
+  }
+
+  .reconcile > .reconcile-next {
+    order: 1;
+    margin-block-start: calc(-1 * var(--space-2));
   }
 
   /* Field and button stay on one line, also with an error below them. */
@@ -485,8 +535,7 @@
     background: var(--line);
   }
 
-  .passage-side[data-arrival='unconfirmed'],
-  .passage-side:has([data-onward='unconfirmed']) {
+  .passage-side[data-arrival='unconfirmed'] {
     --line: repeating-linear-gradient(var(--way-color) 0 6px, transparent 6px 10px);
   }
 
@@ -597,7 +646,6 @@
     background: var(--line) 0 50% / 100% var(--thick) no-repeat;
   }
 
-  .station:has([data-onward='unconfirmed']),
   .passage-side[data-arrival='unconfirmed'] {
     --line: repeating-linear-gradient(90deg, var(--way-color) 0 8px, transparent 8px 13px);
   }

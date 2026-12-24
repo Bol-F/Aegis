@@ -90,7 +90,9 @@
   min-block-size: 3.5rem;
   padding: 0.5rem var(--gutter);
   background: var(--unknown-soft);
-  box-shadow: inset 0 1px var(--unknown-line);
+  box-shadow:
+    inset 0 1px var(--unknown-line),
+    inset 0 -1px var(--unknown-line);
 }
 
 main > .pin {
@@ -189,7 +191,6 @@ main > .pin:has(+ :is(.queue-view, .two-sides)) {
   justify-content: start;
 }
 
-.feed-count,
 .load-again {
   color: var(--ink-quiet);
   font-size: var(--size-dense);
@@ -262,6 +263,7 @@ main > .pin:has(+ :is(.queue-view, .two-sides)) {
 
 .sides {
   --outside-width: 40cqi;
+  --id-width: 7rem;
   --edge-start: var(--gutter);
   --planes: linear-gradient(
     to right,
@@ -447,7 +449,7 @@ main > .pin:has(+ :is(.queue-view, .two-sides)) {
 }
 
 .feed .cell-outcome {
-  inline-size: calc(var(--outside-width) - 7rem);
+  inline-size: calc(var(--outside-width) - var(--id-width));
   padding-inline-start: var(--wall-width);
   background:
     linear-gradient(var(--wall), var(--wall)) 0 0 / var(--wall-width) 100% no-repeat,
@@ -461,7 +463,7 @@ main > .pin:has(+ :is(.queue-view, .two-sides)) {
 }
 
 .feed .cell-id {
-  inline-size: 7rem;
+  inline-size: var(--id-width);
   color: var(--ink-quiet);
 }
 
@@ -562,7 +564,7 @@ main > .pin:has(+ :is(.queue-view, .two-sides)) {
   --line: linear-gradient(var(--way-color), var(--way-color));
 }
 
-.way[data-track='unconfirmed'],
+/* Aegis knows that it sent the call. What comes behind the wall is not known. */
 .journey[data-track='unconfirmed']::before {
   --line: repeating-linear-gradient(90deg, var(--way-color) 0 6px, transparent 6px 10px);
 }
@@ -652,6 +654,13 @@ main > .pin:has(+ :is(.queue-view, .two-sides)) {
   font-weight: var(--weight-title);
 }
 
+/* Beside the ID stands the sign that the row opens something. */
+@container list (width >= 72rem) {
+  .sides {
+    --id-width: 8.25rem;
+  }
+}
+
 @container list (width >= 100rem) {
   .sides {
     --outside-width: 34rem;
@@ -719,6 +728,15 @@ main > .pin:has(+ :is(.queue-view, .two-sides)) {
   .feed .cell-time {
     inline-size: 6.25rem;
     padding-inline-end: 0;
+  }
+
+  /* The time at the top of the page says which one it is. */
+  .cell-utc {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
   }
 
   .feed .row-date {
@@ -1093,29 +1111,31 @@ main > .pin:has(+ :is(.queue-view, .two-sides)) {
     padding: 0 0.75rem 0.625rem var(--gutter);
   }
 
-  /* The whole line leads to the call, so the button needs no room of its own. */
+  /* The whole line leads to the call, and its button is short beside the text. */
   .pin {
     position: relative;
     display: grid;
-    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-columns: auto minmax(0, 1fr) auto;
     gap: 0.25rem var(--space-3);
-    align-items: start;
+    align-items: center;
     padding-block: 0.625rem;
   }
 
-  .pin > :is(.button, .pin-shown) {
-    grid-column: 2;
-    justify-self: start;
+  .pin > .glyph {
+    align-self: start;
   }
 
   .pin > .button {
-    min-block-size: 0;
-    padding: 0;
-    border: 0;
-    background: none;
-    color: var(--ink);
-    text-decoration: underline;
-    text-underline-offset: 0.2em;
+    min-block-size: 2.75rem;
+  }
+
+  .pin-more {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
   }
 
   .pin > .button::after {
@@ -1251,13 +1271,7 @@ main > .pin:has(+ :is(.queue-view, .two-sides)) {
   }
 
   main > .pin > .button {
-    min-block-size: 0;
-    padding: 0;
-    border: 0;
-    background: none;
-    color: var(--ink);
-    text-decoration: underline;
-    text-underline-offset: 0.2em;
+    min-block-size: 2.75rem;
   }
 }
 
@@ -1289,6 +1303,11 @@ main > .pin:has(+ :is(.queue-view, .two-sides)) {
 
     .pin > :is(.button, .pin-shown) {
       grid-column: 3;
+    }
+
+    /* A mouse needs no more, and the band keeps the height that the rows count on. */
+    .pin > .button {
+      min-block-size: 2.375rem;
     }
 
     /* The row and the call say it too. */

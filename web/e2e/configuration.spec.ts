@@ -537,7 +537,7 @@ test('keeps a policy with 100 rules readable', async ({ page }) => {
   await expect(rows).toHaveCount(100);
 
   // Many differences are counted first and listed on request.
-  await expect(page.getByText(/^106 rules differ, and \d+ of them grant more/)).toBeVisible();
+  await expect(page.getByText(/^106 rules differ. \d+ grant more than before.$/)).toBeVisible();
   await expect(page.locator('.rule-changes')).toBeHidden();
   await page.getByText('Show all 106 changes').click();
   await expect(page.locator('.rule-changes > li')).toHaveCount(106);
@@ -808,7 +808,7 @@ test('keeps the wall shut for what is switched off', async ({ page }) => {
     'held',
   );
   const archive = entry('archive-tickets');
-  await expect(archive).toContainText('Dispatch disabled. Aegis sends nothing here.');
+  await expect(archive).toContainText('Dispatch disabled on the server. Aegis sends nothing here.');
   await expect(wall(archive.locator('tbody tr'))).toHaveAttribute('data-track', 'stopped');
 });
 
@@ -918,4 +918,55 @@ test('keeps a long publisher apart from the revision on a phone', async ({ page 
     });
     expect(together, `${String(width)} px`).toBe(0);
   }
+});
+
+test('names the agent whose call has an unknown effect', async ({ page }) => {
+  await open(page, 'demo-operator', '/agents');
+  const row = (name: string) => page.locator('.gates tbody tr', { hasText: name });
+  await expect(row('resolver-bot')).toContainText('1 unknown effect');
+  await expect(page.locator('.unknown-of')).toHaveCount(1);
+  await page.goto(agent('resolver-bot'));
+  await expect(page.locator('.page-head')).toContainText('1 unknown effect');
+  await world(page, '/call/settle', { name: 'unknown' });
+  await expect(page.locator('.unknown-of')).toHaveCount(0, { timeout: 15_000 });
+});
+
+test('offers to register an agent only when it knows the agents', async ({ page, expected }) => {
+  expected.lostRequests();
+  await open(page, 'demo-operator', '/policies');
+  await page.route('**/api/v1/agents*', (route) => route.abort());
+  await page.goto('/agents');
+  const again = page.getByRole('button', { name: 'Try again' });
+  await expect(again).toHaveAttribute('data-tone', 'primary');
+  const register = page.getByRole('button', { name: 'Register agent' });
+  await expect(register).toHaveCount(0);
+  await page.unroute('**/api/v1/agents*');
+  await again.click();
+  await expect(register).toBeVisible();
+});
+
+test('starts a revision with what it changed, new rights first', async ({ page }) => {
+  await open(page, 'demo-operator', '/policies/p4');
+  const titles = page.locator('main').getByRole('heading', { level: 2 });
+  await expect(titles.first()).toHaveText('Changes from p3');
+  await expect(titles.nth(1)).toHaveText('Rules');
+  await expect(page.getByText('5 rules differ. 4 grant more than before.')).toBeVisible();
+  const marks = await page
+    .locator('.rule-changes > li')
+    .evaluateAll((all) => all.map((each) => each.textContent.includes('Grants more')));
+  expect(marks).toEqual([true, true, true, true, false]);
+});
+
+test('says on the health page what is unresolved, also when nothing is', async ({ page }) => {
+  await open(page, 'demo-operator', '/health');
+  await expect(page.getByText('2 calls unresolved', { exact: true })).toBeVisible();
+  await expect(page.locator('.beyond')).toContainText('Effect unknown');
+  await world(page, '/call/settle', { name: 'dispatching' });
+  await expect(page.getByText('1 call unresolved', { exact: true })).toBeVisible({
+    timeout: 15_000,
+  });
+  await world(page, '/call/settle', { name: 'unknown' });
+  await expect(page.getByText('Nothing unresolved', { exact: true })).toBeVisible({
+    timeout: 15_000,
+  });
 });

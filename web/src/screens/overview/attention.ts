@@ -37,14 +37,16 @@ export interface Need {
   key: string;
   /** `alarm` belongs to unknown effects alone. */
   tone: 'bad' | 'alarm' | 'plain';
+  /** What it is about, where the tone does not show it. */
+  icon?: IconName;
   /** How long it has lasted or how long is left. `null` if no time matters. */
-  time: { span: string; words: string } | null;
+  time: { span: string; words: string; until?: string } | null;
   title: string;
   /** What nobody may overlook, before the rest. */
   warning?: string;
   text: string;
   /** The requests that end first, if there are several. */
-  waiting?: { id: string; what: string; agent: string; left: string }[];
+  waiting?: { id: string; what: string; agent: string; until: string }[];
   /** The one call that this is about. */
   call?: Pick<CallSummary, 'agent' | 'integration_id' | 'created_at' | 'dispatched_at'>;
   who: string;
@@ -330,8 +332,10 @@ function openReviews(all: Approval[], me: Person, now: number): Need[] {
     {
       key: 'reviews',
       tone: 'plain',
+      icon: 'review',
       time: {
         span: span(toMillis(first.expires_at) - now),
+        until: first.expires_at,
         words: open.length === 1 ? 'until it expires' : 'until the first expires',
       },
       title:
@@ -349,7 +353,7 @@ function openReviews(all: Approval[], me: Person, now: number): Need[] {
               id: each.id,
               what: capital(asks(each)),
               agent: visible(each.agent),
-              left: span(toMillis(each.expires_at) - now),
+              until: each.expires_at,
             })),
           }),
       who: reviewer(mine, open.length, me),
@@ -375,6 +379,7 @@ function cutList(me: Person): Need {
   return {
     key: 'reviews',
     tone: 'plain',
+    icon: 'review',
     time: NOW,
     title: 'More requests may wait than Aegis lists',
     text: `Aegis lists the ${String(OPEN_LIMIT)} reviews that expire first. All of them are decided, and others may wait behind them.`,
@@ -425,6 +430,7 @@ function credentials(agents: Agent[], me: Person, now: number): Need[] {
       {
         key: 'credentials',
         tone: 'plain',
+        icon: 'credential',
         time:
           next === null
             ? NOW
@@ -447,6 +453,7 @@ function credentials(agents: Agent[], me: Person, now: number): Need[] {
     const place = {
       key: `agent:${agent.id}`,
       tone: 'plain' as const,
+      icon: 'credential' as const,
       who,
       yours: isOperator(me),
       action: isOperator(me) ? 'Rotate credential' : 'See the agent',
@@ -535,10 +542,10 @@ function clearDispatch(health: Health, integrations: Source<Integration[]>): Cle
     icon: 'send',
     text:
       off === null
-        ? 'Open, except for what is switched off.'
+        ? 'Aegis sends what it permits, except to what is switched off.'
         : off === ''
-          ? 'Open for every tool.'
-          : `Open, but switched off for ${off}.`,
+          ? 'Aegis sends what it permits.'
+          : `Aegis sends what it permits, except to ${off}.`,
     to: off ? paths.integrations() : paths.health(),
   };
 }

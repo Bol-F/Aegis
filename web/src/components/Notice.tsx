@@ -1,4 +1,4 @@
-import type { ReactNode, Ref } from 'react';
+import { use, type ReactNode, type Ref } from 'react';
 import { describeError } from '../api/errors.ts';
 import { useConnection, useNow } from '../connection.ts';
 import { isLate, LATE } from '../late.ts';
@@ -9,6 +9,7 @@ import { Button } from './Button.tsx';
 import { useLeavingFocus } from './focus.ts';
 import { Icon } from './Icon.tsx';
 import { OutcomeGlyph } from './Outcome.tsx';
+import { PageStateContext } from './Page.tsx';
 import { Code } from './Text.tsx';
 
 interface NoticeProps {
@@ -85,7 +86,11 @@ export function LoadError({
   return (
     <div ref={retry}>
       <Failure error={error}>
-        {onRetry ? <Button onClick={onRetry}>{retryLabel}</Button> : null}
+        {onRetry ? (
+          <Button tone={use(PageStateContext) ? 'primary' : 'plain'} onClick={onRetry}>
+            {retryLabel}
+          </Button>
+        ) : null}
       </Failure>
     </div>
   );

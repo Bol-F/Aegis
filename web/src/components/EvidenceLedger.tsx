@@ -34,6 +34,7 @@ export function EvidenceLedger({ call }: { call: CallDetail }) {
             event={event}
             previous={call.events[index - 1]}
             open={open}
+            waits={call.verification.status === 'partial'}
           />
         ))}
       </ol>
@@ -56,10 +57,13 @@ function LedgerEntry({
   event,
   previous,
   open,
+  waits,
 }: {
   event: TimelineEvent;
   previous: TimelineEvent | undefined;
   open: boolean;
+  /** The verifier works and has not come this far. Otherwise nobody can say why. */
+  waits: boolean;
 }) {
   const text = eventText(event.kind);
   const reason = event.reason === null ? null : reasonText(event.reason);
@@ -103,7 +107,7 @@ function LedgerEntry({
         <span className="visually-hidden">Independent check: </span>
         {/* The badge above the list says it for all of them. The exception is in words. */}
         <span className={event.verified ? 'visually-hidden' : undefined}>
-          {event.verified ? 'Verified' : 'Not verified'}
+          {event.verified ? 'Verified' : waits ? 'Not checked yet' : 'Not verified'}
         </span>
       </span>
     </li>

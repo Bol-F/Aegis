@@ -17,44 +17,32 @@ export function widestGate(gates: readonly Gate[]): Gate {
   return gates.includes('open') ? 'open' : gates.includes('held') ? 'held' : 'stopped';
 }
 
-interface BeforeGateProps {
+/** The last cell before the wall. */
+export function BeforeGate({ gate, children }: { gate: Gate; children: ReactNode }) {
+  return (
+    <div className="journey">
+      {children}
+      <span className="way" data-track={gate} />
+    </div>
+  );
+}
+
+interface BehindGateProps {
   gate: Gate;
-  /** What stands behind the wall. A phone has room for it only on this side. */
-  behind: ReactNode;
+  /** It is the name of a target. A phone draws no wall, so there a word says it. */
+  place?: boolean;
   children: ReactNode;
 }
 
-/**
- * What is behind the wall, once more before it. Only a phone shows this, and its
- * own cell there says the same to a screen reader.
- */
-export function Behind({ children }: { children: ReactNode }) {
-  return (
-    <span className="gate-behind" aria-hidden="true">
-      {children}
-    </span>
-  );
-}
-
-/** The last cell before the wall. */
-export function BeforeGate({ gate, behind, children }: BeforeGateProps) {
-  return (
-    <>
-      {behind === null ? null : <Behind>{behind}</Behind>}
-      <div className="journey">
-        {children}
-        <span className="way" data-track={gate} />
-      </div>
-    </>
-  );
-}
-
 /** The cell behind the wall. */
-export function BehindGate({ gate, children }: { gate: Gate; children: ReactNode }) {
+export function BehindGate({ gate, place = false, children }: BehindGateProps) {
   return (
     <div className="journey" data-track={gate}>
       {gate === 'open' ? <Icon name="more" /> : null}
-      <span className="journey-words">{children}</span>
+      <span className="journey-words">
+        {place ? <span className="wall-less">at </span> : null}
+        {children}
+      </span>
     </div>
   );
 }

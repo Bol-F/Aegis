@@ -15,6 +15,9 @@ import { useReviewCount, withCount } from '../reviewCount.ts';
 type PagePlace = 'whole' | 'list' | 'beside';
 export const PagePlaceContext = createContext<PagePlace>('whole');
 
+/** Inside a page that has nothing else to show, so that its one button is the main one. */
+export const PageStateContext = createContext(false);
+
 interface PageProps {
   /** Text of the browser tab. Never contains evidence beyond a short ID. */
   documentTitle: string;
@@ -61,7 +64,11 @@ export function Page({ documentTitle, heading, note, back, actions, lead, childr
  * cannot be read. It has the two sides already, so the frame stays the same.
  */
 export function PageState({ children }: { children: ReactNode }) {
-  return <div className="page-state">{children}</div>;
+  return (
+    <PageStateContext value={true}>
+      <div className="page-state">{children}</div>
+    </PageStateContext>
+  );
 }
 
 /** The title of a page, of a part of it, or of a part of that. */
