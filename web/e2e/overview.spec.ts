@@ -15,7 +15,7 @@ test('lists what needs a person, the most urgent first, with a way to each', asy
   await page.reload();
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('4 things need a person');
   await expect(page.locator(items).getByRole('heading')).toHaveText([
-    'Settle whether resolver-bot closed INC-1987',
+    'Did resolver-bot close INC-1987?',
     '4 requests wait for a reviewer',
     'Replace the token of report-bot',
     'Apply the newer tools for Lab ticket service',
@@ -212,7 +212,7 @@ test('reports one failure when nothing answers', async ({ page, expected }) => {
 test('explains the way to the first governed call', async ({ page }) => {
   await open(page, 'demo-empty', '/');
   await expect(page).toHaveURL('/overview');
-  await expect(page.getByRole('heading', { level: 1 })).toHaveText('No governed call yet');
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('No agent has called yet');
   const steps = page.locator('.first-steps > li');
   await expect(steps.getByRole('heading')).toHaveText([
     'Connect a target',
@@ -236,7 +236,7 @@ test('explains the way to the first governed call', async ({ page }) => {
 test('says of an unknown effect only what Aegis knows', async ({ page }) => {
   await open(page, 'demo-operator', '/overview');
   const drawing = page.locator(items).first().locator('.crossing');
-  await expect(drawing).toContainText('Dispatch reserved');
+  await expect(drawing).toContainText('May have been sent after');
   await expect(drawing).toContainText('no reliable answer');
   await expect(drawing).not.toContainText('Left Aegis');
 });
@@ -244,7 +244,7 @@ test('says of an unknown effect only what Aegis knows', async ({ page }) => {
 test('does not call dispatch open while Aegis is not ready', async ({ page }) => {
   await open(page, 'demo-operator', '/overview');
   const clear = page.locator('.all-clear');
-  await expect(clear).toContainText('Open, except for what is switched off.');
+  await expect(clear).toContainText('Open, but switched off for Ticket archive.');
   await world(page, '/health', { ready: false });
   await page.reload();
   await expect(page.locator(items).first()).toContainText('Find out why Aegis is not ready');

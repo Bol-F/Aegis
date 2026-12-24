@@ -152,6 +152,20 @@ export function record(page: Page): Sent[] {
   return sent;
 }
 
+/**
+ * Changes the size of the window and waits until the page has it. WebKit applies the
+ * rules for the width of a part one frame later than those for the window.
+ */
+export async function resize(page: Page, width: number, height: number): Promise<void> {
+  await page.setViewportSize({ width, height });
+  await page.evaluate(
+    () =>
+      new Promise((done) => {
+        requestAnimationFrame(() => requestAnimationFrame(done));
+      }),
+  );
+}
+
 /** Moves the pointer. Playwright reports no position on the screen for WebKit, so a key stands in. */
 export async function movePointer(page: Page): Promise<void> {
   await page.mouse.move(300, 300);

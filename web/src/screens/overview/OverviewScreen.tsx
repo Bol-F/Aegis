@@ -44,6 +44,8 @@ export function OverviewScreen() {
   );
   const { effects: unknown } = useUnknownEffects();
   const agents = useCheck('agents', 'agents', (read) => api.agents(read));
+  // It only gives names to what is switched off, so nothing waits for it.
+  const integrations = useCheck('integrations', 'integrations', (read) => api.integrations(read));
 
   const checks: Check[] = [
     { what: 'Dispatch, evidence and integrations', source: health },
@@ -54,7 +56,13 @@ export function OverviewScreen() {
   const isCurrent = (source: ResourceState<unknown>) => !source.error && !isLate(source, localNow);
   const failed = checks.filter(({ source }) => !isCurrent(source));
   const seen = findNeeds(
-    { health: health.data, reviews: reviews.data, unknown: unknown.data, agents: agents.data },
+    {
+      health: health.data,
+      reviews: reviews.data,
+      unknown: unknown.data,
+      agents: agents.data,
+      integrations: undefined,
+    },
     me,
     now,
   );
@@ -66,6 +74,7 @@ export function OverviewScreen() {
       reviews: isCurrent(reviews) ? reviews.data : undefined,
       unknown: isCurrent(unknown) ? unknown.data : undefined,
       agents: isCurrent(agents) ? agents.data : undefined,
+      integrations: isCurrent(integrations) ? integrations.data : undefined,
     },
     me,
     now,
@@ -111,7 +120,7 @@ export function OverviewScreen() {
       note={
         times.length === 0 ? null : (
           <p>
-            {seen.needs.length > 1 ? 'Most urgent first. ' : ''}Checked at{' '}
+            {seen.needs.length > 1 ? `Most urgent first. ${yours(seen.needs)}` : ''}Checked at{' '}
             {utcClock(Math.min(...times) + clockOffset)} UTC
             {failed.length > 0 ? '.' : `, and again every ${String(CHECK_MS / 1000)} seconds.`}
           </p>
@@ -137,6 +146,13 @@ export function OverviewScreen() {
   );
 }
 
+/** Which of several lines are for this person, before they read them all. */
+function yours(needs: Need[]): string {
+  const count = needs.filter((need) => need.yours === true).length;
+  if (count === 0 || count === needs.length) return '';
+  return `You can settle ${String(count)} of them. `;
+}
+
 /** `sure` has the lines that a current answer names, if some answer is missing. */
 function headline({ needs, more, setup }: Overview, sure: ReadonlySet<string> | null): string {
   const complete = sure === null;
@@ -146,7 +162,7 @@ function headline({ needs, more, setup }: Overview, sure: ReadonlySet<string> | 
     return complete && !more ? things : `At least ${things}`;
   }
   if (!complete) return 'Not everything could be checked';
-  return setup ? 'No governed call yet' : 'Nothing needs a person';
+  return setup ? 'No agent has called yet' : 'Nothing needs a person';
 }
 
 function NotChecked({ failed }: { failed: Check[] }) {
@@ -234,10 +250,10 @@ function WhereItIs({ call }: { call: NonNullable<Need['call']> }) {
         </span>
       </p>
       <p>
-        Dispatch reserved{' '}
+        May have been sent{' '}
         {call.dispatched_at === null ? null : (
           <span>
-            at <ClockTime value={call.dispatched_at} /> UTC
+            after <ClockTime value={call.dispatched_at} /> UTC
           </span>
         )}
       </p>

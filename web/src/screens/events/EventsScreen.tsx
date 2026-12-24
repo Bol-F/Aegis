@@ -267,11 +267,12 @@ function Tally({ feed, rows, since, today }: TallyProps) {
   const start = since === undefined ? null : utcParts(since);
   return (
     <p className="feed-count">
+      {feed.nextBeforeSeq === null || calls === 0 ? '' : 'The newest '}
       {calls} {calls === 1 ? 'call' : 'calls'}
       {records > 0 ? ` and ${String(records)} other ${records === 1 ? 'record' : 'records'}` : ''}
-      {feed.nextBeforeSeq === null ? '' : ' so far'}
+      {feed.nextBeforeSeq === null || calls > 0 ? '' : ' so far'}
       {start ? `, since ${start.day === today ? '' : `${start.date}, `}${start.time} UTC` : ''}.
-      Newest first.
+      {feed.nextBeforeSeq === null ? ' Newest first.' : ''}
     </p>
   );
 }
@@ -329,7 +330,8 @@ function Connection({ feed }: { feed: FeedState }) {
       <p>
         {describeError(feed.error).title}. The last update came at{' '}
         {utcClock(feed.lastUpdateAt + clockOffset)} UTC, {age(now - feed.lastUpdateAt)} ago. Newer
-        events may exist. This page tries again every two seconds.
+        events may exist, and this page tries again every two seconds. Aegis sends no call that it
+        has not recorded first.
       </p>
     </Notice>
   );

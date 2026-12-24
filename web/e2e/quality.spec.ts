@@ -9,6 +9,7 @@ import {
   open,
   openFromList,
   record,
+  resize,
   review,
   test,
   world,
@@ -411,7 +412,7 @@ const isData = (url: URL) =>
 
 async function expectToFit(page: Page) {
   for (const width of [360, 768, 1440]) {
-    await page.setViewportSize({ width, height: 900 });
+    await resize(page, width, 900);
     const wide = await page.evaluate(
       () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
     );
@@ -580,7 +581,7 @@ test('keeps every page readable with wider letters, words and lines', async ({ p
       document.adoptedStyleSheets = [sheet];
     });
     for (const width of [320, 390, 768, 1024, 1280]) {
-      await page.setViewportSize({ width, height: 900 });
+      await resize(page, width, 900);
       const wide = await page.evaluate(
         () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
       );
@@ -639,7 +640,7 @@ for (const { name, persona, path, refusal, act } of screens) {
     await act?.(page);
     // At 320 a page of 1280 pixels is read at 400 percent.
     for (const width of [320, 360, 390, 768, 1024, 1440, 1920]) {
-      await page.setViewportSize({ width, height: 900 });
+      await resize(page, width, 900);
       const wide = await page.evaluate(() => {
         const limit = document.documentElement.clientWidth;
         return {
@@ -648,6 +649,8 @@ for (const { name, persona, path, refusal, act } of screens) {
           parts: [...document.querySelectorAll('main *, dialog *')]
             .filter((element) => element.getBoundingClientRect().right > limit + 1)
             .filter((element) => !element.closest('pre'))
+            // A drawing is cut at its own edge, and Firefox adds the ends of its lines.
+            .filter((element) => !element.parentElement?.closest('svg'))
             .map((element) => element.className || element.tagName),
         };
       });

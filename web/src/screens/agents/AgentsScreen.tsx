@@ -125,7 +125,7 @@ function AgentTable({ agents }: { agents: Agent[] }) {
             Last call, UTC
           </th>
           <th role="columnheader" scope="col" className="cell-gate">
-            Tools by decision
+            Access by policy
           </th>
           <th role="columnheader" scope="col" className="cell-outcome">
             Integration
@@ -150,6 +150,14 @@ function AgentRow({ agent, today }: { agent: Agent; today: string }) {
     : 'stopped';
   const granted = agent.access.filter((entry) => gateOf(entry.verdict.decision) !== 'stopped');
   const targets = [...new Set(granted.map((entry) => entry.integration))];
+  const behind =
+    targets.length === 0
+      ? 'None'
+      : targets.map((target) => (
+          <span key={target} className="listed">
+            <Text>{target}</Text>
+          </span>
+        ));
   return (
     <tr role="row" data-kind="call" data-off={agent.status !== 'active'}>
       <td role="cell" className="cell-first">
@@ -177,32 +185,32 @@ function AgentRow({ agent, today }: { agent: Agent; today: string }) {
         )}
       </td>
       <td role="cell" className="cell-gate">
-        <BeforeGate gate={gate}>
+        <BeforeGate gate={gate} behind={targets.length === 0 ? null : <>at {behind}</>}>
           <AccessCounts agent={agent} />
         </BeforeGate>
       </td>
       <td role="cell" className="cell-outcome">
-        <BehindGate gate={gate}>
-          {targets.length === 0
-            ? 'None'
-            : targets.map((target) => (
-                <span key={target} className="listed">
-                  <Text>{target}</Text>
-                </span>
-              ))}
-        </BehindGate>
+        <BehindGate gate={gate}>{behind}</BehindGate>
       </td>
     </tr>
   );
 }
 
 const rulings = [
-  { decision: 'allow', icon: 'allow', one: 'allowed', more: 'allowed' },
-  { decision: 'require_approval', icon: 'review', one: 'needs review', more: 'need review' },
-  { decision: 'deny', icon: 'deny', one: 'denied', more: 'denied' },
+  { decision: 'allow', icon: 'allow', one: 'tool allowed', more: 'tools allowed' },
+  {
+    decision: 'require_approval',
+    icon: 'review',
+    one: 'tool after review',
+    more: 'tools after review',
+  },
+  { decision: 'deny', icon: 'deny', one: 'tool denied', more: 'tools denied' },
 ] as const;
 
-/** How many tools the active policy allows, sends to a person or denies. */
+/**
+ * How many tools the active policy allows, sends to a person or denies. No call is
+ * meant, so nothing here is red.
+ */
 function AccessCounts({ agent }: { agent: Agent }) {
   if (agent.access.length === 0) return <span className="note">No tool is offered yet</span>;
   const others = agent.access.filter(

@@ -76,7 +76,11 @@ function LedgerEntry({
       <div className="ledger-body">
         <p className="ledger-text">{text ?? 'This page does not know this kind of event.'}</p>
         <p className="muted">
-          <Code>{event.kind}</Code> {byActorText(event.actor_type)}
+          <Code>{event.kind}</Code>{' '}
+          {/* An agent only asks. What became of its call is not its doing. */}
+          {event.actor_type === 'agent' && event.kind.startsWith('call.')
+            ? 'for agent'
+            : byActorText(event.actor_type)}
           {event.actor === null ? null : (
             <>
               {' '}

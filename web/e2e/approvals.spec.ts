@@ -19,7 +19,7 @@ const confirm = (page: Page, name = approve) =>
 test('orders the queue by expiry', async ({ page }) => {
   await open(page, 'demo-reviewer', '/approvals');
   const requests = page.locator('.queue').first().getByRole('link');
-  await expect(requests.first()).toHaveText('resolver-bot asks to close INC-2051');
+  await expect(requests.first()).toHaveAccessibleName('Review resolver-bot asks to close INC-2051');
   await requests.nth(1).click();
   await expect(page.getByRole('heading', { level: 1 })).toHaveText(
     'resolver-bot asks to close INC-2048',
@@ -128,16 +128,16 @@ const isFocused = (element: Element) => element === document.activeElement;
 test('can be decided with the keyboard alone', async ({ page, browserName }) => {
   await open(page, 'demo-reviewer', '/approvals');
   const focused = page.locator(':focus');
-  const tabTo = async (text: string | RegExp) => {
+  const tabTo = async (text: string | RegExp, near = focused) => {
     for (let count = 0; count < 40; count += 1) {
       await page.keyboard.press('Tab');
-      if (((await focused.count()) > 0 ? await focused.textContent() : '')?.match(text)) return;
+      if (((await near.count()) > 0 ? await near.textContent() : '')?.match(text)) return;
     }
     throw new Error(`No focus on ${String(text)}`);
   };
   // Tab stops at no link in WebKit. In Safari that is a setting of the person.
   if (browserName === 'webkit') await page.getByRole('link', { name: 'INC-2048' }).focus();
-  else await tabTo(/INC-2048/);
+  else await tabTo(/INC-2048/, page.locator('tr:focus-within'));
   await page.keyboard.press('Enter');
   await expect(page.getByRole('heading', { level: 1 })).toBeFocused();
   // Tab enters the group at its first choice, and Space selects it.
@@ -405,7 +405,7 @@ test('moves no row while someone uses the queue', async ({ page }) => {
   await expect(fresh).toHaveCount(0);
   await expect(rows).toHaveCount(4);
   await expect(rows.filter({ hasText: 'No longer open' })).toHaveCount(0);
-  await expect(page.locator(':focus')).toContainText(/INC-70\d\d/);
+  await expect(page.locator(':focus')).toHaveAccessibleName(/^Review .* INC-70\d\d$/);
 });
 
 test('shows new requests by itself once the queue is left alone', async ({ page }) => {
@@ -432,7 +432,6 @@ test('keeps the target, the change and the time in view on a phone', async ({ pa
   await page.setViewportSize({ width: 390, height: 844 });
   await open(page, 'demo-reviewer', review('pending'));
   const bar = page.locator('.decision-bar');
-  // The reasons depend on the decision, so on a phone they come with it.
   await page.getByRole('radio', { name: approve }).check();
   for (const step of [
     page.getByRole('radio', { name: approve }),
@@ -482,6 +481,83 @@ for (const [width, height] of [
     expect(await page.evaluate(() => window.scrollY)).toBe(0);
   });
 }
+
+test('keeps the choices where they are when a person chooses on a phone', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await open(page, 'demo-reviewer', review('pending'));
+  const other = page.locator('.choice').first();
+  const before = await other.boundingBox();
+  await page.getByRole('radio', { name: approve }).check();
+  await expect(page.getByLabel('Review reason')).toBeEnabled();
+  expect(await other.boundingBox()).toEqual(before);
+});
+
+test('has the way to the ticket beside the request, also on a phone', async ({ page }) => {
+  await open(page, 'demo-reviewer', review('pending'));
+  const ticket = page.getByRole('link', { name: /^Open the ticket/ });
+  for (const [width, height] of [
+    [1440, 900],
+    [390, 844],
+    [360, 740],
+  ] as const) {
+    await page.setViewportSize({ width, height });
+    await expect(ticket).toBeInViewport({ ratio: 1 });
+    const [link, panel] = [
+      await ticket.boundingBox(),
+      await page.locator('.vote-panel').boundingBox(),
+    ];
+    if (width < 900) expect((link?.y ?? 0) + (link?.height ?? 0)).toBeLessThan(panel?.y ?? 0);
+  }
+});
+
+test('gives the main button its weight only when a decision and a reason are there', async ({
+  page,
+}) => {
+  await open(page, 'demo-reviewer', review('pending'));
+  await expect(next(page)).toHaveAttribute('data-tone', 'plain');
+  await page.getByRole('radio', { name: approve }).check();
+  await expect(next(page)).toHaveAttribute('data-tone', 'plain');
+  await page.getByLabel('Review reason').selectOption('matches_ticket');
+  await expect(next(page)).toHaveAttribute('data-tone', 'primary');
+});
+
+test('says in each row of the queue what this person can do', async ({ page }) => {
+  await open(page, 'demo-reviewer', '/approvals');
+  await expect(page.getByText('4 open, and you can decide 3 of them')).toBeVisible();
+  const queue = page.locator('.open-queue tbody');
+  const actions = queue.getByRole('link');
+  await expect(actions).toHaveText(['Review', 'Review', 'Open', 'Review']);
+  // The own agent is the one that someone else must decide.
+  await expect(queue.getByRole('row').nth(2)).toContainText('You own this agent');
+  // Only the request that ends first has the main color.
+  await expect(queue.locator('[data-tone="primary"]')).toHaveCount(1);
+  await expect(actions.first()).toHaveAttribute('data-tone', 'primary');
+  await expect(actions.first()).toHaveCSS('text-decoration-line', 'none');
+  // A click anywhere in the row leads there as well.
+  await queue
+    .getByRole('row')
+    .nth(1)
+    .click({ position: { x: 20, y: 10 } });
+  await expect(page).toHaveURL(review('pending'));
+});
+
+test('marks a request that ends within two minutes', async ({ page }) => {
+  await open(page, 'demo-reviewer', '/approvals');
+  const marked = page.locator('.open-queue .time-left[data-urgent]');
+  await expect(marked).toHaveCount(1);
+  await expect(
+    page.locator('.open-queue tbody tr').first().locator('.time-left[data-urgent]'),
+  ).toHaveText(/ left$/);
+});
+
+test('tells the reviewers that an approval led to an unknown effect', async ({ page }) => {
+  await open(page, 'demo-reviewer', '/approvals');
+  const line = page.locator('.pin');
+  await expect(line).toContainText('Did resolver-bot close INC-1987?');
+  await expect(line).toContainText('An operator must settle it.');
+  await line.getByRole('link').click();
+  await expect(page).toHaveURL(new RegExp(`${review('unknown')}$|${call('unknown')}$`));
+});
 
 test('covers nothing that has the focus with the decision on a phone', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
@@ -569,13 +645,13 @@ test('gives the keyboard the next request when the one it was on is gone', async
   const rows = page.locator('.open-queue tbody tr');
   const first = rows.first().getByRole('link');
   await first.focus();
-  await expect(first).toContainText('INC-2051');
+  await expect(first).toHaveAccessibleName(/INC-2051/);
   await world(page, '/approval/decide', { name: 'pending-soon', vote: 'reject' });
   await page.clock.runFor(4000);
   await expect(rows.first()).toContainText('No longer open');
   await page.clock.runFor(10_000);
   await expect(rows).toHaveCount(3);
-  await expect(first).toContainText('INC-2048');
+  await expect(first).toHaveAccessibleName(/INC-2048/);
   await expect(first).toBeFocused();
 });
 
@@ -719,8 +795,12 @@ test('names the columns for a screen reader on a phone too', async ({ page }) =>
   await expect(page.getByRole('columnheader', { name: 'Destination' })).toHaveCount(1);
   await expect(page.getByRole('columnheader', { name: 'Decided by' })).toHaveCount(1);
   const first = page.locator('.open-queue tbody tr').first();
-  await expect(first.locator('.cell-owner')).toHaveText('owned by ticket-team');
-  await expect(first.locator('.cell-target')).toHaveText('at Lab ticket service');
+  await expect(first.locator('.cell-owner')).toHaveText(
+    'owned by ticket-team at Lab ticket service',
+  );
+  // Only the eye needs the target there. A screen reader has it in its own column.
+  await expect(first.getByText('at Lab ticket service')).toHaveAttribute('aria-hidden', 'true');
+  await expect(first.locator('.cell-target')).toHaveText('Lab ticket service');
   await expect(first.getByText('owned by')).toBeVisible();
 });
 

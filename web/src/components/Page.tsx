@@ -36,8 +36,11 @@ export function Page({ documentTitle, heading, note, back, actions, lead, childr
 
   return (
     <>
-      {/* A title with evidence in it can be long, so only a short one stays in view. */}
-      <div className="page-head" data-fixed={typeof heading === 'string' && place !== 'beside'}>
+      {/* A title with evidence in it can be long, and one with buttons is high. The others stay. */}
+      <div
+        className="page-head"
+        data-fixed={typeof heading === 'string' && !actions && place !== 'beside'}
+      >
         <div className="page-title">
           {back && place !== 'beside' ? <div className="page-back">{back}</div> : null}
           <Heading depth={1} className="page-heading" tabIndex={-1}>

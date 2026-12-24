@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { Agent, Approval, CallSummary, Health, Me } from '../../api/types.ts';
+import type { Agent, Approval, CallSummary, Health, Integration, Me } from '../../api/types.ts';
 import { findNeeds, joinGaps, type Sources } from './attention.ts';
 
 const now = Date.parse('2026-12-23T12:00:00Z');
@@ -104,6 +104,7 @@ const quiet: Sources = {
   reviews: [],
   unknown: { items: [], has_more: false, next_cursor: null },
   agents: [agent('triage-bot', 900)],
+  integrations: undefined,
 };
 
 const calls = (...items: CallSummary[]) => ({ items, has_more: false, next_cursor: null });
@@ -127,6 +128,35 @@ describe('findNeeds', () => {
     ]);
     expect(clear.find((each) => each.label === 'Credentials')?.text).toBe(
       'The next one expires in 15 h.',
+    );
+  });
+
+  it('names what is switched off', () => {
+    const target = (name: string, on: boolean, ...tools: [string, boolean][]) =>
+      ({
+        target_label: name,
+        dispatch_enabled: on,
+        tools: tools.map(([tool, enabled]) => ({ name: tool, dispatch_enabled: enabled })),
+      }) as unknown as Integration;
+    const dispatch = (...integrations: Integration[]) =>
+      find({ integrations }).clear.find((each) => each.label === 'Dispatch');
+    const tickets = target('Payments tickets', true, ['incident.get', true]);
+    const archive = target('Ticket archive', false, ['incident.get', false]);
+
+    expect(find({}).clear[0]?.text).toBe('Open, except for what is switched off.');
+    expect(dispatch(tickets)).toMatchObject({ text: 'Open for every tool.', to: '/health' });
+    expect(dispatch(tickets, archive)).toMatchObject({
+      text: 'Open, but switched off for Ticket archive.',
+      to: '/integrations',
+    });
+    expect(dispatch(tickets, archive, target('Old wiki', false))?.text).toBe(
+      'Open, but switched off for 2 of 3 integrations.',
+    );
+    expect(dispatch(target('Pager', true, ['page.send', false]), archive)?.text).toBe(
+      'Open, but switched off for Ticket archive and page.send.',
+    );
+    expect(dispatch(target('Pager', true, ['a', false], ['b', false]))?.text).toBe(
+      'Open, but switched off for 2 tools.',
     );
   });
 
@@ -190,7 +220,7 @@ describe('findNeeds', () => {
     expect(find(change).needs[0]).toMatchObject({
       tone: 'alarm',
       time: { span: '12 min', words: 'without an answer' },
-      title: 'Settle whether resolver-bot closed INC-9',
+      title: 'Did resolver-bot close INC-9?',
       who: 'You can settle this',
       action: 'Record the outcome',
       to: '/calls/9',

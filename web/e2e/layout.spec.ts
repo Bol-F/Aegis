@@ -243,15 +243,16 @@ test('puts each label beside the first line of its value', async ({ page }) => {
 
 test('stays where it was when a dialog closes', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 700 });
-  await open(page, 'demo-operator', '/agents');
-  await expect(page.locator('main table')).toBeVisible();
+  await open(page, 'demo-reviewer', review('pending'));
+  await page.getByRole('radio', { name: 'Reject request' }).check();
+  await page.getByLabel('Review reason').selectOption({ index: 1 });
   await page.evaluate(() => {
     window.scrollTo(0, 200);
   });
   const scrolled = () => page.evaluate(() => window.scrollY);
   const before = await scrolled();
   expect(before).toBeGreaterThan(100);
-  const button = page.getByRole('button', { name: 'Register agent' });
+  const button = page.getByRole('button', { name: 'Continue' });
   const box = await button.boundingBox();
   await page.mouse.click((box?.x ?? 0) + 10, (box?.y ?? 0) + 10);
   await expect(page.getByRole('dialog')).toBeVisible();
@@ -265,6 +266,8 @@ for (const colorScheme of ['light', 'dark'] as const) {
   test(`keeps signs and marks in forced colors on ${colorScheme}`, async ({ page }) => {
     await page.emulateMedia({ forcedColors: 'active', colorScheme });
     await open(page, 'demo-operator', '/events');
+    // WebKit has no such mode, and says so.
+    test.skip(!(await page.evaluate(() => CSS.supports('forced-color-adjust', 'none'))));
     await openFromList(page, 'unknown');
     const shapes = page.locator('.feed .glyph:has(.glyph-cut)');
     expect(await shapes.count()).toBeGreaterThan(3);
@@ -347,6 +350,86 @@ test('fills an empty page to its edges, with two sides on a large screen', async
       if (width === 1440) expect(ground, path).toContain('linear-gradient');
       else expect(ground, path).toBe('none');
     }
+  }
+});
+
+/** Everything that draws a line, and whether the line is dashed. */
+const lines = (page: Page) =>
+  page.locator('.way, .journey, .crossing-way, .crossing-wall, .station-track').evaluateAll((all) =>
+    all.flatMap((part) =>
+      [null, '::before', '::after']
+        .map((piece) => getComputedStyle(part, piece).backgroundImage)
+        .filter((image) => image !== 'none')
+        .map((image) => ({
+          dashed: image.includes('repeating'),
+          unsure:
+            part.closest(
+              '[data-track="unconfirmed"], [data-onward="unconfirmed"], [data-arrival="unconfirmed"], [data-old="true"]',
+            ) !== null,
+        })),
+    ),
+  );
+
+test('dashes a line only where nobody knows what became of a call', async ({ page }) => {
+  await open(page, 'demo-lead', '/events');
+  for (const path of [
+    '/events',
+    call('unknown'),
+    call('denied'),
+    '/approvals',
+    review('pending'),
+    '/agents',
+    agent('triage-bot'),
+    '/integrations',
+    '/policies',
+    '/health',
+  ]) {
+    await page.goto(path);
+    await page.locator('.way, .crossing, .passage').first().waitFor();
+    const found = await lines(page);
+    expect(found.length, path).toBeGreaterThan(0);
+    expect(
+      found.filter(({ dashed, unsure }) => dashed && !unsure),
+      path,
+    ).toEqual([]);
+  }
+  await page.goto('/events');
+  await page.locator('.way[data-track="unconfirmed"]').first().waitFor();
+  expect((await lines(page)).filter(({ dashed }) => dashed).length).toBeGreaterThan(1);
+});
+
+for (const [width, height] of [
+  [1920, 1080],
+  [1440, 900],
+  [1024, 768],
+] as const) {
+  test(`ends the buttons of a page with the page at ${String(width)}`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await open(page, 'demo-operator', '/agents');
+    for (const path of ['/agents', agent('triage-bot'), '/policies', '/policies/p4']) {
+      await page.goto(path);
+      const last = page.locator('.page-actions > :last-child');
+      await last.waitFor();
+      const [button, state] = [
+        await last.boundingBox(),
+        await page.locator('.tenant').boundingBox(),
+      ];
+      const end = (box: typeof button) => Math.round((box?.x ?? 0) + (box?.width ?? 0));
+      expect(end(button), path).toBe(end(state));
+      expect(button?.y ?? 0, path).toBeGreaterThan((state?.y ?? 0) + (state?.height ?? 0));
+    }
+  });
+}
+
+test('keeps the wall of a call where it is from call to call', async ({ page }) => {
+  await open(page, 'demo-operator', call('denied'));
+  const wall = async () =>
+    (await page.locator('.passage-side[data-side="outside"]').boundingBox())?.x ?? Number.NaN;
+  const place = await wall();
+  for (const name of ['unknown', 'pending', 'closed']) {
+    await page.goto(call(name));
+    await page.locator('.passage').waitFor();
+    expect(await wall(), name).toBeCloseTo(place, 0);
   }
 });
 

@@ -11,6 +11,10 @@ const icons: Record<ReturnType<typeof verificationLabel>['tone'], IconName> = {
   bad: 'mismatch',
 };
 
+/** The seal has its tick wherever the words say that something was verified. */
+const signOf = (badge: string, tone: keyof typeof icons): IconName =>
+  tone === 'plain' && badge.startsWith('Verified') ? 'verified' : icons[tone];
+
 export function Verification({
   value,
   events,
@@ -25,7 +29,7 @@ export function Verification({
       <p className="verification-badges">
         {label.badges.map((badge, index) => (
           <span key={badge} className="badge" data-tone={index === 0 ? label.tone : 'plain'}>
-            {index === 0 ? <Icon name={icons[label.tone]} /> : null}
+            {index === 0 ? <Icon name={signOf(badge, label.tone)} /> : null}
             {badge}
           </span>
         ))}

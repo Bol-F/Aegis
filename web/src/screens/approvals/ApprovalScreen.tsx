@@ -217,7 +217,17 @@ function ReviewFacts({ approval }: { approval: Approval }) {
   const words = toolWords(approval.tool);
   return (
     <div className="review-request">
-      <Section title={isOpen(approval) ? 'What you are deciding' : 'The request'}>
+      <Section
+        title={isOpen(approval) ? 'What you are deciding' : 'The request'}
+        actions={
+          // Why the agent asks stands only there.
+          ticket === null ? null : (
+            <a className="button" href={ticket} target="_blank" rel="noopener noreferrer">
+              Open the ticket at its source (new tab)
+            </a>
+          )
+        }
+      >
         <Facts>
           <Fact label="Change">
             <strong>
@@ -259,17 +269,11 @@ function ReviewFacts({ approval }: { approval: Approval }) {
             , rule <Code>{approval.matched_rule}</Code>
           </Fact>
         </Facts>
-      </Section>
-      {ticket === null ? null : (
-        <p>
-          <a href={ticket} target="_blank" rel="noopener noreferrer">
-            Open the ticket at its source (new tab)
-          </a>
+        <p className="muted">
+          Aegis checked these values itself. It does not show ticket text or anything the agent
+          wrote.
         </p>
-      )}
-      <p className="muted">
-        Aegis checked these values itself. It does not show ticket text or anything the agent wrote.
-      </p>
+      </Section>
       {canOpen('call', me) ? <CallEvidence callId={approval.call_id} /> : null}
     </div>
   );
@@ -565,7 +569,11 @@ function VotePanel({ approval, state, dispatch, onRecord, onExpire }: VotePanelP
                   </option>
                 ))}
           </SelectField>
-          <Button tone="primary" disabled={busy} onClick={(event) => void ask(event.currentTarget)}>
+          <Button
+            tone={vote === null || reason === '' ? 'plain' : 'primary'}
+            disabled={busy}
+            onClick={(event) => void ask(event.currentTarget)}
+          >
             Continue
           </Button>
           <p className="vote-hint">

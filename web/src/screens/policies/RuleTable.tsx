@@ -93,7 +93,7 @@ export function RuleTable({ rules, labels, limit }: RuleTableProps) {
                       <Text>{agent}</Text>
                     </td>
                     <td role="cell" className="cell-tool">
-                      <Text>{rule.tool}</Text>
+                      <Code>{rule.tool}</Code>
                     </td>
                     <td role="cell" className="cell-rule">
                       <span className="rule-names">
@@ -106,7 +106,14 @@ export function RuleTable({ rules, labels, limit }: RuleTableProps) {
                       )}
                     </td>
                     <td role="cell" className="cell-gate">
-                      <BeforeGate gate={gate}>
+                      <BeforeGate
+                        gate={gate}
+                        behind={
+                          <>
+                            at <Text>{integration}</Text>
+                          </>
+                        }
+                      >
                         <Decision value={rule.effect} />
                       </BeforeGate>
                     </td>

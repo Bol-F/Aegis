@@ -1,4 +1,12 @@
-import type { Agent, Approval, CallPage, CallSummary, Health, Me } from '../../api/types.ts';
+import type {
+  Agent,
+  Approval,
+  CallPage,
+  CallSummary,
+  Health,
+  Integration,
+  Me,
+} from '../../api/types.ts';
 import { CHECK_MS } from '../../check.ts';
 import { endsSoon, works } from '../../credentials.ts';
 import type { IconName } from '../../components/icons.ts';
@@ -21,6 +29,8 @@ export interface Sources {
   /** The calls whose effect is unknown, the oldest first. */
   unknown: Source<CallPage>;
   agents: Source<Agent[]>;
+  /** Only to name what is switched off. */
+  integrations: Source<Integration[]>;
 }
 
 export interface Need {
@@ -112,7 +122,7 @@ export function joinGaps(gaps: Gap[]): Gap[] {
 }
 
 export function findNeeds(sources: Sources, me: Person, now: number): Overview {
-  const { health, reviews, unknown, agents } = sources;
+  const { health, reviews, unknown, agents, integrations } = sources;
   const setup = health && agents ? setupOf(health, agents) : null;
   const effects = unknown ? unknownEffects(unknown, me, now) : [];
   const waiting = reviews ? openReviews(reviews, me, now) : [];
@@ -127,7 +137,7 @@ export function findNeeds(sources: Sources, me: Person, now: number): Overview {
     ...(health ? tools(health) : []),
   ];
   const clear: (Clear | null)[] = [
-    health ? clearDispatch(health) : null,
+    health ? clearDispatch(health, integrations) : null,
     health ? clearEvidence(health, now) : null,
     unknown && effects.length === 0
       ? {
@@ -269,7 +279,7 @@ function unknownEffects({ items, has_more: more }: CallPage, me: Person, now: nu
       key: `call:${call.call_id}`,
       tone: 'alarm',
       time: since(call.dispatched_at ?? call.created_at, now, 'without an answer'),
-      title: `Settle whether ${attempted(call)}`,
+      title: question(call),
       warning: 'Effect unknown. Do not retry.',
       call,
       text: `The request may have reached the target. Aegis blocks new changes to ${resource} until ${
@@ -299,13 +309,14 @@ function unknownEffects({ items, has_more: more }: CallPage, me: Person, now: nu
   return needs;
 }
 
-function attempted(call: CallSummary): string {
+/** The same question as above the events. */
+function question(call: CallSummary): string {
   const words = toolWords(call.tool);
   const agent = visible(call.agent);
   const resource = visible(call.resource);
   return words
-    ? `${agent} ${words.past} ${resource}`
-    : `${visible(call.tool)} by ${agent} changed ${resource}`;
+    ? `Did ${agent} ${words.verb} ${resource}?`
+    : `Did ${visible(call.tool)} by ${agent} change ${resource}?`;
 }
 
 function openReviews(all: Approval[], me: Person, now: number): Need[] {
@@ -516,14 +527,44 @@ function tools({ outdated_integrations: outdated }: Health): Need[] {
   }));
 }
 
-function clearDispatch(health: Health): Clear | null {
+function clearDispatch(health: Health, integrations: Source<Integration[]>): Clear | null {
   if (!health.ready || health.dispatch.status !== 'open') return null;
+  const off = integrations ? switchedOff(integrations) : null;
   return {
     label: 'Dispatch',
     icon: 'send',
-    text: 'Open, except for what is switched off.',
-    to: paths.health(),
+    text:
+      off === null
+        ? 'Open, except for what is switched off.'
+        : off === ''
+          ? 'Open for every tool.'
+          : `Open, but switched off for ${off}.`,
+    to: off ? paths.integrations() : paths.health(),
   };
+}
+
+/** What Aegis sends nothing to, by name if that is one thing. Empty if there is none. */
+function switchedOff(integrations: Integration[]): string {
+  const targets = integrations.filter((each) => !each.dispatch_enabled);
+  const tools = integrations
+    .filter((each) => each.dispatch_enabled)
+    .flatMap((each) => each.tools.filter((tool) => !tool.dispatch_enabled));
+  const [target] = targets;
+  const [tool] = tools;
+  return [
+    target === undefined
+      ? null
+      : targets.length === 1
+        ? visible(target.target_label)
+        : `${String(targets.length)} of ${String(integrations.length)} integrations`,
+    tool === undefined
+      ? null
+      : tools.length === 1
+        ? visible(tool.name)
+        : `${String(tools.length)} tools`,
+  ]
+    .filter((each) => each !== null)
+    .join(' and ');
 }
 
 function clearEvidence(health: Health, now: number): Clear | null {
@@ -531,7 +572,9 @@ function clearEvidence(health: Health, now: number): Clear | null {
   if ((status !== 'verified' && status !== 'partial') || seq === null) return null;
   // The line about the freeze says what the newest report found.
   if (health.dispatch.status === 'frozen') return null;
-  const when = at === null ? '' : `, checked ${age(now - toMillis(at))} ago`;
+  // The number and its unit stay on one line.
+  const when =
+    at === null ? '' : `, checked ${age(now - toMillis(at)).replace(' ', '\u00a0')}\u00a0ago`;
   return {
     label: 'Evidence',
     icon: 'verified',

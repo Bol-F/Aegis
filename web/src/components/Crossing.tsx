@@ -6,8 +6,8 @@ import { OutcomeGlyph } from './Outcome.tsx';
 
 interface CrossingProps {
   /**
-   * How far the call got. A line passes the wall only if something was sent, or
-   * dashed where calls can pass and none is meant.
+   * How far the call got. A line passes the wall only if something was sent, or as
+   * a thin arrow where calls can pass and none is meant.
    */
   track: Track | Gate;
   form?: OutcomeForm;
@@ -30,7 +30,9 @@ export function Crossing({ track, form, old = false, children }: CrossingProps) 
       </span>
       <span className="crossing-way" data-side="inside" />
       <span className="crossing-wall" />
-      <span className="crossing-way" data-side="outside" />
+      <span className="crossing-way" data-side="outside">
+        {track === 'open' ? <Icon name="more" /> : null}
+      </span>
       <span className="crossing-mark" data-side="outside">
         {sent && form ? <OutcomeGlyph form={form} /> : <Icon name="integrations" />}
       </span>

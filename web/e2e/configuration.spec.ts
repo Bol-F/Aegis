@@ -99,8 +99,10 @@ test('reads the agent again after someone else changed it', async ({ page, expec
 test('shows an integration, its tools and how to connect a client', async ({ page }) => {
   await open(page, 'demo-developer', '/integrations');
   await expect(page.getByRole('heading', { name: 'Lab ticket service' })).toBeVisible();
-  await expect(page.getByText('A person must review')).toBeVisible();
-  await expect(page.getByText('Missing', { exact: true })).toBeVisible();
+  await expect(page.getByText('Only after a review')).toBeVisible();
+  // The archive is switched off, so nothing needs the credential that it lacks.
+  await expect(page.getByText('not used while dispatch is disabled')).toBeVisible();
+  await expect(page.locator('.reference[data-value="missing"]')).toHaveCount(0);
   await page.getByText('Connect an MCP client').click();
   await expect(page.getByText('https://aegis.example.test/mcp')).toBeVisible();
 });
@@ -418,7 +420,7 @@ test('tells reachable, stale and verified apart', async ({ page, expected }) => 
   await expect(page.getByText('This page reaches Aegis')).toBeVisible();
   await expect(page.getByText('Verified through sequence')).toBeVisible();
   // Only counters above zero count as faults, so a row there always means something.
-  await expect(page.getByText('Call ended with an unknown effect')).toBeVisible();
+  await expect(page.getByText('Unknown effects, settled or not')).toBeVisible();
   await expect(page.getByText('Database not reached')).toBeHidden();
   await world(page, '/verification', { status: 'mismatch' });
   await expect(page.getByText(/mismatch/i).first()).toBeVisible({ timeout: 8000 });
@@ -748,10 +750,10 @@ const wall = (row: Locator) => row.locator('.way');
 test('says what the policy decides for each agent', async ({ page }) => {
   await open(page, 'demo-operator', '/agents');
   const row = (name: string) => page.locator('.agents tbody tr', { hasText: name });
-  await expect(row('triage-bot')).toContainText('1 allowed');
+  await expect(row('triage-bot')).toContainText('1 tool allowed');
   await expect(row('triage-bot')).toContainText('lab-tickets');
   await expect(wall(row('triage-bot'))).toHaveAttribute('data-track', 'open');
-  await expect(row('resolver-bot')).toContainText('1 needs review');
+  await expect(row('resolver-bot')).toContainText('1 tool after review');
   await expect(wall(row('resolver-bot'))).toHaveAttribute('data-track', 'held');
   await expect(row('retired-bot')).toContainText('Disabled');
   await expect(row('retired-bot').locator('.cell-outcome')).toHaveText('None');

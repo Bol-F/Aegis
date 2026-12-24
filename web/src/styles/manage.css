@@ -37,8 +37,10 @@
   color: var(--failed);
 }
 
-.page-note .more {
-  margin-inline-start: var(--space-4);
+.page-note:has(> .more) {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--space-4);
 }
 
 .page-note .agent-status,
@@ -124,8 +126,8 @@
   color: var(--link);
 }
 
-.access-counts [data-form='deny'] .icon {
-  color: var(--failed);
+.access-counts [data-form='deny'] {
+  color: var(--ink-soft);
 }
 
 .credentials {
@@ -285,8 +287,7 @@
 }
 
 .rules tbody .cell-first {
-  color: var(--ink-quiet);
-  font-weight: var(--weight-text);
+  color: var(--ink-soft);
 }
 
 /* The first rule of each agent stands out, so that the agents can be counted. */
@@ -449,6 +450,15 @@
 
 .health > .crossing > p {
   color: var(--ink-soft);
+}
+
+/* The two answers of this page. */
+.health > .crossing > p > strong {
+  color: var(--ink);
+  font-size: var(--size-large);
+  font-weight: var(--weight-title);
+  letter-spacing: -0.012em;
+  line-height: 1.35;
 }
 
 .health > .crossing > p:nth-of-type(2) {

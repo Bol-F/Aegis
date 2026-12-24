@@ -93,6 +93,15 @@
   box-shadow: inset 0 1px var(--unknown-line);
 }
 
+main > .pin {
+  margin-inline: 0;
+}
+
+/* It lies right on what it is about. */
+main > .pin:has(+ :is(.queue-view, .two-sides)) {
+  margin-block-end: calc(-1 * var(--space-5));
+}
+
 .pin .glyph {
   inline-size: 1.375rem;
   block-size: 1.375rem;
@@ -1223,6 +1232,32 @@
   .feed .decision {
     gap: 0.25rem;
     padding-inline: 0.3125rem 0.4375rem;
+  }
+}
+
+@media (width < 42rem) {
+  main > .pin {
+    position: relative;
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 0.25rem var(--space-3);
+    align-items: start;
+    padding-block: 0.625rem;
+  }
+
+  main > .pin > :is(.button, .pin-shown) {
+    grid-column: 2;
+    justify-self: start;
+  }
+
+  main > .pin > .button {
+    min-block-size: 0;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--ink);
+    text-decoration: underline;
+    text-underline-offset: 0.2em;
   }
 }
 

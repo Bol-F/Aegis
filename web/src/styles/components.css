@@ -814,11 +814,25 @@ fieldset legend {
 
 /* Calls can pass, and none is meant. */
 .crossing[data-track='open'] {
-  --line: repeating-linear-gradient(90deg, var(--ink-soft) 0 8px, transparent 8px 13px);
+  --way-color: var(--ink-quiet);
+  --thick: 1.5px;
 }
 
 .crossing[data-track='open'] .crossing-way {
   margin-inline: 0.25rem 0;
+}
+
+.crossing[data-track='open'] .crossing-way[data-side='outside'] {
+  position: relative;
+  margin-inline: 0 0.625rem;
+}
+
+.crossing-way .icon {
+  position: absolute;
+  inset-block-start: calc(50% - 0.5em);
+  inset-inline-end: -0.3em;
+  color: var(--way-color);
+  font-size: var(--icon-small);
 }
 
 .crossing[data-track='open'] .crossing-wall {
@@ -831,9 +845,9 @@ fieldset legend {
     );
 }
 
-/* Nothing was sent, so this is only where it would go. */
+/* Nothing was sent, so nothing is drawn on that side. */
 .crossing:is([data-track='stopped'], [data-track='held']) .crossing-way[data-side='outside'] {
-  background-image: repeating-linear-gradient(90deg, var(--line-way) 0 5px, transparent 5px 11px);
+  background: none;
 }
 
 .crossing > p {

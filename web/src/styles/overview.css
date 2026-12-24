@@ -226,6 +226,7 @@
 }
 
 .all-clear a {
+  display: block;
   color: var(--ink);
   font-weight: var(--weight-strong);
   text-decoration-color: transparent;
@@ -247,10 +248,6 @@
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(21rem, 100%), 1fr));
   gap: var(--space-3) var(--space-6);
-}
-
-.all-clear[data-alone='true'] a {
-  display: block;
 }
 
 /* What the agents did last */
@@ -342,14 +339,14 @@ main > .latest {
   color: var(--outside);
 }
 
-/* Solid behind what is done, and dashed on the way that is left. */
+/* Dark behind what is done, and light on the way that is left. */
 .first-steps > li:not(:last-child)::before {
   content: '';
   position: absolute;
   inset-block-start: calc((var(--mark) - var(--way-width)) / 2);
   inset-inline: calc(var(--mark) + 0.375rem) 0.375rem;
   block-size: var(--way-width);
-  background: repeating-linear-gradient(90deg, var(--line-way) 0 8px, transparent 8px 13px);
+  background: var(--line-way);
 }
 
 .first-steps > [data-done='true']:not(:last-child)::before {
@@ -411,7 +408,6 @@ main > .latest {
     inset-inline: calc((var(--mark) - var(--way-width)) / 2) auto;
     inline-size: var(--way-width);
     block-size: auto;
-    background: repeating-linear-gradient(var(--line-way) 0 8px, transparent 8px 13px);
   }
 }
 

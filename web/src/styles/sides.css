@@ -26,8 +26,16 @@ main > .two-sides {
 
 /* Its wall is the one of the page, and reaches from the title to the end. */
 .two-sides > .crossing {
-  --reach: calc(var(--beyond) + var(--gutter) - var(--mark));
   grid-column: 1 / -1;
+  grid-template-columns:
+    var(--mark) minmax(2rem, 1fr) var(--wall-width) var(--gutter)
+    minmax(0, var(--beyond));
+}
+
+/* The target begins where the words about it do. */
+.two-sides > .crossing > p:nth-of-type(3) {
+  grid-column: 5;
+  text-align: start;
 }
 
 .two-sides > .crossing .crossing-wall {
@@ -166,13 +174,24 @@ main > .focus-region > .gate-view {
   padding-inline-start: calc(var(--wall-width) + 1.875rem);
 }
 
-.gates .way[data-track='open'],
-.gates .journey[data-track='open']::before {
-  --line: repeating-linear-gradient(90deg, var(--way-color) 0 5px, transparent 5px 10px);
+/* A thin arrow. A thick line is for a call, and a dashed one for an unknown effect. */
+.gates [data-track='open'] {
+  --way-width: 1.5px;
 }
 
 .gates .way[data-track='open'] {
   background: var(--line) 0 50% / 100% var(--way-width) no-repeat;
+}
+
+.gates .journey[data-track='open'] > .icon {
+  flex: none;
+  margin-inline-start: calc(-1 * var(--space-2) - 0.625rem);
+  color: var(--way-color);
+  font-size: var(--size-body);
+}
+
+.gate-behind {
+  display: none;
 }
 
 .gates .cell-outcome .journey[data-track]::before {
@@ -181,6 +200,7 @@ main > .focus-region > .gate-view {
 }
 
 .gates .cell-outcome .journey[data-track='open']::before {
+  inline-size: calc(var(--wall-width) + 1.125rem);
   background:
     var(--line) 0 50% / 100% var(--way-width) no-repeat,
     linear-gradient(var(--plane), var(--plane)) 0 0 / var(--wall-width) 100% no-repeat;
@@ -409,6 +429,52 @@ main > .focus-region > .gate-view {
   }
 }
 
+/*
+ * On a phone the other side is only a strip with the sign, because the words need
+ * the room. What is behind the wall stands before it, under the name.
+ */
+@container list (width < 42rem) {
+  .gate-view .sides {
+    --outside-width: 2.75rem;
+  }
+
+  .gate-behind {
+    display: block;
+    color: var(--ink-soft);
+    font-size: var(--size-dense);
+  }
+
+  .feed:is(.gates, .queue) .cell-outcome {
+    padding-inline-end: 0;
+  }
+
+  /* Its name stays for a screen reader. */
+  .feed:is(.gates, .queue) th.cell-outcome {
+    overflow: hidden;
+    text-indent: 100%;
+    white-space: nowrap;
+  }
+
+  /* Letter by letter, so that a long name does not reach over the edge. */
+  .feed:is(.gates, .queue) .cell-outcome .journey-words * {
+    display: inline;
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
+
+  .feed:is(.gates, .queue) .cell-outcome .journey-words {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .gates .cell-outcome .journey[data-track='open']::before {
+    inline-size: calc(var(--wall-width) + 1.125rem);
+  }
+}
+
 /* A whole page that loads, is empty or cannot be read. */
 .page-state {
   --outside-width: 24%;
@@ -457,6 +523,12 @@ main > .focus-region > .gate-view {
 
 .page-state > .loading {
   padding-block: 0;
+}
+
+/* A page that cannot be read has no sides to show. */
+.page-state:has(.notice[data-tone='bad']) {
+  padding-inline-end: var(--gutter);
+  background: var(--inside);
 }
 
 /* There is nothing at the target to show, so a phone leaves that side out. */

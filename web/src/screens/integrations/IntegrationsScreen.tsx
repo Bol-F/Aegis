@@ -66,7 +66,16 @@ const references: Record<CredentialReference, string> = {
   not_required: 'Not required',
 };
 
-function Reference({ value }: { value: CredentialReference }) {
+/** A credential that is missing is a fault only where Aegis would use it. */
+function Reference({ value, used }: { value: CredentialReference; used: boolean }) {
+  if (value === 'missing' && !used) {
+    return (
+      <>
+        {references.missing}
+        <span className="fact-note">not used while dispatch is disabled</span>
+      </>
+    );
+  }
   return (
     <span className="reference" data-value={value}>
       {value === 'not_required' ? null : (
@@ -115,10 +124,16 @@ function IntegrationEntry({ integration }: { integration: Integration }) {
           <Section title="Set up on the server">
             <Facts>
               <Fact label="Read credential">
-                <Reference value={integration.read_credential} />
+                <Reference
+                  value={integration.read_credential}
+                  used={integration.dispatch_enabled}
+                />
               </Fact>
               <Fact label="Write credential">
-                <Reference value={integration.write_credential} />
+                <Reference
+                  value={integration.write_credential}
+                  used={integration.dispatch_enabled}
+                />
               </Fact>
               <Fact label="Connector">
                 <Code>{integration.connector}</Code>
@@ -148,7 +163,7 @@ function ToolTable({ integration }: { integration: Integration }) {
             Tool
           </th>
           <th role="columnheader" scope="col" className="cell-gate">
-            Least strict decision allowed
+            Policies can allow it
           </th>
           <th role="columnheader" scope="col" className="cell-outcome">
             Effect
@@ -172,11 +187,14 @@ function ToolTable({ integration }: { integration: Integration }) {
                 ) : null}
               </td>
               <td role="cell" className="cell-gate">
-                <BeforeGate gate={gate}>
+                <BeforeGate
+                  gate={gate}
+                  behind={tool.effect === 'write' ? 'Changes the target' : 'Only reads'}
+                >
                   <span className="least" data-form={tool.minimum_decision}>
                     <Icon name={reviewed ? 'review' : 'allow'} />
                     <span>
-                      {reviewed ? 'A person must review' : 'A rule may allow it directly'}
+                      {reviewed ? 'Only after a review' : 'Without a review'}
                       {integration.dispatch_enabled && !tool.dispatch_enabled ? (
                         <span className="cell-note">Switched off</span>
                       ) : null}

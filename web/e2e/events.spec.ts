@@ -124,11 +124,18 @@ for (const width of [1024, 1280, 1440, 1920]) {
       await expect(page.locator('.call-view .passage')).toBeVisible();
       const { walls, cut } = await page.locator('.feed tbody').evaluate((rows) => {
         const boxes = [...rows.querySelectorAll('[data-kind="call"] .cell-outcome')];
+        const right = (each: Element | null) => each?.getBoundingClientRect().right ?? 0;
         return {
           walls: [...new Set(boxes.map((box) => Math.round(box.getBoundingClientRect().left)))],
-          cut: [...rows.querySelectorAll('.journey, .journey-end')].filter(
-            (each) => each.scrollWidth > each.clientWidth + 1,
-          ).length,
+          // Text in a line has no width of its own to compare, only a place in its cell.
+          cut: [
+            ...[...rows.querySelectorAll('.journey')].filter(
+              (each) => each.scrollWidth > each.clientWidth + 1,
+            ),
+            ...[...rows.querySelectorAll('.journey-end')].filter(
+              (each) => right(each) > right(each.closest('td')) + 1,
+            ),
+          ].length,
         };
       });
       expect(walls).toHaveLength(1);
@@ -359,9 +366,12 @@ test('loads older events down to the first one', async ({ page }) => {
 test('says of a settled change whether it happened', async ({ page }) => {
   await open(page, 'demo-analyst', `/events?call_id=${idOf('call:reconciled-none')}`);
   const outcome = page.locator('.feed tbody .cell-outcome');
+  // The rows of the whole list may stand there until the filtered ones arrive.
+  await expect(outcome).toHaveCount(1);
   await expect(outcome).toContainText(/Did not happen\s*,? by receipt/);
   await expect(outcome.locator('.glyph')).toHaveAttribute('data-form', 'undone');
   await page.goto(`/events?call_id=${idOf('call:reconciled')}`);
+  await expect(outcome).toHaveCount(1);
   await expect(outcome).toContainText(/^Happened\s*,? by receipt/);
   await expect(outcome.locator('.glyph')).toHaveAttribute('data-form', 'done');
 });

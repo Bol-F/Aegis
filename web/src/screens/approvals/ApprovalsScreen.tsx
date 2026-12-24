@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import type { Approval } from '../../api/types.ts';
 import { Button } from '../../components/Button.tsx';
 import { useListFocus } from '../../components/focus.ts';
+import { Behind } from '../../components/Gate.tsx';
 import { Icon } from '../../components/Icon.tsx';
 import type { IconName } from '../../components/icons.ts';
 import { LoadError, Loading, Notice, StaleNotice } from '../../components/Notice.tsx';
@@ -17,7 +18,7 @@ import { useResource, type ResourceState } from '../../resource.ts';
 import { isCut, OPEN_LIMIT } from '../../reviewCount.ts';
 import { useOpenReviews } from '../../ReviewWatch.tsx';
 import { Link } from '../../router.tsx';
-import { paths } from '../../routes.ts';
+import { canOpen, paths } from '../../routes.ts';
 import { useApi, useMe } from '../../session.tsx';
 import { utcDay } from '../../time.ts';
 import { useSteadyRows, type SteadyRow } from './steady.ts';
@@ -99,6 +100,12 @@ export function ApprovalsScreen() {
       }
     >
       <StaleNotice of={open} what="The list of open reviews" />
+      <ApprovedAndUnknown
+        approvals={decided.filter(
+          ({ call_state: state, call_reason: reason }) =>
+            outcomeLabel(state, reason).form === 'unknown',
+        )}
+      />
       {open.data ? (
         <ReviewLists
           waiting={waiting}
@@ -120,10 +127,10 @@ export function ApprovalsScreen() {
   );
 }
 
-function RequestLink({ approval }: { approval: Approval }) {
+function Request({ approval }: { approval: Approval }) {
   const words = toolWords(approval.tool);
   return (
-    <Link className="row-link" to={paths.approval(approval.id)} focusKey={approval.id}>
+    <>
       <Text>{approval.agent}</Text> asks to {words ? words.verb : 'run'}{' '}
       {words ? null : (
         <>
@@ -131,7 +138,51 @@ function RequestLink({ approval }: { approval: Approval }) {
         </>
       )}
       <Text>{resourceOf(approval)}</Text>
-    </Link>
+    </>
+  );
+}
+
+/** An approval that went on to an unknown effect. Whoever approved it hears of it here. */
+function ApprovedAndUnknown({ approvals }: { approvals: Approval[] }) {
+  const me = useMe();
+  const [first] = approvals;
+  if (!first) return null;
+  const settles = me.roles.includes('operator');
+  const verb = toolWords(first.tool)?.verb;
+  return (
+    <div className="pin">
+      <OutcomeGlyph form="unknown" />
+      {approvals.length === 1 ? (
+        <p>
+          <strong>Effect unknown.</strong> Did <Text>{first.agent}</Text>{' '}
+          {verb ?? (
+            <>
+              run <Text>{first.tool}</Text> on
+            </>
+          )}{' '}
+          <Text>{resourceOf(first)}</Text>?{' '}
+          <span className="pin-note">
+            It was approved here. {settles ? 'You can settle it.' : 'An operator must settle it.'}
+          </span>
+        </p>
+      ) : (
+        <p>
+          <strong>{approvals.length} approved changes have an unknown effect.</strong>{' '}
+          <span className="pin-note">
+            {settles ? 'You can settle them.' : 'An operator must settle them.'} They are marked
+            below.
+          </span>
+        </p>
+      )}
+      {approvals.length > 1 ? null : (
+        <Link
+          className="button"
+          to={canOpen('call', me) ? paths.call(first.call_id) : paths.approval(first.id)}
+        >
+          {canOpen('call', me) ? 'Open the call' : 'Open the review'}
+        </Link>
+      )}
+    </div>
   );
 }
 
@@ -152,6 +203,7 @@ function ReviewLists({ waiting, cut, decided, ended, onRetry }: ReviewListsProps
   const { rows, fresh, use, release } = useSteadyRows(waiting);
   const place = useListFocus();
   const reviewer = useMe().roles.includes('reviewer');
+  const mine = waiting.filter((approval) => approval.can_vote).length;
   const queue = useRef<HTMLDivElement>(null);
   const late = isLate(ended, useNow());
   const unread = Boolean(ended.error) && !ended.data;
@@ -179,7 +231,11 @@ function ReviewLists({ waiting, cut, decided, ended, onRetry }: ReviewListsProps
                 <p>
                   {cut
                     ? `At least ${String(waiting.length)} open. Aegis lists the ones that expire first.`
-                    : `${String(waiting.length)} open`}
+                    : `${String(waiting.length)} open${
+                        reviewer && mine < waiting.length
+                          ? `, and you can decide ${String(mine)} of them`
+                          : ''
+                      }`}
                 </p>
                 {fresh.length > 0 ? (
                   <Button tone="primary" onClick={show}>
@@ -233,6 +289,9 @@ function NothingWaits({ cut }: { cut: boolean }) {
 }
 
 function OpenTable({ rows, reviewer }: { rows: SteadyRow[]; reviewer: boolean }) {
+  const id = useId();
+  // The one that ends first is the one to decide now.
+  const next = rows.find(({ approval, ended }) => !ended && approval.can_vote)?.approval.id;
   return (
     <table className="grid feed queue" role="table">
       <caption className="visually-hidden">Open reviews, soonest expiry first</caption>
@@ -242,17 +301,26 @@ function OpenTable({ rows, reviewer }: { rows: SteadyRow[]; reviewer: boolean })
           <Column name="cell-request">Request</Column>
           <Column name="cell-owner">Owner</Column>
           <Column name="cell-expiry">Expires, UTC</Column>
+          <Column name="cell-open">Action</Column>
           <Column name="cell-target cell-outcome">Destination</Column>
         </tr>
       </thead>
       <tbody role="rowgroup">
         {rows.map(({ approval, ended }) => (
-          <tr key={approval.id} role="row" data-kind="call" data-ended={ended ? true : undefined}>
+          <tr
+            key={approval.id}
+            role="row"
+            data-kind="call"
+            data-ended={ended ? true : undefined}
+            data-yours={!reviewer || approval.can_vote}
+          >
             <td role="cell" className="cell-left">
               {ended ? 'No longer open' : <TimeLeft expiresAt={approval.expires_at} />}
             </td>
             <td role="cell" className="cell-request">
-              <RequestLink approval={approval} />
+              <p className="queue-request" id={`${id}${approval.id}`}>
+                <Request approval={approval} />
+              </p>
               {reviewer && !approval.can_vote ? (
                 <p className="queue-note">{cannotVoteText(approval.cannot_vote_reason)}</p>
               ) : null}
@@ -260,22 +328,35 @@ function OpenTable({ rows, reviewer }: { rows: SteadyRow[]; reviewer: boolean })
             <td role="cell" className="cell-owner">
               <span className="narrow-only">owned by </span>
               <Text>{approval.owner}</Text>
+              <Behind>
+                {' '}
+                at <Text>{approval.target_label}</Text>
+              </Behind>
             </td>
             <td role="cell" className="cell-expiry">
+              <span className="narrow-only">until </span>
+              <ClockTime value={approval.expires_at} />
+              <span className="narrow-only"> UTC</span>
+            </td>
+            <td role="cell" className="cell-open">
               <div className="journey">
-                <span>
-                  <span className="narrow-only">until </span>
-                  <ClockTime value={approval.expires_at} />
-                  <span className="narrow-only"> UTC</span>
-                </span>
+                <Link
+                  className="button row-link"
+                  data-tone={approval.id === next ? 'primary' : 'plain'}
+                  to={paths.approval(approval.id)}
+                  focusKey={approval.id}
+                  id={`${id}open${approval.id}`}
+                  aria-labelledby={`${id}open${approval.id} ${id}${approval.id}`}
+                >
+                  {!ended && approval.can_vote ? 'Review' : 'Open'}
+                </Link>
                 {/* How it ended stands in the list below, not here. */}
                 {ended ? null : <span className="way" data-track="held" />}
               </div>
             </td>
             <td role="cell" className="cell-target cell-outcome">
               <div className="journey">
-                <span>
-                  <span className="narrow-only">at </span>
+                <span className="journey-words">
                   <Text>{approval.target_label}</Text>
                 </span>
               </div>
@@ -315,17 +396,23 @@ function ReviewEnd({ approval }: { approval: Approval }) {
 }
 
 /** Without an approval nothing was sent, so there is no outcome to repeat. */
+function outcomeWords(approval: Approval): string {
+  const { track, full } = outcomeLabel(approval.call_state, approval.call_reason);
+  if (track === 'reached' || track === 'unconfirmed') return full;
+  if (track === 'held') return 'Nothing sent yet';
+  // Aegis ended a failed one after the approval, which the review alone does not say.
+  return approval.call_state === 'failed' ? full : 'Nothing sent';
+}
+
 function CallOutcome({ approval }: { approval: Approval }) {
-  const { form, track, full } = outcomeLabel(approval.call_state, approval.call_reason);
+  const { form, track } = outcomeLabel(approval.call_state, approval.call_reason);
   const sent = track === 'reached' || track === 'unconfirmed';
-  // Aegis ended this one after the approval, which the review alone does not say.
-  const lost = track === 'stopped' && approval.call_state === 'failed';
   return (
     <div className="journey" data-track={track} data-form={form}>
       {sent ? <OutcomeGlyph form={form} /> : null}
       <span className="journey-words">
         <span className="journey-end" data-form={form}>
-          {sent || lost ? full : track === 'held' ? 'Nothing sent yet' : 'Nothing sent'}
+          {outcomeWords(approval)}
         </span>
       </span>
     </div>
@@ -366,7 +453,13 @@ function DecidedTable({ approvals }: { approvals: Approval[] }) {
                   <ReviewEnd approval={approval} />
                 </td>
                 <td role="cell" className="cell-request">
-                  <RequestLink approval={approval} />
+                  <Link
+                    className="row-link"
+                    to={paths.approval(approval.id)}
+                    focusKey={approval.id}
+                  >
+                    <Request approval={approval} />
+                  </Link>
                 </td>
                 <td role="cell" className="cell-owner">
                   {approval.reviewer === null ? (
@@ -379,6 +472,7 @@ function DecidedTable({ approvals }: { approvals: Approval[] }) {
                   )}
                 </td>
                 <td role="cell" className="cell-expiry">
+                  <Behind>{outcomeWords(approval)}</Behind>
                   <div className="journey">
                     {approval.voted_at === null ? (
                       <span className="note">Not decided</span>

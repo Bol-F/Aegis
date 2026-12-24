@@ -113,15 +113,17 @@ function AgentDetail({ agent, back, stale, onRecord, reread }: AgentDetailProps)
       back={back}
       heading={<Text>{agent.name}</Text>}
       note={
-        <p>
-          <AgentStatus status={agent.status} /> and owned by <Text>{agent.owner}</Text>
+        <>
+          <p>
+            <AgentStatus status={agent.status} /> and owned by <Text>{agent.owner}</Text>
+          </p>
           {canOpen('events', me) ? (
             <Link className="more" to={`${paths.events()}?agent=${encodeURIComponent(agent.name)}`}>
               See its calls
               <Icon name="more" />
             </Link>
           ) : null}
-        </p>
+        </>
       }
       actions={
         operator ? (
@@ -164,7 +166,10 @@ function AgentDetail({ agent, back, stale, onRecord, reread }: AgentDetailProps)
                 <Fact label="Registered">
                   <DateTime value={agent.created_at} />
                 </Fact>
-                <Fact label="Credential epoch">{agent.epoch}</Fact>
+                <Fact label="Credential epoch">
+                  {agent.epoch}
+                  <span className="fact-note">each rotation adds one</span>
+                </Fact>
                 <Fact label="Agent ID">
                   <Code>{agent.id}</Code>
                 </Fact>
@@ -229,17 +234,20 @@ function AccessTable({ agent }: { agent: Agent }) {
             <tr key={`${entry.integration}/${entry.tool}`} role="row">
               <td role="cell" className="cell-first">
                 {words?.operation ?? <Text>{entry.tool}</Text>}
-                {words ? (
-                  <span className="cell-note">
-                    <Code>{entry.tool}</Code>
-                  </span>
-                ) : null}
+                <span className="cell-note">
+                  {words ? (
+                    <>
+                      <Code>{entry.tool}</Code>{' '}
+                    </>
+                  ) : null}
+                  at <Text>{entry.integration}</Text>
+                </span>
               </td>
               <td role="cell" className="cell-why">
                 <Verdict verdict={entry.verdict} />
               </td>
               <td role="cell" className="cell-gate">
-                <BeforeGate gate={gate}>
+                <BeforeGate gate={gate} behind={null}>
                   <Decision value={entry.verdict.decision} />
                 </BeforeGate>
               </td>
@@ -314,6 +322,7 @@ function CredentialList({ agent }: { agent: Agent }) {
               <span className="credential-state">{credentialStates[state]}</span>
             </p>
             <p className="cell-note">
+              {credential.kind === 'mcp_client' ? 'Client ID' : 'Key ID'}{' '}
               <Code>{credential.hint}</Code>
             </p>
             <p className="cell-note">
@@ -321,7 +330,11 @@ function CredentialList({ agent }: { agent: Agent }) {
                 'The identity provider sets how long it works.'
               ) : (
                 <>
-                  {state === 'expired' ? 'Expired ' : 'Expires '}
+                  {state === 'expired'
+                    ? 'Expired '
+                    : state === 'revoked'
+                      ? 'Would have worked until '
+                      : 'Expires '}
                   <DateTime value={credential.expires_at} />
                   {works(credential, now) ? (
                     <>

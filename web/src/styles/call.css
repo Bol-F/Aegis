@@ -364,11 +364,6 @@
   color: var(--ink-quiet);
 }
 
-/* Nothing is there, so its place is only marked out. */
-.station-mark:empty {
-  border-style: dashed;
-}
-
 .station-mark:has(.glyph) {
   background: none;
 }
@@ -530,11 +525,8 @@
     --mark: 2.25rem;
     --thick: 3px;
     display: grid;
-    grid-template-columns: minmax(0, 2.6fr) minmax(0, 1fr);
-  }
-
-  .passage[data-stations='5'] {
-    grid-template-columns: minmax(0, 3.1fr) minmax(0, 1fr);
+    /* The same for every call, so that the wall stays where it is. */
+    grid-template-columns: minmax(0, 3fr) minmax(0, 1fr);
   }
 
   .passage-side {

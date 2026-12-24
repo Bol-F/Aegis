@@ -41,6 +41,7 @@ export function VoteDialog({
   // While the vote is on its way, a closed record may show this very vote.
   const ended = !sending && latest.state !== 'pending';
   const closed = ended || (expired && !sending);
+  const facts = Object.entries(record.facts);
   const cancel = useRef<HTMLButtonElement>(null);
   const confirm = useRef<HTMLButtonElement>(null);
 
@@ -62,23 +63,26 @@ export function VoteDialog({
         </Notice>
       ) : null}
       <Facts>
+        {/* The same lines in the same order as on the page behind it. */}
+        <Fact label="Change">
+          <strong>
+            <Text>{changeText(record)}</Text>
+          </strong>
+        </Fact>
+        {facts.some(([, value]) => value === resourceOf(record)) ? null : (
+          <Fact label="Resource">
+            <Text>{resourceOf(record)}</Text>
+          </Fact>
+        )}
+        {facts.map(([name, value]) => (
+          <Fact key={name} label={fieldLabel(name)}>
+            <Text>{fieldValue(value)}</Text>
+          </Fact>
+        ))}
         <Fact label="Destination">
           <Text>{record.target_label}</Text>, <Code>{record.integration_id}</Code> revision{' '}
           {record.integration_revision}
         </Fact>
-        <Fact label="Resource">
-          <Text>{resourceOf(record)}</Text>
-        </Fact>
-        <Fact label="Change">
-          <Text>{changeText(record)}</Text>
-        </Fact>
-        {Object.entries(record.facts)
-          .filter(([, value]) => value !== resourceOf(record))
-          .map(([name, value]) => (
-            <Fact key={name} label={fieldLabel(name)}>
-              <Text>{fieldValue(value)}</Text>
-            </Fact>
-          ))}
         <Fact label="Your reason">{voteReasonText(reason)}</Fact>
         {ended ? null : (
           <Fact label="Time left">

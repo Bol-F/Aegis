@@ -166,7 +166,11 @@ export function ReconcileForm({ call, onChanged, reread, onAttempt }: ReconcileF
             setReceipt(event.target.value);
           }}
         />
-        <Button type="submit" tone="primary" ref={opener}>
+        <Button
+          type="submit"
+          tone={effect !== null && receiptOk ? 'primary' : 'plain'}
+          ref={opener}
+        >
           Record the outcome
         </Button>
       </form>

@@ -56,9 +56,9 @@ The files are in `web/src/styles`. `tokens.css` holds every color, type size, we
 - **Motion.** The call slides in within 160 milliseconds, and a change of color takes 120. Nothing moves for someone who asked for less motion.
 - **Themes.** Light and dark have their own values for each role. The system decides which one is shown.
 
-**Rules are gates.** A rule is no call, so its line looks different. A dashed line in ink goes through a gap in the wall if a rule lets calls pass, two bars hold it before the wall if a person must review, and one bar ends it if Aegis denies. It is never green, because nothing happened yet. Agents, integrations and policies use it, and health draws the present state of dispatch with it. If the page does not know a decision, it draws a closed wall. The wall is closed too for an agent without a working credential, for a tool or an integration that is switched off, and for a rule that a stricter one overrules. The table names that stricter rule. On health the wall is open only while the last answer is current, Aegis is ready and dispatch is open.
+**Rules are gates.** A rule is no call, so its line looks different. A thin arrow in ink goes through a gap in the wall if a rule lets calls pass, two bars hold it before the wall if a person must review, and one bar ends it if Aegis denies. It is never green, because nothing happened yet. A line is dashed only where nobody knows what became of a call, and a test checks that on every page. Agents, integrations and policies use it, and health draws the present state of dispatch with it. If the page does not know a decision, it draws a closed wall. The wall is closed too for an agent without a working credential, for a tool or an integration that is switched off, and for a rule that a stricter one overrules. The table names that stricter rule. On health the wall is open only while the last answer is current, Aegis is ready and dispatch is open.
 
-The list has four layouts, and its own width decides, not the width of the window: with the sequence number, without it, two lines for each row, and three lines on a phone. The call has two: the path runs from left to right on a page and from top to bottom in a panel or on a phone.
+The list of calls has four layouts, and its own width decides, not the width of the window: with the sequence number, without it, two lines for each row, and three lines on a phone. In the lists of agents, rules and reviews, the target becomes a narrow strip on a phone, and its name stands under the name of the row. The call has two: the path runs from left to right on a page and from top to bottom in a panel or on a phone.
 
 ## Words and shapes for an outcome
 
@@ -85,21 +85,23 @@ Green means that the target or a receipt confirmed the effect. An approval is no
 3 things need a person
 Most urgent first. Checked at 12:00:04 UTC, and again every 10 seconds.
 
-23 min    Settle whether resolver-bot closed INC-1987               [Record the outcome]
-without   Effect unknown. Do not retry. The request may have …
-an answer You can settle this
-01:38     4 requests wait for a reviewer                            [See the queue]
-2 h left  Replace the token of report-bot                           [Rotate credential]
++-- <?> Did resolver-bot close INC-1987?   23 min --+  +-- 4 requests wait …   1 min 38 s --+
+|  Effect unknown. Do not retry. The request may …  |  |  Close INC-2051  resolver-bot  1:38 |
+|  (agent)--------------------||- - - - - <?>       |  |  …                                  |
+|  You can settle this      [Record the outcome]    |  |  Needs a reviewer.  [See the queue] |
++---------------------------------------------------+  +-------------------------------------+
+Replace the token of report-bot          2 h left                          [Rotate credential]
 
-Checked, and nothing to do
 Dispatch   Open …      Evidence   No mismatch … up to sequence N …
+
+Latest calls                                                                      All events >
 ```
 
 The order is fixed: a ledger mismatch, a server that is not ready, closed dispatch, unknown effects, open reviews, credentials, an outdated verifier report, outdated integrations. An active agent is listed if none of its credentials works, or if the last of its tokens ends in less than four hours. An MCP client has no end and does not count for the second rule. A token lives for 24 hours at most. More than four agents, or more than four integrations, become one line that leads to their list. Of more than four unknown effects the three oldest keep a line each, and a fourth line leads to the others.
 
 A new line appears at once, also above others, because a mismatch must not wait. A click on a line only opens a page.
 
-Each line names one fact, who can act and the place where it is settled. There is no score. **Nothing needs a person** appears only if every source answered. If one failed, or is overdue while its last answer is old, the page says which check is missing and when it last worked. It then counts only the lines that a current answer confirms, and says of the others that they may be settled by now. Until the first agent has called, the page shows the steps to the first governed call and marks the finished ones.
+Each line names one fact, who can act and the place where it is settled. There is no score. What was checked and needs nobody stands below in one line, and it names an integration that is switched off. The latest calls follow as the rows of the events. **Nothing needs a person** appears only if every source answered. If one failed, or is overdue while its last answer is old, the page says which check is missing and when it last worked. It then counts only the lines that a current answer confirms, and says of the others that they may be settled by now. Until the first agent has called, the page shows the steps to the first governed call and marks the finished ones.
 
 ## 2. Events
 
@@ -151,6 +153,9 @@ Keep the recorded verdict separate from any later preview. A `call.permitted` ev
 Reviews                                                              4 open
 Requests that wait for a person. The one that expires first is on top.
 
+01:35  resolver-bot asks to close INC-2051   ticket-team   12:02:15   [Review]---|| ||  Lab ticket service
+04:20  resolver-bot asks to close INC-2048   ticket-team   12:05:00   [Review]---|| ||  Lab ticket service
+
 resolver-bot asks to close INC-2048
 (agent)----------------------------------------------------------|| ||  - - - (target)
 resolver-bot    (Review required)  No action sent  Expires 12:05:00 ||  Lab ticket service
@@ -161,15 +166,15 @@ operation, requester, owner, policy    ( ) Approve this exact change||  If you r
 [Show safe evidence]                   Reason […]    [Continue]     ||    Nothing is sent. …
 ```
 
-The queue has no bulk action and no selection. A row holds its place until ten seconds after someone last moved the pointer over the list, touched it or used the keyboard in it. After that a new request can move the rows, also under a resting pointer. A click on a row only opens the review. New requests wait behind a button, and a review that ended reads **No longer open**. Its row has no line, because the list below says how it ended. That stays so when it was the last open request.
+The queue has no bulk action and no selection. Each row has a button that only opens the review. It says **Review** if this person can decide, and **Open** if not, with the reason below the request. The first one that this person can decide has the main color. Below two minutes the time left is marked. If an approval led to an unknown effect, a line above the queue says so until an operator settles it. A row holds its place until ten seconds after someone last moved the pointer over the list, touched it or used the keyboard in it. After that a new request can move the rows, also under a resting pointer. A click on a row only opens the review. New requests wait behind a button, and a review that ended reads **No longer open**. Its row has no line, because the list below says how it ended. That stays so when it was the last open request.
 
-On a screen of 1024 by 768 pixels or more, everything that a decision needs fits without scrolling. On a phone the decision stays at the bottom, within reach of a thumb, and the reason appears after the choice. While someone decides, the change, the target and the time left stay in view. On a phone held sideways they share one line. Only on a screen that is both lower than 26rem and narrower than 40rem, such as a small phone held sideways or a page at 400% zoom, they scroll away, because they would cover the form. Nothing is preselected. The person chooses a decision, then a reason that fits it, then confirms in a dialog that repeats destination, resource and change. Fetch the review again before showing the dialog. Submit one conditional vote. If the answer is lost, ask for the state before offering anything. On 409, 410 or 412 show what changed. If someone else decides or the time runs out while the dialog is open, say so there and disable it.
+On a screen of 1024 by 768 pixels or more, everything that a decision needs fits without scrolling. On a phone the decision stays at the bottom, within reach of a thumb, and nothing in it moves when someone chooses. While someone decides, the change, the target and the time left stay in view. On a phone held sideways they share one line. Only on a screen that is both lower than 26rem and narrower than 40rem, such as a small phone held sideways or a page at 400% zoom, they scroll away, because they would cover the form. Nothing is preselected, and **Continue** gets the main color only when a decision and a reason are there. The person chooses a decision, then a reason that fits it, then confirms in a dialog that repeats destination, resource and change. Fetch the review again before showing the dialog. Submit one conditional vote. If the answer is lost, ask for the state before offering anything. On 409, 410 or 412 show what changed. If someone else decides or the time runs out while the dialog is open, say so there and disable it.
 
 After an approval show **Approved, waiting for agent** and until when it can be used. After its use show what happened to the call. Never show an approval as completed. The side of the target follows what is known: after the deadline it no longer says what an approval would do, and while the answer to a vote is lost it says **Not known now**. A person who cannot decide reads why. After a decision a reviewer gets a link to the next open review. A link opens the ticket at its source if the installation configures one. Aegis never shows ticket text.
 
 ## 5. Agents, integrations, policies and health
 
-- **Agents.** The list shows for each agent its owner, its credential, its last call how many tools it is allowed, needs a review for or is denied, and the integration behind them. A date from another time of the year has its year. The page of one agent has each tool in words, the decision, and why. **Disable agent** is the only red button there. A credential shows when it ends, with **Ends soon** in the last four hours. After a registration or a rotation the dialog shows the token once, together with an example request that holds a variable in place of the token. Never log or store the token. If the answer to a change was lost, the page reads the agent again and says whether the change is there.
+- **Agents.** The list shows for each agent its owner, its credential, its last call, how many tools it may use, may use after a review or is denied, and the integration behind them. A date from another time of the year has its year. The page of one agent has each tool in words, the decision, and why. **Disable agent** is the only red button there. A credential shows when it ends, with **Ends soon** in the last four hours. After a registration or a rotation the dialog shows the token once, together with an example request that holds a variable in place of the token. Never log or store the token. If the answer to a change was lost, the page reads the agent again and says whether the change is there.
 - **Integrations.** The approved label, the revision, the tools in words and whether they match this release. Show that a secret is set, never the secret, an internal address or a free destination field.
 - **Policies.** The page starts with the rules that decide now, read from the active revision, and lists the revisions below. Rules stand together by agent. From eleven rules on they can be searched. The first eight are shown there, with a link to all of them. A sentence counts them by decision. A comparison counts more than ten changes before it lists them, with new rights first. Publishing needs the current ETag. A revert creates a new revision. The editor has the new look only, because a later milestone may replace its rule form. The comparison looks at decisions only. A changed reason code does not appear in it, and the page says so.
 - **Health.** Dispatch, evidence, timings and the requests that wait for a review are inside, and the unresolved calls stand at the target. If the last answer is old, the page says **When last checked** instead of the present state. Unknown calls link to their list. Keep unreachable, stale and verified apart.

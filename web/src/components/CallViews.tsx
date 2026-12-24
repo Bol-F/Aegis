@@ -161,7 +161,10 @@ function Line({
               {old ? (
                 'This may be old. '
               ) : (
-                <span className="pin-age">Asked {age(now - toMillis(first.created_at))} ago. </span>
+                <span className="pin-age">
+                  {age(now - toMillis(first.dispatched_at ?? first.created_at))} without an
+                  answer.{' '}
+                </span>
               )}
               <span className="nowrap">Do not retry.</span>
             </span>

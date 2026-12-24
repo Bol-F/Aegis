@@ -15,8 +15,14 @@ export function FirstSteps({ setup }: { setup: Setup }) {
   return (
     <Section title="Steps to the first governed call">
       <ol className="first-steps">
-        <Step number={1} title="Connect a target" done={setup.connected} now={next === 0}>
-          The person who runs the server adds it with <Code>aegis admin apply</Code>. See{' '}
+        <Step
+          number={1}
+          title="Connect a target"
+          done={setup.connected}
+          now={next === 0}
+          who="for the person who runs the server"
+        >
+          They add it with <Code>aegis admin apply</Code> on that computer. See{' '}
           <Link to={paths.integrations()}>what is connected</Link>.
         </Step>
         <Step number={2} title="Register an agent" done={setup.registered} now={next === 1}>
@@ -44,6 +50,7 @@ function Step({
   title,
   done,
   now,
+  who,
   children,
 }: {
   number: number;
@@ -51,6 +58,8 @@ function Step({
   /** `null` if nobody can say. */
   done: boolean | null;
   now: boolean;
+  /** Set if it is a step for someone else. */
+  who?: string;
   children: ReactNode;
 }) {
   return (
@@ -61,7 +70,7 @@ function Step({
       <h3>{title}</h3>
       {done === true ? <p className="step-state">Done</p> : null}
       {done === null ? <p className="step-state">Not known while dispatch is closed</p> : null}
-      {now ? <p className="step-state">Next</p> : null}
+      {now ? <p className="step-state">Next{who === undefined ? '' : `, ${who}`}</p> : null}
       <p>{children}</p>
     </li>
   );

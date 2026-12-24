@@ -136,7 +136,7 @@ test('says that the last answer about an unknown effect is old', async ({ page, 
   expected.refusals(503);
   await open(page, 'demo-operator', '/events');
   const line = page.locator('.pin');
-  await expect(line).toContainText('ago. Do not retry.');
+  await expect(line).toContainText('without an answer. Do not retry.');
   await page.route('**/api/v1/calls?*', (route) =>
     route.fulfill({ json: { reason: 'storage_unavailable' }, status: 503 }),
   );

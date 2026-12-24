@@ -5,6 +5,7 @@ import { Fact, Facts } from '../../components/Facts.tsx';
 import type { Gate } from '../../components/Gate.tsx';
 import { Icon } from '../../components/Icon.tsx';
 import { LoadError, Loading, Notice, StaleNotice } from '../../components/Notice.tsx';
+import { OutcomeGlyph } from '../../components/Outcome.tsx';
 import { Page, PageState, Section } from '../../components/Page.tsx';
 import { Code, Text } from '../../components/Text.tsx';
 import { DateTime } from '../../components/Time.tsx';
@@ -92,19 +93,23 @@ function HealthDetail({ health, source }: { health: Health; source: ResourceStat
   return (
     <>
       {health.calls.unknown > 0 ? (
-        <Notice
-          tone="alarm"
-          title={
-            health.calls.unknown === 1
-              ? '1 call has an unknown effect'
-              : `${String(health.calls.unknown)} calls have an unknown effect`
-          }
-        >
+        <div className="pin">
+          <OutcomeGlyph form="unknown" />
           <p>
-            Do not retry. An operator must look up the receipt at the target and record the outcome.{' '}
-            <Link to={paths.calls('unknown')}>List the calls with an unknown effect</Link>
+            <strong>
+              {health.calls.unknown === 1
+                ? '1 call has an unknown effect.'
+                : `${String(health.calls.unknown)} calls have an unknown effect.`}
+            </strong>{' '}
+            <span className="pin-note">
+              Do not retry. An operator must look up the receipt at the target and record the
+              outcome.
+            </span>
           </p>
-        </Notice>
+          <Link className="button" to={paths.calls('unknown')}>
+            {health.calls.unknown === 1 ? 'Show this call' : 'Show these calls'}
+          </Link>
+        </div>
       ) : null}
       {health.outdated_integrations.length > 0 ? (
         <Notice tone="warn" title="Some integrations need attention">
@@ -215,7 +220,7 @@ function HealthDetail({ health, source }: { health: Health; source: ResourceStat
                 label="Effect unknown"
                 form={health.calls.unknown > 0 ? 'unknown' : undefined}
               />
-              <Tally count={health.calls.dispatching} label="Dispatch reserved, no result yet" />
+              <Tally count={health.calls.dispatching} label="No answer yet" />
             </ul>
           </Section>
         </div>
@@ -259,7 +264,7 @@ const faults = new Map([
   ['policy_unavailable', 'No usable policy'],
   ['rejection_not_logged', 'Refusal left no evidence'],
   ['completion_unwritten', 'Result not recorded'],
-  ['outcome_unknown', 'Call ended with an unknown effect'],
+  ['outcome_unknown', 'Unknown effects, settled or not'],
   ['dispatch_refused', 'Dispatch closed or too late, not sent'],
   ['sweep_failed', 'Cleanup of old calls failed'],
   ['token_unverifiable', 'Provider token could not be checked'],

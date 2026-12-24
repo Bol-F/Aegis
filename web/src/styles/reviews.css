@@ -7,7 +7,7 @@
   font-weight: var(--weight-title);
 }
 
-/* The last minute. Amber belongs to unknown effects, so this turns around. */
+/* The last two minutes. Amber belongs to unknown effects, so this turns around. */
 .time-left[data-urgent] > .time {
   padding-inline: 0.3em;
   border-radius: var(--radius-small);
@@ -282,17 +282,17 @@
     clip-path: inset(50%);
   }
 
-  /* The reasons depend on the decision, so they come with it. */
-  .vote-form:not(:has(.vote-choices :checked)) > .field {
-    display: none;
+  /* The next step says it again. All else keeps its place when a person chooses. */
+  .vote-panel[data-offer='true'] :is(.vote-hint, .field-hint) {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
   }
 
   .review-request :is(a, button, summary) {
-    scroll-margin-block-end: 18rem;
-  }
-
-  .review:has(.vote-choices :checked) .review-request :is(a, button, summary) {
-    scroll-margin-block-end: 27rem;
+    scroll-margin-block-end: 25rem;
   }
 }
 
@@ -425,15 +425,40 @@ main > .queue-view {
   inline-size: 17rem;
 }
 
+.decided .cell-expiry .note {
+  flex: none;
+}
+
 .feed.queue .cell-owner {
   inline-size: 11rem;
   color: var(--ink-soft);
 }
 
 .feed.queue .cell-expiry {
+  inline-size: 7.5rem;
+  color: var(--ink-quiet);
+}
+
+.feed.decided .cell-expiry {
   inline-size: 15rem;
   padding-inline-end: 0;
-  color: var(--ink-quiet);
+}
+
+.feed.queue .cell-open {
+  inline-size: 12rem;
+  padding-inline-end: 0;
+}
+
+.cell-open .button {
+  min-inline-size: 5.5rem;
+}
+
+.open-queue tbody [data-yours='false'] {
+  color: var(--ink-soft);
+}
+
+.queue-request {
+  font-weight: var(--weight-strong);
 }
 
 .feed.queue .cell-outcome {
@@ -489,7 +514,15 @@ main > .queue-view {
   }
 
   .feed.queue .cell-expiry {
-    inline-size: 9.5rem;
+    inline-size: 6rem;
+  }
+
+  .feed.decided .cell-expiry {
+    inline-size: 10.5rem;
+  }
+
+  .feed.queue .cell-open {
+    inline-size: 9.75rem;
   }
 }
 
@@ -509,7 +542,7 @@ main > .queue-view {
     grid-template-areas: 'decision outcome';
   }
 
-  .queue thead :is(.cell-left, .cell-owner, .cell-expiry) {
+  .queue thead :is(.cell-left, .cell-owner, .cell-expiry, .cell-open) {
     position: absolute;
     inline-size: 1px;
     block-size: 1px;
@@ -524,7 +557,7 @@ main > .queue-view {
     grid-template-areas:
       'request left outcome'
       'owner owner outcome'
-      'expiry expiry outcome';
+      'expiry open outcome';
   }
 
   .feed.decided tbody tr {
@@ -537,7 +570,9 @@ main > .queue-view {
       'expiry outcome';
   }
 
-  .feed.queue tbody :is(.cell-request, .cell-left, .cell-owner, .cell-expiry, .cell-outcome) {
+  .feed.queue
+    tbody
+    :is(.cell-request, .cell-left, .cell-owner, .cell-expiry, .cell-open, .cell-outcome) {
     inline-size: auto;
     block-size: auto;
   }
@@ -579,8 +614,14 @@ main > .queue-view {
 
   .feed.queue tbody .cell-expiry {
     grid-area: expiry;
+    align-self: center;
     padding: 0.25rem 0 0.625rem var(--gutter);
     font-size: var(--size-dense);
+  }
+
+  .feed.queue tbody .cell-open {
+    grid-area: open;
+    padding: 0.5rem 0 0.75rem;
   }
 
   .feed.queue tbody .cell-outcome {
@@ -600,8 +641,13 @@ main > .queue-view {
     grid-row: 4;
   }
 
-  .open-queue .queue .cell-outcome .journey {
-    align-self: end;
+  .open-queue .queue :is(.cell-open, .cell-outcome) .journey {
+    align-self: center;
+    align-items: center;
+  }
+
+  .open-queue .queue .cell-open .way {
+    margin-block-start: 0;
   }
 
   .queue-view .section > :is(.section-head, p, div),
@@ -620,6 +666,17 @@ main > .queue-view {
   }
 }
 
+/* The other side is a strip here too. */
+@container list (width < 42rem) {
+  .queue-view > .sides {
+    --outside-width: 2.75rem;
+  }
+
+  .feed.queue th.cell-outcome {
+    padding-inline: 0;
+  }
+}
+
 /* Beside the time a small phone has no room for the request. */
 @container list (width < 24rem) {
   .open-queue .feed.queue tbody tr {
@@ -629,7 +686,15 @@ main > .queue-view {
       'request outcome'
       'left outcome'
       'owner outcome'
-      'expiry outcome';
+      'open outcome';
+  }
+
+  .open-queue .feed.queue tbody .cell-expiry {
+    display: none;
+  }
+
+  .open-queue .feed.queue tbody .cell-open {
+    padding-inline-start: var(--gutter);
   }
 
   .open-queue .feed.queue tbody .cell-left {
@@ -647,7 +712,7 @@ main > .queue-view {
 }
 
 .review-end {
-  display: inline-flex;
+  display: flex;
   align-items: flex-start;
   gap: 0.5rem;
 }

@@ -232,7 +232,7 @@ test('puts the form to settle a call on the first screen', async ({ page }) => {
 
 test('lists the calls that are in one state now', async ({ page }) => {
   await open(page, 'demo-operator', '/health');
-  await page.getByRole('link', { name: 'List the calls with an unknown effect' }).click();
+  await page.getByRole('link', { name: 'Show this call' }).click();
   await expect(page).toHaveURL('/calls?state=unknown');
   const rows = page.locator('.calls tbody tr');
   await expect(rows).toHaveCount(1);
