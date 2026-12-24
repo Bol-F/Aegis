@@ -5,9 +5,9 @@ import type { IconName } from './icons.ts';
 interface ButtonProps extends ComponentProps<'button'> {
   /**
    * `primary` for the main action, `strong` for one that restricts or refuses,
-   * `danger` for one that stops something.
+   * `danger` for one that stops something, and `risk` for what leads there.
    */
-  tone?: 'primary' | 'plain' | 'strong' | 'danger' | 'quiet';
+  tone?: 'primary' | 'plain' | 'strong' | 'danger' | 'risk' | 'quiet';
   busy?: boolean;
   icon?: IconName;
   /** Shows only the icon, always or on a small screen. The text still names it. */

@@ -12,7 +12,7 @@ import { Icon } from '../../components/Icon.tsx';
 import { AskedTo } from '../../components/Journey.tsx';
 import { ActionError, LoadError, Loading, Notice, StaleNotice } from '../../components/Notice.tsx';
 import { Outcome } from '../../components/Outcome.tsx';
-import { Heading, Page, Section } from '../../components/Page.tsx';
+import { Heading, Page, PageState, Section } from '../../components/Page.tsx';
 import { Code, Text } from '../../components/Text.tsx';
 import { ClockTime, DateTime } from '../../components/Time.tsx';
 import { visible } from '../../components/visible.ts';
@@ -86,9 +86,13 @@ export function ApprovalScreen({ id }: { id: string }) {
         }
       >
         {approval.error ? (
-          <LoadError error={approval.error} onRetry={() => void approval.refresh()} />
+          <PageState>
+            <LoadError error={approval.error} onRetry={() => void approval.refresh()} />
+          </PageState>
         ) : (
-          <Loading what="this review" />
+          <PageState>
+            <Loading what="this review" />
+          </PageState>
         )}
       </Page>
     );
@@ -115,7 +119,7 @@ export function ApprovalScreen({ id }: { id: string }) {
       }
     >
       <StaleNotice of={approval} />
-      <div className="review">
+      <div className="two-sides review">
         <Crossing track={outcome.track} form={outcome.form}>
           <p>
             <Text>{data.agent}</Text>{' '}

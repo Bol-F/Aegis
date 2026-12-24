@@ -87,7 +87,8 @@
 }
 
 .rail nav a,
-.menu-button {
+.menu-button,
+.go-to {
   position: relative;
   justify-items: center;
   gap: 0.1875rem;
@@ -109,18 +110,32 @@
   grid-template-columns: minmax(0, 1fr);
 }
 
-.rail :is(nav a, .menu-button) .icon {
+.rail :is(nav a, .menu-button, .go-to) .icon {
   font-size: var(--icon-rail);
 }
 
-.rail :is(nav a, .menu-button):hover {
+.rail :is(nav a, .menu-button, .go-to):hover {
   background: var(--nav-hover);
   color: var(--on-nav);
 }
 
-.rail :is(nav a, .menu-button)[aria-current='page'] {
+.rail :is(nav a, .menu-button, .go-to)[aria-current='page'] {
   background: var(--nav-current);
   color: var(--on-nav-current);
+}
+
+.go-to {
+  display: grid;
+  margin-block-end: 0.625rem;
+  color: var(--on-nav);
+  box-shadow: inset 0 0 0 1px var(--nav-line);
+}
+
+.go-to kbd {
+  color: var(--on-nav-soft);
+  font-family: inherit;
+  font-size: var(--size-tiny);
+  font-weight: var(--weight-body);
 }
 
 /* How many calls or reviews need a person. It reads as part of the link. */
@@ -274,9 +289,13 @@ main {
 }
 
 main > .workbench,
-:is(main, .list-view, .call-view) > .page-head,
-main > dialog {
+:is(main, .list-view, .call-view) > :is(.page-head, .page-state),
+main > .focus-region > .page-state {
   margin-inline: 0;
+}
+
+:is(main, .list-view, .call-view) > dialog {
+  margin-inline: auto;
 }
 
 /* A table asks for the whole width, and would add the gutters to it. */
@@ -526,14 +545,27 @@ main > .focus-region > table {
   }
 
   .rail nav a,
-  .menu-button {
+  .menu-button,
+  .go-to {
     display: grid;
     margin-inline: 0.125rem;
     font-size: var(--size-small);
   }
 
-  .menu-button {
+  .go-to {
     order: 1;
+    margin-block-end: 0;
+    box-shadow: none;
+    color: var(--on-nav-soft);
+  }
+
+  /* A phone has no such keys. */
+  .go-to kbd {
+    display: none;
+  }
+
+  .menu-button {
+    order: 2;
   }
 
   .rail[data-open='false'] :is([data-tab='false'], .account) {
@@ -559,7 +591,7 @@ main > .focus-region > table {
     box-shadow: 0 0 0 100vmax var(--scrim);
   }
 
-  .rail[data-open='true'] :is(nav a, .menu-button) {
+  .rail[data-open='true'] :is(nav a, .menu-button, .go-to) {
     display: flex;
     align-items: center;
     gap: var(--space-3);
@@ -568,12 +600,15 @@ main > .focus-region > table {
     font-size: var(--size-section);
   }
 
-  .rail[data-open='true'] .menu-button {
+  .rail[data-open='true'] :is(.menu-button, .go-to) {
     order: 0;
+  }
+
+  .rail[data-open='true'] .menu-button {
     justify-self: end;
   }
 
-  .rail[data-open='true'] nav a {
+  .rail[data-open='true'] :is(nav a, .go-to) {
     color: var(--on-nav);
   }
 

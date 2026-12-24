@@ -3,17 +3,20 @@ import type { Agent } from '../../api/types.ts';
 import { CHECK_MS } from '../../check.ts';
 import { Button } from '../../components/Button.tsx';
 import { useListFocus } from '../../components/focus.ts';
+import { BeforeGate, BehindGate, gateOf, widestGate } from '../../components/Gate.tsx';
+import { Icon } from '../../components/Icon.tsx';
 import { LoadError, Loading, Notice, StaleNotice } from '../../components/Notice.tsx';
-import { Page } from '../../components/Page.tsx';
+import { Page, PageState } from '../../components/Page.tsx';
 import { Text } from '../../components/Text.tsx';
-import { DateTime } from '../../components/Time.tsx';
+import { RowTime } from '../../components/Time.tsx';
 import { useServerNow } from '../../connection.ts';
 import { endsSoon, works } from '../../credentials.ts';
 import { useResource } from '../../resource.ts';
 import { Link } from '../../router.tsx';
 import { canOpen, paths, seesAllAgents } from '../../routes.ts';
 import { useApi, useMe } from '../../session.tsx';
-import { age, toMillis } from '../../time.ts';
+import { age, toMillis, utcDay } from '../../time.ts';
+import { AgentStatus } from './AgentStatus.tsx';
 import { RegisterAgent } from './RegisterAgent.tsx';
 
 export function AgentsScreen() {
@@ -34,7 +37,7 @@ export function AgentsScreen() {
     <Page
       documentTitle="Agents"
       heading="Agents"
-      lead={
+      note={
         <p>
           {everyone
             ? 'Every identity that may ask Aegis for something, and who answers for it.'
@@ -46,6 +49,7 @@ export function AgentsScreen() {
           <Button
             ref={opener}
             tone="primary"
+            icon="add"
             onClick={() => {
               setRegistering(true);
             }}
@@ -59,27 +63,37 @@ export function AgentsScreen() {
       {agents.data ? (
         <div className="focus-region" {...place}>
           {agents.data.length === 0 ? (
-            <Notice title={everyone ? 'No agent is registered' : 'You do not own an agent'}>
-              <p>
-                {operator
-                  ? 'Register one to give it a credential. It can do nothing until a policy allows it.'
-                  : 'An operator can register one and name you as its owner.'}
-              </p>
-              {canOpen('overview', me) ? (
+            <PageState>
+              <Notice title={everyone ? 'No agent is registered' : 'You do not own an agent'}>
                 <p>
-                  The overview has the{' '}
-                  <Link to={paths.overview()}>steps to the first governed call</Link>.
+                  {operator
+                    ? 'Register one to give it a credential. It can do nothing until a policy allows it.'
+                    : 'An operator can register one and name you as its owner.'}
                 </p>
-              ) : null}
-            </Notice>
+                {canOpen('overview', me) ? (
+                  <p>
+                    The overview has the{' '}
+                    <Link to={paths.overview()}>steps to the first governed call</Link>.
+                  </p>
+                ) : null}
+              </Notice>
+            </PageState>
           ) : (
-            <AgentTable agents={agents.data} />
+            <div className="gate-view">
+              <div className="sides">
+                <AgentTable agents={agents.data} />
+              </div>
+            </div>
           )}
         </div>
       ) : agents.error ? (
-        <LoadError error={agents.error} onRetry={() => void agents.refresh()} />
+        <PageState>
+          <LoadError error={agents.error} onRetry={() => void agents.refresh()} />
+        </PageState>
       ) : (
-        <Loading what="agents" />
+        <PageState>
+          <Loading what="agents" />
+        </PageState>
       )}
       {registering ? (
         <RegisterAgent
@@ -95,59 +109,109 @@ export function AgentsScreen() {
 }
 
 function AgentTable({ agents }: { agents: Agent[] }) {
+  const today = utcDay(useServerNow());
   return (
-    <table className="grid agents" role="table">
+    <table className="grid feed gates agents" role="table">
       <caption className="visually-hidden">Agents</caption>
       <thead role="rowgroup">
         <tr role="row">
-          <th role="columnheader" scope="col">
+          <th role="columnheader" scope="col" className="cell-first">
             Agent
           </th>
-          <th role="columnheader" scope="col">
-            Status
+          <th role="columnheader" scope="col" className="cell-status">
+            Status and credential
           </th>
-          <th role="columnheader" scope="col">
-            Owner
+          <th role="columnheader" scope="col" className="cell-last">
+            Last call, UTC
           </th>
-          <th role="columnheader" scope="col">
-            Credential
+          <th role="columnheader" scope="col" className="cell-gate">
+            Tools by decision
           </th>
-          <th role="columnheader" scope="col">
-            Last call
+          <th role="columnheader" scope="col" className="cell-outcome">
+            Can reach
           </th>
         </tr>
       </thead>
       <tbody role="rowgroup">
         {agents.map((agent) => (
-          <tr key={agent.id} role="row">
-            <td role="cell" className="cell-name">
-              <Link className="row-link" to={paths.agent(agent.id)} focusKey={agent.id}>
-                <Text>{agent.name}</Text>
-              </Link>
-            </td>
-            <td role="cell" className="cell-status">
-              {agent.status === 'active' ? 'Active' : <strong>Disabled</strong>}
-            </td>
-            <td role="cell" className="cell-owner">
-              <Text>{agent.owner}</Text>
-            </td>
-            <td role="cell" className="cell-credential">
-              <CredentialSummary agent={agent} />
-            </td>
-            <td role="cell" className="cell-last">
-              {agent.last_call_at === null ? (
-                <span className="muted">Never called</span>
-              ) : (
-                <>
-                  <span className="narrow-only">Last call </span>
-                  <DateTime value={agent.last_call_at} />
-                </>
-              )}
-            </td>
-          </tr>
+          <AgentRow key={agent.id} agent={agent} today={today} />
         ))}
       </tbody>
     </table>
+  );
+}
+
+function AgentRow({ agent, today }: { agent: Agent; today: string }) {
+  const gate = widestGate(agent.access.map((entry) => gateOf(entry.verdict.decision)));
+  const reached = agent.access.filter((entry) => gateOf(entry.verdict.decision) !== 'stopped');
+  const targets = [...new Set(reached.map((entry) => entry.integration))];
+  return (
+    <tr role="row" data-kind="call" data-off={agent.status !== 'active'}>
+      <td role="cell" className="cell-first">
+        <Link className="row-link" to={paths.agent(agent.id)} focusKey={agent.id}>
+          <Text>{agent.name}</Text>
+        </Link>
+        <span className="cell-note">
+          owned by <Text>{agent.owner}</Text>
+        </span>
+      </td>
+      <td role="cell" className="cell-status">
+        <AgentStatus status={agent.status} />
+        <span className="cell-note">
+          <CredentialSummary agent={agent} />
+        </span>
+      </td>
+      <td role="cell" className="cell-last">
+        {agent.last_call_at === null ? (
+          'Never called'
+        ) : (
+          <>
+            <span className="narrow-only">Last call </span>
+            <RowTime value={agent.last_call_at} today={today} />
+          </>
+        )}
+      </td>
+      <td role="cell" className="cell-gate">
+        <BeforeGate gate={gate}>
+          <AccessCounts agent={agent} />
+        </BeforeGate>
+      </td>
+      <td role="cell" className="cell-outcome">
+        <BehindGate gate={gate}>
+          {targets.length === 0
+            ? 'Nothing'
+            : targets.map((target) => (
+                <span key={target} className="listed">
+                  <Text>{target}</Text>
+                </span>
+              ))}
+        </BehindGate>
+      </td>
+    </tr>
+  );
+}
+
+const rulings = [
+  { decision: 'allow', icon: 'allow', one: 'allowed', more: 'allowed' },
+  { decision: 'require_approval', icon: 'review', one: 'needs review', more: 'need review' },
+  { decision: 'deny', icon: 'deny', one: 'denied', more: 'denied' },
+] as const;
+
+/** How many tools the active policy allows, sends to a person or denies. */
+function AccessCounts({ agent }: { agent: Agent }) {
+  if (agent.access.length === 0) return <span className="note">No tool is offered yet</span>;
+  return (
+    <ul className="access-counts">
+      {rulings.map(({ decision, icon, one, more }) => {
+        const count = agent.access.filter((entry) => entry.verdict.decision === decision).length;
+        return count === 0 ? null : (
+          <li key={decision} data-form={decision}>
+            <Icon name={icon} />
+            {count} {count === 1 ? one : more}
+          </li>
+        );
+      })}
+    </ul>
   );
 }
 
@@ -157,11 +221,7 @@ function CredentialSummary({ agent }: { agent: Agent }) {
   const token = active.find((credential) => credential.kind === 'rest_token');
   const mcp = active.some((credential) => credential.kind === 'mcp_client');
   if (!token && !mcp) {
-    return agent.status === 'active' ? (
-      <strong>None that works</strong>
-    ) : (
-      <span className="muted">None that works</span>
-    );
+    return agent.status === 'active' ? <strong>None that works</strong> : <>None that works</>;
   }
   const parts = [
     token
@@ -176,7 +236,11 @@ function CredentialSummary({ agent }: { agent: Agent }) {
   return (
     <>
       {parts.join(' and ')}
-      {soon ? <span className="badge">Ends soon</span> : null}
+      {soon ? (
+        <span className="badge" data-tone="warn">
+          Ends soon
+        </span>
+      ) : null}
     </>
   );
 }

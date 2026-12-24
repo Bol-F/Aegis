@@ -5,8 +5,11 @@ import { useAnnounceChange } from '../../components/Announcer.tsx';
 import { Button } from '../../components/Button.tsx';
 import { Decision } from '../../components/Decision.tsx';
 import { Fact, Facts } from '../../components/Facts.tsx';
+import { BeforeGate, BehindGate, gateOf } from '../../components/Gate.tsx';
+import { Icon } from '../../components/Icon.tsx';
+import type { IconName } from '../../components/icons.ts';
 import { LoadError, Loading, Notice, StaleNotice } from '../../components/Notice.tsx';
-import { Page, Section } from '../../components/Page.tsx';
+import { Page, PageState, Section } from '../../components/Page.tsx';
 import { Code, Text } from '../../components/Text.tsx';
 import { DateTime } from '../../components/Time.tsx';
 import { useServerNow } from '../../connection.ts';
@@ -17,6 +20,7 @@ import { BackLink, Link } from '../../router.tsx';
 import { canOpen, paths } from '../../routes.ts';
 import { useApi, useMe } from '../../session.tsx';
 import { age, toMillis } from '../../time.ts';
+import { AgentStatus } from './AgentStatus.tsx';
 import { ChangeOwner, ChangeStatus, RotateCredential, type ActionProps } from './AgentActions.tsx';
 import { RequestExample } from './RequestExample.tsx';
 import { TokenDialog } from './TokenDialog.tsx';
@@ -36,9 +40,13 @@ export function AgentScreen({ id }: { id: string }) {
     return (
       <Page documentTitle="Agent" back={back} heading="Agent">
         {agent.error ? (
-          <LoadError error={agent.error} onRetry={() => void agent.refresh()} />
+          <PageState>
+            <LoadError error={agent.error} onRetry={() => void agent.refresh()} />
+          </PageState>
         ) : (
-          <Loading what="this agent" />
+          <PageState>
+            <Loading what="this agent" />
+          </PageState>
         )}
       </Page>
     );
@@ -79,9 +87,16 @@ function AgentDetail({ agent, back, stale, onRecord, reread }: AgentDetailProps)
     },
   };
 
-  function action(name: Exclude<OpenAction, null>, label: string) {
+  function action(
+    name: Exclude<OpenAction, null>,
+    label: string,
+    icon: IconName,
+    tone: 'plain' | 'risk' = 'plain',
+  ) {
     return (
       <Button
+        tone={tone}
+        icon={icon}
         onClick={(event) => {
           opener.current = event.currentTarget;
           setOpen(name);
@@ -97,13 +112,13 @@ function AgentDetail({ agent, back, stale, onRecord, reread }: AgentDetailProps)
       documentTitle="Agent"
       back={back}
       heading={<Text>{agent.name}</Text>}
-      lead={
+      note={
         <p>
-          <strong>{agent.status === 'active' ? 'Active' : 'Disabled'}</strong>, owned by{' '}
-          <Text>{agent.owner}</Text>.{' '}
+          <AgentStatus status={agent.status} /> and owned by <Text>{agent.owner}</Text>
           {canOpen('events', me) ? (
-            <Link to={`${paths.events()}?agent=${encodeURIComponent(agent.name)}`}>
+            <Link className="more" to={`${paths.events()}?agent=${encodeURIComponent(agent.name)}`}>
               See its calls
+              <Icon name="more" />
             </Link>
           ) : null}
         </p>
@@ -111,9 +126,11 @@ function AgentDetail({ agent, back, stale, onRecord, reread }: AgentDetailProps)
       actions={
         operator ? (
           <>
-            {action('rotate', 'Rotate credential')}
-            {action('owner', 'Change owner')}
-            {action('status', agent.status === 'active' ? 'Disable agent' : 'Enable agent')}
+            {action('owner', 'Change owner', 'owner')}
+            {action('rotate', 'Rotate credential', 'credential')}
+            {agent.status === 'active'
+              ? action('status', 'Disable agent', 'deny', 'risk')
+              : action('status', 'Enable agent', 'enable')}
           </>
         ) : null
       }
@@ -124,36 +141,37 @@ function AgentDetail({ agent, back, stale, onRecord, reread }: AgentDetailProps)
           <p>Aegis denies everything it asks for, whatever the policy says.</p>
         </Notice>
       ) : null}
-      <div className="agent-columns">
-        <div>
+      <div className="gate-view">
+        <div className="sides gate-page">
           <Section title="What the active policy decides">
             <AccessTable agent={agent} />
           </Section>
-          <Section title="Credentials">
-            <CredentialTable agent={agent} />
-          </Section>
-          <details className="disclosure">
-            <summary>How the agent sends a request</summary>
-            <RequestExample />
-          </details>
+          <div className="gate-more">
+            <details className="disclosure">
+              <summary>How the agent sends a request</summary>
+              <RequestExample />
+            </details>
+          </div>
+          <div className="gate-facts">
+            <Section title="Credentials">
+              <CredentialList agent={agent} />
+            </Section>
+            <Section title="Identity">
+              <Facts>
+                <Fact label="Last call">
+                  {agent.last_call_at === null ? 'Never' : <DateTime value={agent.last_call_at} />}
+                </Fact>
+                <Fact label="Registered">
+                  <DateTime value={agent.created_at} />
+                </Fact>
+                <Fact label="Credential epoch">{agent.epoch}</Fact>
+                <Fact label="Agent ID">
+                  <Code>{agent.id}</Code>
+                </Fact>
+              </Facts>
+            </Section>
+          </div>
         </div>
-        <Section title="Identity">
-          <Facts>
-            <Fact label="Owner">
-              <Text>{agent.owner}</Text>
-            </Fact>
-            <Fact label="Registered">
-              <DateTime value={agent.created_at} />
-            </Fact>
-            <Fact label="Last call">
-              {agent.last_call_at === null ? 'Never' : <DateTime value={agent.last_call_at} />}
-            </Fact>
-            <Fact label="Credential epoch">{agent.epoch}</Fact>
-            <Fact label="Agent ID">
-              <Code>{agent.id}</Code>
-            </Fact>
-          </Facts>
-        </Section>
       </div>
       {open === 'rotate' ? (
         <RotateCredential
@@ -185,46 +203,54 @@ function AccessTable({ agent }: { agent: Agent }) {
     return <p className="muted">No integration offers a tool yet.</p>;
   }
   return (
-    <table className="grid access" role="table">
+    <table className="grid feed gates access" role="table">
       <caption className="visually-hidden">Decision for each registered tool</caption>
       <thead role="rowgroup">
         <tr role="row">
-          <th role="columnheader" scope="col">
+          <th role="columnheader" scope="col" className="cell-first">
             Tool
           </th>
-          <th role="columnheader" scope="col">
-            Integration
+          <th role="columnheader" scope="col" className="cell-why">
+            Why
           </th>
-          <th role="columnheader" scope="col">
+          <th role="columnheader" scope="col" className="cell-gate">
             Decision
           </th>
-          <th role="columnheader" scope="col">
-            Why
+          <th role="columnheader" scope="col" className="cell-outcome">
+            Integration
           </th>
         </tr>
       </thead>
       <tbody role="rowgroup">
-        {agent.access.map((entry) => (
-          <tr key={`${entry.integration}/${entry.tool}`} role="row">
-            <td role="cell" className="cell-name">
-              {toolWords(entry.tool)?.operation ?? <Text>{entry.tool}</Text>}
-              {toolWords(entry.tool) ? (
-                <span className="cell-note">
-                  <Code>{entry.tool}</Code>
-                </span>
-              ) : null}
-            </td>
-            <td role="cell" className="cell-target">
-              <Text>{entry.integration}</Text>
-            </td>
-            <td role="cell" className="cell-status">
-              <Decision value={entry.verdict.decision} />
-            </td>
-            <td role="cell" className="cell-owner">
-              <Verdict verdict={entry.verdict} />
-            </td>
-          </tr>
-        ))}
+        {agent.access.map((entry) => {
+          const gate = gateOf(entry.verdict.decision);
+          const words = toolWords(entry.tool);
+          return (
+            <tr key={`${entry.integration}/${entry.tool}`} role="row">
+              <td role="cell" className="cell-first">
+                {words?.operation ?? <Text>{entry.tool}</Text>}
+                {words ? (
+                  <span className="cell-note">
+                    <Code>{entry.tool}</Code>
+                  </span>
+                ) : null}
+              </td>
+              <td role="cell" className="cell-why">
+                <Verdict verdict={entry.verdict} />
+              </td>
+              <td role="cell" className="cell-gate">
+                <BeforeGate gate={gate}>
+                  <Decision value={entry.verdict.decision} />
+                </BeforeGate>
+              </td>
+              <td role="cell" className="cell-outcome">
+                <BehindGate gate={gate}>
+                  <Text>{entry.integration}</Text>
+                </BehindGate>
+              </td>
+            </tr>
+          );
+        })}
       </tbody>
     </table>
   );
@@ -271,63 +297,48 @@ function stateNow(credential: Agent['credentials'][number], now: number) {
   return credential.state === 'active' && !works(credential, now) ? 'expired' : credential.state;
 }
 
-function CredentialTable({ agent }: { agent: Agent }) {
+function CredentialList({ agent }: { agent: Agent }) {
   const now = useServerNow();
   if (agent.credentials.length === 0) {
     return <p className="muted">This agent has no credential, so it cannot sign in.</p>;
   }
   return (
-    <table className="grid credentials" role="table">
-      <caption className="visually-hidden">Credentials</caption>
-      <thead role="rowgroup">
-        <tr role="row">
-          <th role="columnheader" scope="col">
-            Kind
-          </th>
-          <th role="columnheader" scope="col">
-            Public ID
-          </th>
-          <th role="columnheader" scope="col">
-            State
-          </th>
-          <th role="columnheader" scope="col">
-            Expires
-          </th>
-        </tr>
-      </thead>
-      <tbody role="rowgroup">
-        {agent.credentials.map((credential) => (
-          <tr key={credential.id} role="row">
-            <td role="cell" className="cell-name">
-              {credentialKinds[credential.kind]}
-            </td>
-            <td role="cell" className="cell-target">
+    <ul className="credentials">
+      {agent.credentials.map((credential) => {
+        const state = stateNow(credential, now);
+        return (
+          <li key={credential.id} data-state={state}>
+            <Icon name={credential.kind === 'mcp_client' ? 'mcp' : 'credential'} />
+            <p>
+              <strong>{credentialKinds[credential.kind]}</strong>
+              <span className="credential-state">{credentialStates[state]}</span>
+            </p>
+            <p className="cell-note">
               <Code>{credential.hint}</Code>
-            </td>
-            <td role="cell" className="cell-status">
-              {credentialStates[stateNow(credential, now)]}
-            </td>
-            <td role="cell" className="cell-owner">
+            </p>
+            <p className="cell-note">
               {credential.expires_at === null ? (
-                'Set by the identity provider'
+                'The identity provider sets how long it works.'
               ) : (
                 <>
-                  <span className="narrow-only">Expires </span>
+                  {state === 'expired' ? 'Expired ' : 'Expires '}
                   <DateTime value={credential.expires_at} />
                   {works(credential, now) ? (
-                    <span className="cell-note">
-                      {age(toMillis(credential.expires_at) - now)} left
+                    <>
+                      , {age(toMillis(credential.expires_at) - now)} left
                       {endsSoon(credential.expires_at, now) ? (
-                        <span className="badge">Ends soon</span>
+                        <span className="badge" data-tone="warn">
+                          Ends soon
+                        </span>
                       ) : null}
-                    </span>
+                    </>
                   ) : null}
                 </>
               )}
-            </td>
-          </tr>
-        ))}
-      </tbody>
-    </table>
+            </p>
+          </li>
+        );
+      })}
+    </ul>
   );
 }

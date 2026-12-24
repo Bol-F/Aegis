@@ -1,0 +1,456 @@
+/*
+ * Pages with two sides that are no list of calls: a page about one thing, and
+ * tables of rules. A rule is drawn as what it does with the wall. It opens it, has
+ * a person open it, or keeps it shut.
+ */
+.two-sides {
+  --beyond: 20.5rem;
+  flex: 1;
+  display: grid;
+  grid-template-rows: auto 1fr;
+  align-items: start;
+  gap: var(--space-5) var(--gutter);
+  padding: var(--space-4) var(--gutter) var(--page-end);
+  margin-block-end: calc(-1 * var(--page-end));
+  background: linear-gradient(
+    to right,
+    var(--inside) calc(100% - var(--beyond) - 2 * var(--gutter) - var(--wall-width)),
+    var(--wall) 0 calc(100% - var(--beyond) - 2 * var(--gutter)),
+    var(--outside) 0
+  );
+}
+
+main > .two-sides {
+  margin-inline: 0;
+}
+
+/* Its wall is the one of the page, and reaches from the title to the end. */
+.two-sides > .crossing {
+  --reach: calc(var(--beyond) + var(--gutter) - var(--mark));
+  grid-column: 1 / -1;
+}
+
+.two-sides > .crossing .crossing-wall {
+  --middle: calc(50% + var(--space-4) / 2);
+  min-block-size: 3rem;
+  margin-block: calc(-1 * var(--space-4)) 0;
+}
+
+.beyond {
+  grid-row: 2;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.beyond h2 {
+  font-size: var(--size-large);
+  letter-spacing: -0.012em;
+  line-height: 1.25;
+}
+
+.beyond > p {
+  color: var(--ink-soft);
+}
+
+@media (width < 82rem) {
+  .two-sides {
+    --beyond: 17rem;
+  }
+}
+
+/* The wall lies across the page, with the target below it. */
+@media (width < 70rem) {
+  .two-sides {
+    grid-template-rows: none;
+    align-content: start;
+    background: var(--inside);
+    padding-block-end: 0;
+  }
+
+  .two-sides > .crossing {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-1) var(--space-4);
+  }
+
+  .two-sides > .crossing > :not(p),
+  .two-sides > .crossing > p:nth-of-type(3) {
+    display: none;
+  }
+
+  .two-sides > .beyond {
+    grid-area: 3 / 1 / auto / -1;
+    align-self: stretch;
+    padding: var(--space-5) var(--gutter) calc(var(--page-end) + var(--space-5));
+    margin: var(--space-2) calc(-1 * var(--gutter)) 0;
+    border-block-start: var(--wall-width) solid var(--wall);
+    background: var(--outside);
+  }
+}
+
+@media (width < 56.25rem) {
+  .two-sides {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+  }
+}
+
+/* Tables of rules */
+
+.gate-view {
+  container: list / inline-size;
+  display: flex;
+  flex-direction: column;
+}
+
+main > .gate-view,
+main > .focus-region > .gate-view {
+  margin-inline: 0;
+}
+
+/* The last block of a page takes its two sides down to the end. */
+.gate-view:not(:has(~ .section)) {
+  flex: 1;
+}
+
+.gate-view:has(~ .section) .sides,
+.integration:not(:last-child) > .sides {
+  flex: none;
+  padding-block-end: 0;
+  margin-block-end: 0;
+}
+
+.integration:not(:last-child) > .sides {
+  padding-block-end: var(--space-5);
+}
+
+.gate-view .sides {
+  --outside-width: 24cqi;
+}
+
+.gate-view > .section > :is(.section-head, .rules-bar, .notice, .loading, div:not(.sides), p) {
+  margin-inline: var(--gutter);
+}
+
+.gates thead th {
+  position: static;
+}
+
+.feed.gates tbody td {
+  block-size: 3.5rem;
+  padding-block: 0.5rem;
+}
+
+.feed.gates .cell-first {
+  padding-inline-start: var(--edge-start);
+}
+
+.gates tbody .cell-first {
+  font-weight: var(--weight-strong);
+}
+
+.feed.gates .cell-gate {
+  padding-inline-end: 0;
+}
+
+.feed.gates .cell-outcome {
+  inline-size: var(--outside-width);
+}
+
+.feed.gates th.cell-outcome {
+  padding-inline-start: calc(var(--wall-width) + 1.875rem);
+}
+
+.gates .way[data-track='open'],
+.gates .journey[data-track='open']::before {
+  --line: repeating-linear-gradient(90deg, var(--way-color) 0 5px, transparent 5px 10px);
+}
+
+.gates .way[data-track='open'] {
+  background: var(--line) 0 50% / 100% var(--way-width) no-repeat;
+}
+
+.gates .cell-outcome .journey[data-track]::before {
+  inline-size: calc(var(--wall-width) + 1.375rem);
+  margin-inline-end: 0;
+}
+
+.gates .cell-outcome .journey[data-track='open']::before {
+  background:
+    var(--line) 0 50% / 100% var(--way-width) no-repeat,
+    linear-gradient(var(--plane), var(--plane)) 0 0 / var(--wall-width) 100% no-repeat;
+}
+
+.gates .journey[data-track='stopped'] {
+  color: var(--ink-quiet);
+}
+
+.gate-foot {
+  max-inline-size: var(--measure);
+  font-size: var(--size-dense);
+}
+
+/* The facts about one thing beside what the rules let it do */
+
+.gate-page {
+  --edge-start: var(--gutter);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-6);
+  padding-block-start: var(--space-4);
+}
+
+.gate-page > :is(.section, .gate-more, .gate-facts),
+.gate-page > .section > .feed {
+  margin-inline: 0;
+}
+
+.gate-page > .section > :not(.feed) {
+  max-inline-size: calc(100% - var(--outside-width) - 2 * var(--gutter));
+  margin-inline: var(--edge-start);
+}
+
+.gate-more {
+  max-inline-size: calc(100% - var(--outside-width));
+  padding-inline: var(--edge-start) var(--gutter);
+}
+
+.gate-more > * {
+  margin-inline: 0;
+}
+
+.gate-more:empty {
+  display: none;
+}
+
+.gate-facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(19rem, 100%), 1fr));
+  gap: var(--space-6) var(--gutter);
+  max-inline-size: calc(100% - var(--outside-width) - var(--gutter));
+}
+
+.gate-facts > .section {
+  margin-inline: var(--gutter) 0;
+}
+
+@container list (width >= 72rem) {
+  .gate-page {
+    --fact-label: 7.5rem;
+    display: grid;
+    grid-template-columns: 23.5rem minmax(0, 1fr);
+    grid-template-rows: auto 1fr;
+    align-items: start;
+    gap: 0;
+    --edge-start: var(--space-5);
+  }
+
+  .gate-page > .section {
+    grid-area: 1 / 2;
+  }
+
+  .gate-page > .gate-more {
+    grid-area: 2 / 2;
+    margin-block-start: var(--space-3);
+  }
+
+  .gate-page::after {
+    content: '';
+    grid-area: 1 / 2 / span 2;
+    align-self: stretch;
+    justify-self: start;
+    inline-size: 1px;
+    margin-block: calc(-1 * var(--space-4)) calc(-1 * var(--page-end));
+    background: var(--line);
+  }
+
+  .gate-page > .gate-facts {
+    grid-area: 1 / 1 / span 2;
+    grid-template-columns: minmax(0, 1fr);
+    max-inline-size: none;
+    padding-inline-end: var(--space-5);
+  }
+}
+
+@container list (72rem <= width < 80rem) {
+  .gate-view .gate-page {
+    --outside-width: 14rem;
+    grid-template-columns: 20.5rem minmax(0, 1fr);
+  }
+
+  .gates.access .cell-first {
+    inline-size: 9.5rem;
+  }
+}
+
+@container list (width < 72rem) {
+  .gate-view .sides {
+    --outside-width: 21cqi;
+  }
+}
+
+@container list (width < 52rem) {
+  .gate-view .sides {
+    --outside-width: max(9rem, 32cqi);
+  }
+
+  .gates,
+  .gates :is(thead, tbody) {
+    display: block;
+  }
+
+  .gates :is(thead, tbody) tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) var(--outside-width);
+  }
+
+  .gates tbody tr {
+    border-block-end: 1px solid var(--line);
+  }
+
+  .gates thead th:not(.cell-first, .cell-outcome) {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    padding: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .feed.gates thead th {
+    display: flex;
+    align-items: center;
+    inline-size: auto;
+    block-size: 2rem;
+  }
+
+  .feed.gates tbody td {
+    grid-column: 1;
+    display: block;
+    inline-size: auto;
+    block-size: auto;
+    padding: 0.125rem 0.75rem 0 var(--gutter);
+    background: none;
+  }
+
+  .feed.gates tbody .cell-first {
+    padding-block-start: 0.75rem;
+  }
+
+  .feed.gates tbody .cell-gate {
+    padding: 0.375rem 0 0.75rem var(--gutter);
+  }
+
+  .feed.gates tbody .cell-outcome {
+    grid-area: 1 / 2 / span 7;
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-end;
+    padding: 0.75rem 0.375rem 0.75rem var(--wall-width);
+    background: linear-gradient(var(--wall), var(--wall)) 0 0 / var(--wall-width) 100% no-repeat;
+  }
+
+  .gates .cell-gate .journey,
+  .gates .cell-outcome .journey {
+    min-block-size: 1.75rem;
+    align-items: center;
+    padding-block: 0;
+  }
+
+  .gates .cell-outcome .journey[data-track]::before {
+    inline-size: calc(var(--wall-width) + 0.875rem);
+  }
+
+  .feed.gates th.cell-outcome {
+    padding-inline-start: calc(var(--wall-width) + 0.875rem);
+  }
+
+  /* The facts need the whole width, and all of them are inside. */
+  .gate-page {
+    gap: 0;
+  }
+
+  .gate-page > :is(.gate-more, .gate-facts) {
+    max-inline-size: none;
+    padding: var(--space-5) var(--gutter) 0;
+    background: var(--inside);
+  }
+
+  .gate-page > .gate-facts {
+    padding-block-end: var(--space-5);
+  }
+
+  .gate-facts > .section {
+    margin-inline: 0;
+  }
+
+  .gate-view:not(:has(~ .section)) .integration:last-child > .gate-page > .gate-facts,
+  .gate-view > .gate-page > .gate-facts {
+    flex: 1;
+    align-content: start;
+    padding-block-end: calc(var(--page-end) + var(--space-5));
+    margin-block-end: calc(-1 * var(--page-end));
+  }
+}
+
+/* A whole page that loads, is empty or cannot be read. */
+.page-state {
+  --outside-width: 24%;
+  flex: 1;
+  display: grid;
+  align-content: start;
+  padding: var(--space-6) calc(var(--outside-width) + var(--wall-width) + var(--gutter))
+    calc(var(--page-end) + var(--space-6)) var(--gutter);
+  margin-block-end: calc(-1 * var(--page-end));
+  background: linear-gradient(
+    to right,
+    var(--inside) calc(100% - var(--outside-width) - var(--wall-width)),
+    var(--wall) 0 calc(100% - var(--outside-width)),
+    var(--outside) 0
+  );
+}
+
+.page-state .notice {
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-2);
+  padding: 0;
+  border: 0;
+  background: none;
+}
+
+.page-state .notice > * {
+  grid-column: 1;
+  grid-row: auto;
+}
+
+.page-state .notice > .icon {
+  inline-size: 2.25rem;
+  block-size: 2.25rem;
+  margin-block-end: var(--space-2);
+}
+
+.page-state .notice-title {
+  font-size: var(--size-large);
+  letter-spacing: -0.012em;
+  line-height: 1.25;
+}
+
+.page-state .notice-body > :is(.button, a.button) {
+  margin-block-start: var(--space-3);
+}
+
+.page-state > .loading {
+  padding-block: 0;
+}
+
+/* There is nothing at the target to show, so a phone leaves that side out. */
+@media (width < 56.25rem) {
+  .page-state {
+    padding: var(--space-5) var(--gutter) calc(var(--page-end) + var(--space-5));
+    background: var(--inside);
+  }
+}

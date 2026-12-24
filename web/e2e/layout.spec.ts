@@ -1,5 +1,15 @@
 import type { Locator, Page } from '@playwright/test';
-import { brokenRows, call, expect, open, openFromList, test, world } from './support.ts';
+import {
+  agent,
+  brokenRows,
+  call,
+  expect,
+  open,
+  openFromList,
+  review,
+  test,
+  world,
+} from './support.ts';
 
 // What stands where, at sizes between the usual ones and with the settings of a
 // reader. A page can pass every other check and still cover its own text.
@@ -282,3 +292,49 @@ for (const colorScheme of ['light', 'dark'] as const) {
     }
   });
 }
+
+/** How far the middle of a dialog is from the middle of the window. */
+const aside = (page: Page) =>
+  page.getByRole('dialog').evaluate((dialog) => {
+    const { left, right } = dialog.getBoundingClientRect();
+    return Math.abs(left + right - document.documentElement.clientWidth) / 2;
+  });
+
+for (const { name, persona, path, opener } of [
+  { name: 'Register agent', persona: 'demo-operator', path: '/agents', opener: 'Register agent' },
+  {
+    name: 'Disable agent',
+    persona: 'demo-operator',
+    path: agent('triage-bot'),
+    opener: 'Disable agent',
+  },
+  { name: 'Go to', persona: 'demo-reviewer', path: review('pending'), opener: 'Go to' },
+]) {
+  test(`puts the dialog of ${name} in the middle`, async ({ page }) => {
+    await open(page, persona, path);
+    await page.getByRole('button', { name: opener }).click();
+    await expect(page.getByRole('dialog')).toBeVisible();
+    for (const width of [360, 1024, 1920]) {
+      await page.setViewportSize({ width, height: 800 });
+      expect(await aside(page), `${String(width)} px`).toBeLessThanOrEqual(1);
+    }
+  });
+}
+
+test('keeps the two sides of a page that is empty, up to its edges', async ({ page }) => {
+  await open(page, 'demo-empty', '/agents');
+  for (const path of ['/agents', '/approvals', '/integrations', '/nowhere']) {
+    await page.goto(path);
+    const state = page.locator('.page-state');
+    await expect(state).toBeVisible();
+    for (const width of [390, 1440]) {
+      await page.setViewportSize({ width, height: 900 });
+      const gaps = await state.evaluate((element) => {
+        const box = element.getBoundingClientRect();
+        const main = document.querySelector('main')?.getBoundingClientRect();
+        return [box.left - (main?.left ?? 0), (main?.right ?? 0) - box.right];
+      });
+      expect(gaps, `${path} at ${String(width)} px`).toEqual([0, 0]);
+    }
+  }
+});

@@ -53,6 +53,14 @@ export function Page({ documentTitle, heading, note, back, actions, lead, childr
   );
 }
 
+/**
+ * Everything below the title, while a page loads, when it is empty and when it
+ * cannot be read. It has the two sides already, so the frame stays the same.
+ */
+export function PageState({ children }: { children: ReactNode }) {
+  return <div className="page-state">{children}</div>;
+}
+
 /** The title of a page, of a part of it, or of a part of that. */
 export function Heading({ depth, ...rest }: { depth: 1 | 2 | 3 } & ComponentProps<'h1'>) {
   const level = depth + (use(PagePlaceContext) === 'beside' ? 1 : 0);

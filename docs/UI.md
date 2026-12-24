@@ -1,12 +1,12 @@
 # Operator interface
 
-> U1 fixed what the console says and does, and U2 replaces how it looks. The frame, the events and the call have the new design, described under [Design system](#design-system). The other pages still wait for it. The content, words, states and focus rules are the same on all pages.
+> U1 fixed what the console says and does, and U2 replaced how it looks. [Design system](#design-system) describes the look. The [report on U2](reports/U2.md) has pictures and a script for a first visit.
 
 The console answers three questions. **What needs me now?** The overview and the queue answer it. **What did the agent try to do, and did it happen?** The events and the page of a call answer it. **Is the evidence sound?** Health answers it. Prefer decisions and actual outcomes to totals. A number or a chart that leads to no action has no place here. The wireframes show the content that each page must have, not its exact layout. Their values are illustrative and IDs are shortened for display only.
 
 ## Navigation and access
 
-The navigation stands beside the page and holds the pages, the signed-in identity with its roles and sign-out. On a small screen the first three pages are tabs at the bottom, and the menu beside them holds everything. The top of the page shows the state of the connection, UTC time and the tenant. In demo mode it shows **Local demo, synthetic data**. Nothing in it tells a test installation from a real one. There is no tenant picker. **Connected** appears only while the last answer is at most 16 seconds old. After that its age replaces it. **No connection** means that no usable answer arrived, and **Aegis has a fault** that Aegis itself reported an error.
+The navigation stands beside the page and holds **Go to**, the pages, the signed-in identity with its roles and sign-out. On a small screen the first three pages and **Go to** are tabs at the bottom, and the menu beside them holds everything. The top of the page shows the state of the connection, UTC time and the tenant. In demo mode it shows **Local demo, synthetic data**. Nothing in it tells a test installation from a real one. There is no tenant picker. **Connected** appears only while the last answer is at most 16 seconds old. After that its age replaces it. **No connection** means that no usable answer arrived, and **Aegis has a fault** that Aegis itself reported an error.
 
 | Page | Question | Who can open it | Start page of |
 |---|---|---|---|
@@ -24,6 +24,8 @@ A person with several roles starts at the first of overview, events and reviews 
 
 A hidden link is not access control. The management API makes every permission decision, and `GET /api/v1/me` lists the features of the installation. The role decides which of them a person can open.
 
+**Go to.** `Ctrl K`, on a Mac `Cmd K`, or the button opens a field that leads to a page, an agent or a call. It offers only pages that this person can open. An agent is found by a part of its name in `GET /api/v1/agents`, which is asked only while the field is open. A call opens by its whole ID, because no endpoint looks for a part of one, and the field says so. Nothing is chosen until someone types or uses the arrows, so Enter does nothing right after it opens. It never opens above another dialog, and it stores nothing.
+
 **Open reviews.** Everyone who can open the queue sees the number of open reviews in the navigation and in the title of the page, for example `(4) Policies · Aegis`. If none is open, there is no number. A list that was cut at 100 reviews shows a plus. On a small screen it stands on the tab. A review whose time ran out leaves the number at once. If the number is not known, it says `?` and never 0. While the first answer is awaited, that takes two seconds. A new request is announced only to a reviewer.
 
 **Unknown effects.** Everyone who can open calls sees the number of unknown effects beside Events, in amber, on every page. It follows the same rules: `?` if it is not known, and never 0. A new one is announced on every page as **A call has an unknown effect. Do not retry it.** The number, the line above the events and the overview share one answer, so they never contradict each other. When the open call is settled, they ask again at once.
@@ -34,7 +36,7 @@ A hidden link is not access control. The management API makes every permission d
 
 **The crossing.** Every page has two sides, inside Aegis and at the target, and shows what crossed between them. The wall between the sides is the one bold element. Everything around it stays quiet.
 
-The files are in `web/src/styles`. `tokens.css` holds every color, type size, weight, distance and radius. `components.css` holds the parts, `shell.css` the frame, and `list.css` and `call.css` the two pages. `screens.css` holds the pages that still wait for the new design. A test fails if a new file has a color, a type size or a radius of its own.
+The files are in `web/src/styles`. `tokens.css` holds every color, type size, weight, distance and radius. `components.css` holds the parts, `shell.css` the frame and `sides.css` the pages with two sides that are no list of calls. The other files belong to single pages. A test fails if any file but the first has a color, a type size or a radius of its own.
 
 | Role | Token | Meaning |
 |---|---|---|
@@ -50,9 +52,11 @@ The files are in `web/src/styles`. `tokens.css` holds every color, type size, we
 - **Corners.** 6 pixels for a small part, 9 for a control, 14 for a box, 16 for the call beside its list and for a dialog, and round for a tag.
 - **Surfaces.** A page lies flat. Only what lies above it has a shadow: the call beside its list, a dialog, the menu of a phone.
 - **Icons.** Phosphor, as lines in one color. The page that is open has the filled one. The shapes for an outcome are drawn for Aegis and belong to no set.
-- **Buttons.** One main action in blue. A plain button has a frame, a quiet one has none, and a dangerous one is red. Each has the states hover, focus, pressed, disabled and busy.
+- **Buttons.** One main action in blue. A plain button has a frame, a quiet one has none. A button that leads to something dangerous has a red frame, and the one that does it is solid red. Each has the states hover, focus, pressed, disabled and busy.
 - **Motion.** The call slides in within 160 milliseconds, and a change of color takes 120. Nothing moves for someone who asked for less motion.
 - **Themes.** Light and dark have their own values for each role. The system decides which one is shown.
+
+**Rules are gates.** A rule is no call, so its line looks different. A dashed line in ink goes through a gap in the wall if a rule lets calls pass, two bars hold it before the wall if a person must review, and one bar ends it if Aegis denies. It is never green, because nothing happened yet. Agents, integrations and policies use it, and health draws the present state of dispatch with it. If the page does not know a decision, it draws a closed wall.
 
 The list has four layouts, and its own width decides, not the width of the window: with the sequence number, without it, two lines for each row, and three lines on a phone. The call has two: the path runs from left to right on a page and from top to bottom in a panel or on a phone.
 
@@ -148,30 +152,31 @@ Reviews                                                              4 open
 Requests that wait for a person. The one that expires first is on top.
 
 resolver-bot asks to close INC-2048
-REVIEW REQUIRED   No action sent   Expires 12:05:00 UTC
-+ Change: Close INC-2048 | Target: Lab ticket service | Time left: 04:12 +   stays in view
-What you are deciding                         Your decision
-Requester, owner, operation, destination,     ( ) Reject request
-incident, version, change, policy             ( ) Approve this exact change
-[Show safe evidence]                          Reason […]        [Continue]
+(agent)----------------------------------------------------------|| ||  - - - (target)
+resolver-bot    (Review required)  No action sent  Expires 12:05:00 ||  Lab ticket service
+What you are deciding                  04:12 left to decide         ||  Nothing sent yet
+Change       Status to closed          Close INC-2048               ||  If you approve
+Incident, version, destination,        ( ) Reject request           ||    The agent may make …
+operation, requester, owner, policy    ( ) Approve this exact change||  If you reject, or time …
+[Show safe evidence]                   Reason […]    [Continue]     ||    Nothing is sent. …
 ```
 
 The queue has no bulk action and no selection. A row holds its place until ten seconds after someone last moved the pointer over the list, touched it or used the keyboard in it. After that a new request can move the rows, also under a resting pointer. A click on a row only opens the review. New requests wait behind a button, and a review that ended reads **No longer open**.
 
-While someone decides, the change, the target and the time left stay in view. On a phone held sideways they share one line. Only on a screen that is both lower than 26rem and narrower than 40rem, such as a small phone held sideways or a page at 400% zoom, they scroll away, because they would cover the form. Nothing is preselected. The person chooses a decision, then a reason that fits it, then confirms in a dialog that repeats destination, resource and change. Fetch the review again before showing the dialog. Submit one conditional vote. If the answer is lost, ask for the state before offering anything. On 409, 410 or 412 show what changed. If someone else decides or the time runs out while the dialog is open, say so there and disable it.
+On a screen of 1024 by 768 pixels or more, everything that a decision needs fits without scrolling. On a phone the decision stays at the bottom, within reach of a thumb, and the reason appears after the choice. While someone decides, the change, the target and the time left stay in view. On a phone held sideways they share one line. Only on a screen that is both lower than 26rem and narrower than 40rem, such as a small phone held sideways or a page at 400% zoom, they scroll away, because they would cover the form. Nothing is preselected. The person chooses a decision, then a reason that fits it, then confirms in a dialog that repeats destination, resource and change. Fetch the review again before showing the dialog. Submit one conditional vote. If the answer is lost, ask for the state before offering anything. On 409, 410 or 412 show what changed. If someone else decides or the time runs out while the dialog is open, say so there and disable it.
 
 After an approval show **Approved, waiting for agent** and until when it can be used. After its use show what happened to the call. Never show an approval as completed. A person who cannot decide reads why. After a decision a reviewer gets a link to the next open review. A link opens the ticket at its source if the installation configures one. Aegis never shows ticket text.
 
 ## 5. Agents, integrations, policies and health
 
-- **Agents.** Each tool in words, the decision, and why. A credential shows when it ends, with **Ends soon** in the last four hours. After a registration or a rotation the dialog shows the token once, together with an example request that holds a variable in place of the token. Never log or store the token. If the answer to a change was lost, the page reads the agent again and says whether the change is there.
+- **Agents.** The list shows for each agent its owner, its credential, its last call and what it can reach. The page of one agent has each tool in words, the decision, and why. **Disable agent** is the only red button there. A credential shows when it ends, with **Ends soon** in the last four hours. After a registration or a rotation the dialog shows the token once, together with an example request that holds a variable in place of the token. Never log or store the token. If the answer to a change was lost, the page reads the agent again and says whether the change is there.
 - **Integrations.** The approved label, the revision, the tools in words and whether they match this release. Show that a secret is set, never the secret, an internal address or a free destination field.
-- **Policies.** Rules stand together by agent. From eleven rules on they can be searched. A sentence counts them by decision. A comparison counts more than ten changes before it lists them, with new rights first. Publishing needs the current ETag. A revert creates a new revision. The editor has the new look only, because a later milestone may replace its rule form. The comparison looks at decisions only. A changed reason code does not appear in it, and the page says so.
-- **Health.** Dispatch, evidence and timings. Unknown calls link to their list. Keep unreachable, stale and verified apart.
+- **Policies.** The page starts with the rules that decide now, read from the active revision, and lists the revisions below. Rules stand together by agent. From eleven rules on they can be searched. A sentence counts them by decision. A comparison counts more than ten changes before it lists them, with new rights first. Publishing needs the current ETag. A revert creates a new revision. The editor has the new look only, because a later milestone may replace its rule form. The comparison looks at decisions only. A changed reason code does not appear in it, and the page says so.
+- **Health.** Dispatch, evidence and timings are inside, and the unresolved calls stand at the target. Unknown calls link to their list. Keep unreachable, stale and verified apart.
 
 ## States
 
-Every page has a designed answer for each of these. None of them looks like another. A page asks again every two to five seconds while its content is in motion: events, open calls and reviews, and health. The overview, agents, integrations, policies and a call that has ended ask every ten, because someone else or the verifier can still change what they show. Three pages do not ask for their content again: a review whose call has ended, a list of ended calls, which says when it was loaded, and the policy editor, which must not lose a draft.
+Every page has a designed answer for each of these. None of them looks like another. A page that loads, is empty or failed has its two sides and the wall already, so the frame does not change when the content comes. A page asks again every two to five seconds while its content is in motion: events, open calls and reviews, and health. The overview, agents, integrations, policies and a call that has ended ask every ten, because someone else or the verifier can still change what they show. Three pages do not ask for their content again: a review whose call has ended, a list of ended calls, which says when it was loaded, and the policy editor, which must not lose a draft.
 
 | State | What the page does |
 |---|---|

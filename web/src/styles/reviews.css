@@ -17,37 +17,7 @@
 
 .review {
   --card: 23.5rem;
-  --beyond: 20.5rem;
-  flex: 1;
-  display: grid;
   grid-template-columns: minmax(0, 1fr) var(--card) var(--wall-width) var(--beyond);
-  grid-template-rows: auto 1fr;
-  align-items: start;
-  gap: var(--space-5) var(--gutter);
-  padding: var(--space-4) var(--gutter) var(--page-end);
-  margin-block-end: calc(-1 * var(--page-end));
-  background: linear-gradient(
-    to right,
-    var(--inside) calc(100% - var(--beyond) - 2 * var(--gutter) - var(--wall-width)),
-    var(--wall) 0 calc(100% - var(--beyond) - 2 * var(--gutter)),
-    var(--outside) 0
-  );
-}
-
-main > .review {
-  margin-inline: 0;
-}
-
-/* Its wall is the one of the page, and reaches from the title to the end. */
-.review > .crossing {
-  --reach: calc(var(--beyond) + var(--gutter) - var(--mark));
-  grid-column: 1 / -1;
-}
-
-.review > .crossing .crossing-wall {
-  --middle: calc(50% + var(--space-4) / 2);
-  min-block-size: 3rem;
-  margin-block: calc(-1 * var(--space-4)) 0;
 }
 
 .review-status {
@@ -108,21 +78,13 @@ main > .review {
 
 /* What the target gets */
 
-.beyond {
-  grid-area: 2 / 4;
+@media (width >= 70rem) {
+  .review > .beyond {
+    grid-area: 2 / 4;
+  }
 }
 
-.beyond h2 {
-  font-size: var(--size-large);
-  letter-spacing: -0.012em;
-  line-height: 1.25;
-}
-
-.beyond > p {
-  color: var(--ink-soft);
-}
-
-.beyond li {
+.review > .beyond li {
   display: flex;
   gap: var(--space-3);
   padding-block: var(--space-3);
@@ -130,17 +92,17 @@ main > .review {
   color: var(--ink-soft);
 }
 
-.beyond li .icon {
+.review > .beyond li .icon {
   margin-block-start: 0.05rem;
   color: var(--link);
   font-size: var(--icon-large);
 }
 
-.beyond li + li .icon {
+.review > .beyond li + li .icon {
   color: var(--ink-quiet);
 }
 
-.beyond h3 {
+.review > .beyond h3 {
   color: var(--ink);
 }
 
@@ -241,31 +203,12 @@ main > .review {
 @media (width < 82rem) {
   .review {
     --card: 21rem;
-    --beyond: 17rem;
   }
 }
 
-/* The wall lies across the page, with the target below it. */
 @media (width < 70rem) {
   .review {
     grid-template-columns: minmax(0, 1fr) var(--card);
-    grid-template-rows: none;
-    align-content: start;
-    background: var(--inside);
-    padding-block-end: 0;
-  }
-
-  .review > .crossing {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--space-1) var(--space-4);
-  }
-
-  .review > .crossing > :not(p),
-  .review > .crossing > p:nth-of-type(3) {
-    display: none;
   }
 
   .crossing > .review-status {
@@ -273,30 +216,16 @@ main > .review {
     padding: 0;
   }
 
-  .beyond,
-  .beyond[data-form='unknown'] {
-    grid-area: 3 / 1 / auto / -1;
-    align-self: stretch;
+  .review > .beyond[data-form='unknown'] {
     padding: var(--space-5) var(--gutter) calc(var(--page-end) + var(--space-5));
-    margin: var(--space-2) calc(-1 * var(--gutter)) 0;
     border: 0;
     border-block-start: var(--wall-width) solid var(--wall);
     border-radius: 0;
-    background: var(--outside);
-  }
-
-  .beyond[data-form='unknown'] {
     background: var(--unknown-soft);
   }
 }
 
 @media (width < 56.25rem) {
-  .review {
-    display: flex;
-    flex-direction: column;
-    align-items: stretch;
-  }
-
   .vote-panel {
     margin-block-end: var(--page-end);
   }

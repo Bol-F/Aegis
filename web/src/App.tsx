@@ -3,7 +3,7 @@ import type { Me } from './api/types.ts';
 import { Announcer } from './components/Announcer.tsx';
 import { ErrorBoundary } from './components/ErrorBoundary.tsx';
 import { LoadError, Loading, Notice } from './components/Notice.tsx';
-import { Page } from './components/Page.tsx';
+import { Page, PageState } from './components/Page.tsx';
 import { Link, navigate, useLocation, usePagePosition } from './router.tsx';
 import { useRoomBeside } from './callList.ts';
 import {
@@ -26,6 +26,7 @@ import { LostDraftNotice } from './screens/policies/DraftNotice.tsx';
 import { useDraftGuard } from './screens/policies/drafts.ts';
 import { PoliciesScreen } from './screens/policies/PoliciesScreen.tsx';
 import { PolicyScreen } from './screens/policies/PolicyScreen.tsx';
+import { SignInFrame } from './screens/signin/SignInFrame.tsx';
 import { SignInScreen } from './screens/signin/SignInScreen.tsx';
 import { useSession } from './session.tsx';
 import { ReviewWatch } from './ReviewWatch.tsx';
@@ -38,18 +39,16 @@ export function App() {
   switch (state.phase) {
     case 'starting':
       return (
-        <main className="sign-in" id="main">
+        <main className="starting" id="main">
           <Loading what="Aegis" />
         </main>
       );
     case 'unreachable':
       return (
-        <main className="sign-in" id="main">
-          <div className="sign-in-panel">
-            <h1>Aegis</h1>
-            <LoadError error={state.error} onRetry={retry} />
-          </div>
-        </main>
+        <SignInFrame>
+          <h1>Aegis</h1>
+          <LoadError error={state.error} onRetry={retry} />
+        </SignInFrame>
       );
     case 'signed-out':
       return <SignInScreen notice={state.notice} draftLost={state.draftLost} />;
@@ -133,20 +132,22 @@ function Unavailable({ known, home }: { known: boolean; home: string | null }) {
       documentTitle="Not available"
       heading={known ? 'This page is not available to you' : 'There is no page here'}
     >
-      <Notice>
-        <p>
-          {known
-            ? 'Your role or this installation does not include it. Ask an operator if you need it.'
-            : 'Check the address.'}
-        </p>
-        {home === null ? (
-          <p>Your account has no role yet, so there is nothing else to open.</p>
-        ) : (
+      <PageState>
+        <Notice>
           <p>
-            <Link to={home}>Go to your first page</Link>
+            {known
+              ? 'Your role or this installation does not include it. Ask an operator if you need it.'
+              : 'Check the address.'}
           </p>
-        )}
-      </Notice>
+          {home === null ? (
+            <p>Your account has no role yet, so there is nothing else to open.</p>
+          ) : (
+            <p>
+              <Link to={home}>Go to your first page</Link>
+            </p>
+          )}
+        </Notice>
+      </PageState>
     </Page>
   );
 }

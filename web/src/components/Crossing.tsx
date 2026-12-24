@@ -1,12 +1,16 @@
 import type { ReactNode } from 'react';
 import type { OutcomeForm, Track } from '../labels.ts';
+import type { Gate } from './Gate.tsx';
 import { Icon } from './Icon.tsx';
 import { OutcomeGlyph } from './Outcome.tsx';
 
 interface CrossingProps {
-  /** How far the call got. A line passes the wall only if something was sent. */
-  track: Track;
-  form: OutcomeForm;
+  /**
+   * How far the call got. A line passes the wall only if something was sent, or
+   * dashed where calls can pass and none is meant.
+   */
+  track: Track | Gate;
+  form?: OutcomeForm;
   /** What stands below the agent, the wall and the target. */
   children?: ReactNode;
 }
@@ -26,7 +30,7 @@ export function Crossing({ track, form, children }: CrossingProps) {
       <span className="crossing-wall" />
       <span className="crossing-way" data-side="outside" />
       <span className="crossing-mark" data-side="outside">
-        {sent ? <OutcomeGlyph form={form} /> : <Icon name="integrations" />}
+        {sent && form ? <OutcomeGlyph form={form} /> : <Icon name="integrations" />}
       </span>
       {children}
     </div>

@@ -4,9 +4,12 @@
 @import './base.css' layer(base);
 @import './components.css' layer(components);
 @import './shell.css' layer(screens);
-@import './screens.css' layer(screens);
 @import './list.css' layer(screens);
 @import './call.css' layer(screens);
 @import './overview.css' layer(screens);
+@import './sides.css' layer(screens);
 @import './reviews.css' layer(screens);
+@import './manage.css' layer(screens);
+@import './signin.css' layer(screens);
+@import './goto.css' layer(screens);
 @import './utilities.css' layer(utilities);

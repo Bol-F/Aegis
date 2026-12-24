@@ -205,7 +205,7 @@ export function ChangeStatus({ agent, returnFocus, onRecord, reread, onClose }: 
           Cancel
         </Button>
         <Button
-          tone={disabling ? 'strong' : 'primary'}
+          tone={disabling ? 'danger' : 'primary'}
           busy={busy}
           onClick={() =>
             void run(

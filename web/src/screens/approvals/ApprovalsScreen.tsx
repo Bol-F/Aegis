@@ -7,7 +7,7 @@ import { Icon } from '../../components/Icon.tsx';
 import type { IconName } from '../../components/icons.ts';
 import { LoadError, Loading, Notice, StaleNotice } from '../../components/Notice.tsx';
 import { OutcomeGlyph } from '../../components/Outcome.tsx';
-import { Page, Section } from '../../components/Page.tsx';
+import { Page, PageState, Section } from '../../components/Page.tsx';
 import { Text } from '../../components/Text.tsx';
 import { ClockTime, RowTime } from '../../components/Time.tsx';
 import { useServerNow } from '../../connection.ts';
@@ -98,7 +98,11 @@ export function ApprovalsScreen() {
       }
     >
       <StaleNotice of={open} what="The list of open reviews" />
-      {open.data ? (
+      {open.data && waiting.length === 0 && decided.length === 0 && !ended.error ? (
+        <PageState>
+          <NothingWaits cut={isCut(open.data)} />
+        </PageState>
+      ) : open.data ? (
         <div className="queue-view">
           <div className="sides">
             <OpenQueue waiting={waiting} cut={isCut(open.data)} />
@@ -120,9 +124,13 @@ export function ApprovalsScreen() {
           </div>
         </div>
       ) : open.error ? (
-        <LoadError error={open.error} onRetry={() => void open.refresh()} />
+        <PageState>
+          <LoadError error={open.error} onRetry={() => void open.refresh()} />
+        </PageState>
       ) : (
-        <Loading what="reviews" />
+        <PageState>
+          <Loading what="reviews" />
+        </PageState>
       )}
     </Page>
   );
@@ -166,18 +174,7 @@ function OpenQueue({
   }
 
   if (rows.length === 0 && fresh.length === 0) {
-    return cut ? (
-      <Notice title="None of the listed requests waits for a decision">
-        <p>
-          Aegis lists the {OPEN_LIMIT} reviews that expire first. All of them are decided, and
-          others may wait behind them.
-        </p>
-      </Notice>
-    ) : (
-      <Notice title="Nothing is waiting for a decision">
-        <p>New requests appear here on their own. Each one stays open for a few minutes.</p>
-      </Notice>
-    );
+    return <NothingWaits cut={cut} />;
   }
   return (
     <div className="open-queue" ref={queue} {...place}>
@@ -197,6 +194,22 @@ function OpenQueue({
         <OpenTable rows={rows} reviewer={reviewer} />
       </div>
     </div>
+  );
+}
+
+/** The queue is empty, or what the server lists of it is decided. */
+function NothingWaits({ cut }: { cut: boolean }) {
+  return cut ? (
+    <Notice title="None of the listed requests waits for a decision">
+      <p>
+        Aegis lists the {OPEN_LIMIT} reviews that expire first. All of them are decided, and others
+        may wait behind them.
+      </p>
+    </Notice>
+  ) : (
+    <Notice title="Nothing is waiting for a decision">
+      <p>New requests appear here on their own. Each one stays open for a few minutes.</p>
+    </Notice>
   );
 }
 

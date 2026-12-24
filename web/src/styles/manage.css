@@ -1,0 +1,559 @@
+/* What Aegis is set up to do: agents, integrations and policies. Then its health. */
+
+/* A second line in a cell, with the name that a machine uses. */
+.cell-note {
+  display: block;
+  color: var(--ink-quiet);
+  font-size: var(--size-dense);
+  font-weight: var(--weight-text);
+}
+
+.cell-note .badge,
+.rule-change .badge {
+  margin-inline-start: var(--space-2);
+}
+
+.agent-status,
+.standing,
+.reference,
+.integration-dispatch {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+}
+
+:is(.agent-status, .standing, .reference, .integration-dispatch) .icon {
+  color: var(--ink-quiet);
+  font-size: var(--icon);
+}
+
+.reference[data-value='missing'] {
+  font-weight: var(--weight-strong);
+}
+
+.reference[data-value='missing'] .icon,
+.agent-status[data-active='false'] .icon,
+.integration-dispatch[data-enabled='false'] .icon {
+  color: var(--failed);
+}
+
+.page-note .more {
+  margin-inline-start: var(--space-4);
+}
+
+.page-note .agent-status,
+.page-note .standing {
+  color: var(--ink);
+  vertical-align: bottom;
+}
+
+/* How wide the columns are, where a row is one line. */
+@container list (width >= 52rem) {
+  .gates.agents .cell-first {
+    inline-size: clamp(10rem, 18cqi, 20rem);
+  }
+
+  .gates.agents .cell-status {
+    inline-size: clamp(13rem, 20cqi, 22rem);
+  }
+
+  .gates.agents .cell-last {
+    inline-size: clamp(6.5rem, 10.5cqi, 11rem);
+  }
+
+  .gates.access .cell-first {
+    inline-size: 11rem;
+  }
+
+  .gates.access .cell-gate {
+    inline-size: 12.5rem;
+  }
+
+  .gates.tools .cell-first {
+    inline-size: 14rem;
+  }
+
+  .feed.rules tbody td {
+    block-size: var(--row);
+    padding-block: 0.25rem;
+  }
+
+  .gates.rules .cell-first {
+    inline-size: clamp(9rem, 15cqi, 20rem);
+  }
+
+  .gates.rules .cell-tool {
+    inline-size: clamp(8rem, 11cqi, 14rem);
+  }
+
+  .gates.rules .cell-gate {
+    inline-size: clamp(12.5rem, 18cqi, 20rem);
+  }
+}
+
+/* Agents */
+
+.agents tbody .cell-status,
+.agents tbody .cell-last {
+  color: var(--ink-soft);
+}
+
+.agents tbody .cell-status > .agent-status[data-active='true'] {
+  color: var(--ink);
+  font-weight: var(--weight-text);
+}
+
+.agents [data-off='true'] .row-link {
+  color: var(--ink-soft);
+}
+
+.access-counts {
+  min-inline-size: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 0.875rem;
+}
+
+.access-counts li {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3125rem;
+}
+
+.access-counts [data-form='require_approval'] .icon {
+  color: var(--link);
+}
+
+.access-counts [data-form='deny'] .icon {
+  color: var(--failed);
+}
+
+.credentials {
+  display: grid;
+  gap: var(--space-4);
+}
+
+.credentials li {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 0 var(--space-3);
+}
+
+.credentials li > p {
+  grid-column: 2;
+}
+
+.credentials li > .icon {
+  grid-area: 1 / 1 / span 2;
+  margin-block-start: 0.125rem;
+  color: var(--ink-soft);
+  font-size: var(--icon-large);
+}
+
+.credential-state {
+  margin-inline-start: var(--space-2);
+  color: var(--ink-soft);
+}
+
+/* What no longer works steps back. */
+.credentials li:not([data-state='active']) {
+  color: var(--ink-quiet);
+}
+
+.credentials li:not([data-state='active']) > .icon {
+  color: var(--line-control);
+}
+
+.token {
+  padding: var(--space-3);
+  border: 1.5px dashed var(--line-control);
+  border-radius: var(--radius-control);
+  background: var(--inside);
+  font-family: var(--font-code);
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+
+.request-example {
+  display: grid;
+  gap: var(--space-3);
+  justify-items: start;
+}
+
+.document {
+  max-block-size: 30rem;
+  padding: var(--space-4);
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  background: var(--outside);
+  font-family: var(--font-code);
+  font-size: var(--size-dense);
+}
+
+.request-example .document {
+  inline-size: 100%;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+/* Integrations */
+
+.integration {
+  display: flex;
+  flex-direction: column;
+}
+
+.integration:last-child {
+  flex: 1;
+}
+
+.integration > .notice {
+  margin: 0 var(--gutter) var(--space-4);
+}
+
+.integration-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-3);
+  padding: var(--space-4) var(--gutter);
+}
+
+.integration + .integration > .integration-head {
+  padding-block-start: var(--space-5);
+}
+
+.integration-head > .icon {
+  color: var(--ink-soft);
+  font-size: var(--icon-rail);
+}
+
+.integration-head h2 {
+  font-size: var(--size-large);
+}
+
+.integration-head > .code {
+  color: var(--ink-quiet);
+}
+
+.integration-dispatch {
+  margin-inline-start: auto;
+  color: var(--ink-soft);
+}
+
+.integration-dispatch[data-enabled='false'] {
+  color: var(--ink);
+  font-weight: var(--weight-strong);
+}
+
+.least {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4375rem;
+}
+
+.least .icon {
+  font-size: var(--icon);
+}
+
+.least[data-form='require_approval'] .icon {
+  color: var(--link);
+}
+
+/* Policies */
+
+.rules-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: var(--space-2) var(--space-5);
+}
+
+.rules-bar .field {
+  inline-size: min(100%, 24rem);
+}
+
+.rules-bar [role='status']:empty {
+  display: none;
+}
+
+.rules tbody .cell-first {
+  color: var(--ink-quiet);
+  font-weight: var(--weight-text);
+}
+
+/* The first rule of each agent stands out, so that the agents can be counted. */
+.rules [data-first] .cell-first {
+  color: inherit;
+  font-weight: var(--weight-strong);
+}
+
+.rules tbody .cell-rule {
+  color: var(--ink-soft);
+}
+
+/* Two names side by side, or one below the other. */
+.rule-names {
+  display: grid;
+}
+
+@container list (width >= 80rem) {
+  .rule-names {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--space-4);
+  }
+}
+
+@container list (width >= 52rem) {
+  .rules thead th {
+    position: sticky;
+    inset-block-start: 0;
+  }
+}
+
+.rule-changes,
+.decision-changes {
+  display: grid;
+}
+
+.rule-changes li {
+  display: grid;
+  grid-template-columns: 17rem minmax(0, 1fr);
+  gap: var(--space-2) var(--space-5);
+  padding-block: var(--space-3);
+  border-block-start: 1px solid var(--line);
+}
+
+.rule-change {
+  grid-column: 1;
+  grid-row: 1 / span 2;
+}
+
+.rule-before,
+.rule-after {
+  grid-column: 2;
+  display: grid;
+  grid-template-columns: 3.25rem 9.5rem minmax(0, 1fr);
+  align-items: center;
+  gap: var(--space-1) var(--space-3);
+}
+
+:is(.rule-before, .rule-after) > :first-child {
+  color: var(--ink-quiet);
+  font-size: var(--size-dense);
+}
+
+:is(.rule-before, .rule-after) > .decision {
+  justify-self: start;
+}
+
+.rule-before {
+  color: var(--ink-soft);
+}
+
+.decision-changes li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-4);
+  padding: var(--space-3);
+  border-block-start: 1px solid var(--line);
+}
+
+/* More access is what a person must not miss before it is published. */
+.decision-changes li[data-widens='true'] {
+  border-block-start-color: transparent;
+  border-radius: var(--radius-control);
+  background: var(--inside-strong);
+}
+
+.before-after {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.editor-summary {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-4);
+}
+
+.editor-summary:empty {
+  display: none;
+}
+
+.editor-summary:focus {
+  outline: none;
+}
+
+.rule-editor {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.rule-editor li {
+  padding: var(--space-4) var(--space-5) var(--space-5);
+  border-radius: var(--radius-card);
+  background: var(--inside);
+}
+
+.rule-editor fieldset {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(11rem, 100%), 1fr));
+  gap: var(--space-3);
+  align-items: start;
+}
+
+.rule-editor legend {
+  margin-block-end: var(--space-2);
+}
+
+/* Lines the button up with the inputs beside it. */
+.rule-remove {
+  margin-block-start: calc(var(--size-body) * 1.5 + 0.375rem);
+}
+
+.editor-actions {
+  position: sticky;
+  inset-block-end: 0;
+  z-index: 2;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+  padding-block: var(--space-3);
+  border-block-start: 1px solid var(--line);
+  background: var(--outside);
+}
+
+/* Health */
+
+@media (width >= 70rem) {
+  .health {
+    grid-template-columns: minmax(0, 1fr) var(--wall-width) var(--beyond);
+  }
+
+  .health > .beyond {
+    grid-column: 3;
+  }
+}
+
+.health > .crossing > p {
+  color: var(--ink-soft);
+}
+
+.health > .crossing > p:nth-of-type(2) {
+  padding-inline-end: var(--gutter);
+}
+
+.health > .crossing > p:nth-of-type(2) > span {
+  display: block;
+}
+
+.health-inside {
+  grid-area: 2 / 1;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+  gap: var(--space-6) var(--space-7);
+}
+
+.health-inside > .section:nth-child(3) {
+  grid-column: 1 / -1;
+}
+
+.latency {
+  max-inline-size: 48rem;
+}
+
+.latency tbody th {
+  font-weight: var(--weight-text);
+}
+
+.tally li {
+  display: grid;
+  grid-template-columns: 2.75rem minmax(0, 1fr);
+  align-items: baseline;
+  gap: var(--space-3);
+  padding-block: var(--space-2);
+  border-block-start: 1px solid var(--line);
+}
+
+.tally strong {
+  font-size: var(--size-title);
+  font-weight: var(--weight-title);
+  letter-spacing: -0.02em;
+}
+
+.tally li[data-none='true'] {
+  color: var(--ink-quiet);
+}
+
+.tally li[data-none='true'] strong {
+  font-weight: var(--weight-text);
+}
+
+.tally li[data-form='unknown'] {
+  color: var(--unknown);
+  font-weight: var(--weight-strong);
+}
+
+@media (width >= 75rem) {
+  .rule-editor fieldset {
+    grid-template-columns: repeat(6, minmax(0, 1fr)) auto;
+  }
+}
+
+@media (width < 56.25rem) {
+  .health-inside {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .latency :is(th, td) {
+    padding-inline: 0.35rem;
+  }
+
+  .rule-changes li {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .rule-change {
+    grid-row: auto;
+  }
+
+  .rule-before,
+  .rule-after {
+    grid-column: 1;
+    grid-template-columns: 3.25rem minmax(0, 1fr);
+  }
+
+  :is(.rule-before, .rule-after) > :last-child {
+    grid-column: 2;
+  }
+
+  .rule-editor li {
+    padding-inline: var(--space-4);
+  }
+
+  .rule-editor fieldset {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .rule-remove {
+    grid-column: 1 / -1;
+    justify-self: start;
+    margin-block-start: 0;
+  }
+
+  .integration-dispatch {
+    flex-basis: 100%;
+    margin-inline-start: 0;
+  }
+
+  .editor-actions {
+    position: static;
+  }
+}

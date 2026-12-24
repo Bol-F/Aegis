@@ -6,6 +6,7 @@ import type { IconName } from './components/icons.ts';
 import { Mark } from './components/Mark.tsx';
 import { Text } from './components/Text.tsx';
 import { connectionState, useConnection, useNow } from './connection.ts';
+import { GO_TO_KEY, GoTo, useGoToKey } from './GoTo.tsx';
 import { Link } from './router.tsx';
 import { UNKNOWN_COUNT, useReviewCount } from './reviewCount.ts';
 import { navigationFor, type NavItem } from './routes.ts';
@@ -23,6 +24,12 @@ interface ShellProps {
 const TABS = 3;
 
 export function Shell({ me, current, children }: ShellProps) {
+  const [going, setGoing] = useState<{ from: HTMLElement | null } | null>(null);
+  const goTo = () => {
+    const from = document.activeElement;
+    setGoing({ from: from instanceof HTMLElement ? from : null });
+  };
+  useGoToKey(goTo);
   return (
     <div className="shell">
       <a
@@ -36,18 +43,34 @@ export function Shell({ me, current, children }: ShellProps) {
         Skip to content
       </a>
       <header className="shell-head">
-        <Navigation me={me} current={current} />
+        <Navigation me={me} current={current} onGoTo={goTo} />
         <Status me={me} />
       </header>
       <main id="main" tabIndex={-1}>
         {children}
       </main>
+      {going === null ? null : (
+        <GoTo
+          from={going.from}
+          onClose={() => {
+            setGoing(null);
+          }}
+        />
+      )}
     </div>
   );
 }
 
 /** Beside the page, or below it on a phone. There the menu holds what has no tab. */
-function Navigation({ me, current }: { me: Me; current: ShellProps['current'] }) {
+function Navigation({
+  me,
+  current,
+  onGoTo,
+}: {
+  me: Me;
+  current: ShellProps['current'];
+  onGoTo: () => void;
+}) {
   const { signOut } = useSession();
   const [open, setOpen] = useState(false);
   const rail = useRef<HTMLDivElement>(null);
@@ -105,6 +128,17 @@ function Navigation({ me, current }: { me: Me; current: ShellProps['current'] })
         >
           <Icon name={open ? 'close' : 'menu'} />
           Menu
+        </button>
+        <button
+          type="button"
+          className="go-to"
+          aria-haspopup="dialog"
+          aria-keyshortcuts="Control+K Meta+K"
+          onClick={onGoTo}
+        >
+          <Icon name="search" />
+          Go to
+          <kbd aria-hidden="true">{GO_TO_KEY}</kbd>
         </button>
         <nav aria-label="Main">
           {groups.map((group) => (

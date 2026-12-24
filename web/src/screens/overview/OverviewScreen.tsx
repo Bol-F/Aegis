@@ -7,7 +7,7 @@ import { useListFocus } from '../../components/focus.ts';
 import { Icon } from '../../components/Icon.tsx';
 import { LoadError, Loading, Notice } from '../../components/Notice.tsx';
 import { OutcomeGlyph } from '../../components/Outcome.tsx';
-import { Page } from '../../components/Page.tsx';
+import { Page, PageState } from '../../components/Page.tsx';
 import { Text } from '../../components/Text.tsx';
 import { ClockTime } from '../../components/Time.tsx';
 import { useConnection, useNow, useServerNow } from '../../connection.ts';
@@ -80,19 +80,23 @@ export function OverviewScreen() {
   if (loading) {
     return (
       <Page documentTitle="Overview" heading="Overview">
-        <Loading what="what needs a person" shape="cards" />
+        <PageState>
+          <Loading what="what needs a person" shape="cards" />
+        </PageState>
       </Page>
     );
   }
   if (checks.every(({ source }) => source.data === undefined || source.data === null)) {
     return (
       <Page documentTitle="Overview" heading="Overview">
-        <LoadError
-          error={failed[0]?.source.error}
-          onRetry={() => {
-            for (const { source } of failed) void source.refresh();
-          }}
-        />
+        <PageState>
+          <LoadError
+            error={failed[0]?.source.error}
+            onRetry={() => {
+              for (const { source } of failed) void source.refresh();
+            }}
+          />
+        </PageState>
       </Page>
     );
   }

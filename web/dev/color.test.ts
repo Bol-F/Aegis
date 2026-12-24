@@ -27,16 +27,11 @@ describe('color', () => {
     expect(others).toEqual([]);
   });
 
-  // The pages of screens.css still wait for their new design.
-  it('takes every color, type size and radius of a new component from the tokens', async () => {
-    const files = [
-      'base.css',
-      'components.css',
-      'shell.css',
-      'list.css',
-      'call.css',
-      'overview.css',
-    ];
+  it('takes every color, type size and radius from the tokens', async () => {
+    const files = (await readdir(folder)).filter(
+      (name) => name.endsWith('.css') && name !== 'tokens.css',
+    );
+    expect(files.length).toBeGreaterThan(8);
     const raw: string[] = [];
     for (const name of files) {
       const css = (await readFile(new URL(name, folder), 'utf8')).replace(/\/\*[^]*?\*\//g, '');

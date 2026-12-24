@@ -600,14 +600,14 @@ test('finds out that a change was made although its answer was lost', async ({
   await dialog.getByLabel('Owner').selectOption({ label: 'ticket-team' });
   await dialog.getByRole('button', { name: 'Change owner' }).click();
   await expect(dialog).toHaveCount(0);
-  await expect(page.locator('.page-lead')).toContainText('owned by ticket-team');
+  await expect(page.locator('.page-note')).toContainText('owned by ticket-team');
 });
 
 test('asks the same question while the page behind it changes', async ({ page }) => {
   await open(page, 'demo-operator', agent('report-bot'));
   await page.getByRole('button', { name: 'Disable agent' }).click();
   await world(page, '/agent/status', { name: 'report-bot', status: 'disabled' });
-  await expect(page.locator('.page-lead')).toContainText('Disabled', { timeout: 15_000 });
+  await expect(page.locator('.page-note')).toContainText('Disabled', { timeout: 15_000 });
   await expect(page.getByRole('dialog')).toContainText('Disable this agent?');
 });
 
@@ -626,12 +626,12 @@ test('follows what other operators change', async ({ page }) => {
     visit('/policies'),
     visit('/agents'),
   ]);
-  await expect(one.locator('.page-lead')).toContainText('Active');
+  await expect(one.locator('.page-note')).toContainText('Active');
   await world(page, '/policy/publish');
   await world(page, '/agent/status', { name: 'report-bot', status: 'disabled' });
   const soon = { timeout: 15_000 };
   await expect(page.getByRole('main').getByText('Replaced by a later revision.')).toBeVisible(soon);
-  await expect(one.locator('.page-lead')).toContainText('Disabled', soon);
+  await expect(one.locator('.page-note')).toContainText('Disabled', soon);
   await expect(policies.getByRole('link', { name: 'p5' })).toBeVisible(soon);
   const row = agents.locator('tbody tr').filter({ hasText: 'report-bot' });
   await expect(row).toContainText('Disabled', soon);

@@ -1,0 +1,200 @@
+/*
+ * The way in. A drawing says what Aegis does, and the form stands on the plain
+ * side. Nobody is signed in, so there is no navigation here.
+ */
+.starting,
+.sign-in {
+  display: grid;
+  gap: 0;
+  min-block-size: 100dvb;
+  padding: 0;
+}
+
+.starting {
+  place-content: center;
+}
+
+.starting .loading {
+  animation: appear 1ms 400ms backwards;
+}
+
+.starting .loading::after {
+  content: none;
+}
+
+.sign-in {
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
+}
+
+.sign-in > * {
+  margin: 0;
+}
+
+.poster {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: var(--space-6);
+  padding: 2.5rem 3rem;
+  overflow: hidden;
+  background: var(--nav);
+  color: var(--on-nav);
+}
+
+.poster > p {
+  position: relative;
+}
+
+.poster-name {
+  display: flex;
+  align-items: center;
+  gap: 0.875rem;
+  font-size: var(--size-figure);
+  font-weight: var(--weight-title);
+  letter-spacing: -0.03em;
+  line-height: 1.1;
+}
+
+.poster-name .mark {
+  inline-size: 3.25rem;
+  block-size: 3.25rem;
+}
+
+.poster-text {
+  max-inline-size: 26ch;
+  font-size: var(--size-large);
+  font-weight: var(--weight-label);
+  letter-spacing: -0.01em;
+  line-height: 1.35;
+}
+
+.poster-calls {
+  position: absolute;
+  inset: 0;
+  inline-size: 100%;
+  block-size: 100%;
+}
+
+.poster-calls path {
+  fill: none;
+  stroke: var(--on-nav);
+  stroke-width: 10;
+}
+
+.poster-calls :is([data-form='ended'], [data-form='held']) {
+  opacity: 0.32;
+}
+
+.poster-calls [data-form='unknown'] {
+  stroke: var(--unknown-fill);
+  stroke-dasharray: 24 16;
+}
+
+.poster-calls [data-form='wall'] {
+  stroke-width: 26;
+}
+
+.sign-in-side {
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  padding: 2.5rem;
+}
+
+.sign-in-panel {
+  display: grid;
+  gap: var(--space-5);
+  inline-size: 100%;
+  max-inline-size: 23.5rem;
+}
+
+.sign-in-panel h1 {
+  font-size: var(--size-verdict);
+  letter-spacing: -0.025em;
+  line-height: 1.15;
+}
+
+.sign-in-panel .stack {
+  gap: var(--space-5);
+}
+
+.sign-in-panel :is(.button, .control) {
+  min-block-size: 3rem;
+}
+
+.sign-in-panel .notice .button {
+  min-block-size: var(--target);
+}
+
+.or {
+  display: flex;
+  align-items: center;
+  gap: 0.875rem;
+  color: var(--ink-quiet);
+}
+
+.or::before,
+.or::after {
+  content: '';
+  flex: 1;
+  block-size: 1px;
+  background: var(--line-strong);
+}
+
+.sign-in-foot {
+  color: var(--ink-quiet);
+  font-size: var(--size-dense);
+}
+
+@media (width < 56.25rem) {
+  .sign-in {
+    grid-template-columns: minmax(0, 1fr);
+    align-content: start;
+  }
+
+  .poster {
+    min-block-size: 14.5rem;
+    padding: 1.25rem var(--gutter);
+  }
+
+  .poster-name {
+    font-size: var(--size-verdict);
+  }
+
+  .poster-name .mark {
+    inline-size: 2.25rem;
+    block-size: 2.25rem;
+  }
+
+  .poster-text,
+  .poster-far {
+    display: none;
+  }
+
+  /* Always the same part of the drawing, so no line meets the name. */
+  .poster-calls {
+    inset-inline-start: auto;
+    inline-size: min(100%, 25rem);
+    overflow: visible;
+  }
+
+  .sign-in-side {
+    padding: var(--space-6) var(--gutter) var(--space-7);
+  }
+
+  .sign-in-panel {
+    max-inline-size: 30rem;
+  }
+}
+
+/* The form comes first where the window is low. */
+@media (height < 30rem) and (width < 56.25rem) {
+  .poster {
+    min-block-size: 0;
+  }
+
+  .poster-calls {
+    display: none;
+  }
+}

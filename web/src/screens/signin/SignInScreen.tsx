@@ -10,6 +10,7 @@ import { lookup } from '../../lookup.ts';
 import { rememberReturnPath } from '../../returnPath.ts';
 import { useApi, useSession } from '../../session.tsx';
 import type { SignedOutNotice } from '../../sessionStore.ts';
+import { SignInFrame } from './SignInFrame.tsx';
 
 const providerErrors: Record<string, string> = {
   access_denied: 'The identity provider refused the sign-in.',
@@ -61,32 +62,29 @@ export function SignInScreen({ notice, draftLost }: SignedOutProps) {
   }, [api, attempt]);
 
   return (
-    <main className="sign-in" id="main">
-      <div className="sign-in-panel">
-        <p className="brand">Aegis</p>
-        <h1 tabIndex={-1}>Sign in</h1>
-        {info?.demo ? <p className="demo-label">Local demo, synthetic data</p> : null}
-        <SignedOut notice={notice} draftLost={draftLost} />
-        {providerError ? (
-          <Notice tone="bad" title="You are not signed in" role="alert">
-            <p>{providerError}</p>
-          </Notice>
-        ) : null}
-        {notice === 'signing-out' ? null : info ? (
-          <Methods info={info} />
-        ) : failure ? (
-          <LoadError
-            error={failure}
-            onRetry={() => {
-              setFailure(null);
-              setAttempt(attempt + 1);
-            }}
-          />
-        ) : (
-          <Loading what="sign-in options" />
-        )}
-      </div>
-    </main>
+    <SignInFrame>
+      <h1 tabIndex={-1}>Sign in to Aegis</h1>
+      <SignedOut notice={notice} draftLost={draftLost} />
+      {providerError ? (
+        <Notice tone="bad" title="You are not signed in" role="alert">
+          <p>{providerError}</p>
+        </Notice>
+      ) : null}
+      {notice === 'signing-out' ? null : info ? (
+        <Methods info={info} />
+      ) : failure ? (
+        <LoadError
+          error={failure}
+          onRetry={() => {
+            setFailure(null);
+            setAttempt(attempt + 1);
+          }}
+        />
+      ) : (
+        <Loading what="sign-in options" />
+      )}
+      {info?.demo ? <p className="sign-in-foot">Local demo, synthetic data</p> : null}
+    </SignInFrame>
   );
 }
 
@@ -168,6 +166,7 @@ function Methods({ info }: { info: SessionInfo }) {
           Sign in with your organization
         </a>
       ) : null}
+      {provider && token ? <p className="or">or</p> : null}
       {token ? <TokenForm primary={!provider} /> : null}
     </div>
   );

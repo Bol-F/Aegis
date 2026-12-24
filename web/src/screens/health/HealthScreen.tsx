@@ -1,8 +1,11 @@
 import { isLost, wasAnswered } from '../../api/errors.ts';
 import type { Health, Percentiles } from '../../api/types.ts';
+import { Crossing } from '../../components/Crossing.tsx';
 import { Fact, Facts } from '../../components/Facts.tsx';
+import type { Gate } from '../../components/Gate.tsx';
+import { Icon } from '../../components/Icon.tsx';
 import { LoadError, Loading, Notice, StaleNotice } from '../../components/Notice.tsx';
-import { Page, Section } from '../../components/Page.tsx';
+import { Page, PageState, Section } from '../../components/Page.tsx';
 import { Code, Text } from '../../components/Text.tsx';
 import { DateTime } from '../../components/Time.tsx';
 import { Verification } from '../../components/Verification.tsx';
@@ -29,7 +32,7 @@ export function HealthScreen() {
     <Page
       documentTitle="Health"
       heading="Health"
-      lead={
+      note={
         <p>Whether Aegis can serve, whether its evidence is current, and what is unresolved.</p>
       }
     >
@@ -38,11 +41,24 @@ export function HealthScreen() {
       {health.data ? (
         <HealthDetail health={health.data} source={health} />
       ) : health.error ? (
-        <LoadError error={health.error} onRetry={() => void health.refresh()} />
+        <PageState>
+          <LoadError error={health.error} onRetry={() => void health.refresh()} />
+        </PageState>
       ) : (
-        <Loading what="health" />
+        <PageState>
+          <Loading what="health" />
+        </PageState>
       )}
     </Page>
+  );
+}
+
+function Standing({ bad = false, children }: { bad?: boolean; children: string }) {
+  return (
+    <span className="reference" data-value={bad ? 'missing' : 'configured'}>
+      <Icon name={bad ? 'alert' : 'connected'} />
+      {children}
+    </span>
   );
 }
 
@@ -51,11 +67,22 @@ function Reach({ of }: { of: ResourceState<unknown> }) {
   const now = useNow();
   if (of.error) {
     if (wasAnswered(of.error)) {
-      return <strong>Aegis answers, but it could not serve this page</strong>;
+      return <Standing bad>Aegis answers, but it could not serve this page</Standing>;
     }
-    return <strong>{isLost(of.error) ? 'Unreachable' : 'No usable answer'}</strong>;
+    return <Standing bad>{isLost(of.error) ? 'Unreachable' : 'No usable answer'}</Standing>;
   }
-  return isLate(of, now) ? <strong>No answer yet</strong> : 'This page reaches Aegis';
+  return isLate(of, now) ? (
+    <Standing bad>No answer yet</Standing>
+  ) : (
+    <Standing>This page reaches Aegis</Standing>
+  );
+}
+
+/** Whether a call that Aegis permits leaves it now. Only a known answer says yes. */
+function gateNow({ ready, dispatch }: Health): Gate {
+  if (!ready) return 'stopped';
+  if (dispatch.status === 'open') return 'open';
+  return dispatch.status === 'awaiting_checkpoint' ? 'held' : 'stopped';
 }
 
 function HealthDetail({ health, source }: { health: Health; source: ResourceState<unknown> }) {
@@ -91,73 +118,107 @@ function HealthDetail({ health, source }: { health: Health; source: ResourceStat
           </ul>
         </Notice>
       ) : null}
-      <div className="health-columns">
-        <Section title="Service">
-          <Facts>
-            <Fact label="Connection">
-              <Reach of={source} />
-            </Fact>
-            <Fact label="Readiness">
-              {health.ready ? 'Ready' : <strong>Not ready. New calls fail.</strong>}
-            </Fact>
-            <Fact label="Dispatch">
-              <strong>{visible(dispatchTitle)}</strong>
-              <span className="fact-note">{dispatchDetail}</span>
-              {health.dispatch.since === null ? null : (
-                <span className="fact-note">
-                  Since <DateTime value={health.dispatch.since} />
-                </span>
-              )}
-              {health.dispatch.reason === null ? null : (
-                <span className="fact-note">
-                  Reason <Code>{health.dispatch.reason}</Code>
-                  {reasonText(health.dispatch.reason) === null
-                    ? null
-                    : `. ${reasonText(health.dispatch.reason) ?? ''}`}
-                </span>
-              )}
-            </Fact>
-            <Fact label="Started">
-              <DateTime value={health.started_at} />
-              <span className="fact-note">{age(now - toMillis(health.started_at))} ago</span>
-            </Fact>
-          </Facts>
-        </Section>
-        <Section title="Evidence">
-          <Facts>
-            <Fact label="Last sequence">
-              <span className="time">{health.evidence.last_seq}</span>
-            </Fact>
-            <Fact label="Last event">
-              {lastEvent === null ? (
-                'None yet'
-              ) : (
-                <>
-                  <DateTime value={lastEvent} />
-                  <span className="fact-note">{age(now - toMillis(lastEvent))} ago</span>
-                </>
-              )}
-            </Fact>
-            <Fact label="Independent check">
-              <Verification value={health.evidence.verification} />
-            </Fact>
-          </Facts>
-        </Section>
-        <div>
-          <Section title="Unresolved calls">
+      <div className="two-sides health">
+        <Crossing track={gateNow(health)}>
+          <p>
+            <strong>{health.ready ? 'Ready' : 'Not ready'}</strong>
+            <span>{health.ready ? 'Aegis answers the agents.' : 'New calls fail.'}</span>
+          </p>
+          <p>
+            <strong>Dispatch: {visible(dispatchTitle)}</strong>
+            <span>{dispatchDetail}</span>
+            {health.dispatch.since === null && health.dispatch.reason === null ? null : (
+              <span>
+                {health.dispatch.since === null ? null : (
+                  <>
+                    Since <DateTime value={health.dispatch.since} />.{' '}
+                  </>
+                )}
+                {health.dispatch.reason === null ? null : (
+                  <>
+                    Reason <Code>{health.dispatch.reason}</Code>
+                    {reasonText(health.dispatch.reason) === null
+                      ? null
+                      : `. ${reasonText(health.dispatch.reason) ?? ''}`}
+                  </>
+                )}
+              </span>
+            )}
+          </p>
+          <p>
+            <strong>Targets</strong>
+          </p>
+        </Crossing>
+        <div className="health-inside">
+          <Section title="Service">
             <Facts>
-              <Fact label="Effect unknown">{health.calls.unknown}</Fact>
-              <Fact label="Dispatch reserved, no result yet">{health.calls.dispatching}</Fact>
-              <Fact label="Waiting for review">{health.calls.pending_review}</Fact>
+              <Fact label="Connection">
+                <Reach of={source} />
+              </Fact>
+              <Fact label="Started">
+                <DateTime value={health.started_at} />
+                <span className="fact-note">{age(now - toMillis(health.started_at))} ago</span>
+              </Fact>
             </Facts>
+          </Section>
+          <Section title="Evidence">
+            <Facts>
+              <Fact label="Independent check">
+                <Verification value={health.evidence.verification} />
+              </Fact>
+              <Fact label="Last event">
+                {lastEvent === null ? (
+                  'None yet'
+                ) : (
+                  <>
+                    <DateTime value={lastEvent} />
+                    <span className="fact-note">{age(now - toMillis(lastEvent))} ago</span>
+                  </>
+                )}
+              </Fact>
+              <Fact label="Last sequence">
+                <span className="time">{health.evidence.last_seq}</span>
+              </Fact>
+            </Facts>
+          </Section>
+          <Section title="Time per call">
+            <Latency latency={health.latency_ms} />
           </Section>
           <Counters counters={health.counters} />
         </div>
-        <Section title="Time per call">
-          <Latency latency={health.latency_ms} />
-        </Section>
+        <div className="beyond">
+          <Section title="Unresolved calls">
+            <ul className="tally">
+              <Tally
+                count={health.calls.unknown}
+                label="Effect unknown"
+                form={health.calls.unknown > 0 ? 'unknown' : undefined}
+              />
+              <Tally count={health.calls.dispatching} label="Dispatch reserved, no result yet" />
+              <Tally count={health.calls.pending_review} label="Waiting for review" />
+            </ul>
+          </Section>
+        </div>
       </div>
     </>
+  );
+}
+
+/** A count that somebody may have to act on. A zero steps back. */
+function Tally({
+  count,
+  label,
+  form,
+}: {
+  count: number;
+  label: string;
+  form?: 'unknown' | undefined;
+}) {
+  return (
+    <li data-none={count === 0} data-form={form}>
+      <strong>{count}</strong>
+      <span>{label}</span>
+    </li>
   );
 }
 

@@ -11,7 +11,7 @@ import { Icon } from '../../components/Icon.tsx';
 import type { IconName } from '../../components/icons.ts';
 import { LoadError, Loading, Notice, StaleNotice } from '../../components/Notice.tsx';
 import { OutcomeGlyph } from '../../components/Outcome.tsx';
-import { Page, PagePlaceContext, Section } from '../../components/Page.tsx';
+import { Page, PagePlaceContext, PageState, Section } from '../../components/Page.tsx';
 import { Code, Text } from '../../components/Text.tsx';
 import { DateTime } from '../../components/Time.tsx';
 import {
@@ -66,9 +66,13 @@ export function CallScreen({ id }: { id: string }) {
         }
       >
         {call.error ? (
-          <LoadError error={call.error} onRetry={() => void call.refresh()} />
+          <PageState>
+            <LoadError error={call.error} onRetry={() => void call.refresh()} />
+          </PageState>
         ) : (
-          <Loading what="this call" />
+          <PageState>
+            <Loading what="this call" />
+          </PageState>
         )}
       </Page>
     );

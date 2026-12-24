@@ -276,6 +276,16 @@
   background: var(--failed-pressed);
 }
 
+/* Leads to a danger, and shows it before anyone presses it. */
+.button[data-tone='risk'] {
+  border-color: var(--failed);
+  color: var(--failed-text);
+}
+
+.button[data-tone='risk']:hover {
+  background: var(--failed-soft);
+}
+
 .button[data-tone='quiet'] {
   border-color: transparent;
   background: transparent;
@@ -793,6 +803,25 @@ fieldset legend {
     var(--line) 0 50% / calc(100% - 1rem) var(--thick) no-repeat;
 }
 
+/* Calls can pass, and none is meant. */
+.crossing[data-track='open'] {
+  --line: repeating-linear-gradient(90deg, var(--ink-soft) 0 8px, transparent 8px 13px);
+}
+
+.crossing[data-track='open'] .crossing-way {
+  margin-inline: 0.25rem 0;
+}
+
+.crossing[data-track='open'] .crossing-wall {
+  background:
+    var(--line) 0 var(--middle, 50%) / 100% var(--thick) no-repeat,
+    linear-gradient(
+      var(--wall) calc(var(--middle, 50%) - 0.625rem),
+      var(--ground) 0 calc(var(--middle, 50%) + 0.625rem),
+      var(--wall) 0
+    );
+}
+
 /* Nothing was sent, so this is only where it would go. */
 .crossing:is([data-track='stopped'], [data-track='held']) .crossing-way[data-side='outside'] {
   background-image: repeating-linear-gradient(90deg, var(--line-way) 0 5px, transparent 5px 11px);
@@ -877,7 +906,8 @@ fieldset legend {
 }
 
 /* A tag is higher than a line of text, and its word stands beside the label. */
-.fact dd > .decision {
+.fact dd > .decision,
+.fact dd > .verification > .verification-badges {
   margin-block: -0.125rem;
 }
 
@@ -983,6 +1013,15 @@ fieldset legend {
   text-align: end;
 }
 
+/* A table on the plain ground ends where the text around it does. */
+.grid:not(.feed) :is(td, th):first-child {
+  padding-inline-start: 0;
+}
+
+.grid:not(.feed) :is(td, th):last-child {
+  padding-inline-end: 0;
+}
+
 /* The link covers its row, so the whole row can be pressed. */
 .row-link {
   color: var(--ink);
@@ -1083,6 +1122,10 @@ tr:hover .row-link {
 
 .dialog::backdrop {
   background: var(--scrim);
+}
+
+.dialog[data-place='top'] {
+  margin-block-start: min(12dvb, 6rem);
 }
 
 .dialog-actions {

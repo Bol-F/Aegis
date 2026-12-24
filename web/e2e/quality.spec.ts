@@ -59,6 +59,47 @@ const screens: Screen[] = [
   },
   { name: 'first steps', persona: 'demo-empty', path: '/overview' },
   {
+    name: 'every place to go to',
+    persona: 'demo-operator',
+    path: '/overview',
+    act: async (page) => {
+      await page.getByRole('button', { name: 'Go to' }).click();
+      await page.getByRole('option').last().waitFor();
+    },
+  },
+  {
+    name: 'agents to go to',
+    persona: 'demo-operator-hostile',
+    path: '/overview',
+    act: async (page) => {
+      await page.getByRole('button', { name: 'Go to' }).click();
+      await page.getByRole('combobox').fill('o');
+      await page.getByRole('group', { name: 'Agents' }).waitFor();
+    },
+  },
+  {
+    name: 'agents that cannot be read',
+    persona: 'demo-operator',
+    path: '/overview',
+    refusal: 503,
+    act: async (page) => {
+      await page.route('**/api/v1/agents', (route) =>
+        route.fulfill({ json: { reason: 'storage_unavailable' }, status: 503 }),
+      );
+      await page.goto('/agents');
+      await page.getByRole('main').getByRole('alert').waitFor();
+    },
+  },
+  {
+    name: 'disable dialog',
+    persona: 'demo-operator',
+    path: agent('triage-bot'),
+    act: async (page) => {
+      await page.getByRole('button', { name: 'Disable agent' }).click();
+      await page.getByRole('dialog').waitFor();
+    },
+  },
+  {
     name: 'policy with 100 rules',
     persona: 'demo-operator',
     path: '/policies',
