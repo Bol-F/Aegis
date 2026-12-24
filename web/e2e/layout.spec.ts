@@ -422,6 +422,14 @@ test('dashes a line only where nobody knows what became of a call', async ({ pag
       found.filter(({ dashed, unsure }) => dashed && !unsure),
       path,
     ).toEqual([]);
+    // Before the wall Aegis knows what happened.
+    const before = await page
+      .locator('.way, .crossing-way[data-side="inside"]')
+      .evaluateAll((all) => all.map((way) => getComputedStyle(way).backgroundImage));
+    expect(
+      before.filter((image) => image.includes('repeating')),
+      path,
+    ).toEqual([]);
   }
   await page.goto('/events');
   await page.locator('.way[data-track="unconfirmed"]').first().waitFor();
@@ -516,6 +524,10 @@ test('breaks no name of the demo in the middle, and draws no wall without a targ
     const names = page.locator('.rules td .untrusted, .rules td .code, .rule-changes .untrusted');
     if (path.startsWith('/policies')) await expect(names.first()).toBeVisible();
     await expect(page.locator('.feed tbody tr').first()).toBeVisible();
+    // The rows of a list that loads have no names.
+    await expect(page.locator('.placeholder')).toHaveCount(0);
+    if (path === '/events' || path === '/approvals')
+      await expect(page.locator('.feed td .untrusted[data-short]').first()).toBeVisible();
     for (const width of [390, 700, 832, 844, 900, 932, 1000, 1100, 1280, 1440]) {
       await resize(page, width, 800);
       // Also a long name with wide letters ends before the next text.

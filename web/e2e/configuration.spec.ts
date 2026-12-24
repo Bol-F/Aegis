@@ -904,10 +904,17 @@ test('does not draw an open wall from an old answer', async ({ page, expected })
   expected.lostRequests();
   await open(page, 'demo-operator', '/health');
   const drawing = page.locator('.health > .crossing');
+  const line = () =>
+    drawing
+      .locator('.crossing-way[data-side="inside"]')
+      .evaluate((way) => getComputedStyle(way).backgroundImage);
   await expect(drawing).toHaveAttribute('data-track', 'open');
+  expect(await line()).not.toContain('repeating');
   await page.route('**/api/v1/**', (route) => route.abort());
   await expect(drawing).toHaveAttribute('data-track', 'stopped', { timeout: 15_000 });
   await expect(drawing).toContainText('When last checked: Ready');
+  await expect(drawing).toHaveAttribute('data-old', 'true');
+  expect(await line()).toContain('repeating');
   await expect(drawing).not.toContainText('Aegis answers the agents.');
 });
 
@@ -1002,6 +1009,7 @@ test('confirms nothing with the second press of a double-click', async ({ page, 
   await page.getByRole('button', { name: 'Publish' }).click();
   await holds('Publish');
   await page.goto('/policies');
+  await expect(page.getByRole('link', { name: 'p4' }).first()).toBeVisible();
   await expect(page.getByRole('link', { name: 'p5' })).toHaveCount(0);
   await page.goto(agent('triage-bot'));
   await page.route('**/api/v1/**', async (route) => {

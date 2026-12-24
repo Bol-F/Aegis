@@ -497,7 +497,13 @@ for (const [persona, links] of [
   ['demo-p2', ['Overview', 'Events', 'Agents', 'Integrations', 'Policies', 'Health']],
 ] as const) {
   test(`shows ${persona} only the pages of that role`, async ({ page }) => {
+    // Before this answer "Events" has no number either.
+    const answered =
+      persona === 'demo-reviewer'
+        ? undefined
+        : page.waitForResponse('**/api/v1/calls?state=unknown&order=oldest&limit=100');
     await open(page, persona, '/');
+    await answered;
     const navigation = page.getByRole('navigation', { name: 'Main' }).getByRole('link');
     await expect(navigation).toHaveCount(links.length);
     for (const [place, name] of links.entries()) {

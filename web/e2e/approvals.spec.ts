@@ -1035,7 +1035,10 @@ for (const persona of ['demo-reviewer', 'demo-owner']) {
       const settled = items.filter((each) => each.call_state !== 'unknown');
       await route.fulfill({ response, json: { items: known ? items : settled } });
     });
+    const answered = page.waitForResponse('**/api/v1/approvals?state=decided');
     await open(page, persona, review('pending'));
+    // What the first answer brings is not new.
+    await answered;
     const requester = page.locator('.fact', { hasText: 'Requester' });
     await expect(requester).toContainText('resolver-bot');
     await expect(requester).not.toContainText('unknown effect');
@@ -1053,16 +1056,24 @@ for (const persona of ['demo-reviewer', 'demo-owner']) {
 test('counts for an owner who reviews only what the lists of this person show', async ({
   page,
 }) => {
-  const answered = page.waitForResponse('**/api/v1/calls?state=unknown*');
+  // The number needs both answers. The list itself asks for fewer calls.
+  const answered = Promise.all([
+    page.waitForResponse('**/api/v1/calls?state=unknown&order=oldest&limit=100'),
+    page.waitForResponse('**/api/v1/approvals?state=decided'),
+  ]);
   await open(page, 'demo-owner', '/calls?state=unknown');
   await answered;
-  await expect(page.getByRole('link', { name: /^Events/ })).toHaveText('Events');
-  await expect(page.getByRole('link', { name: /^Effect unknown/ })).toHaveText('Effect unknown');
+  const none = async () => {
+    await expect(page.getByRole('link', { name: /^Events/ })).toHaveText('Events');
+    await expect(page.getByRole('link', { name: /^Effect unknown/ })).toHaveText('Effect unknown');
+  };
+  await none();
   await expect(page.locator('.feed tbody [data-kind="call"]')).toHaveCount(0);
   const waiting = page.getByRole('link', { name: 'Waiting for a reviewer' });
   await expect(waiting).toHaveText('Waiting for a reviewer 1');
   await waiting.click();
   await expect(page.locator('.feed tbody [data-kind="call"]')).toHaveCount(1);
+  await none();
 });
 
 for (const name of ['pending', 'approved']) {

@@ -187,6 +187,11 @@ const screens: Screen[] = [
     persona: 'demo-operator-hostile',
     path: '/calls?state=pending',
   },
+  {
+    name: 'hostile calls that ended',
+    persona: 'demo-operator-hostile',
+    path: '/calls?state=denied',
+  },
   { name: 'hostile reviews', persona: 'demo-reviewer-hostile', path: '/approvals' },
   { name: 'hostile agents', persona: 'demo-operator-hostile', path: '/agents' },
   { name: 'hostile integrations', persona: 'demo-operator-hostile', path: '/integrations' },
@@ -195,6 +200,17 @@ const screens: Screen[] = [
     name: 'hostile policy editor',
     persona: 'demo-operator-hostile',
     path: '/policies/p4?mode=edit',
+  },
+  {
+    name: 'hostile rejected policy draft',
+    persona: 'demo-operator-hostile',
+    path: '/policies/p4?mode=edit',
+    act: async (page) => {
+      const rule = page.getByRole('group', { name: /review-close/ });
+      await rule.getByLabel('Decision').selectOption('allow');
+      await page.getByRole('button', { name: 'Preview changes' }).click();
+      await page.getByRole('alert').waitFor();
+    },
   },
   {
     name: 'hostile registration',

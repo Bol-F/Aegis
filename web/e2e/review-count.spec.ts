@@ -92,6 +92,8 @@ test('says that nobody knows the number while Aegis does not answer', async ({ p
 });
 
 test('does not keep an old none when the numbers cannot be read', async ({ page, expected }) => {
+  // It waits for two rounds of questions, and ten seconds lie between them.
+  test.slow();
   expected.refusals(503);
   await open(page, 'demo-operator', '/events');
   // Before the first answer it says "Events" too.
