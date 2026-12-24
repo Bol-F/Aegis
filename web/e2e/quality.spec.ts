@@ -179,6 +179,7 @@ const screens: Screen[] = [
       await page.getByText('This record and its signed evidence do not agree').waitFor();
     },
   },
+  { name: 'hostile overview', persona: 'demo-operator-hostile', path: '/overview' },
   { name: 'hostile call', persona: 'demo-operator-hostile', path: call('hostile') },
   { name: 'hostile events', persona: 'demo-operator-hostile', path: '/events' },
   {
@@ -465,7 +466,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
     }
 
     test('axe finds nothing on pages that load', async ({ page }) => {
-      await open(page, 'demo-lead', '/events');
+      await open(page, 'demo-lead-hostile', '/events');
       await page.route(isData, () => undefined);
       for (const path of dataPages) {
         await page.goto(path);
@@ -478,7 +479,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
 
     test('axe finds nothing on pages that failed', async ({ page, expected }) => {
       expected.refusals(503);
-      await open(page, 'demo-lead', '/events');
+      await open(page, 'demo-lead-hostile', '/events');
       await page.route(isData, (route) =>
         route.fulfill({ json: { reason: 'storage_unavailable' }, status: 503 }),
       );
@@ -517,7 +518,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
 
     test('axe finds nothing on pages that lost the connection', async ({ page, expected }) => {
       expected.lostRequests();
-      await open(page, 'demo-lead', '/events');
+      await open(page, 'demo-lead-hostile', '/events');
       // All at once, because each page notices the loss only with its next request.
       const pages = await Promise.all(
         livePages.map(async (path) => {
@@ -576,7 +577,7 @@ test('axe finds nothing on a narrow screen with the menu open', async ({ page })
 });
 
 test('keeps every page readable with wider letters, words and lines', async ({ page }) => {
-  await open(page, 'demo-lead', '/events');
+  await open(page, 'demo-lead-hostile', '/events');
   for (const [path, beside] of [
     ...[...dataPages, '/calls?state=failed'].map((each) => [each, null] as const),
     ['/events', 'unknown'],

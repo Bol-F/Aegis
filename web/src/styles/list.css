@@ -1381,14 +1381,17 @@ main > .pin:has(+ :is(.queue-view, .two-sides)) {
 }
 
 /*
- * A row of one line has little room here. A name that does not fit moves to a
- * line of its own, and breaks only if it is longer than its column.
+ * On a tablet held upright the text is larger, and a row of one line has little
+ * room. A name that does not fit moves to a line of its own, and breaks only if
+ * it is longer than its column.
  */
-@container list (52rem <= width < 72rem) {
-  .feed td .untrusted[data-short] {
-    display: inline-block;
-    max-inline-size: 100%;
-    white-space: normal;
-    text-decoration: inherit;
+@media (width < 56.25rem) {
+  @container list (width >= 52rem) {
+    .feed td .untrusted[data-short] {
+      display: inline-block;
+      max-inline-size: 100%;
+      white-space: normal;
+      text-decoration: inherit;
+    }
   }
 }

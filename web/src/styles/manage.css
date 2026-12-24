@@ -66,6 +66,10 @@
   .gate-view .sides:has(> .rules) {
     --outside-width: max(9.75rem, 18cqi);
   }
+
+  .feed.rules .untrusted[data-short] {
+    white-space: normal;
+  }
 }
 
 /* How wide the columns are, where a row is one line. */

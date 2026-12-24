@@ -366,6 +366,8 @@ test('fills an empty page to its edges, with two sides on a large screen', async
     await page.goto(path);
     const state = page.locator('.page-state');
     await expect(state).toBeVisible();
+    // The page that loads has the same frame, and the empty one replaces it.
+    await expect(state.locator('.loading')).toHaveCount(0);
     for (const width of [390, 1440]) {
       await page.setViewportSize({ width, height: 900 });
       const gaps = await state.evaluate((element) => {
@@ -516,24 +518,24 @@ test('breaks no name of the demo in the middle, and draws no wall without a targ
     await expect(page.locator('.feed tbody tr').first()).toBeVisible();
     for (const width of [390, 700, 832, 844, 900, 932, 1000, 1100, 1280, 1440]) {
       await resize(page, width, 800);
-      // Also a long name with wide letters ends before the next column.
-      const over = await page.locator('.feed tbody tr').evaluateAll((rows) =>
-        rows.flatMap((row) =>
-          [...row.querySelectorAll('.untrusted[data-short]')].flatMap((name) => {
-            const text = name.textContent;
-            name.textContent = 'commerce-admin';
-            const { right } = name.getBoundingClientRect();
-            const next = name.closest('td')?.nextElementSibling;
-            const [cell, room] = [name.closest('td'), next].map((each) =>
-              each?.getBoundingClientRect(),
-            );
-            name.textContent = text;
-            const beside = cell && room && Math.abs(cell.top - room.top) < 1;
-            const end = beside ? room.left + 4 : innerWidth;
-            return right > end ? [`${text} by ${String(right - end)}`] : [];
-          }),
-        ),
-      );
+      // Also a long name with wide letters ends before the next text.
+      const over = await page.locator('.feed td .untrusted[data-short]').evaluateAll((all) => {
+        const before = all.map((name) => name.textContent);
+        for (const name of all) name.textContent = 'commerce-admin';
+        const far = all.map((name) => {
+          const cell = name.closest('td');
+          const next = cell?.nextElementSibling;
+          const [here, there] = [cell, next].map((each) => each?.getBoundingClientRect());
+          const beside = here && there && Math.abs(here.top - there.top) < 1;
+          const gap = next ? parseFloat(getComputedStyle(next).paddingInlineStart) : 0;
+          const end = beside ? there.left + gap - 2 : innerWidth;
+          return name.getBoundingClientRect().right - end;
+        });
+        all.forEach((name, at) => {
+          name.textContent = before[at] ?? '';
+        });
+        return far.flatMap((by, at) => (by > 0 ? [`${String(before[at])} by ${String(by)}`] : []));
+      });
       expect(over, `${path} at ${String(width)} px`).toEqual([]);
       const broken = await names.evaluateAll((all) =>
         all.flatMap((name) => {
