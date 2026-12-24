@@ -61,6 +61,13 @@
   vertical-align: bottom;
 }
 
+/* Four names in one row need the room more than the target does. */
+@container list (52rem <= width < 72rem) {
+  .gate-view .sides:has(> .rules) {
+    --outside-width: max(9.75rem, 18cqi);
+  }
+}
+
 /* How wide the columns are, where a row is one line. */
 @container list (width >= 52rem) {
   .gates.agents .cell-first {
@@ -93,7 +100,7 @@
   }
 
   .gates.rules .cell-first {
-    inline-size: clamp(7.75rem, 15cqi, 20rem);
+    inline-size: clamp(9rem, 15cqi, 20rem);
   }
 
   .gates.rules .cell-tool {

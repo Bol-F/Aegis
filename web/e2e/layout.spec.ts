@@ -509,13 +509,32 @@ test('breaks no name of the demo in the middle, and draws no wall without a targ
   page,
 }) => {
   await open(page, 'demo-lead', '/policies');
-  for (const path of ['/policies', '/policies/p4', '/integrations']) {
+  for (const path of ['/events', '/approvals', '/policies', '/policies/p4', '/integrations']) {
     await page.goto(path);
-    const names = page.locator('.rules .cell-tool, .rule-names > *, .rule-changes .untrusted');
-    if (path !== '/integrations') await expect(names.first()).toBeVisible();
-    await expect(page.locator('.gates').first()).toBeVisible();
-    for (const width of [390, 700, 844, 900, 1000, 1100, 1280, 1440]) {
+    const names = page.locator('.rules td .untrusted, .rules td .code, .rule-changes .untrusted');
+    if (path.startsWith('/policies')) await expect(names.first()).toBeVisible();
+    await expect(page.locator('.feed tbody tr').first()).toBeVisible();
+    for (const width of [390, 700, 832, 844, 900, 932, 1000, 1100, 1280, 1440]) {
       await resize(page, width, 800);
+      // Also a long name with wide letters ends before the next column.
+      const over = await page.locator('.feed tbody tr').evaluateAll((rows) =>
+        rows.flatMap((row) =>
+          [...row.querySelectorAll('.untrusted[data-short]')].flatMap((name) => {
+            const text = name.textContent;
+            name.textContent = 'commerce-admin';
+            const { right } = name.getBoundingClientRect();
+            const next = name.closest('td')?.nextElementSibling;
+            const [cell, room] = [name.closest('td'), next].map((each) =>
+              each?.getBoundingClientRect(),
+            );
+            name.textContent = text;
+            const beside = cell && room && Math.abs(cell.top - room.top) < 1;
+            const end = beside ? room.left + 4 : innerWidth;
+            return right > end ? [`${text} by ${String(right - end)}`] : [];
+          }),
+        ),
+      );
+      expect(over, `${path} at ${String(width)} px`).toEqual([]);
       const broken = await names.evaluateAll((all) =>
         all.flatMap((name) => {
           const range = document.createRange();

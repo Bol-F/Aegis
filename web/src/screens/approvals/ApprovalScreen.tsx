@@ -151,7 +151,7 @@ export function ApprovalScreen({ id }: { id: string }) {
           </p>
         </Crossing>
         <ReviewFacts approval={data} />
-        <Beyond approval={data} lost={lost} current={current} />
+        <Beyond approval={data} lost={lost} sending={vote.step === 'sending'} current={current} />
         <VotePanel
           approval={data}
           state={vote}
@@ -313,7 +313,7 @@ interface BeyondProps {
 }
 
 /** What the target got, or what it would get after each decision. */
-function Beyond({ approval, lost, current }: BeyondProps) {
+function Beyond({ approval, lost, sending, current }: BeyondProps & { sending: boolean }) {
   const over = toMillis(approval.expires_at) <= useServerNow();
   const nothingYet = current ? 'Nothing sent yet' : 'Nothing sent when last checked';
   const call = { state: approval.call_state, reason: approval.call_reason };
@@ -334,7 +334,7 @@ function Beyond({ approval, lost, current }: BeyondProps) {
       </div>
     );
   }
-  if (lost) {
+  if (lost || (over && sending)) {
     return (
       <div className="beyond">
         <h2>Not known now</h2>

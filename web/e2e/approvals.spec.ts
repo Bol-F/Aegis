@@ -1126,7 +1126,8 @@ test('does not say that it is too late while a vote is on its way', async ({ pag
   await expect(dialog).toContainText('Recording your vote');
   await expect(dialog.getByRole('alert')).toHaveCount(0);
   // Neither the page behind it nor the voice of the dialog says so.
-  await expect(page.getByText('The time to decide is over', { exact: true })).toHaveCount(0);
+  await expect(page.getByText('time to decide is over')).toHaveCount(0);
+  await expect(page.locator('.beyond')).toContainText('If Aegis recorded an approval');
   expect((await said()).join(' ')).not.toContain('time to decide is over');
   answer(undefined);
   await expect(page.getByText('Your vote is recorded')).toBeVisible();

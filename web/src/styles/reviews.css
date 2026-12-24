@@ -610,7 +610,7 @@ main > .queue-view {
 
 @container list (width < 72rem) {
   .queue-view > .sides {
-    --outside-width: 22cqi;
+    --outside-width: 21cqi;
   }
 }
 
@@ -639,7 +639,7 @@ main > .queue-view {
 /* The request needs its room more than the line to the wall does. */
 @container list (52rem <= width < 67rem) {
   .feed.queue .cell-owner {
-    inline-size: 7.5rem;
+    inline-size: 8.25rem;
   }
 
   .feed.queue .cell-expiry {
