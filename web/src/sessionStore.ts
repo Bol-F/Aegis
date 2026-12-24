@@ -5,7 +5,7 @@ import type { Me } from './api/types.ts';
 import { connection, serverNow } from './connection.ts';
 import { SessionCache } from './resource.ts';
 import { takeReturnPath } from './returnPath.ts';
-import { forgetPositions, navigate } from './router.tsx';
+import { forgetPositions, navigate, recognize } from './router.tsx';
 import { hasDrafts } from './screens/policies/drafts.ts';
 import { toMillis } from './time.ts';
 
@@ -157,6 +157,7 @@ export class SessionStore {
     this.#question?.abort();
     this.#leaving = null;
     this.#sessions += 1;
+    recognize(me.person_id);
     // Sign-in through the provider ends at the start page. Go on from there.
     const wanted = takeReturnPath();
     if (wanted !== null && window.location.pathname === '/') navigate(wanted, { replace: true });

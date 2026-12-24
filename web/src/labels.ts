@@ -11,23 +11,38 @@ import { lookup } from './lookup.ts';
 // Decision and outcome are separate facts. A decision is what Aegis ruled. An
 // outcome is what is known about the target. They never share a word or a form.
 
-export type DecisionForm = 'deny' | 'allow' | 'review' | 'other';
+export type DecisionForm = 'deny' | 'allow' | 'review' | ReviewForm | 'other';
+
+/** What became of a review that a rule asked for. */
+export type ReviewForm = 'approved' | 'rejected' | 'expired' | 'invalidated';
 
 export interface DecisionLabel {
   form: DecisionForm;
   word: string;
-  /** Used where there is room for it. */
-  long: string;
 }
 
 const decisions: Record<string, DecisionLabel> = {
-  deny: { form: 'deny', word: 'DENY', long: 'DENY' },
-  allow: { form: 'allow', word: 'ALLOW', long: 'ALLOW' },
-  require_approval: { form: 'review', word: 'REVIEW', long: 'REVIEW REQUIRED' },
+  deny: { form: 'deny', word: 'Denied' },
+  allow: { form: 'allow', word: 'Allowed' },
+  require_approval: { form: 'review', word: 'Review required' },
 };
 
 export function decisionLabel(decision: string): DecisionLabel {
-  return lookup(decisions, decision) ?? { form: 'other', word: decision, long: decision };
+  return lookup(decisions, decision) ?? { form: 'other', word: decision };
+}
+
+export const reviewWords: Record<ReviewForm, string> = {
+  approved: 'Approved',
+  rejected: 'Rejected',
+  expired: 'Expired',
+  invalidated: 'No longer valid',
+};
+
+/** How the review of a call ended. `null` while it waits for a person. */
+export function reviewOf(state: string): ReviewForm | null {
+  if (state === 'pending') return null;
+  // Only a vote lets a held call get further than Aegis.
+  return Object.hasOwn(reviewWords, state) ? (state as ReviewForm) : 'approved';
 }
 
 export type OutcomeForm =
@@ -88,15 +103,15 @@ const outcomes: Record<string, OutcomeLabel> = {
   approved: {
     form: 'waiting',
     track: 'held',
-    short: 'Approved · waiting for agent',
-    full: 'Approved · waiting for agent',
+    short: 'Approved, waiting for agent',
+    full: 'Approved, waiting for agent',
     final: false,
   },
   dispatching: {
     form: 'open',
     track: 'unconfirmed',
     short: 'Dispatch reserved',
-    full: 'Dispatch reserved · completion unconfirmed',
+    full: 'Dispatch reserved, completion unconfirmed',
     final: false,
   },
   succeeded: {
@@ -117,7 +132,7 @@ const outcomes: Record<string, OutcomeLabel> = {
     form: 'unknown',
     track: 'unconfirmed',
     short: 'Effect unknown',
-    full: 'Effect unknown · do not retry',
+    full: 'Effect unknown. Do not retry.',
     final: false,
   },
 };
@@ -218,7 +233,7 @@ export function shortReason(code: string): string {
 
 export interface Journey {
   outcome: OutcomeLabel;
-  /** Why Aegis holds or ended it, on the inside of the border. */
+  /** Why Aegis holds or ended it, on the inside of the wall. `null` once something was sent. */
   inside: string | null;
   /** What is known at the target, on the outside. */
   target: string;
@@ -231,7 +246,7 @@ const insideWords: Record<string, string> = {
   expired: 'Time ran out',
   invalidated: 'Review no longer valid',
   pending: 'Waits for a reviewer',
-  approved: 'Approved, waits for the agent',
+  approved: 'Waits for the agent',
 };
 
 /** One call in one row: how far it got, and what stopped it. */
@@ -437,6 +452,7 @@ const fields: Record<string, string> = {
   // What the agent asked for. It does not say that anything was resolved.
   resolution: 'Requested resolution',
   status: 'Status',
+  vote_reason: 'Reason given',
   version: 'Version',
   validation_code: 'Validation code',
 };
@@ -460,7 +476,11 @@ export interface EvidenceLabel {
   explanation: string;
 }
 
-export function verificationLabel(verification: Verification): EvidenceLabel {
+/** `events` are those of one call. Without them it is about the whole ledger. */
+export function verificationLabel(
+  verification: Verification,
+  events: readonly { verified: boolean }[] = [],
+): EvidenceLabel {
   const through =
     verification.verified_seq === null
       ? []
@@ -473,10 +493,24 @@ export function verificationLabel(verification: Verification): EvidenceLabel {
         explanation: 'An independent verifier checked every event shown here.',
       };
     case 'partial':
+      if (events.length > 0 && events.every((event) => !event.verified)) {
+        return {
+          tone: 'plain',
+          badges: ['Not verified yet'],
+          explanation:
+            verification.verified_seq === null
+              ? 'The independent verifier has not reached these events yet.'
+              : `The independent verifier has reached sequence ${verification.verified_seq}. These events are newer.`,
+        };
+      }
       return {
         // The verifier runs behind by design, so this alone is no warning.
         tone: 'plain',
-        badges: [...through, 'Newer events unverified'],
+        // What is missing for a call comes first, and what is there after it.
+        badges:
+          events.length > 0
+            ? ['Newer events unverified', ...through]
+            : [...through, 'Newer events unverified'],
         explanation: 'The independent verifier has not reached the newest events yet.',
       };
     case 'stale':
@@ -510,6 +544,19 @@ export function verificationLabel(verification: Verification): EvidenceLabel {
         explanation: 'Aegis reported a verification status that this page does not know.',
       };
   }
+}
+
+/** Where a call stands, in the words of the lists. An approval alone never reads as an effect. */
+export function verdict({ state, reason }: { state: string; reason: string | null }): string {
+  const outcome = outcomeLabel(state, reason);
+  if (outcome.form === 'unknown') return 'Effect unknown. Do not retry.';
+  if (state === 'dispatching') return 'No answer yet';
+  if (state === 'pending') return callStates.pending;
+  if (state === 'approved') return 'Waiting for the agent';
+  if (state === 'rejected') return callStates.rejected;
+  if (state === 'expired') return callStates.expired;
+  if (state === 'invalidated') return callStates.invalidated;
+  return outcome.form === 'done' || outcome.form === 'undone' ? outcome.full : outcome.short;
 }
 
 /** Answers "did it happen?" in one short sentence. */
@@ -614,11 +661,11 @@ export function approvalStateText(approval: Approval): string {
     case 'pending':
       return 'Waiting for a decision';
     case 'approved':
-      return 'Approved · waiting for agent';
+      return 'Approved, waiting for agent';
     case 'rejected':
       return 'Rejected';
     case 'consumed':
-      return `Approval used · ${outcomeLabel(approval.call_state, approval.call_reason).full}`;
+      return `Approval used. ${outcomeLabel(approval.call_state, approval.call_reason).full}`;
     // Someone may have approved it before it ended.
     case 'expired':
       return approval.reviewer === null ? 'Expired' : 'Approved, but not used in time';

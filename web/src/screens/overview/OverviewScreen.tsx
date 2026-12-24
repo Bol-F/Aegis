@@ -9,6 +9,7 @@ import { useConnection, useNow, useServerNow } from '../../connection.ts';
 import { isLate, LATE } from '../../late.ts';
 import type { LiveResource, ResourceState } from '../../resource.ts';
 import { Link } from '../../router.tsx';
+import { useUnknownEffects } from '../../UnknownWatch.tsx';
 import { useApi, useMe } from '../../session.tsx';
 import { age, utcClock } from '../../time.ts';
 import { findNeeds, type Clear, type Need, type Overview } from './attention.ts';
@@ -35,9 +36,7 @@ export function OverviewScreen() {
     (read) => api.approvals('open', read),
     null,
   );
-  const unknown = useCheck('calls', 'calls:unknown:all', (read) =>
-    api.calls({ state: 'unknown', order: 'oldest', limit: 100 }, read),
-  );
+  const { effects: unknown } = useUnknownEffects();
   const agents = useCheck('agents', 'agents', (read) => api.agents(read));
 
   const checks: Check[] = [

@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import type { CallDetail, TimelineEvent } from '../api/types.ts';
 import { Button } from './Button.tsx';
+import { Icon } from './Icon.tsx';
 import { Section } from './Page.tsx';
 import { Code, Text } from './Text.tsx';
 import { ClockTime } from './Time.tsx';
@@ -12,9 +13,10 @@ export function EvidenceLedger({ call }: { call: CallDetail }) {
   const [open, setOpen] = useState(false);
   return (
     <Section
-      title="Evidence"
+      title="Signed evidence"
       actions={
         <Button
+          icon={open ? 'previous' : 'next'}
           aria-expanded={open}
           onClick={() => {
             setOpen(!open);
@@ -24,7 +26,7 @@ export function EvidenceLedger({ call }: { call: CallDetail }) {
         </Button>
       }
     >
-      <Verification value={call.verification} />
+      <Verification value={call.verification} events={call.events} />
       <ol className="ledger">
         {call.events.map((event, index) => (
           <LedgerEntry
@@ -93,8 +95,12 @@ function LedgerEntry({
         {open ? <EventFields event={event} /> : null}
       </div>
       <span className="ledger-check">
+        <Icon name={event.verified ? 'verified' : 'unverified'} />
         <span className="visually-hidden">Independent check: </span>
-        {event.verified ? 'Verified' : 'Not verified'}
+        {/* The badge above the list says it for all of them. The exception is in words. */}
+        <span className={event.verified ? 'visually-hidden' : undefined}>
+          {event.verified ? 'Verified' : 'Not verified'}
+        </span>
       </span>
     </li>
   );

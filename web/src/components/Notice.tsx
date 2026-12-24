@@ -7,9 +7,12 @@ import { age, utcClock } from '../time.ts';
 import { useAnnounceChange } from './Announcer.tsx';
 import { Button } from './Button.tsx';
 import { useLeavingFocus } from './focus.ts';
+import { Icon } from './Icon.tsx';
+import { OutcomeGlyph } from './Outcome.tsx';
 import { Code } from './Text.tsx';
 
 interface NoticeProps {
+  /** `alarm` belongs to an unknown effect alone. */
   tone?: 'plain' | 'warn' | 'bad' | 'alarm';
   title?: string;
   children?: ReactNode;
@@ -21,6 +24,11 @@ interface NoticeProps {
 export function Notice({ tone = 'plain', title, children, role, ref }: NoticeProps) {
   return (
     <div className="notice" data-tone={tone} role={role} ref={ref} tabIndex={ref ? -1 : undefined}>
+      {tone === 'alarm' ? (
+        <OutcomeGlyph form="unknown" />
+      ) : (
+        <Icon name={tone === 'plain' ? 'info' : 'alert'} />
+      )}
       {title ? <p className="notice-title">{title}</p> : null}
       {children ? <div className="notice-body">{children}</div> : null}
     </div>
@@ -35,6 +43,7 @@ function Failure({ error, children }: { error: unknown; children?: ReactNode }) 
   const text = describeError(error);
   return (
     <div className="notice" data-tone="bad">
+      <Icon name="alert" />
       <div className="notice-said" role="alert">
         <p className="notice-title">{text.title}</p>
         <p>{text.detail}</p>

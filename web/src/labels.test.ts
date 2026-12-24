@@ -1,6 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import type { Approval, CallDetail, CallState } from './api/types.ts';
-import { answer, approvalStateText, outcomeLabel, reasonText, reviewEndText } from './labels.ts';
+import {
+  answer,
+  approvalStateText,
+  outcomeLabel,
+  reasonText,
+  reviewEndText,
+  verdict,
+  verificationLabel,
+} from './labels.ts';
 
 const states: CallState[] = [
   'denied',
@@ -69,6 +77,23 @@ describe('the outcome of a call', () => {
     }
   });
 
+  it('is named by a word that no other kind of outcome shares', () => {
+    const named = new Map<string, Set<string>>();
+    for (const state of states) {
+      for (const reason of reasons) {
+        const word = verdict({ state, reason });
+        const { form } = outcomeLabel(state, reason);
+        named.set(word, (named.get(word) ?? new Set()).add(form));
+      }
+    }
+    expect([...named].filter(([, forms]) => forms.size > 1)).toEqual([]);
+    expect(verdict({ state: 'unknown', reason: 'outcome_unknown' })).toMatch(/Do not retry/);
+    // An approval and a reserved dispatch are no effect.
+    for (const state of ['approved', 'dispatching', 'pending'] as const) {
+      expect(verdict({ state, reason: null })).toMatch(/^(Waiting|No answer yet)/);
+    }
+  });
+
   it('gives an unlike shape to each unlike answer to "did it happen?"', () => {
     const forms = [
       outcomeLabel('succeeded', 'completed'),
@@ -124,6 +149,26 @@ describe('the outcome of a call', () => {
   });
 });
 
+describe('the independent verification', () => {
+  const partial = { status: 'partial', verified_seq: '188', reported_at: null } as const;
+  const [covered, newer] = [{ verified: true }, { verified: false }];
+
+  it('says first what is missing for one call', () => {
+    expect(verificationLabel(partial, [newer, newer]).badges).toEqual(['Not verified yet']);
+    expect(verificationLabel(partial, [covered, newer]).badges).toEqual([
+      'Newer events unverified',
+      'Verified through sequence 188',
+    ]);
+    // The whole ledger is another question.
+    expect(verificationLabel(partial).badges[0]).toBe('Verified through sequence 188');
+  });
+
+  it('names no sequence that nobody reported', () => {
+    const { explanation } = verificationLabel({ ...partial, verified_seq: null }, [newer]);
+    expect(explanation).toBe('The independent verifier has not reached these events yet.');
+  });
+});
+
 describe('a review', () => {
   const review = (state: Approval['state'], call: [string, string]) =>
     ({
@@ -135,7 +180,7 @@ describe('a review', () => {
 
   it('repeats how the call ended', () => {
     const used = review('consumed', ['reconciled', 'no_effect']);
-    expect(approvalStateText(used)).toBe('Approval used · Did not happen, by receipt');
+    expect(approvalStateText(used)).toBe('Approval used. Did not happen, by receipt');
     expect(reviewEndText(used)).toMatch(/Outcome: Did not happen, by receipt\.$/);
     // Some outcomes are sentences already.
     const late = review('consumed', ['failed', 'dispatch_expired']);

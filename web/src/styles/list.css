@@ -1,0 +1,1327 @@
+/*
+ * A list of calls. Its ground has two sides, inside Aegis and at the target,
+ * with the wall between them from the first row to the last. A line in each row
+ * shows whether the call got through.
+ */
+.list-view {
+  container: list / inline-size;
+  flex: 1;
+  gap: var(--space-3);
+}
+
+.list-view > .page-head {
+  margin-block-end: calc(-1 * var(--space-3));
+}
+
+.list-view > :is(.sides, .pin, .list-bar),
+.list-view > .focus-region > .sides {
+  margin-inline: 0;
+}
+
+.list-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-5);
+  padding-inline: calc(var(--gutter) - 0.75rem) var(--gutter);
+}
+
+.page-head + .list-bar {
+  margin-block-start: 0;
+}
+
+.views {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+}
+
+.view {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-block-size: 2.125rem;
+  padding-inline: 0.75rem;
+  border-radius: var(--radius-control);
+  color: var(--ink-soft);
+  font-weight: var(--weight-label);
+  text-decoration: none;
+  white-space: nowrap;
+  transition: background-color var(--quick);
+}
+
+.view:hover {
+  background: var(--inside);
+  color: var(--ink);
+}
+
+.view[aria-current] {
+  background: var(--inside-strong);
+  color: var(--ink);
+  font-weight: var(--weight-strong);
+}
+
+.view-count {
+  color: var(--ink-quiet);
+  font-weight: var(--weight-text);
+}
+
+.view[aria-current] .view-count {
+  color: var(--ink-soft);
+}
+
+.view[data-alarm='true'] .view-count {
+  min-inline-size: 1.25rem;
+  padding-inline: 0.3125rem;
+  border-radius: var(--radius-round);
+  background: var(--unknown-fill);
+  color: var(--on-unknown);
+  font-size: var(--size-small);
+  font-weight: var(--weight-title);
+  line-height: 1.25rem;
+  text-align: center;
+}
+
+.pin {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-block-size: 3.5rem;
+  padding: 0.5rem var(--gutter);
+  background: var(--unknown-soft);
+  box-shadow: inset 0 1px var(--unknown-line);
+}
+
+.pin .glyph {
+  inline-size: 1.375rem;
+  block-size: 1.375rem;
+}
+
+.pin p {
+  flex: 1;
+}
+
+.pin strong {
+  color: var(--unknown);
+  font-weight: var(--weight-title);
+}
+
+.pin-note {
+  color: var(--ink-soft);
+}
+
+.pin .button {
+  flex: none;
+}
+
+.pin .pin-shown {
+  flex: none;
+  color: var(--ink-soft);
+  font-size: var(--size-dense);
+}
+
+.feed-paused {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  padding: 0.1875rem 0.75rem 0.1875rem 0.5rem;
+  border-radius: var(--radius-round);
+  background: var(--ink);
+  color: var(--outside);
+  font-size: var(--size-dense);
+  font-weight: var(--weight-label);
+}
+
+/* Nothing lies between the line and the rows it is about. */
+.pin:has(+ .sides .feed, + .feed-waiting + .sides .feed) {
+  margin-block-end: calc(-1 * var(--space-3));
+}
+
+.filters {
+  display: grid;
+  grid-template-columns: minmax(16rem, 1.5fr) repeat(4, minmax(8rem, 1fr));
+  gap: var(--space-3) var(--space-4);
+  align-items: start;
+  padding: var(--space-4) var(--space-5) var(--space-5);
+  border-radius: var(--radius-card);
+  background: var(--inside);
+}
+
+.filters-note {
+  grid-column: 1 / -1;
+  font-size: var(--size-dense);
+}
+
+.filters-failed {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-4);
+}
+
+.call-search,
+.time-range {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--space-2);
+  align-items: start;
+}
+
+/* Lines the button up with the input, whether or not an error shows below. */
+.call-search > .button,
+.time-range > .button {
+  margin-block-start: calc(var(--size-body) * 1.45 + 0.375rem);
+}
+
+.time-range {
+  grid-column: 1 / -1;
+  grid-template-columns: repeat(2, minmax(0, 15rem)) auto;
+  justify-content: start;
+}
+
+.feed-count,
+.load-again {
+  color: var(--ink-quiet);
+  font-size: var(--size-dense);
+}
+
+.feed-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-5);
+}
+
+.state-choice .field {
+  grid-auto-flow: column;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.state-choice .control {
+  inline-size: 15rem;
+}
+
+.load-again {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  margin-inline-start: auto;
+}
+
+.feed-waiting {
+  position: sticky;
+  margin-block-end: calc(-1 * var(--space-3));
+  inset-block-start: calc(var(--bar) + 3.25rem + var(--pinned, 0rem));
+  z-index: 3;
+  align-self: center;
+  block-size: 0;
+}
+
+.feed-waiting .button {
+  box-shadow: var(--shadow-panel);
+}
+
+/* The rows do not change any more, and that shows before anyone reads why. */
+.list-view > .notice[data-tone='warn'] {
+  margin-inline: 0;
+  padding: 0.625rem var(--gutter);
+  border: 0;
+  border-radius: 0;
+  background: var(--failed-soft);
+}
+
+.list-view > .notice[data-tone='warn'] > * {
+  max-inline-size: none;
+}
+
+.list-view > .notice[data-tone='warn'] + .pin {
+  margin-block-start: calc(-1 * var(--space-3));
+}
+
+.sides[data-frozen='true'] {
+  --inside: var(--outside-hover);
+  --wall: var(--line-control);
+  --ink: var(--ink-soft);
+  --link: var(--ink-quiet);
+  --done: var(--ink-quiet);
+  --failed: var(--ink-quiet);
+}
+
+/* The two sides, also below the last row */
+
+.sides {
+  --outside-width: 40cqi;
+  --edge-start: var(--gutter);
+  --planes: linear-gradient(
+    to right,
+    var(--inside) calc(100% - var(--outside-width)),
+    var(--wall) 0 calc(100% - var(--outside-width) + var(--wall-width)),
+    var(--outside) 0
+  );
+  flex: 1 0 auto;
+}
+
+.sides:has(.feed) {
+  padding-block-end: var(--page-end);
+  margin-block-end: calc(-1 * var(--page-end));
+  background: var(--planes);
+}
+
+.sides > *,
+.sides > div > * {
+  margin-inline: var(--gutter);
+}
+
+.sides > div {
+  margin-inline: 0;
+}
+
+.sides .feed {
+  inline-size: 100%;
+  margin: 0;
+}
+
+/* The places of the rows to come. They wait, so a quick answer never flashes. */
+.placeholder tbody {
+  animation: appear 1ms 400ms backwards;
+}
+
+.placeholder .bar {
+  display: block;
+  inline-size: 70%;
+  block-size: 0.75rem;
+  border-radius: var(--radius-small);
+  background: var(--inside-strong);
+}
+
+.placeholder .cell-outcome .bar {
+  margin-inline-start: 2.75rem;
+  inline-size: 40%;
+}
+
+.sides .placeholder + div {
+  max-inline-size: calc(100% - var(--outside-width) - 2 * var(--gutter));
+  margin: var(--space-4) var(--gutter);
+}
+
+.feed-note {
+  max-inline-size: var(--measure);
+  font-size: var(--size-dense);
+}
+
+.sides > .feed-end {
+  display: grid;
+  gap: var(--space-2);
+  justify-items: start;
+  max-inline-size: calc(100% - var(--outside-width) - 2 * var(--gutter));
+  margin: var(--space-5) var(--gutter) 0;
+}
+
+.sides:not(:has(.feed)) > .feed-end {
+  max-inline-size: none;
+}
+
+.feed {
+  table-layout: fixed;
+}
+
+.feed thead th {
+  position: sticky;
+  inset-block-start: calc(var(--bar) + var(--pinned, 0rem));
+  z-index: 2;
+  block-size: 2.75rem;
+  padding: 0 0.75rem;
+  border: 0;
+  background: var(--inside);
+  vertical-align: middle;
+}
+
+.feed tbody tr {
+  scroll-margin-block: 0.5rem;
+}
+
+.feed tbody td {
+  --plane: var(--inside);
+  block-size: var(--row);
+  padding: 0.25rem 0.75rem;
+  border: 0;
+  background: linear-gradient(var(--line), var(--line)) 0 100% / 100% 1px no-repeat var(--plane);
+  vertical-align: middle;
+}
+
+.feed tbody :is(.cell-outcome, .cell-id) {
+  --plane: var(--outside);
+}
+
+.feed tbody tr[data-kind='call']:hover td {
+  --plane: var(--inside-hover);
+}
+
+.feed tbody tr[data-kind='call']:hover :is(.cell-outcome, .cell-id) {
+  --plane: var(--outside-hover);
+}
+
+.feed tbody tr[data-state='unknown'] td {
+  --plane: var(--unknown-soft);
+}
+
+/* On both sides, also under the pointer. */
+.feed tbody tr[data-kind='call'][data-state='unknown']:hover :is(td, .cell-id) {
+  --plane: var(--unknown-hover);
+}
+
+.feed tbody tr[data-open='true']:not([data-state='unknown']) td {
+  --plane: var(--inside-strong);
+}
+
+.feed tbody tr[data-open='true']:not([data-state='unknown']) :is(.cell-outcome, .cell-id) {
+  --plane: var(--outside-selected);
+}
+
+/* The open call is marked at its edge. Only the keyboard draws a frame. */
+.feed tbody tr[data-open='true'] {
+  position: relative;
+}
+
+/*
+ * It belongs to a cell, because a table makes a column of its own for a box that
+ * stands in a row. The row still says how long it is.
+ */
+.feed tbody tr[data-open='true'] .cell-time::before {
+  content: '';
+  position: absolute;
+  inset-block: 0.3125rem;
+  inset-inline-start: 0.3125rem;
+  inline-size: 0.25rem;
+  border-radius: var(--radius-round);
+  background: var(--wall);
+}
+
+.feed tbody tr[data-open='true'] .row-link {
+  text-decoration: underline;
+}
+
+/* The number is for a screen reader, except where there is room for it. */
+.feed .cell-seq {
+  inline-size: 1px;
+  padding: 0;
+}
+
+.cell-seq > span {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+.feed .cell-time {
+  inline-size: 9.5rem;
+  padding-inline-start: calc(var(--edge-start) - 1px);
+  color: var(--ink-quiet);
+  white-space: nowrap;
+}
+
+.feed .cell-agent {
+  inline-size: 9rem;
+}
+
+.feed .cell-action,
+.feed .cell-ask {
+  inline-size: 11rem;
+}
+
+.feed .cell-decision {
+  padding-inline-end: 0;
+}
+
+.feed .cell-outcome {
+  inline-size: calc(var(--outside-width) - 7rem);
+  padding-inline-start: var(--wall-width);
+  background:
+    linear-gradient(var(--wall), var(--wall)) 0 0 / var(--wall-width) 100% no-repeat,
+    linear-gradient(var(--line), var(--line)) 0 100% / 100% 1px no-repeat var(--plane);
+}
+
+.feed th.cell-outcome {
+  background: linear-gradient(var(--wall), var(--wall)) 0 0 / var(--wall-width) 100% no-repeat
+    var(--outside);
+  padding-inline-start: calc(var(--wall-width) + 2.75rem);
+}
+
+.feed .cell-id {
+  inline-size: 7rem;
+  color: var(--ink-quiet);
+}
+
+.feed th.cell-id {
+  background: var(--outside);
+}
+
+.feed .row-date {
+  margin-inline-end: 0.25em;
+}
+
+.feed [data-kind='record'] td {
+  color: var(--ink-soft);
+}
+
+.feed [data-kind='record'] .cell-time {
+  color: var(--ink-quiet);
+}
+
+/* The quiet ink is too weak on amber. */
+.feed [data-state='unknown'] :is(.cell-time, .cell-id) {
+  color: var(--ink-soft);
+}
+
+.feed [data-kind='mark'] td {
+  block-size: 2.25rem;
+  padding-inline: calc(var(--edge-start) + 1.4375rem) calc(var(--outside-width) + 1rem);
+  background:
+    linear-gradient(var(--line-strong), var(--line-strong)) 0 0 / 100% 1.5px no-repeat,
+    var(--planes);
+  color: var(--ink-soft);
+  font-size: var(--size-dense);
+}
+
+.feed [data-kind='mark'] .icon {
+  margin-inline: -1.4375rem 0.375rem;
+  font-size: var(--icon);
+  vertical-align: -0.2em;
+}
+
+/* The way of one call */
+
+.journey {
+  --way-color: var(--ink-quiet);
+  display: flex;
+  align-items: center;
+  gap: 0 var(--space-2);
+  min-inline-size: 0;
+}
+
+.journey .decision {
+  flex: none;
+}
+
+.cell-outcome .note {
+  margin-inline-start: 0.25rem;
+}
+
+.note {
+  min-inline-size: 0;
+  color: var(--ink-quiet);
+  font-size: var(--size-dense);
+  line-height: 1.3;
+  overflow-wrap: break-word;
+}
+
+[data-state='unknown'] .note,
+[data-open='true'] .note {
+  color: var(--ink-soft);
+}
+
+.way {
+  --way-color: var(--ink-quiet);
+  flex: 1 1 2rem;
+  min-inline-size: 2rem;
+  block-size: 1rem;
+  margin-inline-start: var(--space-1);
+}
+
+.way[data-form='done'],
+.journey[data-form='done'] {
+  --way-color: var(--done);
+}
+
+.way[data-form='failed'],
+.journey[data-form='failed'] {
+  --way-color: var(--failed);
+}
+
+.way[data-form='unknown'],
+.journey[data-form='unknown'] {
+  --way-color: var(--unknown);
+  --way-width: 3px;
+}
+
+.way,
+.journey[data-track]::before {
+  --line: linear-gradient(var(--way-color), var(--way-color));
+}
+
+.way[data-track='unconfirmed'],
+.journey[data-track='unconfirmed']::before {
+  --line: repeating-linear-gradient(90deg, var(--way-color) 0 6px, transparent 6px 10px);
+}
+
+.way:is([data-track='reached'], [data-track='unconfirmed']) {
+  background: var(--line) 0 50% / 100% var(--way-width) no-repeat;
+}
+
+/* It ends before the wall, at a bar that says who ended it. */
+.way[data-track='stopped'] {
+  --way-color: var(--line-way);
+  margin-inline-end: 0.75rem;
+  background:
+    linear-gradient(var(--stop, var(--ink-quiet)), var(--stop, var(--ink-quiet))) 100% 50% /
+      var(--way-width) 100% no-repeat,
+    var(--line) 0 50% / 100% var(--way-width) no-repeat;
+}
+
+.decision:is([data-form='deny'], [data-form='rejected']) ~ .way {
+  --stop: var(--failed);
+}
+
+.way[data-track='held'] {
+  margin-inline-end: 0.75rem;
+  background:
+    linear-gradient(var(--link), var(--link)) 100% 50% / var(--way-width) 100% no-repeat,
+    linear-gradient(var(--link), var(--link)) calc(100% - 0.375rem) 50% / var(--way-width) 100%
+      no-repeat,
+    var(--line) 0 50% / calc(100% - 0.75rem) var(--way-width) no-repeat;
+}
+
+/* Opens the wall where something went through, and leads to what is known. */
+.cell-outcome .journey[data-track]::before {
+  content: '';
+  flex: none;
+  inline-size: calc(var(--wall-width) + 0.875rem);
+  block-size: 1.25rem;
+  margin-inline: calc(-1 * var(--wall-width)) calc(-1 * var(--space-1));
+}
+
+.cell-outcome .journey:is([data-track='reached'], [data-track='unconfirmed'])::before {
+  background:
+    var(--line) 0 50% / 100% var(--way-width) no-repeat,
+    linear-gradient(var(--plane), var(--plane)) 0 0 / var(--wall-width) 100% no-repeat;
+}
+
+.cell-outcome .journey:not([data-track])::before {
+  content: '';
+  inline-size: 0.625rem;
+}
+
+/* Words line up whether or not a shape stands before them. */
+.cell-outcome .journey:is([data-track='stopped'], [data-track='held'])::before {
+  inline-size: calc(var(--wall-width) + 0.875rem + 1.1875rem + var(--space-2));
+}
+
+.journey .glyph {
+  inline-size: 1.1875rem;
+  block-size: 1.1875rem;
+}
+
+/* One text beside the shape, so that a long reason goes on below the words. */
+.journey-words {
+  flex: 1;
+  min-inline-size: 0;
+  overflow-wrap: break-word;
+}
+
+.journey-end {
+  color: var(--ink-quiet);
+}
+
+.journey-end:is(
+  [data-form='done'],
+  [data-form='undone'],
+  [data-form='attested'],
+  [data-form='failed'],
+  [data-form='unknown'],
+  [data-form='open']
+) {
+  color: var(--ink);
+  font-weight: var(--weight-strong);
+}
+
+.journey-end[data-form='unknown'] {
+  color: var(--unknown);
+  font-weight: var(--weight-title);
+}
+
+@container list (width >= 100rem) {
+  .sides {
+    --outside-width: 34rem;
+  }
+
+  .feed .cell-agent {
+    inline-size: 16rem;
+  }
+
+  .feed :is(.cell-action, .cell-ask) {
+    inline-size: 20rem;
+  }
+
+  .feed .cell-seq {
+    inline-size: 5rem;
+    padding-inline: var(--edge-start) 0;
+    color: var(--ink-quiet);
+  }
+
+  .cell-seq > span {
+    position: static;
+    clip-path: none;
+  }
+
+  .feed .cell-time {
+    inline-size: 9rem;
+    padding-inline-start: 1.5rem;
+  }
+}
+
+/* The inside keeps the room for why Aegis ended a call. */
+@container list (width < 82rem) {
+  .sides {
+    --outside-width: 34cqi;
+  }
+
+  .cell-outcome .note {
+    display: block;
+    margin: 0.125rem 0 0;
+  }
+}
+
+@container list (width < 67rem) {
+  .sides {
+    --outside-width: max(15rem, 27cqi);
+  }
+
+  .feed .cell-id {
+    inline-size: 1px;
+    padding: 0;
+  }
+
+  .cell-id > * {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .feed .cell-outcome {
+    inline-size: calc(var(--outside-width) - 1px);
+  }
+
+  .feed .cell-time {
+    inline-size: 6.25rem;
+    padding-inline-end: 0;
+  }
+
+  .feed .row-date {
+    display: block;
+    font-size: var(--size-small);
+    line-height: 1.2;
+  }
+
+  .feed .cell-agent {
+    inline-size: 7.75rem;
+  }
+
+  .feed :is(.cell-action, .cell-ask) {
+    inline-size: 8.5rem;
+  }
+
+  .feed td,
+  .feed th {
+    padding-inline-end: 0.375rem;
+  }
+
+  .filters {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .filters > .call-search {
+    grid-column: 1 / -1;
+  }
+}
+
+/*
+ * Two lines for each row, so that the two sides keep their room: a small laptop
+ * with a call open, and a tablet.
+ */
+@container list (width < 52rem) {
+  .sides {
+    --outside-width: 34cqi;
+    --first: 1.5625rem;
+  }
+
+  .feed .journey {
+    align-items: flex-start;
+  }
+
+  .feed .cell-decision .journey {
+    flex-wrap: wrap;
+  }
+
+  .feed .way {
+    margin-block-start: calc((var(--first) - 1rem) / 2);
+  }
+
+  .feed .journey .glyph {
+    margin-block-start: calc((var(--first) - 1.1875rem) / 2);
+  }
+
+  .feed .journey-words {
+    padding-block-start: calc((var(--first) - 1.25em) / 2);
+    line-height: 1.25;
+  }
+
+  .feed .cell-decision .note {
+    order: 1;
+    flex: 1 0 100%;
+    padding-block-start: 0.125rem;
+  }
+
+  .feed .cell-outcome .journey[data-track]::before {
+    block-size: var(--first);
+  }
+
+  .feed .cell-outcome .journey:is([data-track='reached'], [data-track='unconfirmed'])::before {
+    background:
+      var(--line) 0 50% / 100% var(--way-width) no-repeat,
+      linear-gradient(var(--plane), var(--plane)) 0 50% / var(--wall-width) 1.25rem no-repeat;
+  }
+
+  .feed,
+  .feed :is(tbody, tr, td) {
+    display: block;
+  }
+
+  .feed thead {
+    display: block;
+    position: sticky;
+    inset-block-start: calc(var(--bar) + var(--pinned, 0rem));
+    z-index: 2;
+  }
+
+  .feed :is(thead, tbody) tr {
+    --row-inside: var(--inside);
+    --row-outside: var(--outside);
+    display: grid;
+    grid-template-columns: 6.25rem 9.5rem minmax(0, 1fr) var(--outside-width);
+    grid-template-areas:
+      'time action decision outcome'
+      'time agent decision outcome';
+    align-items: start;
+    background:
+      linear-gradient(var(--line), var(--line)) 0 100% / 100% 1px no-repeat,
+      linear-gradient(
+        to right,
+        var(--row-inside) calc(100% - var(--outside-width)),
+        var(--row-outside) 0
+      );
+  }
+
+  .feed thead tr {
+    grid-template-areas: 'time action decision outcome';
+  }
+
+  .feed thead th {
+    position: static;
+    inline-size: auto;
+    align-content: center;
+    background: none;
+  }
+
+  .feed thead .cell-ask {
+    grid-area: action;
+  }
+
+  .feed thead .cell-agent {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    padding: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .feed :is(thead, tbody) .cell-outcome {
+    inline-size: auto;
+    align-self: stretch;
+    background: linear-gradient(var(--wall), var(--wall)) 0 0 / var(--wall-width) 100% no-repeat;
+  }
+
+  .feed :is(thead, tbody) :is(.cell-seq, .cell-id) {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+  }
+
+  .feed tbody td {
+    inline-size: auto;
+    block-size: auto;
+    padding: 0.5rem 0.75rem;
+    background: none;
+    vertical-align: baseline;
+  }
+
+  .feed tbody tr[data-kind='call']:hover {
+    --row-inside: var(--inside-hover);
+    --row-outside: var(--outside-hover);
+  }
+
+  .feed tbody tr[data-state='unknown'] {
+    --row-inside: var(--unknown-soft);
+    --row-outside: var(--unknown-soft);
+  }
+
+  .feed tbody tr[data-state='unknown']:hover {
+    --row-inside: var(--unknown-hover);
+    --row-outside: var(--unknown-hover);
+  }
+
+  .feed tbody tr[data-open='true']:not([data-state='unknown']) {
+    --row-inside: var(--inside-strong);
+    --row-outside: var(--outside-selected);
+  }
+
+  .feed .cell-time {
+    grid-area: time;
+    inline-size: auto;
+    padding-inline: var(--edge-start) 0;
+    line-height: var(--first);
+  }
+
+  .feed tbody .cell-action {
+    grid-area: action;
+    inline-size: auto;
+    padding-block-end: 0;
+    line-height: var(--first);
+  }
+
+  .feed tbody .cell-agent {
+    grid-area: agent;
+    inline-size: auto;
+    padding-block-start: 0;
+    color: var(--ink-soft);
+    line-height: 1.35;
+  }
+
+  .feed .cell-decision {
+    grid-area: decision;
+    padding-inline: 0;
+  }
+
+  .feed tbody .cell-outcome {
+    --plane: var(--row-outside);
+    grid-area: outcome;
+    padding-inline: var(--wall-width) 0.75rem;
+  }
+
+  .feed tbody tr[data-kind='record'] {
+    grid-template-areas:
+      'time agent agent outcome'
+      'time record record outcome';
+  }
+
+  .feed tbody [data-kind='record'] .cell-agent {
+    padding-block: 0.5rem 0;
+    line-height: var(--first);
+  }
+
+  .feed tbody .cell-record {
+    grid-area: record;
+    padding-block: 0 0.5rem;
+  }
+
+  .feed tbody tr[data-kind='mark'] {
+    display: block;
+    border-block-start: 1.5px solid var(--line-strong);
+    background: var(--planes);
+  }
+
+  .feed tbody [data-kind='mark'] td {
+    block-size: auto;
+    padding: 0.5rem calc(var(--outside-width) + 0.75rem) 0.5rem calc(var(--gutter) + 1.4375rem);
+    background: none;
+  }
+}
+
+/* Three lines, on a phone and beside a call on the smallest laptop */
+@container list (width < 42rem) {
+  .feed tbody [data-kind='call'] .cell-outcome {
+    grid-row: 1 / -1;
+    display: grid;
+    grid-template-rows: subgrid;
+  }
+
+  .feed .cell-outcome .journey {
+    grid-row: 3;
+    padding-block: 0.3125rem 0.625rem;
+  }
+
+  .sides {
+    --outside-width: max(10.25rem, 36cqi);
+    --edge-start: var(--gutter);
+  }
+
+  /* Only the names of the two sides, because the rows need the room. */
+  .feed thead tr {
+    grid-template-columns: minmax(0, 1fr) var(--outside-width);
+    grid-template-areas: 'decision outcome';
+  }
+
+  .feed thead th {
+    block-size: 2rem;
+    padding-block: 0;
+    font-size: var(--size-dense);
+  }
+
+  .feed thead .cell-decision {
+    padding-inline-start: var(--gutter);
+  }
+
+  .feed thead .cell-outcome {
+    padding-inline: calc(var(--wall-width) + 0.875rem) 0;
+  }
+
+  .feed thead :is(.cell-time, .cell-ask) {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    padding: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .feed tbody tr {
+    grid-template-rows: auto auto auto;
+    grid-template-columns: minmax(0, 1fr) auto var(--outside-width);
+    grid-template-areas:
+      'action time outcome'
+      'agent time outcome'
+      'decision decision outcome';
+    align-items: start;
+  }
+
+  .feed tbody .cell-action {
+    padding: 0.625rem 0 0 var(--gutter);
+    line-height: 1.35;
+  }
+
+  .feed tbody .cell-agent {
+    padding: 0 0 0 var(--gutter);
+  }
+
+  .feed tbody .cell-time {
+    padding: 0.6875rem 0.625rem 0 0.5rem;
+    line-height: 1.35;
+    font-size: var(--size-dense);
+    text-align: end;
+  }
+
+  .feed tbody .row-date {
+    float: inline-end;
+    clear: both;
+    margin: 0;
+  }
+
+  .feed tbody .cell-time .time {
+    display: flex;
+    flex-direction: column-reverse;
+  }
+
+  .feed tbody .cell-decision {
+    padding: 0.3125rem 0 0.625rem var(--gutter);
+  }
+
+  .feed tbody .cell-outcome {
+    padding-block: 0;
+    padding-inline-end: 0.375rem;
+  }
+
+  .sides .placeholder + div {
+    position: relative;
+    max-inline-size: none;
+  }
+
+  /* Two of them stand side by side, and each says its whole value. */
+  .filters .select > .control {
+    padding-inline: 0.5rem 1.75rem;
+  }
+
+  .filters .select > .icon {
+    margin-inline-end: 0.5rem;
+  }
+
+  /* The fields above say the same, and the rows need the room. */
+  .filters + .feed-bar .chip {
+    display: none;
+  }
+
+  .filters + .feed-bar .chips .button {
+    margin-inline-start: -1rem;
+  }
+
+  .cell-outcome .journey[data-track]::before {
+    inline-size: calc(var(--wall-width) + 0.625rem);
+  }
+
+  .cell-outcome .journey:is([data-track='stopped'], [data-track='held'])::before {
+    inline-size: calc(var(--wall-width) + 0.625rem);
+  }
+
+  .feed tbody tr[data-kind='record'] {
+    grid-template-areas:
+      'agent time outcome'
+      'record record outcome';
+  }
+
+  .feed tbody [data-kind='record'] .cell-agent {
+    padding-block-start: 0.625rem;
+    line-height: 1.35;
+  }
+
+  .feed tbody .cell-record {
+    grid-area: record;
+    padding: 0 0.75rem 0.625rem var(--gutter);
+  }
+
+  /* The whole line leads to the call, so the button needs no room of its own. */
+  .pin {
+    position: relative;
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 0.25rem var(--space-3);
+    align-items: start;
+    padding-block: 0.625rem;
+  }
+
+  .pin > :is(.button, .pin-shown) {
+    grid-column: 2;
+    justify-self: start;
+  }
+
+  .pin > .button {
+    min-block-size: 0;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--ink);
+    text-decoration: underline;
+    text-underline-offset: 0.2em;
+  }
+
+  .pin > .button::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+  }
+
+  .view {
+    gap: 0.375rem;
+    padding-inline: 0.5rem;
+  }
+
+  .view-more {
+    display: none;
+  }
+
+  .list-bar {
+    padding-inline: calc(var(--gutter) - 0.625rem) var(--gutter);
+  }
+
+  .list-view:not(:has(> .feed-bar)) .page-note .feed-count {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .time-range {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .time-range > .button {
+    margin-block-start: 0;
+  }
+
+  .filters {
+    padding: var(--space-3);
+  }
+
+  .state-choice {
+    inline-size: 100%;
+    padding-inline-start: 0.625rem;
+  }
+
+  .state-choice .field {
+    flex: 1;
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+
+  .state-choice .control {
+    inline-size: 100%;
+  }
+
+  .load-again {
+    margin-inline-start: 0;
+  }
+}
+
+@container list (width < 24rem) {
+  .filters {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .feed tbody .cell-agent .untrusted {
+    white-space: normal;
+  }
+
+  .sides {
+    --outside-width: max(8.75rem, 42cqi);
+  }
+
+  .views {
+    gap: 0;
+  }
+
+  .view {
+    gap: 0.25rem;
+    padding-inline: 0.375rem;
+    font-size: var(--size-dense);
+  }
+
+  .feed tbody tr[data-kind='call'] {
+    grid-template-areas:
+      'action action outcome'
+      'agent time outcome'
+      'decision decision outcome';
+  }
+
+  .feed tbody [data-kind='call'] .cell-time {
+    padding: 0.0625rem 0.375rem 0 0.25rem;
+    font-size: var(--size-small);
+  }
+
+  .feed tbody .cell-outcome {
+    padding-inline-end: 0.375rem;
+  }
+
+  .journey {
+    column-gap: 0.375rem;
+  }
+
+  .way {
+    flex-basis: 0.625rem;
+    min-inline-size: 0.625rem;
+    margin-inline-start: 0;
+  }
+
+  .way:is([data-track='stopped'], [data-track='held']) {
+    margin-inline-end: 0.375rem;
+  }
+
+  .feed .decision {
+    gap: 0.25rem;
+    padding-inline: 0.3125rem 0.4375rem;
+  }
+}
+
+/*
+ * What must not be forgotten stays in view while someone reads the rows. Two
+ * lines of text fit, and the names of the columns stand right below.
+ */
+@media (width >= 56.25rem) and (height >= 40rem) {
+  .list-view:has(> .pin) {
+    --pinned: 3.75rem;
+  }
+
+  .list-view > .pin {
+    position: sticky;
+    inset-block-start: var(--bar);
+    z-index: 3;
+    min-block-size: var(--pinned);
+  }
+
+  html:has(.list-view > .pin) {
+    scroll-padding-block-start: calc(var(--bar) + 3.75rem + 2.75rem);
+  }
+
+  @container list (width < 42rem) {
+    .list-view > .pin {
+      grid-template-columns: auto minmax(0, 1fr) auto;
+      align-items: center;
+    }
+
+    .pin > :is(.button, .pin-shown) {
+      grid-column: 3;
+    }
+
+    /* The row and the call say it too. */
+    .pin-age {
+      display: none;
+    }
+  }
+}
+
+/* On a phone the two buttons stand in the line of the title. */
+@media (width < 56.25rem) {
+  .list-view > .list-bar:has([aria-controls], [data-label='wide']) {
+    display: contents;
+  }
+
+  .list-view > .page-head {
+    order: -2;
+  }
+
+  /* Text beside the title ends before the buttons. */
+  .list-view:has(> .list-bar [data-label='wide']) > .page-head {
+    padding-inline-end: calc(2 * var(--target) + var(--space-2) + var(--gutter) + var(--space-3));
+  }
+
+  .list-view > .list-bar > .page-actions:has([data-label='wide']) {
+    position: relative;
+    z-index: 4;
+    order: -1;
+    align-self: flex-end;
+    align-items: center;
+    block-size: var(--bar);
+    margin-block-start: calc(-1 * var(--bar));
+    margin-inline-end: var(--gutter);
+  }
+
+  .list-view > .list-bar > .views {
+    padding-inline: calc(var(--gutter) - 0.625rem);
+  }
+
+  /* The buttons beside the title leave no gap of their own. */
+  .list-view > .list-bar:has([data-label='wide']) > .views {
+    margin-block-start: calc(-1 * var(--space-3));
+  }
+}
+
+/* What stays in view does so only where the title does. */
+@media (width < 56.25rem) and (height >= 30rem) {
+  .list-view > .list-bar > .page-actions:has([data-label='wide']) {
+    position: sticky;
+    inset-block-start: 0;
+  }
+}
+
+@media (height < 30rem) {
+  .feed :is(thead, thead th) {
+    position: static;
+  }
+}
+
+/* The marks of the open row and of the list are colors, and those go away. */
+@media (forced-colors: active) {
+  .view[aria-current] {
+    text-decoration: underline 0.1875rem;
+    text-underline-offset: 0.375rem;
+  }
+
+  .feed tbody tr[data-open='true'] .cell-time::before {
+    background: Highlight;
+    forced-color-adjust: none;
+  }
+}

@@ -28,7 +28,11 @@ export function Dialog({ title, onClose, children, returnFocus, dismissible = tr
     return () => {
       element.close();
       const next = target();
-      if (next?.isConnected) next.focus();
+      if (!next?.isConnected) return;
+      // A control in a title that stays in view would scroll the page to its top.
+      next.focus({ preventScroll: true });
+      const { top, bottom } = next.getBoundingClientRect();
+      if (bottom <= 0 || top >= window.innerHeight) next.scrollIntoView({ block: 'nearest' });
     };
   }, []);
 

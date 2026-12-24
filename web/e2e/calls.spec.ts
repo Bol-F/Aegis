@@ -5,15 +5,17 @@ import { agent, call, expect, listen, open, review, test, world } from './suppor
 test('explains a denied call', async ({ page }) => {
   await open(page, 'demo-analyst', call('denied'));
   await expect(page.getByRole('heading', { level: 1 })).toHaveText(
-    'triage-bot tried to close INC-1042',
+    'Denied: triage-bot tried to close INC-1042',
   );
   await expect(page.getByText('It did not happen.')).toBeVisible();
   const passage = page.locator('.passage');
-  await expect(passage).toContainText('DENY');
+  await expect(passage).toContainText('Denied');
   await expect(passage).toContainText('close_forbidden');
   await expect(passage).toContainText('No dispatch reserved');
   await expect(passage).toContainText('Nothing was sent');
-  await expect(page.getByText('Newer events unverified')).toHaveAttribute('data-tone', 'plain');
+  // What the verifier covers elsewhere is no news about this call.
+  await expect(page.locator('.verification .badge')).toHaveText(['Not verified yet']);
+  await expect(page.locator('.verification')).toContainText('These events are newer.');
   await expect(page.getByRole('link', { name: 'View policy revision p4' })).toHaveAttribute(
     'href',
     '/policies/p4',
@@ -26,14 +28,14 @@ test('says that a permit is not a result', async ({ page }) => {
   await open(page, 'demo-analyst', call('dispatching'));
   await expect(page.getByText('Not known yet.')).toBeVisible();
   await expect(page.getByText('Permission to send, not proof that it happened.')).toBeVisible();
-  await expect(page.getByText('Dispatch reserved · completion unconfirmed')).toBeVisible();
+  await expect(page.getByText('Dispatch reserved, completion unconfirmed')).toBeVisible();
 });
 
 test('warns above the timeline about an unknown effect, and never offers a resend', async ({
   page,
 }) => {
   await open(page, 'demo-analyst', call('unknown'));
-  const warning = page.locator('.notice').filter({ hasText: 'Effect unknown · do not retry' });
+  const warning = page.getByText('Effect unknown. Do not retry.');
   await expect(warning).toBeVisible();
   const [above, below] = await Promise.all([
     warning.boundingBox(),
@@ -43,7 +45,7 @@ test('warns above the timeline about an unknown effect, and never offers a resen
   await expect(page.getByRole('button', { name: /retry|resend|send|again/i })).toHaveCount(0);
   // An analyst may read this but not reconcile it.
   await expect(page.getByText('Record the outcome')).toHaveCount(0);
-  await expect(page.getByText('Needs an operator.')).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Needs an operator' })).toBeVisible();
 });
 
 test('lets an operator record the outcome from a receipt', async ({ page }) => {
@@ -66,7 +68,8 @@ test('lets an operator record the outcome from a receipt', async ({ page }) => {
   await expect(page.getByText('do not retry').first()).toBeVisible();
   await record.click();
   await dialog.getByRole('button', { name: 'Record that it happened' }).click();
-  await expect(page.locator('.answer')).toContainText(
+  await expect(page.locator('.verdict')).toContainText('Happened, by receipt');
+  await expect(page.locator('.answer')).toHaveText(
     'It happened. An operator recorded this from a receipt.',
   );
   await expect(page.getByText('do not retry')).toHaveCount(0);
@@ -77,6 +80,7 @@ test('lets an operator record the outcome from a receipt', async ({ page }) => {
 test('shows in words and in shape whether a settled change happened', async ({ page }) => {
   await open(page, 'demo-analyst', call('reconciled-none'));
   const outside = page.locator('.passage-side[data-side="outside"]');
+  await expect(page.locator('.verdict')).toContainText('Did not happen, by receipt');
   await expect(page.locator('.answer')).toHaveText(
     'It did not happen. An operator recorded this from a receipt.',
   );
@@ -109,6 +113,7 @@ test('says once that a call finished, and leaves the focus alone', async ({ page
   await copy.focus();
   await page.waitForResponse('**/api/v1/calls/*');
   await world(page, '/call/settle', { name: 'dispatching' });
+  await expect(page.locator('.verdict')).toContainText('Succeeded');
   await expect(page.locator('.answer')).toHaveText('It happened. The target confirmed it.');
   await expect.poll(said).toEqual(['It happened. The target confirmed it.']);
   await expect(copy).toBeFocused();
@@ -232,10 +237,7 @@ test('lists the calls that are in one state now', async ({ page }) => {
   const rows = page.locator('.calls tbody tr');
   await expect(rows).toHaveCount(1);
   await expect(rows).toContainText('INC-1987');
-  await expect(page.getByRole('link', { name: 'Events', exact: true })).toHaveAttribute(
-    'aria-current',
-    'page',
-  );
+  await expect(page.getByRole('link', { name: /^Events/ })).toHaveAttribute('aria-current', 'page');
   const heard = await listen(page);
   // The first count may still be on its way.
   const said = async () => (await heard()).filter((text) => text !== '1 call. Oldest first.');
@@ -244,7 +246,7 @@ test('lists the calls that are in one state now', async ({ page }) => {
   await expect.poll(said).toEqual(['No calls.']);
 
   // The event still says "unknown", but the call is not unknown any more.
-  await page.getByLabel('State now').selectOption('succeeded');
+  await page.getByLabel('Other states').selectOption('succeeded');
   await expect(page).toHaveURL('/calls?state=succeeded');
   await expect(rows.first()).toContainText('Succeeded');
   await page.goBack();
@@ -302,7 +304,7 @@ test('speaks to an owner only of the own agents', async ({ page }) => {
   await expect(
     page.getByText('None of your agents has a call with an unknown effect'),
   ).toBeVisible();
-  await expect(page.getByText('Where the calls of your agents stand now.')).toBeVisible();
+  await expect(page.getByText('Only calls of your agents.')).toBeVisible();
   await expect(page.getByText('No call has an unknown effect')).toHaveCount(0);
 });
 
@@ -318,7 +320,7 @@ test('says when a list of ended calls was loaded, and loads it again', async ({ 
   await expect.poll(async () => (await said()).join(' ')).toContain('The list was loaded again.');
   await expect(page.getByRole('button', { name: 'Load again' })).toBeFocused();
   // A list that asks by itself needs no button.
-  await page.getByLabel('State now').selectOption('unknown');
+  await page.getByRole('link', { name: 'Effect unknown' }).click();
   await expect(page.getByText('No call has an unknown effect')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Load again' })).toHaveCount(0);
 });
@@ -343,7 +345,7 @@ test('does not give the reason for a review as the reason for an approval', asyn
   const granted = page.locator('.ledger-entry').filter({ hasText: 'approval.granted' });
   await expect(granted).toContainText('Nothing was sent yet.');
   await expect(granted).not.toContainText('needs');
-  await expect(page.getByText('ALLOW after a review')).toHaveCount(0);
+  await expect(page.getByText('Allowed after a review')).toHaveCount(0);
   await page.goto(call('unknown'));
   await expect(page.locator('.fact').filter({ hasText: 'Recorded decision' })).toContainText(
     'after a review',
@@ -353,7 +355,8 @@ test('does not give the reason for a review as the reason for an approval', asyn
 
 test('names the page that each way back leads to', async ({ page }) => {
   await open(page, 'demo-lead', '/overview');
-  const back = page.locator('.page-back a');
+  // A call beside its list has the way back in its own bar.
+  const back = page.locator('.page-back a, .call-bar a');
   for (const [from, to, label] of [
     ['/overview', call('unknown'), 'Back to the overview'],
     ['/calls?state=unknown', call('unknown'), 'Back to calls by state'],
@@ -371,7 +374,7 @@ test('names the page that each way back leads to', async ({ page }) => {
   }
   // Another state of the same list, and an agent that the overview names.
   await page.goto('/calls?state=unknown');
-  await page.getByLabel('State now').selectOption('failed');
+  await page.getByLabel('Other states').selectOption('failed');
   await expect(back).toHaveText('Back to the previous state');
   await back.click();
   await expect(page).toHaveURL('/calls?state=unknown');
@@ -607,6 +610,20 @@ test('notices on a finished call what the verifier finds later', async ({ page }
   await expect(warning).toBeVisible({ timeout: 15_000 });
 });
 
+test('offers in the select only the states that have no link', async ({ page }) => {
+  await open(page, 'demo-operator', '/events');
+  for (const state of ['unknown', 'pending', 'succeeded']) {
+    await page.goto(`/calls?state=${state}`);
+    await expect(page.locator('.state-choice select')).toBeVisible();
+    const options = page.getByLabel(/^(Other states|State now)$/).locator('option');
+    const names = await options.allTextContents();
+    expect(names.length).toBeGreaterThan(5);
+    for (const link of ['Effect unknown', 'Waiting for a reviewer']) {
+      expect(names).not.toContain(link);
+    }
+  }
+});
+
 test('claims no recovery when another state fails as well', async ({ page, expected }) => {
   expected.refusals(503);
   await open(page, 'demo-operator', '/calls?state=unknown');
@@ -617,7 +634,7 @@ test('claims no recovery when another state fails as well', async ({ page, expec
   await expect(page.locator('.notice').getByText(/This page is not current/)).toBeVisible({
     timeout: 10_000,
   });
-  await page.getByLabel('State now').selectOption('pending');
+  await page.getByRole('link', { name: 'Waiting for a reviewer' }).click();
   await expect(page.getByRole('button', { name: 'Try again' })).toBeVisible();
   expect((await said()).join(' ')).not.toContain('current again');
 });

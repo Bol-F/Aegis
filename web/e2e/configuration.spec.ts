@@ -463,7 +463,7 @@ test('keeps the header when a page cannot be drawn', async ({ page, expected }) 
 test('explains in words what an agent may do', async ({ page }) => {
   await open(page, 'demo-developer', agent('triage-bot'));
   const rows = page.locator('.access tbody tr');
-  await expect(rows.filter({ hasText: 'DENY' }).first()).toContainText(
+  await expect(rows.filter({ hasText: 'Denied' }).first()).toContainText(
     'A rule forbids this agent to close incidents.',
   );
   await expect(rows.filter({ hasText: 'no_grant' })).toContainText('No rule allows this');
@@ -662,7 +662,8 @@ test('does not call Aegis unreachable when it answers with an error', async ({
   expected,
 }) => {
   expected.refusals(503);
-  await open(page, 'demo-p2', '/health');
+  // Nothing else on this page asks Aegis for something that still works.
+  await open(page, 'demo-quiet', '/health');
   await page.route('**/api/v1/health', (route) =>
     route.fulfill({ json: { reason: 'storage_unavailable' }, status: 503 }),
   );

@@ -90,8 +90,8 @@ export function FilterBar({ id, filters, rows, onChange }: FilterBarProps) {
         }}
       >
         <option value="">All decisions</option>
-        <option value="deny">Deny</option>
-        <option value="allow">Allow</option>
+        <option value="deny">Denied</option>
+        <option value="allow">Allowed</option>
         <option value="require_approval">Review required</option>
       </SelectField>
       <SelectField
@@ -122,7 +122,7 @@ export function FilterBar({ id, filters, rows, onChange }: FilterBarProps) {
         />
       ) : null}
       <p className="filters-note muted">
-        Events say what happened, and when. To see which calls are in one state now, use{' '}
+        Which calls are in one state now? See{' '}
         <Link to={paths.calls('unknown')}>calls by state</Link>.
       </p>
     </div>

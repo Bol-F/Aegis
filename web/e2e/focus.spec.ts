@@ -43,7 +43,7 @@ for (const { part, path, address, show, title } of [
     path: review('pending'),
     address: '**/api/v1/calls/*',
     show: (page: Page) => page.getByRole('button', { name: 'Show safe evidence' }).click(),
-    title: 'Evidence',
+    title: 'Signed evidence',
   },
   {
     part: 'the changes of a policy',

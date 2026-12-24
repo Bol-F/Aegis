@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { use, useEffect, useState } from 'react';
 import type { CallDetail } from '../../api/types.ts';
 import { CHECK_MS } from '../../check.ts';
 import { useAnnounceChange } from '../../components/Announcer.tsx';
@@ -7,15 +7,27 @@ import { Decision } from '../../components/Decision.tsx';
 import { EvidenceLedger } from '../../components/EvidenceLedger.tsx';
 import { Fact, Facts } from '../../components/Facts.tsx';
 import { useFocusRescue, useLeavingFocus } from '../../components/focus.ts';
+import { Icon } from '../../components/Icon.tsx';
+import type { IconName } from '../../components/icons.ts';
 import { LoadError, Loading, Notice, StaleNotice } from '../../components/Notice.tsx';
-import { Page, Section } from '../../components/Page.tsx';
+import { OutcomeGlyph } from '../../components/Outcome.tsx';
+import { Page, PagePlaceContext, Section } from '../../components/Page.tsx';
 import { Code, Text } from '../../components/Text.tsx';
 import { DateTime } from '../../components/Time.tsx';
-import { answer, fieldLabel, fieldValue, outcomeLabel, shortId, toolWords } from '../../labels.ts';
+import {
+  answer,
+  fieldLabel,
+  fieldValue,
+  outcomeLabel,
+  shortId,
+  toolWords,
+  verdict,
+} from '../../labels.ts';
 import { useResource } from '../../resource.ts';
 import { BackLink, Link } from '../../router.tsx';
 import { canOpen, homePath, paths } from '../../routes.ts';
 import { useApi, useMe } from '../../session.tsx';
+import { useUnknownEffects } from '../../UnknownWatch.tsx';
 import { PassageView } from './PassageView.tsx';
 import {
   OwnRecord,
@@ -35,8 +47,12 @@ export function CallScreen({ id }: { id: string }) {
     // The verifier can still find something about a call that ended.
     (data) => (data && outcomeLabel(data.state, data.reason).final ? CHECK_MS : POLL_MS),
   );
-  const back = <BackLink fallback={homePath(me) ?? '/'} />;
+  const back = (
+    <BackLink fallback={canOpen('events', me) ? paths.events() : (homePath(me) ?? '/')} />
+  );
   const documentTitle = `Call ${shortId(id)}`;
+  const part = use(PagePlaceContext) === 'beside' ? 'This call' : 'This page';
+  useSettled(call.data);
 
   if (!call.data) {
     return (
@@ -63,10 +79,14 @@ export function CallScreen({ id }: { id: string }) {
     <Page
       documentTitle={documentTitle}
       back={back}
-      heading={<Attempt call={data} />}
+      heading={
+        <>
+          <Verdict call={data} /> <Attempt call={data} />
+        </>
+      }
       lead={<Answer call={data} />}
     >
-      <StaleNotice of={call} />
+      <StaleNotice key={part} of={call} what={part} />
       {data.verification.status === 'mismatch' ? (
         <Notice tone="bad" title="This record and its signed evidence do not agree">
           <p>
@@ -85,12 +105,46 @@ export function CallScreen({ id }: { id: string }) {
   );
 }
 
-/** Whether it happened. A poll can change this, so a change is also said. */
+/** The list of unknown effects learns at once that this call left it. */
+function useSettled(call: CallDetail | undefined): void {
+  const { data, reread } = useUnknownEffects().effects;
+  const listed = data?.items.some((each) => each.call_id === call?.call_id) ?? false;
+  const left = listed && call !== undefined && call.state !== 'unknown';
+  useEffect(() => {
+    if (left) void reread({ background: true });
+  }, [left, reread]);
+}
+
+/** If Aegis or a reviewer ended the call, its title has the sign of that decision. */
+const ruledIcons: Readonly<Partial<Record<string, IconName>>> = {
+  denied: 'deny',
+  pending: 'review',
+  rejected: 'rejected',
+  expired: 'expired',
+  invalidated: 'invalidated',
+};
+
+/** Where the call stands, in the words of the list that led here. */
+function Verdict({ call }: { call: CallDetail }) {
+  const { form } = outcomeLabel(call.state, call.reason);
+  const ruled = ruledIcons[call.state];
+  return (
+    <span className="verdict" data-form={form} data-ruled={ruled}>
+      {ruled === undefined ? <OutcomeGlyph form={form} /> : <Icon name={ruled} />}
+      <span>
+        {verdict(call)}
+        <span className="visually-hidden">: </span>
+      </span>
+    </span>
+  );
+}
+
+/** Whether it happened, and how that is known. A poll can change it, so a change is also said. */
 function Answer({ call }: { call: CallDetail }) {
   const { short, detail } = answer(call);
   useAnnounceChange(`${short} ${detail}`);
   return (
-    <p className="answer" data-form={outcomeLabel(call.state, call.reason).form}>
+    <p className="answer">
       <strong>{short}</strong> {detail}
     </p>
   );
@@ -103,7 +157,9 @@ function NextStep({ call, onChanged, reread }: Omit<ReconcileFormProps, 'onAttem
   const [attempt, setAttempt] = useState<OwnAttempt | null>(null);
   const settle = call.can_reconcile && me.features.includes('reconcile');
   // The form goes away once the outcome is recorded, here or by someone else.
-  const region = useFocusRescue(!settle, () => document.querySelector<HTMLElement>('h1'));
+  const region = useFocusRescue(!settle, () =>
+    document.querySelector<HTMLElement>('.call-view .page-heading'),
+  );
   return (
     <div className="next-step" {...region}>
       {attempt !== null && call.reconciliation !== null ? (
@@ -111,13 +167,6 @@ function NextStep({ call, onChanged, reread }: Omit<ReconcileFormProps, 'onAttem
       ) : null}
       {call.state === 'unknown' ? (
         <div className="now">
-          <Notice tone="alarm" title="Effect unknown · do not retry">
-            <p>
-              Sending this again could repeat the change. Aegis blocks new changes to{' '}
-              <Text>{call.resource}</Text> until {settle ? 'you record' : 'an operator records'}{' '}
-              what happened.
-            </p>
-          </Notice>
           {settle ? (
             <ReconcileForm
               call={call}
@@ -126,10 +175,13 @@ function NextStep({ call, onChanged, reread }: Omit<ReconcileFormProps, 'onAttem
               onAttempt={setAttempt}
             />
           ) : (
-            <p>
-              <strong>Needs an operator.</strong> An operator finds the receipt at the target and
-              records here what it shows.
-            </p>
+            <Section title="Needs an operator">
+              <p>
+                Sending this again could repeat the change. Aegis blocks new changes to{' '}
+                <Text>{call.resource}</Text> until an operator finds the receipt at the target and
+                records here what it shows.
+              </p>
+            </Section>
           )}
         </div>
       ) : null}
@@ -168,7 +220,7 @@ function NeedsReviewer({ approvalId }: { approvalId: string | null }) {
 function Attempt({ call }: { call: CallDetail }) {
   const words = toolWords(call.tool);
   return (
-    <>
+    <span className="attempt">
       <Text>{call.agent}</Text> tried to {words ? words.verb : 'run'}{' '}
       {words ? null : (
         <>
@@ -176,7 +228,7 @@ function Attempt({ call }: { call: CallDetail }) {
         </>
       )}
       <Text>{call.resource}</Text>
-    </>
+    </span>
   );
 }
 
@@ -186,8 +238,10 @@ function CallFacts({ call }: { call: CallDetail }) {
     <Section title="Recorded facts">
       <Facts>
         <Fact label="Call ID">
-          <Code>{call.call_id}</Code>
-          <CopyButton value={call.call_id} label="Copy full call ID" />
+          <span className="with-copy">
+            <Code>{call.call_id}</Code>
+            <CopyButton value={call.call_id} label="Copy full call ID" compact />
+          </span>
         </Fact>
         <Fact label="Received">
           <DateTime value={call.created_at} precise />

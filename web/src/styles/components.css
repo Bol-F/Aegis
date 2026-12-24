@@ -5,9 +5,14 @@
   overflow-wrap: anywhere;
 }
 
+/* Longer names wrap, so a hostile one cannot widen a page. */
+.untrusted[data-short] {
+  white-space: nowrap;
+}
+
 .code {
   font-family: var(--font-code);
-  font-size: 0.94em;
+  font-size: 0.93em;
 }
 
 .time {
@@ -22,95 +27,172 @@
   content: ', ';
 }
 
+.icon {
+  flex: none;
+  inline-size: 1em;
+  block-size: 1em;
+  fill: currentColor;
+}
+
+.mark {
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.mark-leg {
+  stroke-width: 5.2;
+}
+
+.mark-bar {
+  stroke-width: 4.6;
+}
+
 /*
- * A decision is ink in a box. The box is solid for a refusal, open for a
- * permission and broken for one that a person still has to make.
+ * A decision is a tag with a line icon. It says what Aegis ruled, and never what
+ * happened. An outcome has a solid shape of its own and no frame.
  */
+.decision,
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  max-inline-size: 100%;
+  min-block-size: 1.5625rem;
+  padding: 0.125rem 0.625rem 0.125rem 0.5rem;
+  border: 1.5px solid transparent;
+  border-radius: var(--radius-round);
+  background: var(--outside);
+  color: var(--ink-soft);
+  font-size: var(--size-small);
+  font-weight: var(--weight-strong);
+  line-height: 1.25;
+}
+
 .decision {
-  display: inline-block;
-  padding: 0.05em 0.45em;
-  border: 2px solid var(--ink);
-  font-size: 0.875em;
-  font-weight: 750;
-  line-height: 1.35;
-  letter-spacing: 0.02em;
   white-space: nowrap;
 }
 
-.decision[data-form='deny'] {
-  background: var(--ink);
-  color: var(--paper);
+.decision .icon,
+.badge .icon {
+  font-size: var(--size-body);
+}
+
+.decision:is(
+  [data-form='allow'],
+  [data-form='deny'],
+  [data-form='rejected'],
+  [data-form='approved'],
+  [data-form='expired'],
+  [data-form='invalidated']
+) {
+  border-color: var(--line-strong);
+}
+
+/* A refusal is routine. Only its icon is red, so that a failure stands out. */
+.decision:is([data-form='deny'], [data-form='rejected']) {
+  color: var(--ink);
+}
+
+.decision:is([data-form='deny'], [data-form='rejected']) .icon {
+  color: var(--failed);
 }
 
 .decision[data-form='review'] {
-  border-style: dashed;
+  border-color: var(--link);
+  color: var(--link);
 }
 
 .decision[data-form='other'] {
-  border-style: dotted;
+  border: 1.5px dotted var(--ink-soft);
   white-space: normal;
   overflow-wrap: anywhere;
 }
 
-/* An outcome is a shape and a color, never a box. */
-.outcome {
-  display: inline-flex;
-  align-items: flex-start;
-  gap: 0.4em;
-  font-weight: 600;
-  color: var(--ink-soft);
-}
-
-.outcome .glyph {
-  margin-block-start: 0.16em;
-}
-
-.outcome[data-form='done'] {
-  color: var(--done);
-}
-
-.outcome[data-form='undone'],
-.outcome[data-form='attested'] {
+.badge[data-tone='good'] {
+  background: var(--inside-strong);
   color: var(--ink);
 }
 
-.outcome[data-form='failed'] {
-  color: var(--failed);
+.badge:is([data-tone='plain'], [data-tone='warn']) {
+  border-color: var(--line-control);
 }
 
-.outcome[data-form='unknown'] {
-  color: var(--unknown);
+.badge[data-tone='bad'] {
+  background: var(--failed);
+  color: var(--on-mark);
 }
 
-.outcome[data-form='waiting'],
-.outcome[data-form='open'] {
-  color: var(--action);
+.verification {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.verification-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.outcome {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: 0.45em;
+  font-weight: var(--weight-strong);
+}
+
+.outcome .glyph {
+  margin-block-start: 0.12em;
 }
 
 .glyph {
   flex: none;
-  inline-size: 1.05em;
-  block-size: 1.05em;
+  display: block;
+  inline-size: 1.2em;
+  block-size: 1.2em;
+  color: var(--ink-soft);
+}
+
+.glyph[data-form='done'] {
+  color: var(--done);
+}
+
+.glyph[data-form='failed'] {
+  color: var(--failed);
+}
+
+.glyph[data-form='unknown'] {
+  color: var(--unknown-fill);
+  --on-mark: var(--on-unknown);
 }
 
 .glyph-line {
   fill: none;
   stroke: currentColor;
-  stroke-width: 1.9;
-}
-
-.glyph-broken {
-  stroke-dasharray: 4.4 2.5;
+  stroke-width: 2.2;
+  stroke-linecap: round;
 }
 
 .glyph-fill {
   fill: currentColor;
 }
 
+/* The rim shows the amber sign on white as well. */
+.glyph-sign {
+  fill: currentColor;
+  stroke: var(--unknown);
+  stroke-width: 1.2;
+  stroke-linejoin: round;
+}
+
 .glyph-cut {
   fill: none;
-  stroke: var(--paper);
-  stroke-width: 1.9;
+  stroke: var(--on-mark);
+  stroke-width: 2.1;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 
 /* Controls */
@@ -119,66 +201,173 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  gap: var(--space-2);
   min-block-size: var(--target);
-  padding: 0.3rem 0.9rem;
-  border: 1px solid var(--edge);
+  padding: 0.3rem 1rem;
+  border: 1.5px solid var(--line-strong);
   border-radius: var(--radius-control);
-  background: var(--paper);
+  background: var(--outside);
   color: var(--ink);
-  font-weight: 600;
+  font-size: var(--size-body);
+  font-weight: var(--weight-strong);
   line-height: 1.2;
   text-align: center;
   text-decoration: none;
   cursor: pointer;
-  transition: background-color var(--quick);
+  transition:
+    background-color var(--quick),
+    border-color var(--quick);
 }
 
 .button:hover {
-  background: var(--band-strong);
+  border-color: var(--ink-quiet);
+  background: var(--inside);
   color: var(--ink);
 }
 
+.button:active {
+  background: var(--inside-strong);
+}
+
+.button .icon {
+  font-size: var(--icon);
+}
+
 .button[data-tone='primary'] {
-  border-color: var(--action);
+  border-color: transparent;
   background: var(--action);
   color: var(--on-action);
 }
 
 .button[data-tone='primary']:hover {
-  border-color: var(--action-strong);
-  background: var(--action-strong);
+  background: var(--action-hover);
 }
 
+.button[data-tone='primary']:active {
+  background: var(--action-pressed);
+}
+
+/* Refuses or restricts. That is safe, so it is firm and not red. */
 .button[data-tone='strong'] {
-  border-color: var(--ink);
+  border-color: transparent;
   background: var(--ink);
-  color: var(--paper);
+  color: var(--outside);
 }
 
 .button[data-tone='strong']:hover {
-  background: color-mix(in oklab, var(--ink), var(--paper) 18%);
+  background: var(--ink-soft);
+}
+
+.button[data-tone='strong']:active {
+  background: var(--ink-quiet);
+}
+
+.button[data-tone='danger'] {
+  border-color: transparent;
+  background: var(--failed);
+  color: var(--on-mark);
+}
+
+.button[data-tone='danger']:hover {
+  background: var(--failed-hover);
+}
+
+.button[data-tone='danger']:active {
+  background: var(--failed-pressed);
 }
 
 .button[data-tone='quiet'] {
   border-color: transparent;
   background: transparent;
-  text-decoration: underline;
-  text-underline-offset: 0.18em;
+  color: var(--ink-soft);
 }
 
-.button:disabled,
-.button:disabled:hover,
-.button[aria-disabled='true'],
-.button[aria-disabled='true']:hover {
-  border: 1px dashed var(--edge);
+.button[data-tone='quiet']:hover {
+  background: var(--inside);
+  color: var(--ink);
+}
+
+.button[data-tone='quiet']:active {
+  background: var(--inside-strong);
+}
+
+/* Also under the pointer, which often still rests on what it pressed. */
+.button[data-tone]:is(:disabled, [aria-disabled='true']) {
+  border-color: var(--line);
   background: transparent;
-  color: var(--ink-soft);
+  color: var(--ink-quiet);
   cursor: not-allowed;
 }
 
-.button[aria-busy='true'],
-.button[aria-busy='true']:hover {
+.button[data-tone='quiet']:is(:disabled, [aria-disabled='true']) {
+  border-color: transparent;
+  background: transparent;
+  color: var(--line-control);
+}
+
+.button[aria-busy='true'] {
   cursor: progress;
+}
+
+.button[aria-busy='true'] > .icon {
+  display: none;
+}
+
+.button[aria-busy='true']::before {
+  content: '';
+  flex: none;
+  inline-size: 0.9rem;
+  block-size: 0.9rem;
+  border: 2px solid currentColor;
+  border-inline-end-color: transparent;
+  border-radius: var(--radius-round);
+  animation: turn var(--turn) linear infinite;
+}
+
+@keyframes turn {
+  to {
+    rotate: 1turn;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .button[aria-busy='true']::before {
+    animation: none;
+  }
+}
+
+.button[data-label='hidden'] {
+  inline-size: var(--target);
+  padding: 0;
+}
+
+.button[data-label='hidden'] .button-label {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+@media (width < 56.25rem) {
+  .button[data-label='wide'] {
+    inline-size: var(--target);
+    padding: 0;
+  }
+
+  .button[data-label='wide'] .icon {
+    font-size: var(--icon-large);
+  }
+
+  .button[data-label='wide'] .button-label {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
 }
 
 .copy {
@@ -188,17 +377,29 @@
   gap: var(--space-2);
 }
 
+/* A value and the button that copies it. */
+.with-copy {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.with-copy .button {
+  min-block-size: 1.75rem;
+  inline-size: 1.75rem;
+  margin-block: -0.25rem;
+}
+
 .field {
   display: grid;
-  gap: var(--space-1);
+  gap: 0.375rem;
   align-content: start;
   min-inline-size: 0;
 }
 
 .field label,
 fieldset legend {
-  font-size: var(--size-dense);
-  font-weight: 600;
+  font-weight: var(--weight-strong);
 }
 
 .field-hint {
@@ -207,48 +408,149 @@ fieldset legend {
 }
 
 .field-error {
-  color: var(--failed);
+  color: var(--failed-text);
   font-size: var(--size-dense);
-  font-weight: 600;
+  font-weight: var(--weight-strong);
 }
 
 .control {
   inline-size: 100%;
   min-inline-size: 0;
   min-block-size: var(--target);
-  padding: 0.3rem 0.6rem;
-  border: 1px solid var(--edge);
+  padding: 0.3rem 0.75rem;
+  border: 1.5px solid var(--line-control);
   border-radius: var(--radius-control);
-  background: var(--paper);
+  background: var(--outside);
   color: var(--ink);
+  font-size: var(--size-field);
+  caret-color: var(--link);
+  transition: border-color var(--quick);
+}
+
+.select {
+  display: grid;
+  align-items: center;
+}
+
+.select > * {
+  grid-area: 1 / 1;
+}
+
+.select > .control {
+  appearance: none;
+  padding-inline-end: 2.125rem;
+  text-overflow: ellipsis;
+}
+
+.select > .icon {
+  justify-self: end;
+  margin-inline-end: 0.6875rem;
+  color: var(--ink-soft);
+  pointer-events: none;
+}
+
+.control:hover {
+  border-color: var(--ink-soft);
+}
+
+.control:focus-visible {
+  outline-offset: 0;
 }
 
 .control::placeholder {
-  color: var(--ink-soft);
+  color: var(--ink-quiet);
   opacity: 1;
 }
 
 .control[aria-invalid='true'] {
-  border: 2px solid var(--failed);
+  border-color: var(--failed);
+  box-shadow: inset 0 0 0 1px var(--failed);
 }
 
 .control:disabled {
-  border-style: dashed;
-  color: var(--ink-soft);
+  border-color: var(--line-strong);
+  background: var(--inside);
+  color: var(--ink-quiet);
+  cursor: not-allowed;
 }
 
+/* One answer of a few. The whole box can be pressed. */
 .choice {
   display: flex;
   align-items: center;
-  gap: var(--space-2);
+  gap: 0.625rem;
   min-block-size: 2rem;
-  font-weight: 400;
 }
 
 .choice input {
-  inline-size: 1.15rem;
-  block-size: 1.15rem;
+  flex: none;
+  inline-size: 1.125rem;
+  block-size: 1.125rem;
+  margin: 0;
   accent-color: var(--action);
+}
+
+.choice input[type='radio'] {
+  appearance: none;
+  border: 1.5px solid var(--line-control);
+  border-radius: var(--radius-round);
+  background: var(--outside);
+}
+
+.choice input[type='radio']:checked {
+  border: 0.3125rem solid var(--link);
+}
+
+@media (forced-colors: active) {
+  .choice input[type='radio'] {
+    appearance: auto;
+  }
+}
+
+.choices .choice,
+.vote-choices .choice {
+  min-block-size: 2.875rem;
+  padding: 0.375rem 0.875rem;
+  border: 1.5px solid var(--line-control);
+  border-radius: var(--radius-control);
+  background: var(--outside);
+  font-weight: var(--weight-strong);
+  cursor: pointer;
+  transition: border-color var(--quick);
+}
+
+.choices .choice:hover,
+.vote-choices .choice:hover {
+  border-color: var(--ink);
+}
+
+.choices .choice:has(:checked),
+.vote-choices .choice:has(:checked) {
+  border-color: var(--link);
+  background: var(--inside-strong);
+  box-shadow: inset 0 0 0 1px var(--link);
+}
+
+.choices .choice:has(:focus-visible),
+.vote-choices .choice:has(:focus-visible) {
+  outline: 2.5px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.choices .choice :focus-visible,
+.vote-choices .choice :focus-visible {
+  outline: none;
+}
+
+.vote-choices:disabled .choice {
+  border-color: var(--line);
+  background: var(--inside);
+  color: var(--ink-quiet);
+  cursor: not-allowed;
+}
+
+[data-invalid] > .choices .choice {
+  border-color: var(--failed);
 }
 
 .stack {
@@ -260,17 +562,32 @@ fieldset legend {
 
 .notice {
   display: grid;
-  gap: var(--space-2);
-  padding: var(--space-3) var(--space-4);
-  border: 1px solid var(--edge);
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--space-1) var(--space-3);
+  padding: var(--space-4) var(--space-5);
+  border: 1.5px solid transparent;
+  border-radius: var(--radius-card);
+  background: var(--inside);
 }
 
 .notice > * {
+  grid-column: 2;
   max-inline-size: var(--measure);
 }
 
+.notice > :is(.icon, .glyph) {
+  grid-column: 1;
+  grid-row: 1 / span 2;
+  inline-size: 1.25rem;
+  block-size: 1.25rem;
+}
+
+.notice > .icon {
+  color: var(--ink-soft);
+}
+
 .notice-title {
-  font-weight: 700;
+  font-weight: var(--weight-title);
 }
 
 .notice-body {
@@ -279,9 +596,13 @@ fieldset legend {
   justify-items: start;
 }
 
+.notice-body > :is(.button, a.button) {
+  margin-block-start: var(--space-1);
+}
+
 .notice-said {
   display: grid;
-  gap: var(--space-2);
+  gap: var(--space-1);
 }
 
 .notice-actions {
@@ -290,45 +611,64 @@ fieldset legend {
   gap: var(--space-2);
 }
 
+/* Something is old or odd. Amber stays free for an unknown effect. */
 .notice[data-tone='warn'] {
-  border: 2px solid var(--unknown);
+  border-color: var(--ink-soft);
+  background: transparent;
+}
+
+.notice[data-tone='warn'] > .icon {
+  color: var(--ink);
 }
 
 .notice[data-tone='bad'] {
-  border: 2px solid var(--failed);
+  background: var(--failed-soft);
 }
 
-/* The loudest thing in the product. Only an unknown effect may use it. */
-.notice[data-tone='alarm'] {
-  border: 0;
-  background: var(--alarm);
-  color: var(--on-alarm);
+.notice[data-tone='bad'] :is(.notice-title, .icon) {
+  color: var(--failed-text);
 }
 
-.notice[data-tone='alarm'] a {
+.notice[data-tone='bad'] .muted {
   color: inherit;
 }
 
-.notice[data-tone='alarm'] .notice-title {
-  font-size: var(--size-title);
-  line-height: 1.15;
+/* Only an unknown effect may use it. */
+.notice[data-tone='alarm'] {
+  gap: var(--space-1) 0.875rem;
+  border: 2px solid var(--unknown-fill);
+  background: transparent;
+}
+
+.notice[data-tone='alarm'] > .glyph {
+  inline-size: 1.875rem;
+  block-size: 1.875rem;
+}
+
+.notice[data-tone='alarm'] > .notice-title {
+  color: var(--unknown);
+  font-size: var(--size-section);
+  line-height: 1.875rem;
 }
 
 .loading {
+  --bars: repeating-linear-gradient(
+    transparent 0 0.875rem,
+    var(--inside-strong) 0.875rem 1.75rem,
+    transparent 1.75rem var(--row)
+  );
   padding-block: var(--space-5);
   color: var(--ink-soft);
 }
 
-/* Empty lines where the rows will be. They wait, so a quick answer never flashes. */
+/* Places for the rows to come. They wait, so a quick answer never flashes. */
 .loading::after {
   content: '';
   display: block;
-  block-size: 11rem;
-  margin-block-start: var(--space-3);
-  background: repeating-linear-gradient(
-    transparent 0 calc(2.75rem - 1px),
-    var(--rule) calc(2.75rem - 1px) 2.75rem
-  );
+  block-size: 15.75rem;
+  margin-block-start: var(--space-4);
+  border-radius: var(--radius-small);
+  background: var(--bars);
   animation: appear 1ms 400ms backwards;
 }
 
@@ -338,71 +678,38 @@ fieldset legend {
   }
 }
 
-.badge {
-  display: inline-block;
-  padding: 0.05em 0.5em;
-  border: 1px solid var(--edge);
-  font-size: var(--size-dense);
-  font-weight: 600;
-}
-
-.badge[data-tone='good'] {
-  border-color: var(--ink);
-}
-
-.badge[data-tone='warn'] {
-  border-color: var(--unknown);
-  color: var(--unknown);
-}
-
-.badge[data-tone='bad'] {
-  border-color: var(--failed);
-  background: var(--failed);
-  color: var(--paper);
-}
-
-.verification {
-  display: grid;
-  gap: var(--space-1);
-}
-
-.verification-badges {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-}
-
 /* Facts */
 
 .facts {
   display: grid;
-  border-block-start: 1px solid var(--rule);
+  gap: var(--space-2) var(--space-6);
 }
 
 .fact {
   display: flex;
   gap: var(--space-3);
-  padding-block: 0.45rem;
-  border-block-end: 1px solid var(--rule);
-}
-
-@media (width < 40rem) {
-  .facts {
-    --fact-label: 7.5rem;
-  }
 }
 
 .fact dt {
   flex: none;
-  inline-size: var(--fact-label, 10rem);
-  color: var(--ink-soft);
-  font-size: var(--size-dense);
-  line-height: 1.6;
+  inline-size: var(--fact-label, 9rem);
+  color: var(--ink-quiet);
 }
 
 .fact dd {
   flex: 1;
   min-inline-size: 0;
+}
+
+@media (width < 40rem) {
+  .facts {
+    --fact-label: 7.75rem;
+  }
+}
+
+/* A tag is higher than a line of text, and its word stands beside the label. */
+.fact dd > .decision {
+  margin-block: -0.125rem;
 }
 
 .fact-note {
@@ -411,7 +718,7 @@ fieldset legend {
   font-size: var(--size-dense);
 }
 
-/* Lists of what is active or possible, one choice each. */
+/* What is active, each with a way out. */
 
 .chips {
   display: flex;
@@ -420,39 +727,42 @@ fieldset legend {
   gap: var(--space-2);
 }
 
+.chips .button {
+  min-block-size: 2.125rem;
+}
+
 .chip {
   display: inline-flex;
   align-items: center;
-  gap: 0.5rem;
+  gap: var(--space-2);
   max-inline-size: 100%;
-  min-block-size: 2rem;
-  padding: 0.1rem 0.8rem;
-  border: 1px solid var(--ink);
-  border-radius: 1rem;
-  background: var(--band);
-  font-size: var(--size-dense);
-  font-weight: 600;
+  min-block-size: 2.125rem;
+  padding: 0.1rem 0.75rem;
+  border: 1.5px solid var(--line-strong);
+  border-radius: var(--radius-control);
+  background: var(--inside);
+  font-weight: var(--weight-label);
   line-height: 1.3;
   text-align: start;
   cursor: pointer;
 }
 
 .chip:hover {
-  background: var(--band-strong);
+  border-color: var(--ink-quiet);
 }
 
-.chip-cross {
-  flex: none;
-  inline-size: 0.7rem;
-  block-size: 0.7rem;
-  stroke: currentColor;
-  stroke-width: 2;
+.chip:active {
+  background: var(--inside-strong);
+}
+
+.chip .icon {
+  color: var(--ink-soft);
 }
 
 /* Tables */
 
 .grid {
-  font-size: var(--size-dense);
+  font-size: var(--size-body);
 }
 
 .grid caption {
@@ -462,25 +772,29 @@ fieldset legend {
 }
 
 .grid thead th {
-  padding: 0.4rem 0.75rem;
-  border-block-end: 2px solid var(--ink);
+  padding: 0.5rem 0.75rem;
+  border-block-end: 1.5px solid var(--line-strong);
   color: var(--ink-soft);
+  font-size: var(--size-dense);
   vertical-align: bottom;
 }
 
-.grid tbody td,
-.grid tbody th {
-  padding: 0.55rem 0.75rem;
+.grid tbody :is(td, th) {
+  padding: 0.6rem 0.75rem;
+  border-block-end: 1px solid var(--line);
   vertical-align: top;
 }
 
 .grid tbody tr {
   position: relative;
-  border-block-end: 1px solid var(--rule);
+}
+
+.grid tbody tr:has(.row-link) {
+  cursor: pointer;
 }
 
 .grid tbody tr:has(.row-link):hover {
-  background: var(--band);
+  background: var(--outside-hover);
 }
 
 .grid .num {
@@ -489,7 +803,13 @@ fieldset legend {
 
 /* The link covers its row, so the whole row can be pressed. */
 .row-link {
-  font-weight: 600;
+  color: var(--ink);
+  font-weight: var(--weight-strong);
+  text-decoration-color: transparent;
+}
+
+tr:hover .row-link {
+  text-decoration-color: currentColor;
 }
 
 .row-link::after {
@@ -503,24 +823,24 @@ fieldset legend {
 }
 
 .row-link:focus-visible::after {
-  outline: 3px solid var(--focus);
+  outline: 2.5px solid var(--focus);
   outline-offset: -3px;
+  border-radius: var(--radius-control);
 }
 
 .cell-name {
-  font-weight: 600;
+  font-weight: var(--weight-strong);
 }
 
 /* On narrow screens each row becomes a small record with labels kept short. */
-@media (width < 56rem) {
-  .grid:not(.latency),
-  .grid:not(.latency) tbody,
-  .grid:not(.latency) tr {
+@media (width < 56.25rem) {
+  .grid:not(.latency, .feed),
+  .grid:not(.latency, .feed) :is(tbody, tr) {
     display: block;
   }
 
   /* Nobody sees the headers, but a screen reader still names each column. */
-  .grid:not(.latency) thead {
+  .grid:not(.latency, .feed) thead {
     position: absolute;
     inline-size: 1px;
     block-size: 1px;
@@ -528,191 +848,49 @@ fieldset legend {
     clip-path: inset(50%);
   }
 
-  .grid:not(.latency) thead :is(tr, th) {
+  .grid:not(.latency, .feed) thead :is(tr, th) {
     display: block;
     inline-size: auto;
     padding: 0;
     border: 0;
   }
 
-  .grid:not(.latency) tbody {
-    border-block-start: 2px solid var(--ink);
-  }
-
-  .grid:not(.latency) tbody tr {
+  .grid:not(.latency, .feed) tbody tr {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
     gap: 0.15rem var(--space-3);
-    padding-block: 0.6rem;
+    padding-block: 0.75rem;
+    border-block-end: 1px solid var(--line);
   }
 
-  .grid:not(.latency) tbody td {
+  .grid:not(.latency, .feed) tbody td {
     display: block;
     padding: 0;
+    border: 0;
   }
 
-  .grid:not(.latency) tbody .num {
+  .grid:not(.latency, .feed) tbody .num {
     text-align: start;
-  }
-}
-
-/*
- * How far a call got, in one row. The double line is where Aegis ends. The way
- * to it is whole if the target answered, broken if nobody can say, and stops at
- * a buffer or at two bars if nothing left.
- */
-
-.journey {
-  display: flex;
-  align-items: center;
-  min-block-size: 1.5rem;
-}
-
-.journey .decision {
-  flex: none;
-  min-inline-size: 4.8em;
-  text-align: center;
-}
-
-.note {
-  color: var(--ink-soft);
-  overflow-wrap: anywhere;
-}
-
-.journey .note {
-  margin-inline: 0.6rem;
-}
-
-.way {
-  flex: 1;
-  min-inline-size: 1.25rem;
-  block-size: 3px;
-}
-
-.way[data-track='reached'] {
-  background: var(--ink);
-}
-
-.way[data-track='unconfirmed'] {
-  background: repeating-linear-gradient(90deg, var(--ink) 0 7px, transparent 7px 12px);
-}
-
-.way[data-track='stopped'],
-.way[data-track='held'] {
-  flex: none;
-  inline-size: 1.6rem;
-  block-size: 1rem;
-}
-
-.way[data-track='stopped'] {
-  background:
-    linear-gradient(var(--ink), var(--ink)) 0 50% / 100% 3px no-repeat,
-    linear-gradient(var(--ink), var(--ink)) 100% 50% / 4px 100% no-repeat;
-}
-
-.way[data-track='held'] {
-  background:
-    linear-gradient(var(--ink), var(--ink)) 0 50% / calc(100% - 10px) 3px no-repeat,
-    linear-gradient(var(--action), var(--action)) 100% 50% / 3px 100% no-repeat,
-    linear-gradient(var(--action), var(--action)) calc(100% - 7px) 50% / 3px 100% no-repeat;
-}
-
-.cell-outcome .journey {
-  gap: 0 0.5rem;
-}
-
-.cell-outcome .journey .note {
-  margin-inline: 0;
-}
-
-.cell-outcome .journey::before {
-  content: '';
-  flex: none;
-  inline-size: 1.25rem;
-  block-size: 3px;
-}
-
-.cell-outcome .journey[data-track='reached']::before {
-  background: var(--ink);
-}
-
-.cell-outcome .journey[data-track='unconfirmed']::before {
-  background: repeating-linear-gradient(90deg, var(--ink) 0 7px, transparent 7px 12px);
-}
-
-.journey-end {
-  color: var(--ink-soft);
-}
-
-.journey-end:is(
-  [data-form='done'],
-  [data-form='undone'],
-  [data-form='attested'],
-  [data-form='failed'],
-  [data-form='unknown'],
-  [data-form='open']
-) {
-  color: var(--ink);
-  font-weight: 700;
-}
-
-.journey .glyph[data-form='done'],
-.journey-end[data-form='done'] {
-  color: var(--done);
-}
-
-.journey .glyph[data-form='failed'],
-.journey-end[data-form='failed'] {
-  color: var(--failed);
-}
-
-.journey .glyph[data-form='unknown'],
-.journey-end[data-form='unknown'] {
-  color: var(--unknown);
-}
-
-.note-narrow {
-  display: none;
-}
-
-@media (width < 56rem) {
-  .cell-decision .journey > .note:not(.note-kept) {
-    display: none;
-  }
-
-  .journey {
-    flex-wrap: wrap;
-  }
-
-  /* Long words wrap beside the icon and not below the way to it. */
-  .cell-outcome .journey-end {
-    max-inline-size: calc(100% - 3.5rem);
-  }
-
-  /* A whole word below the box, instead of pieces of it in what is left beside it. */
-  .journey .decision + .note-kept {
-    flex: 1 0 100%;
-    order: 1;
-    margin-inline: 0;
-    overflow-wrap: normal;
-  }
-
-  .note-narrow {
-    display: inline;
   }
 }
 
 /* Dialogs */
 
 .dialog {
-  inline-size: min(36rem, calc(100vi - 2 * var(--space-3)));
+  inline-size: min(35rem, calc(100vi - 2 * var(--space-4)));
   max-block-size: calc(100dvb - 2 * var(--space-3));
   margin: auto;
-  padding: var(--space-5);
+  padding: 1.625rem;
   overflow: auto;
-  border: 2px solid var(--ink);
-  background: var(--paper);
+  border: 0;
+  border-radius: var(--radius-panel);
+  background: var(--outside);
+  box-shadow: var(--shadow-dialog);
   color: var(--ink);
+}
+
+.dialog h2 {
+  font-size: var(--size-large);
 }
 
 .dialog[open] {
@@ -729,12 +907,13 @@ fieldset legend {
   display: flex;
   flex-wrap: wrap;
   justify-content: flex-end;
-  gap: var(--space-3);
+  gap: var(--space-2);
+  margin-block-start: var(--space-2);
 }
 
 @media (width < 30rem) {
   .dialog {
-    padding: var(--space-4);
+    padding: var(--space-5);
   }
 
   .dialog-actions .button {
@@ -745,9 +924,13 @@ fieldset legend {
 .disclosure summary {
   inline-size: fit-content;
   padding-block: var(--space-2);
-  color: var(--action);
-  font-weight: 600;
+  color: var(--link);
+  font-weight: var(--weight-strong);
   cursor: pointer;
+}
+
+.disclosure summary:hover {
+  color: var(--link-hover);
 }
 
 .disclosure[open] > * + * {
@@ -766,4 +949,33 @@ fieldset legend {
 .problem-list {
   display: grid;
   gap: var(--space-1);
+}
+
+@media (forced-colors: active) {
+  .icon,
+  .mark,
+  .glyph {
+    forced-color-adjust: auto;
+  }
+
+  /* The sign is cut out of the shape, so the two need different colors. */
+  .glyph:has(.glyph-cut) {
+    color: CanvasText;
+    forced-color-adjust: none;
+  }
+
+  .glyph-sign {
+    stroke: CanvasText;
+  }
+
+  .glyph-cut {
+    stroke: Canvas;
+  }
+
+  .button,
+  .chip,
+  .notice,
+  .dialog {
+    border: 1px solid;
+  }
 }

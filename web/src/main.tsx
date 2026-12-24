@@ -1,7 +1,7 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
-import '@fontsource-variable/atkinson-hyperlegible-next/wght.css';
-import '@fontsource-variable/atkinson-hyperlegible-mono/wght.css';
+import '@fontsource-variable/mona-sans/wght.css';
+import '@fontsource-variable/geist-mono/wght.css';
 import './styles/index.css';
 import { App } from './App.tsx';
 import { focusWhatIsClicked } from './components/focus.ts';

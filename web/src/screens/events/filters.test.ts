@@ -50,8 +50,8 @@ describe('filters', () => {
       '?agent=ops%E2%80%AEtxt&decision=deny&range=custom&from=2026-12-22T10%3A00%3A00Z';
     const active = activeFilters(readFilters(search));
     expect(active.map((each) => each.label)).toEqual([
-      'Agent ops\\u{202E}txt',
-      'Decision DENY',
+      'Agent: ops\\u{202E}txt',
+      'Decision: Denied',
       'From 22 Dec 2026, 10:00:00 UTC',
     ]);
     expect(active.map((each) => activeFilters(each.without).length)).toEqual([2, 2, 2]);

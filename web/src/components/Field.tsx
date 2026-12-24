@@ -1,4 +1,5 @@
 import { useId, type ComponentProps, type ReactNode } from 'react';
+import { Icon } from './Icon.tsx';
 
 interface FieldShellProps {
   label: string;
@@ -61,15 +62,18 @@ export function SelectField({ label, hint, error, children, ...select }: SelectP
   const id = useId();
   return (
     <FieldFrame id={id} label={label} hint={hint} error={error}>
-      <select
-        {...select}
-        id={id}
-        className="control"
-        aria-invalid={error ? true : undefined}
-        aria-describedby={describedBy(id, hint, error)}
-      >
-        {children}
-      </select>
+      <span className="select">
+        <select
+          {...select}
+          id={id}
+          className="control"
+          aria-invalid={error ? true : undefined}
+          aria-describedby={describedBy(id, hint, error)}
+        >
+          {children}
+        </select>
+        <Icon name="next" />
+      </span>
     </FieldFrame>
   );
 }

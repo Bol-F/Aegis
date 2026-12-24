@@ -9,8 +9,9 @@ const nobody = () => document.activeElement === null || document.activeElement =
 const focusTitle = (place: Element | null) => {
   const title =
     (place?.isConnected
-      ? (place.querySelector<HTMLElement>('h1, h2, h3') ??
-        place.closest('section, dialog')?.querySelector<HTMLElement>('h2'))
+      ? (place.querySelector<HTMLElement>('h1, h2, h3, h4') ??
+        place.closest('section, dialog')?.querySelector<HTMLElement>('h2, h3') ??
+        place.closest('.call-view')?.querySelector<HTMLElement>('.page-heading'))
       : null) ?? document.querySelector<HTMLElement>('dialog[open] h2, h1');
   if (!title) return;
   if (!title.hasAttribute('tabindex')) title.tabIndex = -1;

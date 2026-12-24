@@ -68,6 +68,38 @@ export async function open(page: Page, persona: string, path: string): Promise<v
   await expect(page.locator('.loading')).toHaveCount(0);
 }
 
+/** Opens a call from its row, so that it stands beside the list if there is room. */
+export async function openFromList(page: Page, name: string): Promise<void> {
+  await page.locator(`.feed a[href="${call(name)}"]`).click();
+  await expect(page.locator('.call-view')).toBeVisible();
+}
+
+/** Words of a list that break in two, and rows whose inside runs over the wall. */
+export async function brokenRows(page: Page): Promise<{ broken: string[]; over: string[] }> {
+  return page.locator('.feed tbody').evaluate((rows) => {
+    const pieces: string[] = [];
+    const walker = document.createTreeWalker(rows, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      if (!node.parentElement?.closest('.note, .journey-end')) continue;
+      for (const word of (node.textContent ?? '').matchAll(/[\p{L}_]+/gu)) {
+        const range = document.createRange();
+        range.setStart(node, word.index);
+        range.setEnd(node, word.index + word[0].length);
+        // A code has no better place to break.
+        if (range.getClientRects().length > 1 && !word[0].includes('_')) pieces.push(word[0]);
+      }
+    }
+    const beyond = [...rows.querySelectorAll('[data-kind="call"]')].filter((row) => {
+      const wall = row.querySelector('.cell-outcome')?.getBoundingClientRect().left ?? 0;
+      const parts = [
+        ...row.querySelectorAll('.cell-decision :is(.decision, .note), .cell-action a'),
+      ];
+      return parts.some((part) => part.getBoundingClientRect().right > wall + 1);
+    });
+    return { broken: pieces, over: beyond.map((row) => row.textContent) };
+  });
+}
+
 /** Lets another person act, or lets time pass, in the data of this session. */
 export async function world(page: Page, path: string, data: object = {}): Promise<void> {
   const response = await page.request.post(`/__mock${path}`, { data });

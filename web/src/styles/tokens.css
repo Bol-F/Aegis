@@ -1,89 +1,199 @@
 /*
- * The subject is a register: what was asked, what was ruled, what followed.
- * Paper has the pale green bands of audit printouts, and the frame is ledger
- * cloth. What Aegis itself records is set in ink. Color belongs to what
- * happened outside, and to what a person can act on.
+ * The crossing. Every page has two sides, inside Aegis and at the target, and
+ * shows what crossed between them. So color means place: ultramarine is the
+ * wall, the navigation and the main action, its tint is the inside, and plain is
+ * the outside. Amber means an unknown effect, green a confirmed one, red a
+ * refusal, a failure or a danger.
+ *
+ * Only this file holds raw colors, type sizes and radii. A test checks that.
  */
+@font-face {
+  /* Has the measures of the text face, so that nothing moves when it arrives. */
+  font-family: 'Aegis Fallback';
+  src: local('Segoe UI'), local('Helvetica Neue'), local('Arial');
+  size-adjust: 104%;
+}
+
 :root {
   color-scheme: light dark;
 
-  --font-text: 'Atkinson Hyperlegible Next Variable', 'Segoe UI', system-ui, sans-serif;
-  --font-code: 'Atkinson Hyperlegible Mono Variable', ui-monospace, 'Cascadia Mono', monospace;
+  --font-text: 'Mona Sans Variable', 'Aegis Fallback', system-ui, sans-serif;
+  --font-code: 'Geist Mono Variable', ui-monospace, 'Cascadia Mono', monospace;
 
-  --size-small: 0.8125rem;
-  --size-dense: 0.875rem;
-  --size-body: 1rem;
-  --size-section: 1.1875rem;
-  --size-title: clamp(1.5rem, 1.25rem + 1.1vw, 2.125rem);
-  --size-answer: clamp(1.0625rem, 1rem + 0.4vw, 1.25rem);
+  /* Only for the rail, where a word stands under its icon. */
+  --size-tiny: 0.6875rem;
+  --size-rail: 0.71875rem;
+  --size-small: 0.78125rem;
+  --size-dense: 0.8125rem;
+  --size-body: 0.875rem;
+  --size-answer: 0.9375rem;
+  --size-section: 1rem;
+  --size-large: 1.1875rem;
+  --size-title: 1.375rem;
+  --size-verdict: 1.75rem;
+  --size-figure: 2.375rem;
+  /* A phone zooms into a field with smaller text. */
+  --size-field: var(--size-body);
+
+  --icon-small: 1rem;
+  --icon: 1.0625rem;
+  --icon-large: 1.25rem;
+  --icon-rail: 1.375rem;
+
+  --weight-text: 440;
+  --weight-label: 560;
+  --weight-strong: 640;
+  --weight-title: 680;
 
   --space-1: 0.25rem;
   --space-2: 0.5rem;
   --space-3: 0.75rem;
   --space-4: 1rem;
-  --space-5: 1.5rem;
-  --space-6: 2rem;
-  --space-7: 3rem;
+  --space-5: 1.25rem;
+  --space-6: 1.75rem;
+  --space-7: 2.25rem;
 
   --measure: 68ch;
-  --gutter: clamp(1rem, 0.4rem + 2.2vw, 2.5rem);
-  --target: 2.5rem;
-  --radius-control: 3px;
+  --gutter: 1.75rem;
+  --target: 2.375rem;
+  --row: 2.625rem;
+  --rail: 5.5rem;
+  --bar: 4.25rem;
+  /* Kept free for the connection at the end of the bar. */
+  --status: 21rem;
+  --panel: 28.5rem;
+  --wall-width: 0.5rem;
+  --way-width: 2.5px;
 
-  --paper: #f8fbf7;
-  --band: #eaf3eb;
-  --band-strong: #d5e6d8;
-  --ink: #13211a;
-  --ink-soft: #46574e;
-  --rule: #c3d1c7;
-  --edge: #64786d;
+  --radius-small: 0.375rem;
+  --radius-control: 0.5625rem;
+  --radius-card: 0.875rem;
+  --radius-panel: 1rem;
+  --radius-round: 10rem;
 
-  --cover: #17392c;
-  --cover-ink: #ecf6ee;
-  --cover-soft: #b8d0c1;
-  --cover-edge: #7fa18f;
+  --outside: oklch(1 0 0);
+  --outside-hover: oklch(0.982 0.006 276);
+  --outside-selected: oklch(0.92 0.042 274);
+  --inside: oklch(0.957 0.02 276);
+  --inside-hover: oklch(0.939 0.026 276);
+  --inside-strong: oklch(0.925 0.034 276);
+  --wall: oklch(0.41 0.215 268);
 
-  --action: #1a4f91;
-  --action-strong: #123a6d;
-  --on-action: #ffffff;
-  --focus: #1a4f91;
+  --line: oklch(0.895 0.018 276);
+  --line-strong: oklch(0.79 0.035 276);
+  /* The line of a request that Aegis ended. */
+  --line-way: oklch(0.76 0.045 276);
+  /* At least three to one against both sides, because it alone shows a field. */
+  --line-control: oklch(0.62 0.04 274);
 
-  --done: #14623a;
-  --failed: #a32619;
-  --unknown: #785000;
-  --alarm: #ffd645;
-  --on-alarm: #1d1802;
-  --scrim: rgb(12 28 21 / 55%);
+  --ink: oklch(0.225 0.045 272);
+  --ink-soft: oklch(0.42 0.04 272);
+  --ink-quiet: oklch(0.495 0.035 272);
+
+  --nav: oklch(0.35 0.19 268);
+  --nav-hover: oklch(1 0 0 / 10%);
+  --nav-line: oklch(1 0 0 / 16%);
+  --nav-current: oklch(1 0 0);
+  --on-nav: oklch(1 0 0);
+  --on-nav-soft: oklch(0.88 0.06 276);
+  --on-nav-current: oklch(0.35 0.19 268);
+
+  --action: oklch(0.41 0.215 268);
+  --action-hover: oklch(0.49 0.2 268);
+  --action-pressed: oklch(0.35 0.19 268);
+  --on-action: oklch(1 0 0);
+  --link: oklch(0.41 0.215 268);
+  --link-hover: oklch(0.3 0.17 268);
+  --link-line: oklch(0.41 0.215 268 / 45%);
+  --selection: oklch(0.41 0.215 268 / 24%);
+  --focus: oklch(0.6 0.22 268);
+
+  --done: oklch(0.52 0.13 155);
+  --failed: oklch(0.54 0.205 22);
+  --failed-hover: oklch(0.48 0.19 22);
+  --failed-pressed: oklch(0.41 0.165 22);
+  --failed-text: oklch(0.49 0.195 22);
+  --failed-soft: oklch(0.945 0.032 20);
+  --on-mark: oklch(1 0 0);
+  --unknown: oklch(0.45 0.1 62);
+  --unknown-fill: oklch(0.815 0.165 80);
+  --unknown-line: oklch(0.84 0.11 84);
+  --unknown-soft: oklch(0.962 0.055 90);
+  --unknown-hover: oklch(0.94 0.07 90);
+  --on-unknown: oklch(0.24 0.05 75);
+
+  --scrim: oklch(0.25 0.12 270 / 45%);
+  --shadow-panel:
+    0 0 0 1px var(--line), 0 1px 3px oklch(0.3 0.1 270 / 8%),
+    0 0.75rem 2rem -0.75rem oklch(0.3 0.1 270 / 24%);
+  --shadow-dialog: 0 1.5rem 4rem -1rem oklch(0.25 0.1 270 / 45%);
 
   --quick: 120ms;
+  --turn: 900ms;
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --paper: #17201c;
-    --band: #1f2c26;
-    --band-strong: #2b3c34;
-    --ink: #e6efe8;
-    --ink-soft: #acbdb3;
-    --rule: #3a4c43;
-    --edge: #84988d;
+    --outside: oklch(0.185 0.018 272);
+    --outside-hover: oklch(0.21 0.022 272);
+    --outside-selected: oklch(0.3 0.075 272);
+    --inside: oklch(0.24 0.05 272);
+    --inside-hover: oklch(0.268 0.052 272);
+    --inside-strong: oklch(0.29 0.062 272);
+    --wall: oklch(0.5 0.2 270);
 
-    --cover: #0d2a1f;
-    --cover-ink: #e6f2e9;
-    --cover-soft: #a9c4b4;
-    --cover-edge: #6f9480;
+    --line: oklch(0.31 0.032 272);
+    --line-strong: oklch(0.44 0.05 272);
+    --line-way: oklch(0.53 0.055 272);
+    --line-control: oklch(0.57 0.055 272);
 
-    --action: #9fc7f8;
-    --action-strong: #c3ddfc;
-    --on-action: #0c1a2b;
-    --focus: #9fc7f8;
+    --ink: oklch(0.955 0.01 276);
+    --ink-soft: oklch(0.8 0.028 276);
+    --ink-quiet: oklch(0.72 0.035 276);
 
-    --done: #86d1a2;
-    --failed: #ffa08d;
-    --unknown: #f0c94f;
-    --alarm: #f2c531;
-    --on-alarm: #1d1802;
-    --scrim: rgb(0 0 0 / 62%);
+    --nav: oklch(0.29 0.125 270);
+    --nav-current: oklch(0.42 0.165 270);
+    --on-nav-soft: oklch(0.87 0.06 276);
+    --on-nav-current: oklch(1 0 0);
+
+    --action: oklch(0.5 0.2 270);
+    --action-hover: oklch(0.56 0.19 270);
+    --action-pressed: oklch(0.45 0.19 270);
+    --link: oklch(0.82 0.1 274);
+    --link-hover: oklch(0.9 0.06 274);
+    --link-line: oklch(0.82 0.1 274 / 45%);
+    --selection: oklch(0.82 0.1 274 / 30%);
+    --focus: oklch(0.78 0.13 272);
+
+    --done: oklch(0.77 0.155 155);
+    --failed: oklch(0.71 0.175 20);
+    --failed-hover: oklch(0.77 0.15 20);
+    --failed-pressed: oklch(0.65 0.17 20);
+    --failed-text: oklch(0.85 0.09 20);
+    --failed-soft: oklch(0.32 0.08 18);
+    --on-mark: oklch(0.17 0.03 272);
+    --unknown: oklch(0.87 0.13 86);
+    --unknown-fill: oklch(0.84 0.15 84);
+    --unknown-line: oklch(0.47 0.08 80);
+    --unknown-soft: oklch(0.345 0.074 82);
+    --unknown-hover: oklch(0.41 0.088 82);
+
+    --scrim: oklch(0.1 0.03 270 / 66%);
+    --shadow-panel: 0 0 0 1px oklch(0.36 0.04 272), 0 1.25rem 2.5rem -0.75rem oklch(0 0 0 / 60%);
+    --shadow-dialog: 0 0 0 1px oklch(0.4 0.045 272), 0 1.5rem 4rem -1rem oklch(0 0 0 / 80%);
+  }
+}
+
+@media (width < 56.25rem) {
+  :root {
+    --size-body: 0.9375rem;
+    --size-title: 1.25rem;
+    --size-verdict: 1.5rem;
+    --size-field: 1rem;
+    --gutter: 1rem;
+    --target: 2.75rem;
+    --bar: 3.5rem;
+    --wall-width: 0.625rem;
   }
 }
 

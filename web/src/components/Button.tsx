@@ -1,9 +1,17 @@
 import type { ComponentProps } from 'react';
+import { Icon } from './Icon.tsx';
+import type { IconName } from './icons.ts';
 
 interface ButtonProps extends ComponentProps<'button'> {
-  /** `primary` for the main action, `strong` for one that restricts or refuses. */
-  tone?: 'primary' | 'plain' | 'strong' | 'quiet';
+  /**
+   * `primary` for the main action, `strong` for one that restricts or refuses,
+   * `danger` for one that stops something.
+   */
+  tone?: 'primary' | 'plain' | 'strong' | 'danger' | 'quiet';
   busy?: boolean;
+  icon?: IconName;
+  /** Shows only the icon, always or on a small screen. The text still names it. */
+  label?: 'shown' | 'hidden' | 'wide';
 }
 
 /** Never a submit button by accident. Forms ask for type="submit" themselves. */
@@ -11,7 +19,10 @@ export function Button({
   tone = 'plain',
   busy = false,
   type = 'button',
+  icon,
+  label = 'shown',
   disabled,
+  children,
   ...rest
 }: ButtonProps) {
   return (
@@ -20,8 +31,12 @@ export function Button({
       type={type}
       className="button"
       data-tone={tone}
+      data-label={label}
       disabled={disabled === true || busy}
       aria-busy={busy || undefined}
-    />
+    >
+      {icon ? <Icon name={icon} /> : null}
+      {icon ? <span className="button-label">{children}</span> : children}
+    </button>
   );
 }

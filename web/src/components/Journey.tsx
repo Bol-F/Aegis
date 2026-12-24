@@ -1,11 +1,11 @@
-import { journeyOf, toolWords } from '../labels.ts';
-import { Decision } from './Decision.tsx';
+import { journeyOf, reviewOf, toolWords } from '../labels.ts';
+import { Decision, ReviewResult } from './Decision.tsx';
 import { OutcomeGlyph } from './Outcome.tsx';
 import { Text } from './Text.tsx';
 import { visible } from './visible.ts';
 
-// One call in one row. The border between the two cells is where Aegis ends,
-// and the line says how far the call got.
+// One call in one row. The wall between the two cells is where Aegis ends, and
+// the line says how far the call got.
 
 interface CallStand {
   state: string;
@@ -26,24 +26,32 @@ export function AskedTo({ tool, resource }: { tool: string; resource: string | n
 /** What Aegis decided first. `null` if the event that says so is not loaded. */
 export function FirstDecision({ value }: { value: string | null }) {
   return value === null ? (
-    <span className="note note-kept">Decided earlier</span>
+    <span className="note">Decided earlier</span>
   ) : (
     <Decision value={value} />
   );
 }
 
 /** What Aegis decided, and what holds the call or ended it. */
-export function InsideAegis({ state, reason, decision }: CallStand & { decision: string | null }) {
+export function InsideAegis({
+  state,
+  reason,
+  decision,
+  note = null,
+}: CallStand & {
+  decision: string | null;
+  /** Stands in place of what holds the call, where the list says that already. */
+  note?: string | null;
+}) {
   const { outcome, inside } = journeyOf(state, reason);
+  const reviewed = decision === 'require_approval';
+  const review = reviewed ? reviewOf(state) : null;
+  const words = note ?? (reviewed && saidByTheTag(state) ? null : inside);
   return (
     <div className="journey">
-      <FirstDecision value={decision} />
-      {/* Only a vote lets a held call get further than Aegis. */}
-      {inside === null && decision === 'require_approval' ? (
-        <span className="note note-kept">approved</span>
-      ) : null}
-      <span className="way" data-track={outcome.track} />
-      {inside === null ? null : <span className="note">{visible(inside)}</span>}
+      {review === null ? <FirstDecision value={decision} /> : <ReviewResult form={review} />}
+      {words === null ? null : <span className="note">{visible(words)}</span>}
+      <span className="way" data-track={outcome.track} data-form={outcome.form} />
     </div>
   );
 }
@@ -52,13 +60,17 @@ export function InsideAegis({ state, reason, decision }: CallStand & { decision:
 export function AtTarget({ state, reason }: CallStand) {
   const { outcome, inside, target, detail } = journeyOf(state, reason);
   return (
-    <div className="journey" data-track={outcome.track}>
+    <div className="journey" data-track={outcome.track} data-form={outcome.form}>
       {inside === null ? <OutcomeGlyph form={outcome.form} /> : null}
-      <span className="journey-end" data-form={outcome.form}>
-        {visible(target)}
-      </span>{' '}
-      {detail === null ? null : <span className="note">{visible(detail)}</span>}
-      {inside === null ? null : <span className="note note-narrow">{visible(inside)}</span>}
+      <span className="journey-words">
+        <span className="journey-end" data-form={outcome.form}>
+          {visible(target)}
+        </span>{' '}
+        {detail === null ? null : <span className="note">{visible(detail)}</span>}
+      </span>
     </div>
   );
 }
+
+/** Review required, Rejected or No longer valid already says why nothing was sent. */
+const saidByTheTag = (state: string) => ['pending', 'rejected', 'invalidated'].includes(state);

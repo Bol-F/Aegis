@@ -78,6 +78,17 @@ export function matchRoute(path: string): Route | null {
   }
 }
 
+export type CallList = 'events' | 'calls';
+
+/** Reads the address of a list of calls. `null` if it names anything else. */
+export function callListAt(address: string | null): { name: CallList; search: string } | null {
+  const [path = '', query = ''] = (address ?? '').split('?');
+  const name = matchRoute(path)?.name;
+  return name === 'events' || name === 'calls'
+    ? { name, search: query === '' ? '' : `?${query}` }
+    : null;
+}
+
 export type EditorMode = 'edit' | 'revert';
 
 /** The page of a policy becomes its editor when the address says so. */

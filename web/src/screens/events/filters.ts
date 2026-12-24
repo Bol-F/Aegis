@@ -91,10 +91,10 @@ export function activeFilters(filters: Filters): ActiveFilter[] {
     active.push({ key, label, without: { ...filters, ...change } });
   };
   if (filters.callId) add('callId', `Call ${shortId(filters.callId)}`, { callId: '' });
-  if (filters.agent) add('agent', `Agent ${visible(filters.agent)}`, { agent: '' });
-  if (filters.tool) add('tool', `Tool ${visible(filters.tool)}`, { tool: '' });
+  if (filters.agent) add('agent', `Agent: ${visible(filters.agent)}`, { agent: '' });
+  if (filters.tool) add('tool', `Tool: ${visible(filters.tool)}`, { tool: '' });
   if (filters.decision) {
-    add('decision', `Decision ${decisionLabel(filters.decision).word}`, { decision: '' });
+    add('decision', `Decision: ${decisionLabel(filters.decision).word}`, { decision: '' });
   }
   if (filters.range === 'custom') {
     const times = [

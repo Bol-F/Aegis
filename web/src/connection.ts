@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from 'react';
+import { useState, useSyncExternalStore } from 'react';
 
 export interface Connection {
   /** Local time of the last usable answer. */
@@ -100,4 +100,13 @@ export function useServerNow(): number {
 
 export function serverNow(): number {
   return Date.now() + current.clockOffset;
+}
+
+/** An answer that takes longer than this is missing, and no number looks like none. */
+const PATIENCE_MS = 2000;
+
+/** True while the first answer can still be on its way. */
+export function usePatience(): boolean {
+  const [start] = useState(() => Date.now());
+  return useNow() - start <= PATIENCE_MS;
 }

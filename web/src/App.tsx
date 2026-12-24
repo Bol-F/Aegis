@@ -5,14 +5,20 @@ import { ErrorBoundary } from './components/ErrorBoundary.tsx';
 import { LoadError, Loading, Notice } from './components/Notice.tsx';
 import { Page } from './components/Page.tsx';
 import { Link, navigate, useLocation, usePagePosition } from './router.tsx';
-import { canOpen, homePath, matchRoute, pageOf, sectionOf, type Route } from './routes.ts';
+import { useRoomBeside } from './callList.ts';
+import {
+  callListAt,
+  canOpen,
+  homePath,
+  matchRoute,
+  pageOf,
+  sectionOf,
+  type Route,
+} from './routes.ts';
 import { AgentScreen } from './screens/agents/AgentScreen.tsx';
 import { AgentsScreen } from './screens/agents/AgentsScreen.tsx';
 import { ApprovalScreen } from './screens/approvals/ApprovalScreen.tsx';
 import { ApprovalsScreen } from './screens/approvals/ApprovalsScreen.tsx';
-import { CallScreen } from './screens/calls/CallScreen.tsx';
-import { CallsScreen } from './screens/calls/CallsScreen.tsx';
-import { EventsScreen } from './screens/events/EventsScreen.tsx';
 import { HealthScreen } from './screens/health/HealthScreen.tsx';
 import { IntegrationsScreen } from './screens/integrations/IntegrationsScreen.tsx';
 import { OverviewScreen } from './screens/overview/OverviewScreen.tsx';
@@ -23,7 +29,9 @@ import { PolicyScreen } from './screens/policies/PolicyScreen.tsx';
 import { SignInScreen } from './screens/signin/SignInScreen.tsx';
 import { useSession } from './session.tsx';
 import { ReviewWatch } from './ReviewWatch.tsx';
+import { UnknownWatch } from './UnknownWatch.tsx';
 import { Shell } from './Shell.tsx';
+import { Workbench } from './Workbench.tsx';
 
 export function App() {
   const { state, retry } = useSession();
@@ -62,8 +70,15 @@ function SignedIn({ me, draftLost }: { me: Me; draftLost: boolean }) {
   const route = matchRoute(location.path);
   const home = homePath(me);
   const atRoot = location.path === '/';
+  const address = location.path + location.search;
+  const roomBeside = useRoomBeside();
+  const call = route?.name === 'call' ? route.id : null;
+  const list = call === null ? address : roomBeside && canOpen('events', me) ? location.list : null;
 
-  usePagePosition(location, pageOf(location.path, location.search));
+  // A list does not become another page when a call opens beside it.
+  const place = callListAt(list);
+  const page = place?.name ?? pageOf(location.path, location.search);
+  usePagePosition(location, page, place === null ? null : call);
   useDraftGuard();
   useEffect(() => {
     if (atRoot && home !== null) navigate(home, { replace: true });
@@ -72,25 +87,27 @@ function SignedIn({ me, draftLost }: { me: Me; draftLost: boolean }) {
   if (atRoot && home !== null) return null;
   const allowed = route !== null && canOpen(route.name, me);
   return (
-    <Shell me={me} current={allowed ? sectionOf(route.name) : null}>
-      {draftLost ? <LostDraftNotice /> : null}
-      <ErrorBoundary key={location.path}>
-        {allowed ? <Screen route={route} /> : <Unavailable known={route !== null} home={home} />}
-      </ErrorBoundary>
-    </Shell>
+    <UnknownWatch>
+      <Shell me={me} current={allowed ? sectionOf(route.name) : null}>
+        {draftLost ? <LostDraftNotice /> : null}
+        {!allowed ? (
+          <Unavailable known={route !== null} home={home} />
+        ) : route.name === 'events' || route.name === 'calls' || route.name === 'call' ? (
+          <Workbench list={place === null ? null : list} call={call} />
+        ) : (
+          <ErrorBoundary key={location.path}>
+            <Screen route={route} />
+          </ErrorBoundary>
+        )}
+      </Shell>
+    </UnknownWatch>
   );
 }
 
-function Screen({ route }: { route: Route }) {
+function Screen({ route }: { route: Exclude<Route, { name: 'events' | 'calls' | 'call' }> }) {
   switch (route.name) {
     case 'overview':
       return <OverviewScreen />;
-    case 'events':
-      return <EventsScreen />;
-    case 'calls':
-      return <CallsScreen />;
-    case 'call':
-      return <CallScreen key={route.id} id={route.id} />;
     case 'approvals':
       return <ApprovalsScreen />;
     case 'approval':

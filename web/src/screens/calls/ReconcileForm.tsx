@@ -113,17 +113,16 @@ export function ReconcileForm({ call, onChanged, reread, onAttempt }: ReconcileF
     <Section title="Record the outcome">
       <div className="reconcile-how">
         <p>
-          Find the receipt of this call {target === undefined ? 'at the target' : 'at '}
+          Sending this again could repeat the change. Aegis blocks new changes to{' '}
+          <Text>{call.resource}</Text> until you record what happened.
+        </p>
+        <p>
+          Find the receipt {target === undefined ? 'at the target' : 'at '}
           {target === undefined ? null : <Text>{target}</Text>}. Its key there is this call ID:
         </p>
-        <p className="reconcile-key">
+        <p className="reconcile-key with-copy">
           <Code>{call.call_id}</Code>
-          <CopyButton value={call.call_id} label="Copy the key" />
-        </p>
-        <p className="muted">
-          No receipt? Ask the person who runs the target, and leave this open. Until then Aegis
-          blocks new changes to <Text>{call.resource}</Text>. Recording the outcome sends nothing to
-          the target.
+          <CopyButton value={call.call_id} label="Copy the key" compact />
         </p>
       </div>
       <form className="reconcile" onSubmit={submit} noValidate>
@@ -143,7 +142,6 @@ export function ReconcileForm({ call, onChanged, reread, onAttempt }: ReconcileF
                     setEffect(each.effect);
                   }}
                 />
-                <OutcomeGlyph form={each.form} />
                 {each.label}
               </label>
             ))}
@@ -172,6 +170,13 @@ export function ReconcileForm({ call, onChanged, reread, onAttempt }: ReconcileF
           Record the outcome
         </Button>
       </form>
+      <div className="reconcile-else muted">
+        <p>You check it once more before Aegis stores it. After that, nobody can change it.</p>
+        <p>
+          No receipt? Ask the person who runs the target, and leave this open. Recording the outcome
+          sends nothing to the target.
+        </p>
+      </div>
       {lost ? (
         <Notice tone="warn" title="The answer was lost" role="alert">
           <p>

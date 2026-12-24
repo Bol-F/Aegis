@@ -8,17 +8,21 @@ import {
   type RefObject,
 } from 'react';
 import { flushSync } from 'react-dom';
+import { useCallList, useCallOrder } from '../../callList.ts';
 import { useCheck } from '../../check.ts';
 import { useAnnounce, useAnnounceChange } from '../../components/Announcer.tsx';
 import { Button } from '../../components/Button.tsx';
+import { CallTablePlaceholder } from '../../components/CallTable.tsx';
+import { CallViews, UnknownEffectLine } from '../../components/CallViews.tsx';
 import { useFocusRescue, useLeavingFocus } from '../../components/focus.ts';
+import { Icon } from '../../components/Icon.tsx';
 import { LoadError, Loading, Notice } from '../../components/Notice.tsx';
 import { Page } from '../../components/Page.tsx';
 import { describeError, wasAnswered } from '../../api/errors.ts';
 import { serverNow, useConnection, useNow, useServerNow } from '../../connection.ts';
 import { useOwnChanges } from '../../ownChanges.ts';
 import { useCache } from '../../resource.ts';
-import { Link, navigate, useLocation } from '../../router.tsx';
+import { Link, navigate } from '../../router.tsx';
 import { canOpen, paths, seesAllAgents } from '../../routes.ts';
 import { useApi, useMe } from '../../session.tsx';
 import { age, utcClock, utcDay, utcParts } from '../../time.ts';
@@ -41,8 +45,8 @@ export function EventsScreen() {
   const api = useApi();
   const cache = useCache();
   const own = useOwnChanges();
-  const { search } = useLocation();
-  const filters = useMemo(() => readFilters(search), [search]);
+  const list = useCallList();
+  const filters = useMemo(() => readFilters(list.search), [list.search]);
   const feedKey = `feed${writeFilters(filters)}`;
   const store = cache.entry(feedKey, () => new FeedStore(api, toQuery(filters, serverNow()), own));
   const feed = useSyncExternalStore(store.subscribe, store.snapshot);
@@ -70,6 +74,9 @@ export function EventsScreen() {
   }, [store]);
 
   const rows = useMemo(() => groupEvents(feed.shown), [feed.shown]);
+  useCallOrder(
+    useMemo(() => rows.flatMap((row) => (row.kind === 'call' ? [row.callId] : [])), [rows]),
+  );
   const searched = useMemo(() => searchedDownTo(feed), [feed]);
   const filtered = hasFilters(filters);
   const ready = feed.phase === 'ready';
@@ -132,9 +139,20 @@ export function EventsScreen() {
     <Page
       documentTitle="Events"
       heading="Events"
-      actions={
-        <>
+      note={
+        feed.phase === 'loading' ? (
+          <Loading what="events" />
+        ) : (
+          <Tally feed={feed} rows={rows} since={since} today={today} />
+        )
+      }
+    >
+      <div className="list-bar">
+        <CallViews address={list.address} />
+        <div className="page-actions">
           <Button
+            icon="filter"
+            label="wide"
             ref={filterButton}
             aria-expanded={open}
             aria-controls={open ? filterId : undefined}
@@ -146,6 +164,8 @@ export function EventsScreen() {
             Filter
           </Button>
           <Button
+            icon={feed.paused ? 'play' : 'pause'}
+            label="wide"
             onClick={() => {
               store.dispatch({ type: feed.paused ? 'resume' : 'pause' });
             }}
@@ -153,66 +173,79 @@ export function EventsScreen() {
           >
             {feed.paused ? 'Resume updates' : 'Pause updates'}
           </Button>
-        </>
-      }
-    >
-      {open ? <FilterBar id={filterId} filters={filters} rows={rows} onChange={apply} /> : null}
-      <div className="feed-bar">
-        <ActiveFilters filters={filters} onChange={remove} />
-        <Tally feed={feed} rows={rows} since={since} today={today} />
+        </div>
       </div>
+      {open ? <FilterBar id={filterId} filters={filters} rows={rows} onChange={apply} /> : null}
+      {filtered ? (
+        <div className="feed-bar">
+          <ActiveFilters filters={filters} onChange={remove} />
+          {rows.length > 0 && mayHideLaterEvents(filters) ? (
+            <p className="feed-note muted">
+              Filters can hide later events of a call, so its outcome may have changed. Open the
+              call to see its current state.
+            </p>
+          ) : null}
+        </div>
+      ) : null}
       <Connection key={feedKey} feed={feed} />
+      <UnknownEffectLine
+        list={list.address}
+        open={list.open}
+        frozen={feed.phase === 'failed' || Boolean(feed.error)}
+      />
       {waiting ? (
         <div className="feed-waiting">
-          <Button tone="primary" onClick={showWaiting}>
+          <Button tone="primary" icon="newer" onClick={showWaiting}>
             Show {feed.waiting.size} new {feed.waiting.size === 1 ? 'event' : 'events'}
           </Button>
         </div>
       ) : null}
-      <div ref={table}>
-        {feed.phase === 'loading' ? <Loading what="events" /> : null}
-        {feed.phase === 'failed' ? (
-          <LoadError
-            error={feed.error}
-            onRetry={() => {
-              store.start();
-            }}
-          />
-        ) : null}
-        {!waiting && (unused || (ready && rows.length === 0)) ? (
-          <EmptyFeed
-            filtered={filtered}
+      <div className="sides" data-frozen={ready && Boolean(feed.error)}>
+        <div ref={table}>
+          {rows.length > 0 ? null : (
+            <CallTablePlaceholder time="Time, UTC" rows={feed.phase === 'loading' ? 12 : 0} />
+          )}
+          {feed.phase === 'failed' ? (
+            <LoadError
+              error={feed.error}
+              onRetry={() => {
+                store.start();
+              }}
+            />
+          ) : null}
+          {!waiting && (unused || (ready && rows.length === 0)) ? (
+            <div>
+              <EmptyFeed
+                filtered={filtered}
+                searched={searched}
+                end={end}
+                onReset={() => {
+                  remove(noFilters);
+                }}
+              />
+            </div>
+          ) : null}
+          {rows.length > 0 ? (
+            <FeedTable
+              rows={rows}
+              today={today}
+              historical={mayHideLaterEvents(filters)}
+              verifiedSeq={verifiedSeq}
+              list={list.address}
+              open={list.open}
+            />
+          ) : null}
+        </div>
+        {ready ? (
+          <Older
+            feed={feed}
             searched={searched}
+            empty={rows.length === 0}
             end={end}
-            onReset={() => {
-              remove(noFilters);
-            }}
-          />
-        ) : null}
-        {rows.length > 0 && mayHideLaterEvents(filters) ? (
-          <p className="feed-note muted">
-            These filters can hide later events of a call, so an outcome may have changed since the
-            sequence shown. Open the call to see its current state.
-          </p>
-        ) : null}
-        {rows.length > 0 ? (
-          <FeedTable
-            rows={rows}
-            today={today}
-            historical={mayHideLaterEvents(filters)}
-            verifiedSeq={verifiedSeq}
+            onLoad={() => void store.loadOlder()}
           />
         ) : null}
       </div>
-      {ready ? (
-        <Older
-          feed={feed}
-          searched={searched}
-          empty={rows.length === 0}
-          end={end}
-          onLoad={() => void store.loadOlder()}
-        />
-      ) : null}
     </Page>
   );
 }
@@ -225,6 +258,9 @@ interface TallyProps {
 }
 
 function Tally({ feed, rows, since, today }: TallyProps) {
+  if (feed.phase === 'ready' && feed.paused) {
+    return <Paused waiting={feed.waiting.size} unread={Boolean(feed.error)} />;
+  }
   if (feed.phase !== 'ready' || rows.length === 0) return null;
   const calls = rows.reduce((count, row) => count + (row.kind === 'call' ? 1 : 0), 0);
   const records = rows.length - calls;
@@ -236,6 +272,31 @@ function Tally({ feed, rows, since, today }: TallyProps) {
       {feed.nextBeforeSeq === null ? '' : ' so far'}
       {start ? `, since ${start.day === today ? '' : `${start.date}, `}${start.time} UTC` : ''}.
       Newest first.
+    </p>
+  );
+}
+
+/** The rows look the same while they stand still, so the title says that they do. */
+function Paused({
+  waiting,
+  unread,
+}: {
+  waiting: number;
+  /** The last question got no answer, so nobody knows what is newer. */
+  unread: boolean;
+}) {
+  const events = `${String(waiting)} newer ${waiting === 1 ? 'event waits' : 'events wait'}.`;
+  return (
+    <p className="feed-paused">
+      <Icon name="pause" />
+      Paused.{' '}
+      {unread
+        ? waiting === 0
+          ? 'Newer events are not checked.'
+          : `At least ${events}`
+        : waiting === 0
+          ? 'Nothing newer so far.'
+          : events}
     </p>
   );
 }

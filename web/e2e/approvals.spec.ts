@@ -35,7 +35,7 @@ test('says in ended reviews whether the change happened', async ({ page }) => {
   await expect(row('INC-1950').locator('.glyph')).toHaveAttribute('data-form', 'done');
   await page.goto(review('reconciled-none'));
   await expect(page.locator('.review-status')).toHaveText(
-    'Approval used · Did not happen, by receipt',
+    'Approval used. Did not happen, by receipt',
   );
 });
 
@@ -102,7 +102,7 @@ test('repeats the exact change and records the vote', async ({ page }) => {
   await expect(dialog).toBeVisible();
   await confirm(page);
   await expect(page.getByText('Your vote is recorded')).toBeVisible();
-  await expect(page.getByText('Approved · waiting for agent').first()).toBeVisible();
+  await expect(page.getByText('Approved, waiting for agent').first()).toBeVisible();
   await expect(next(page)).toHaveCount(0);
 });
 
@@ -114,7 +114,7 @@ test('drops the result of the vote once the agent used the approval', async ({ p
   await expect(page.locator('.vote-result')).toBeFocused();
   const said = await listen(page);
   await world(page, '/approval/use', { name: 'pending' });
-  await expect(page.locator('.review-status')).toContainText('Approval used · Succeeded');
+  await expect(page.locator('.review-status')).toContainText('Approval used. Succeeded');
   await expect(page.getByText('Your vote is recorded')).toHaveCount(0);
   await expect(page.getByText('Nothing was sent yet')).toHaveCount(0);
   await expect(page.locator('.vote-panel')).toContainText('demo-reviewer');
@@ -376,7 +376,7 @@ for (const [persona, name, text] of [
 }
 
 test('links a ticket safely, and only a web address', async ({ page }) => {
-  await open(page, 'demo-reviewer', review('pending'));
+  await open(page, 'demo-reviewer-hostile', review('pending'));
   const link = page.getByRole('link', { name: 'Open the ticket at its source' });
   await expect(link).toHaveAttribute('rel', 'noopener noreferrer');
   await expect(link).toHaveAttribute('href', /^https:/);

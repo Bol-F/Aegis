@@ -27,6 +27,13 @@ export const HOSTILE = '<img src=x onerror=alert(1)>';
 /** Reverses the text after it in a careless interface. */
 export const REVERSED = 'ops\u202Etxt.exe';
 
+const ACCESS = 'access-bot';
+const ONCALL = 'oncall-bot';
+const PLATFORM = 'platform-team';
+const ARCHIVE = 'Ticket archive';
+const OTHER_TICKET = 'INC-2071';
+const OTHER_LINK = `https://tickets.example.test/incidents/${OTHER_TICKET}`;
+
 /** What the server accepts as a new name. */
 export const NAME = /^[a-z][a-z0-9-]{1,62}$/;
 
@@ -59,6 +66,8 @@ interface Persona {
   roles: Role[];
   features: Feature[];
   empty?: boolean;
+  /** Some names in the data then try to break the page. Only tests ask for it. */
+  hostile?: boolean;
 }
 
 /** The reader token chooses who signs in. These are labels, not secrets. */
@@ -75,7 +84,31 @@ export const personas: Record<string, Persona> = {
     roles: ['operator'],
     features: allFeatures.filter((each) => each !== 'approvals' && each !== 'reconcile'),
   },
+  /** Without calls and reviews, no page has a number that a timer asks for. */
+  'demo-quiet': {
+    name: 'demo-operator',
+    roles: ['operator'],
+    features: ['agents', 'integrations', 'policies', 'health'],
+  },
   'demo-empty': { name: 'demo-operator', roles: ['operator'], features: allFeatures, empty: true },
+  'demo-operator-hostile': {
+    name: 'demo-operator',
+    roles: ['operator'],
+    features: allFeatures,
+    hostile: true,
+  },
+  'demo-reviewer-hostile': {
+    name: 'demo-reviewer',
+    roles: ['reviewer'],
+    features: allFeatures,
+    hostile: true,
+  },
+  'demo-lead-hostile': {
+    name: 'demo-lead',
+    roles: ['analyst', 'reviewer'],
+    features: allFeatures,
+    hostile: true,
+  },
 };
 
 export type StoredEvent = Omit<TimelineEvent, 'verified'>;
@@ -112,7 +145,7 @@ const people: Person[] = [
   ['demo-analyst', 'analyst'],
   ['demo-developer', 'developer'],
   ['ticket-team', 'developer'],
-  [HOSTILE, 'developer'],
+  [PLATFORM, 'developer'],
 ].map(([name = '', role = '']) => ({
   id: idOf(`person:${name}`),
   display_name: name,
@@ -125,10 +158,30 @@ const agentOwners: [name: string, owner: string][] = [
   ['resolver-bot', 'ticket-team'],
   ['report-bot', 'demo-developer'],
   ['retired-bot', 'ticket-team'],
-  [HOSTILE, HOSTILE],
+  [ACCESS, PLATFORM],
   // Its review tells this person that owners cannot review.
-  [REVERSED, 'demo-reviewer'],
+  [ONCALL, 'demo-reviewer'],
 ];
+
+const hostileNames = new Map([
+  [ACCESS, HOSTILE],
+  [idOf(`agent:${ACCESS}`), idOf(`agent:${HOSTILE}`)],
+  [ONCALL, REVERSED],
+  [idOf(`agent:${ONCALL}`), idOf(`agent:${REVERSED}`)],
+  [PLATFORM, HOSTILE],
+  [ARCHIVE, HOSTILE],
+  [OTHER_TICKET, HOSTILE],
+  // Not a web address, so the interface must not turn it into a link.
+  [OTHER_LINK, 'javascript:alert(1)'],
+]);
+
+/** The same data, with the names of the test for hostile text if someone asks for them. */
+function named<T>(value: T, hostile = false): T {
+  if (!hostile) return value;
+  return JSON.parse(JSON.stringify(value), (_key, each: unknown) =>
+    typeof each === 'string' ? (hostileNames.get(each) ?? each) : each,
+  ) as T;
+}
 
 function rule(
   id: string,
@@ -153,8 +206,8 @@ const triageRead = rule('triage-read', 'triage-bot', 'incident.get', 'allow', 't
 const reportRead = rule('report-read', 'report-bot', 'incident.get', 'allow', 'report_reads');
 const reviewClose = [
   ['review-close', 'resolver-bot'],
-  ['reversed-close', REVERSED],
-  ['hostile-close', HOSTILE],
+  ['oncall-close', ONCALL],
+  ['access-close', ACCESS],
 ].map(([id = '', agent = '']) =>
   rule(id, agent, 'incident.close', 'require_approval', 'close_needs_review'),
 );
@@ -255,8 +308,8 @@ function specs(): CallSpec[] {
     {
       ...review,
       name: 'pending-own',
-      agent: REVERSED,
-      rule: 'reversed-close',
+      agent: ONCALL,
+      rule: 'oncall-close',
       resource: 'INC-2060',
       agoMs: 22_000,
       decision: 'require_approval',
@@ -268,9 +321,9 @@ function specs(): CallSpec[] {
     {
       ...review,
       name: 'pending-hostile',
-      agent: HOSTILE,
-      rule: 'hostile-close',
-      resource: HOSTILE,
+      agent: ACCESS,
+      rule: 'access-close',
+      resource: OTHER_TICKET,
       agoMs: 9_000,
       decision: 'require_approval',
       state: 'pending',
@@ -278,9 +331,7 @@ function specs(): CallSpec[] {
       steps: [['approval.requested', 15]],
       approval: {
         state: 'pending',
-        target_label: HOSTILE,
-        // Not a web address, so the interface must not turn it into a link.
-        ticket_url: 'javascript:alert(1)',
+        ticket_url: OTHER_LINK,
       },
     },
     {
@@ -454,8 +505,8 @@ function specs(): CallSpec[] {
     },
     {
       name: 'hostile',
-      agent: HOSTILE,
-      resource: HOSTILE,
+      agent: ACCESS,
+      resource: OTHER_TICKET,
       agoMs: 12_000,
       decision: 'deny',
       state: 'denied',
@@ -465,7 +516,7 @@ function specs(): CallSpec[] {
     },
     {
       name: 'reversed',
-      agent: REVERSED,
+      agent: ONCALL,
       resource: 'INC-3001',
       agoMs: 75_000,
       decision: 'deny',
@@ -543,7 +594,7 @@ function filler(index: number): CallSpec {
 
 export class World {
   readonly me: Me;
-  readonly people = people;
+  readonly people: Person[];
   readonly agents: Agent[];
   readonly integrations: Integration[];
   readonly policies: Policy[] = [];
@@ -574,13 +625,14 @@ export class World {
       csrf_token: csrfToken,
       session_expires_at: iso(now + 8 * HOUR),
     };
-    this.integrations = persona.empty ? [] : integrations();
+    this.people = named(people, persona.hostile);
+    this.integrations = persona.empty ? [] : named(integrations(), persona.hostile);
     this.agents = persona.empty
       ? []
-      : agentOwners.map(([name, owner]) => this.#agent(name, owner, now));
+      : named(agentOwners, persona.hostile).map(([name, owner]) => this.#agent(name, owner, now));
     revisions.slice(0, persona.empty ? 1 : undefined).forEach((rules, index) => {
       this.addPolicy(
-        policyDocument(persona.empty ? [] : rules),
+        policyDocument(persona.empty ? [] : named(rules, persona.hostile)),
         index === 0 ? 'Offline setup' : 'demo-operator',
         now - (30 - index * 7) * HOUR,
       );
@@ -593,14 +645,14 @@ export class World {
       // Without an integration no connector is active.
       this.dispatch = { status: 'disabled', since: null, reason: null };
       this.#setUp(now);
-    } else this.#fill(now, persona.features);
+    } else this.#fill(now, persona);
   }
 
   // Building
 
   #agent(name: string, owner: string, now: number): Agent {
     const id = idOf(`agent:${name}`);
-    const person = people.find((each) => each.display_name === owner);
+    const person = this.people.find((each) => each.display_name === owner);
     const retired = name === 'retired-bot';
     return {
       id,
@@ -647,17 +699,20 @@ export class World {
   #setUp(now: number): void {
     const offline = { actor: null, actor_type: 'offline_operator' as const };
     this.#record('system.bootstrapped', now - 6 * MINUTE, null, offline);
-    for (const _ of people.slice(0, 4)) {
+    for (const _ of this.people.slice(0, 4)) {
       this.#record('membership.changed', now - 6 * MINUTE, null, offline);
     }
     this.#record('policy.published', now - 6 * MINUTE, null, { ...offline, policy_revision: 'p1' });
     this.recordAdmin('session.opened');
   }
 
-  #fill(now: number, features: Feature[]): void {
+  #fill(now: number, { features, hostile = false }: Persona): void {
     const reviews = features.includes('approvals');
     const timeline: { at: number; add: () => void }[] = [];
-    const all = [...specs(), ...Array.from({ length: 90 }, (_, index) => filler(index))].filter(
+    const chosen = named(specs(), hostile);
+    const own = chosen.find((each) => each.name === 'pending-hostile')?.approval;
+    if (hostile && own) own.target_label = HOSTILE;
+    const all = [...chosen, ...Array.from({ length: 90 }, (_, index) => filler(index))].filter(
       (spec) => reviews || spec.approval === undefined,
     );
     for (const spec of all) {
@@ -1298,7 +1353,7 @@ function integrations(): Integration[] {
       revision: 1,
       connector: 'disabled@1',
       dispatch_enabled: false,
-      target_label: HOSTILE,
+      target_label: ARCHIVE,
       read_credential: 'missing',
       write_credential: 'not_required',
       tool_set: 'none',

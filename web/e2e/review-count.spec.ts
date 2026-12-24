@@ -53,6 +53,61 @@ test('admits that it does not know the number', async ({ page, expected }) => {
   await expect(page).toHaveTitle('(4) Policies · Aegis', { timeout: 10_000 });
 });
 
+const events = 'nav[aria-label="Main"] a[href="/events"]';
+
+test('says on every page that a call has an unknown effect', async ({ page }) => {
+  await open(page, 'demo-operator', '/policies');
+  await expect(page.locator(events)).toHaveText('Events 1 with an unknown effect');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(page.locator(events).locator('.count')).toBeVisible();
+  // It goes when somebody settles the call.
+  await world(page, '/call/settle', { name: 'unknown' });
+  await expect(page.locator(events)).toHaveText('Events', { timeout: 15_000 });
+});
+
+test('does not pass off an unread number of unknown effects as none', async ({
+  page,
+  expected,
+}) => {
+  expected.refusals(503);
+  await page.route('**/api/v1/calls?*', (route) =>
+    route.fulfill({ json: { reason: 'storage_unavailable' }, status: 503 }),
+  );
+  await open(page, 'demo-operator', '/events');
+  await expect(page.locator(events)).toHaveText('Events ?, number of unknown effects not known');
+  await expect(page.locator('.views a[href="/calls?state=unknown"]')).toContainText('?');
+  await expect(page.locator('.feed tbody tr').first()).toBeVisible();
+});
+
+test('says that nobody knows the number while Aegis does not answer', async ({ page }) => {
+  await page.route('**/api/v1/calls?*', () => undefined);
+  await open(page, 'demo-operator', '/events');
+  await expect(page.locator(events)).toHaveText('Events ?, number of unknown effects not known', {
+    timeout: 8000,
+  });
+  await expect(page.locator('.pin')).toContainText('Unknown effects are not checked.');
+});
+
+test('does not keep an old none when the numbers cannot be read', async ({ page, expected }) => {
+  expected.refusals(503);
+  await open(page, 'demo-operator', '/events');
+  await world(page, '/call/settle', { name: 'unknown' });
+  await expect(page.locator(events)).toHaveText('Events', { timeout: 15_000 });
+  for (const source of ['calls?*', 'approvals?*']) {
+    await page.route(`**/api/v1/${source}`, (route) =>
+      route.fulfill({ json: { reason: 'storage_unavailable' }, status: 503 }),
+    );
+  }
+  await expect(page.locator(events)).toHaveText('Events ?, number of unknown effects not known', {
+    timeout: 15_000,
+  });
+  for (const state of ['unknown', 'pending']) {
+    await expect(page.locator(`.views a[href="/calls?state=${state}"]`)).toContainText('?', {
+      timeout: 10_000,
+    });
+  }
+});
+
 test('never counts its own timer as a person', async ({ page }) => {
   const sent = record(page);
   // A list of calls that ended has no timer of its own.
@@ -66,7 +121,10 @@ test('never counts its own timer as a person', async ({ page }) => {
       .slice(1)
       .every((each) => each.background),
   ).toBe(true);
-  expect(sent.filter((each) => !each.path.startsWith('/approvals') && each.background)).toEqual([]);
+  // The number of unknown effects is asked for on every page too. The list is not.
+  const own = sent.filter((each) => !each.path.startsWith('/approvals') && each.background);
+  const count = '/calls?state=unknown&order=oldest&limit=100';
+  expect([...new Set(own.map((each) => each.path))].filter((path) => path !== count)).toEqual([]);
 
   // Someone who works on the page uses the session, and the next poll says so once.
   const counted = () =>
@@ -112,7 +170,7 @@ test('keeps the queue and the menu on one line of a narrow phone', async ({ page
   await page.setViewportSize({ width: 360, height: 780 });
   await open(page, 'demo-reviewer', '/approvals');
   for (let i = 0; i < 8; i++) await world(page, '/approval/request', { name: `late-${String(i)}` });
-  const queue = page.getByRole('banner').getByRole('link', { name: '12 open reviews' });
+  const queue = page.getByRole('banner').getByRole('link', { name: 'Reviews 12 open' });
   await expect(queue).toBeVisible({ timeout: 10_000 });
   const menu = page.getByRole('button', { name: 'Menu' });
   expect((await menu.boundingBox())?.y).toBe((await queue.boundingBox())?.y);
@@ -144,13 +202,16 @@ test('shows that the number is not known when the first answer is late', async (
   await expect(page).toHaveTitle('(4) Policies · Aegis');
 });
 
-test('moves the keyboard to the menu when no review is left', async ({ page }) => {
+test('keeps the keyboard on the tab when no review is left', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await open(page, 'demo-reviewer', '/approvals');
-  const queue = page.getByRole('banner').getByRole('link', { name: '4 open reviews' });
+  const queue = page.getByRole('banner').getByRole('link', { name: /^Reviews/ });
+  await expect(queue).toHaveText('Reviews 4 open');
   await queue.focus();
   for (const name of ['pending', 'pending-soon', 'pending-own', 'pending-hostile']) {
     await world(page, '/approval/decide', { name, vote: 'reject' });
   }
-  await expect(page.getByRole('button', { name: 'Menu' })).toBeFocused({ timeout: 10_000 });
+  // The tab stays where it was and loses only its number.
+  await expect(queue).toHaveText('Reviews', { timeout: 10_000 });
+  await expect(queue).toBeFocused();
 });

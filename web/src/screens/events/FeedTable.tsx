@@ -1,11 +1,13 @@
 import { Fragment, memo } from 'react';
 import type { EventRow } from '../../api/types.ts';
+import { CallTableHead } from '../../components/CallTable.tsx';
 import { AskedTo, AtTarget, FirstDecision, InsideAegis } from '../../components/Journey.tsx';
+import { Icon } from '../../components/Icon.tsx';
 import { Code, ShortId, Text } from '../../components/Text.tsx';
+import { RowTime } from '../../components/Time.tsx';
 import { actorText, eventText, outcomeLabel, reasonText, shortId } from '../../labels.ts';
 import { Link } from '../../router.tsx';
 import { paths } from '../../routes.ts';
-import { utcParts } from '../../time.ts';
 import { compareSeq, type FeedRow } from './feed.ts';
 
 interface FeedTableProps {
@@ -16,6 +18,10 @@ interface FeedTableProps {
   historical: boolean;
   /** The independent verifier checked everything up to here. */
   verifiedSeq: string | null;
+  /** The address of this list. */
+  list: string;
+  /** The call that is open beside it. */
+  open: string | null;
 }
 
 // The roles repeat what the elements mean because the narrow layout changes
@@ -25,6 +31,8 @@ export const FeedTable = memo(function FeedTable({
   today,
   historical,
   verifiedSeq,
+  list,
+  open,
 }: FeedTableProps) {
   const mark =
     verifiedSeq === null
@@ -33,37 +41,19 @@ export const FeedTable = memo(function FeedTable({
   return (
     <table className="grid feed" role="table">
       <caption className="visually-hidden">Events, newest first</caption>
-      <thead role="rowgroup">
-        <tr role="row">
-          <th role="columnheader" scope="col" className="cell-seq">
-            Seq
-          </th>
-          <th role="columnheader" scope="col" className="cell-time">
-            Last event, UTC
-          </th>
-          <th role="columnheader" scope="col" className="cell-agent">
-            Agent
-          </th>
-          <th role="columnheader" scope="col">
-            Asked to
-          </th>
-          <th role="columnheader" scope="col" className="cell-decision">
-            Inside Aegis
-          </th>
-          <th role="columnheader" scope="col" className="cell-outcome">
-            At the target
-          </th>
-          <th role="columnheader" scope="col" className="cell-id">
-            Call ID
-          </th>
-        </tr>
-      </thead>
+      <CallTableHead time="Time, UTC" seq />
       <tbody role="rowgroup">
         {rows.map((row) => (
           <Fragment key={row.key}>
             {row.key === mark && verifiedSeq !== null ? <VerifiedMark seq={verifiedSeq} /> : null}
             {row.kind === 'call' ? (
-              <CallRow row={row} today={today} historical={historical} />
+              <CallRow
+                row={row}
+                today={today}
+                historical={historical}
+                list={list}
+                open={row.callId === open}
+              />
             ) : (
               <RecordRow event={row.latest} today={today} />
             )}
@@ -78,20 +68,10 @@ function VerifiedMark({ seq }: { seq: string }) {
   return (
     <tr role="row" data-kind="mark">
       <td role="cell" colSpan={7}>
-        From here down, an independent verifier checked everything (up to sequence {seq}).
+        <Icon name="verified" />
+        Below this line, an independent verifier checked everything (up to sequence {seq}).
       </td>
     </tr>
-  );
-}
-
-function RowTime({ at, today }: { at: string; today: string }) {
-  const parts = utcParts(at);
-  if (!parts) return <Text>{at}</Text>;
-  return (
-    <time dateTime={at} className="time">
-      {parts.day === today ? null : <span className="row-date">{parts.date.slice(0, -5)}</span>}
-      {parts.time}
-    </time>
   );
 }
 
@@ -99,28 +79,38 @@ const CallRow = memo(function CallRow({
   row,
   today,
   historical,
+  list,
+  open,
 }: {
   row: Extract<FeedRow, { kind: 'call' }>;
   today: string;
   historical: boolean;
+  list: string;
+  open: boolean;
 }) {
   const { latest } = row;
   const state = latest.state ?? '';
   // A state that can still change is only true for the sequence it came with.
   const old = historical && !outcomeLabel(state, latest.reason).final;
   return (
-    <tr role="row" data-kind="call" data-state={old ? undefined : state}>
+    <tr role="row" data-kind="call" data-state={old ? undefined : state} data-open={open}>
       <td role="cell" className="cell-seq">
-        {latest.seq}
+        <span>{latest.seq}</span>
       </td>
       <td role="cell" className="cell-time">
-        <RowTime at={latest.at} today={today} />
+        <RowTime value={latest.at} today={today} />
       </td>
       <td role="cell" className="cell-agent">
         {latest.agent === null ? <span className="muted">None</span> : <Text>{latest.agent}</Text>}
       </td>
       <td role="cell" className="cell-action">
-        <Link className="row-link" to={paths.call(row.callId)} focusKey={row.callId}>
+        <Link
+          className="row-link"
+          to={paths.call(row.callId)}
+          focusKey={row.callId}
+          list={list}
+          aria-current={open || undefined}
+        >
           <AskedTo tool={latest.tool ?? latest.kind} resource={latest.resource} />
           <span className="visually-hidden">, call {shortId(row.callId)}</span>
         </Link>
@@ -157,10 +147,10 @@ const RecordRow = memo(function RecordRow({ event, today }: { event: EventRow; t
   return (
     <tr role="row" data-kind="record">
       <td role="cell" className="cell-seq">
-        {event.seq}
+        <span>{event.seq}</span>
       </td>
       <td role="cell" className="cell-time">
-        <RowTime at={event.at} today={today} />
+        <RowTime value={event.at} today={today} />
       </td>
       <td role="cell" className="cell-agent">
         {event.actor === null ? actorText(event.actor_type) : <Text>{event.actor}</Text>}

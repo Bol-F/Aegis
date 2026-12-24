@@ -121,12 +121,14 @@ test('does not pass old checks off as the present while Aegis is slow', async ({
   await expect(heading).toHaveText('Nothing needs a person');
   await page.getByRole('link', { name: 'Policies' }).click();
   await expect(page.getByRole('heading', { level: 1, name: 'Policies' })).toBeVisible();
-  await page.clock.runFor(30_000);
+  // Every page asks for the unknown effects, so that answer is younger. It has to
+  // be there, because a clock that runs on without it lets the question time out.
+  await Promise.all([page.waitForResponse('**/api/v1/calls?*'), page.clock.fastForward(30_000)]);
   for (const source of ['health', 'calls?*', 'agents']) {
     await page.route(`**/api/v1/${source}`, () => undefined);
   }
   await page.getByRole('link', { name: 'Overview' }).click();
-  await page.clock.runFor(4000);
+  await page.clock.runFor(13_000);
   await expect(heading).toHaveText('Not everything could be checked');
   const missing = page.locator('.notice');
   await expect(missing).toContainText('Unknown effects: Aegis has not answered yet.');

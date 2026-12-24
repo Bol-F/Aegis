@@ -12,8 +12,12 @@
   display: none;
 }
 
-@media (width < 56rem) {
+@media (width < 56.25rem) {
   .narrow-only {
     display: inline;
   }
+}
+
+.nowrap {
+  white-space: nowrap;
 }

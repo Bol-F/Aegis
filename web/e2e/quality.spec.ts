@@ -1,7 +1,18 @@
 import { readdir, readFile } from 'node:fs/promises';
 import AxeBuilder from '@axe-core/playwright';
-import type { Page } from '@playwright/test';
-import { agent, call, comeBack, expect, open, record, review, test, world } from './support.ts';
+import type { Page, Route } from '@playwright/test';
+import {
+  agent,
+  call,
+  comeBack,
+  expect,
+  open,
+  openFromList,
+  record,
+  review,
+  test,
+  world,
+} from './support.ts';
 
 interface Screen {
   name: string;
@@ -126,12 +137,68 @@ const screens: Screen[] = [
       await page.getByText('This record and its signed evidence do not agree').waitFor();
     },
   },
-  { name: 'hostile call', persona: 'demo-operator', path: call('hostile') },
+  { name: 'hostile call', persona: 'demo-operator-hostile', path: call('hostile') },
+  { name: 'hostile events', persona: 'demo-operator-hostile', path: '/events' },
+  {
+    name: 'hostile calls by state',
+    persona: 'demo-operator-hostile',
+    path: '/calls?state=pending',
+  },
+  { name: 'hostile reviews', persona: 'demo-reviewer-hostile', path: '/approvals' },
+  { name: 'hostile agents', persona: 'demo-operator-hostile', path: '/agents' },
+  { name: 'hostile integrations', persona: 'demo-operator-hostile', path: '/integrations' },
+  { name: 'hostile policy', persona: 'demo-operator-hostile', path: '/policies/p4' },
+  {
+    name: 'hostile call beside its list',
+    persona: 'demo-operator-hostile',
+    path: '/events',
+    act: (page) => openFromList(page, 'hostile'),
+  },
+  {
+    name: 'unknown call beside its list',
+    persona: 'demo-operator',
+    path: '/events',
+    act: async (page) => {
+      await openFromList(page, 'unknown');
+      await page.getByRole('button', { name: 'Show safe event fields' }).click();
+    },
+  },
+  {
+    name: 'denied call beside calls by state',
+    persona: 'demo-analyst',
+    path: '/calls?state=denied',
+    act: (page) => openFromList(page, 'denied'),
+  },
+  {
+    name: 'settle dialog beside the list',
+    persona: 'demo-operator',
+    path: '/calls?state=unknown',
+    act: async (page) => {
+      await openFromList(page, 'unknown');
+      await page.getByRole('radio', { name: 'Nothing happened' }).check();
+      await page.getByLabel('Receipt reference').fill('rcpt-synthetic-1');
+      await page.getByRole('button', { name: 'Record the outcome' }).click();
+      await page.getByRole('dialog').waitFor();
+    },
+  },
+  {
+    name: 'events without a check for unknown effects',
+    persona: 'demo-operator',
+    path: '/events',
+    refusal: 503,
+    act: async (page) => {
+      await page.route('**/api/v1/calls?*', (route) =>
+        route.fulfill({ json: { reason: 'storage_unavailable' }, status: 503 }),
+      );
+      await page.reload();
+      await page.locator('.pin').getByText('Unknown effects are not checked.').waitFor();
+    },
+  },
   { name: 'running call', persona: 'demo-operator', path: call('dispatching') },
   { name: 'reconciled call', persona: 'demo-operator', path: call('reconciled') },
   { name: 'reviews', persona: 'demo-reviewer', path: '/approvals' },
   { name: 'open review', persona: 'demo-reviewer', path: review('pending') },
-  { name: 'hostile review', persona: 'demo-reviewer', path: review('pending-hostile') },
+  { name: 'hostile review', persona: 'demo-reviewer-hostile', path: review('pending-hostile') },
   { name: 'used review', persona: 'demo-reviewer', path: review('closed') },
   {
     name: 'vote dialog',
@@ -346,6 +413,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
       await page.route(isData, () => undefined);
       for (const path of dataPages) {
         await page.goto(path);
+        await page.getByRole('banner').waitFor();
         await page.locator('main .loading').first().waitFor();
         await expectNoViolations(page);
         await expectToFit(page);
@@ -367,6 +435,29 @@ for (const colorScheme of ['light', 'dark'] as const) {
         await expectToFit(page);
       }
     });
+
+    for (const [fate, end] of [
+      ['loads', () => undefined],
+      ['failed', (route: Route) => route.fulfill({ json: {}, status: 503 })],
+      ['lost the connection', (route: Route) => route.abort()],
+    ] as const) {
+      test(`axe finds nothing on a call that ${fate} beside its list`, async ({
+        page,
+        expected,
+      }) => {
+        expected.refusals(503);
+        expected.lostRequests();
+        await open(page, 'demo-operator', '/events');
+        await page.route(isData, end);
+        await openFromList(page, 'denied');
+        const shown = page.getByRole('region', { name: 'Open call' });
+        await expect(
+          fate === 'loads' ? shown.locator('.loading') : shown.getByRole('alert'),
+        ).toBeVisible();
+        await expectNoViolations(page);
+        await expectToFit(page);
+      });
+    }
 
     test('axe finds nothing on pages that lost the connection', async ({ page, expected }) => {
       expected.lostRequests();
@@ -403,8 +494,12 @@ test('counts no timer of any page as a person', async ({ page }) => {
       const sent = record(live);
       // Longer than the slowest of these timers.
       await live.waitForTimeout(11_000);
-      // The number of open reviews is asked for on every page.
-      const own = sent.filter((each) => !each.path.startsWith('/approvals?'));
+      // Two numbers are asked for on every page. The rest is the page's own.
+      const own = sent.filter(
+        (each) =>
+          !each.path.startsWith('/approvals?') &&
+          each.path !== '/calls?state=unknown&order=oldest&limit=100',
+      );
       if (path !== '/approvals') expect(own.length, path).toBeGreaterThan(0);
       expect(
         sent.filter((each) => !each.background),
@@ -426,8 +521,14 @@ test('axe finds nothing on a narrow screen with the menu open', async ({ page })
 
 test('keeps every page readable with wider letters, words and lines', async ({ page }) => {
   await open(page, 'demo-lead', '/events');
-  for (const path of [...dataPages, '/calls?state=failed']) {
+  for (const [path, beside] of [
+    ...[...dataPages, '/calls?state=failed'].map((each) => [each, null] as const),
+    ['/events', 'unknown'],
+    ['/events', 'closed'],
+  ] as const) {
+    await page.setViewportSize({ width: 1280, height: 900 });
     await page.goto(path);
+    if (beside !== null) await openFromList(page, beside);
     await expect(page.locator('.loading')).toHaveCount(0);
     // The distances of WCAG 1.4.12. A sheet made by a script passes the page policy.
     await page.evaluate(() => {
@@ -437,7 +538,7 @@ test('keeps every page readable with wider letters, words and lines', async ({ p
       );
       document.adoptedStyleSheets = [sheet];
     });
-    for (const width of [320, 390, 768, 1280]) {
+    for (const width of [320, 390, 768, 1024, 1280]) {
       await page.setViewportSize({ width, height: 900 });
       const wide = await page.evaluate(
         () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
@@ -446,14 +547,46 @@ test('keeps every page readable with wider letters, words and lines', async ({ p
       // Text that runs over its neighbour does not make the page wider.
       const over = await page.evaluate(() =>
         [...document.querySelectorAll('.ledger-entry')].filter((entry) => {
-          const check = entry.querySelector('.ledger-check')?.getBoundingClientRect();
+          // What stands beside and below the time: the text of the event and its check.
+          const around = [
+            ...[...entry.querySelectorAll('.ledger-body > *')].flatMap((part) => {
+              const range = document.createRange();
+              range.selectNodeContents(part);
+              return [...range.getClientRects()];
+            }),
+            ...[...entry.querySelectorAll('.ledger-check')].map((part) =>
+              part.getBoundingClientRect(),
+            ),
+          ];
           return [...entry.querySelectorAll('.ledger-time > *')].some((part) => {
             const box = part.getBoundingClientRect();
-            return check !== undefined && box.right > check.left && box.top < check.bottom;
+            return around.some((other) => {
+              const beside = box.right <= other.left + 1 || box.left >= other.right - 1;
+              return !beside && box.top < other.bottom - 1 && box.bottom > other.top + 1;
+            });
           });
         }),
       );
       expect.soft(over, `the evidence of ${path} at ${String(width)} px`).toHaveLength(0);
+      // The rail clips what does not fit, and nobody can scroll it sideways.
+      const cut = await page.evaluate(() => {
+        const rail = document.querySelector('.rail')?.getBoundingClientRect();
+        if (rail === undefined || rail.width === 0) return [];
+        return [...document.querySelectorAll('.rail nav a, .account-name, .account .button')]
+          .filter((part) => {
+            const walker = document.createTreeWalker(part, NodeFilter.SHOW_TEXT);
+            const boxes: DOMRect[] = [];
+            for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+              if (node.parentElement?.closest('.visually-hidden')) continue;
+              const range = document.createRange();
+              range.selectNodeContents(node);
+              boxes.push(...range.getClientRects());
+            }
+            return boxes.some((box) => box.right > rail.right || box.left < rail.left);
+          })
+          .map((part) => part.textContent);
+      });
+      expect.soft(cut, `the rail of ${path} at ${String(width)} px`).toEqual([]);
     }
   }
 });
@@ -504,7 +637,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
 }
 
 test('renders hostile labels as text everywhere', async ({ page }) => {
-  await open(page, 'demo-lead', '/events');
+  await open(page, 'demo-lead-hostile', '/events');
   const literal = '<img src=x onerror=alert(1)>';
   for (const path of [
     '/events',

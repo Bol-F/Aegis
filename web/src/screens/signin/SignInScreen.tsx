@@ -65,7 +65,7 @@ export function SignInScreen({ notice, draftLost }: SignedOutProps) {
       <div className="sign-in-panel">
         <p className="brand">Aegis</p>
         <h1 tabIndex={-1}>Sign in</h1>
-        {info?.demo ? <p className="demo-label">Local demo · synthetic data</p> : null}
+        {info?.demo ? <p className="demo-label">Local demo, synthetic data</p> : null}
         <SignedOut notice={notice} draftLost={draftLost} />
         {providerError ? (
           <Notice tone="bad" title="You are not signed in" role="alert">

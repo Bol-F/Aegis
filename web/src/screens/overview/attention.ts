@@ -215,7 +215,7 @@ function unknownEffects({ items, has_more: more }: CallPage, me: Person, now: nu
       tone: 'alarm',
       time: since(call.dispatched_at ?? call.created_at, now, 'without an answer'),
       title: `Settle whether ${attempted(call)}`,
-      text: `Effect unknown · do not retry. The request may have reached the target. Aegis blocks new changes to ${resource} until ${
+      text: `Effect unknown. Do not retry. The request may have reached the target. Aegis blocks new changes to ${resource} until ${
         settles ? 'you record' : 'an operator records'
       } what the receipt shows.`,
       who: settles ? 'You can settle this' : 'Needs an operator',

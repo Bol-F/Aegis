@@ -67,7 +67,7 @@ for (const [name, from, to, heading] of [
     'the state of the call list',
     '/calls?state=denied&note=free+text',
     '/calls?state=denied',
-    'Calls by state',
+    'Events',
   ],
   ['the policy editor', '/policies/p4?mode=edit', '/policies/p4?mode=edit', 'Draft from p4'],
 ] as const) {
@@ -102,7 +102,8 @@ test('clears everything when the session ends', async ({ page, expected }) => {
   expected.refusals(401);
   await open(page, 'demo-operator', '/events');
   await page.getByRole('link', { name: 'Close INC-1042' }).first().click();
-  await expect(page.getByRole('heading', { level: 1 })).toContainText('INC-1042');
+  const call = page.getByRole('region', { name: 'Open call' });
+  await expect(call.locator('.page-heading')).toContainText('INC-1042');
   await page.goBack();
   await expect(page.getByRole('table')).toBeVisible();
 
@@ -117,18 +118,19 @@ test('clears everything when the session ends', async ({ page, expected }) => {
 });
 
 // The first two do not poll, and the others ask only every ten seconds, so nothing
-// else would notice at once that the session ended. demo-p2 has no reviews, whose
-// number every other operator's page asks for.
-for (const [name, path, text] of [
-  ['a list of ended calls', '/calls?state=denied', 'INC-1042'],
-  ['the policy editor', '/policies/p4?mode=edit', 'Draft from'],
-  ['a finished call', call('denied'), 'INC-1042'],
-  ['an agent', agent('triage-bot'), 'triage-bot'],
-  ['the policies', '/policies', 'demo-operator'],
-  ['the integrations', '/integrations', 'lab-tickets'],
+// else would notice at once that the session ended. Where the navigation has a number,
+// its question gets no answer here.
+for (const [name, persona, path, text] of [
+  ['a list of ended calls', 'demo-p2', '/calls?state=denied', 'INC-1042'],
+  ['the policy editor', 'demo-quiet', '/policies/p4?mode=edit', 'Draft from'],
+  ['a finished call', 'demo-p2', call('denied'), 'INC-1042'],
+  ['an agent', 'demo-quiet', agent('triage-bot'), 'triage-bot'],
+  ['the policies', 'demo-quiet', '/policies', 'demo-operator'],
+  ['the integrations', 'demo-quiet', '/integrations', 'lab-tickets'],
 ] as const) {
   test(`clears ${name} when the person comes back after the session ended`, async ({ page }) => {
-    await open(page, 'demo-p2', path);
+    await page.route('**/api/v1/calls?state=unknown*', () => undefined);
+    await open(page, persona, path);
     await expect(page.getByText(text).first()).toBeVisible();
     await world(page, '/session/end');
     await comeBack(page);
@@ -166,16 +168,16 @@ test('counts opening a page as use, and what its timer asks as none', async ({ p
 
 test('clears a page that does not poll soon after the session ended', async ({ page }) => {
   await page.clock.install();
-  await open(page, 'demo-p2', '/calls?state=denied');
+  await open(page, 'demo-quiet', '/policies/p4?mode=edit');
   const sent = record(page);
   await page.clock.fastForward('01:01');
   await expect.poll(() => sent).toEqual([{ path: '/me', background: true }]);
-  await expect(page.getByText('INC-1042').first()).toBeVisible();
+  await expect(page.getByText('Draft from').first()).toBeVisible();
 
   await world(page, '/session/end');
   await page.clock.fastForward('01:01');
   await expect(page.getByText('Your session ended')).toBeVisible();
-  await expect(page.getByText('INC-1042')).toHaveCount(0);
+  await expect(page.getByText('Draft from')).toHaveCount(0);
   expect(sent.every((each) => each.path === '/session' || each.background)).toBe(true);
 });
 
@@ -243,7 +245,7 @@ test('asks who is signed in on a page that polls, too', async ({ page }) => {
 
 test('keeps someone signed in who works on a page that does not poll', async ({ page }) => {
   await page.clock.install();
-  await open(page, 'demo-p2', '/policies/p4?mode=edit');
+  await open(page, 'demo-quiet', '/policies/p4?mode=edit');
   await expect(page.getByLabel('Reason code').first()).toBeVisible();
   const sent = record(page);
   const counted = () => sent.filter((each) => !each.background).map((each) => each.path);
@@ -405,7 +407,7 @@ test('says "Connected" only while the last answer is recent', async ({ page }) =
   await page.clock.install();
   await open(page, 'demo-p2', '/agents');
   const connection = page.locator('.connection');
-  await expect(connection).toContainText(/^Connected, last answer \d+ s ago/);
+  await expect(connection).toContainText(/^Connected\d\d:\d\d:\d\d UTC$/);
   // The check of the session gets no answer either, as after a long sleep.
   await page.route('**/api/v1/**', () => undefined);
   await page.clock.fastForward('20:00');
@@ -480,15 +482,17 @@ test('signs out again after another tab opened a new session', async ({
   expect((await context.request.get('/api/v1/me')).status()).toBe(401);
 });
 
-// The mock starts with four open reviews.
+// The mock starts with four open reviews and one unknown effect.
 const reviews = 'Reviews 4 open';
-const everything = ['Overview', 'Events', reviews, 'Agents', 'Integrations', 'Policies', 'Health'];
+const events = 'Events 1 with an unknown effect';
+const everything = ['Overview', events, reviews, 'Agents', 'Integrations', 'Policies', 'Health'];
 
 for (const [persona, links] of [
   ['demo-analyst', everything],
   ['demo-operator', everything],
   ['demo-reviewer', [reviews]],
   ['demo-developer', ['Events', 'Agents', 'Integrations']],
+  // Without reviews, the mock has no call with an unknown effect.
   ['demo-p1', ['Events']],
   ['demo-p2', ['Overview', 'Events', 'Agents', 'Integrations', 'Policies', 'Health']],
 ] as const) {
@@ -534,8 +538,9 @@ test('keeps the keyboard when the menu of a phone leads to the same page', async
   await page.setViewportSize({ width: 390, height: 844 });
   await open(page, 'demo-operator', '/events');
   await page.getByRole('button', { name: 'Menu' }).click();
-  await page.getByRole('link', { name: 'Events', exact: true }).focus();
+  await page.getByRole('link', { name: /^Events/ }).focus();
   await page.keyboard.press('Enter');
-  await expect(page.getByRole('link', { name: 'Events', exact: true })).toBeHidden();
+  // Events keeps its tab, so the page that only the menu names tells whether it closed.
+  await expect(page.getByRole('link', { name: 'Health' })).toBeHidden();
   await expect(page.getByRole('heading', { level: 1 })).toBeFocused();
 });

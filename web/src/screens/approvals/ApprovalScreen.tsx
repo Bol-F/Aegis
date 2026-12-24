@@ -143,7 +143,7 @@ function ReviewStatus({ approval }: { approval: Approval }) {
   }
   return (
     <p className="review-status">
-      <Decision value="require_approval" long />
+      <Decision value="require_approval" />
       <strong>No action sent</strong>
       <span>
         Expires <ClockTime value={approval.expires_at} /> UTC

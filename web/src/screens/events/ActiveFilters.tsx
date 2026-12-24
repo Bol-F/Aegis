@@ -1,4 +1,5 @@
 import { Button } from '../../components/Button.tsx';
+import { Icon } from '../../components/Icon.tsx';
 import { activeFilters, noFilters, type Filters } from './filters.ts';
 
 /** What narrows the list, each with a way out. */
@@ -24,10 +25,7 @@ export function ActiveFilters({
         >
           <span className="untrusted">{label}</span>
           <span className="visually-hidden">, remove</span>
-          {/* A drawing stays visible where the system chooses the colors. */}
-          <svg className="chip-cross" viewBox="0 0 10 10" aria-hidden="true" focusable="false">
-            <path d="M1 1l8 8M9 1l-8 8" />
-          </svg>
+          <Icon name="close" />
         </button>
       ))}
       <Button
