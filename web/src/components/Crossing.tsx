@@ -1,0 +1,34 @@
+import type { ReactNode } from 'react';
+import type { OutcomeForm, Track } from '../labels.ts';
+import { Icon } from './Icon.tsx';
+import { OutcomeGlyph } from './Outcome.tsx';
+
+interface CrossingProps {
+  /** How far the call got. A line passes the wall only if something was sent. */
+  track: Track;
+  form: OutcomeForm;
+  /** What stands below the agent, the wall and the target. */
+  children?: ReactNode;
+}
+
+/**
+ * The way of one call as a drawing: the agent, the wall of Aegis and the target.
+ * It is for the eye. The words beside it say the same.
+ */
+export function Crossing({ track, form, children }: CrossingProps) {
+  const sent = track === 'reached' || track === 'unconfirmed';
+  return (
+    <div className="crossing" data-track={track} data-form={form}>
+      <span className="crossing-mark">
+        <Icon name="agents" />
+      </span>
+      <span className="crossing-way" data-side="inside" />
+      <span className="crossing-wall" />
+      <span className="crossing-way" data-side="outside" />
+      <span className="crossing-mark" data-side="outside">
+        {sent ? <OutcomeGlyph form={form} /> : <Icon name="integrations" />}
+      </span>
+      {children}
+    </div>
+  );
+}

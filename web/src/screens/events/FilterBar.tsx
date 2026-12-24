@@ -9,7 +9,7 @@ import { Link } from '../../router.tsx';
 import { canOpen, paths } from '../../routes.ts';
 import { useApi, useMe } from '../../session.tsx';
 import { fieldToUtc, utcToField } from '../../time.ts';
-import type { FeedRow } from './feed.ts';
+import type { FeedRow } from '../../feed.ts';
 import { isCallId, ranges, type Filters } from './filters.ts';
 
 interface FilterBarProps {

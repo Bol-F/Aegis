@@ -2,9 +2,14 @@ import { useId } from 'react';
 import { describeError } from '../../api/errors.ts';
 import { CHECK_MS, useCheck } from '../../check.ts';
 import { useAnnounceChange } from '../../components/Announcer.tsx';
+import { Crossing } from '../../components/Crossing.tsx';
 import { useListFocus } from '../../components/focus.ts';
+import { Icon } from '../../components/Icon.tsx';
 import { LoadError, Loading, Notice } from '../../components/Notice.tsx';
-import { Page, Section } from '../../components/Page.tsx';
+import { OutcomeGlyph } from '../../components/Outcome.tsx';
+import { Page } from '../../components/Page.tsx';
+import { Text } from '../../components/Text.tsx';
+import { ClockTime } from '../../components/Time.tsx';
 import { useConnection, useNow, useServerNow } from '../../connection.ts';
 import { isLate, LATE } from '../../late.ts';
 import type { LiveResource, ResourceState } from '../../resource.ts';
@@ -14,6 +19,7 @@ import { useApi, useMe } from '../../session.tsx';
 import { age, utcClock } from '../../time.ts';
 import { findNeeds, type Clear, type Need, type Overview } from './attention.ts';
 import { FirstSteps } from './FirstSteps.tsx';
+import { LatestCalls } from './LatestCalls.tsx';
 
 interface Check {
   /** What is missing when this fails. */
@@ -74,7 +80,7 @@ export function OverviewScreen() {
   if (loading) {
     return (
       <Page documentTitle="Overview" heading="Overview">
-        <Loading what="what needs a person" />
+        <Loading what="what needs a person" shape="cards" />
       </Page>
     );
   }
@@ -98,9 +104,9 @@ export function OverviewScreen() {
     <Page
       documentTitle="Overview"
       heading={title}
-      lead={
+      note={
         times.length === 0 ? null : (
-          <p className="muted">
+          <p>
             {seen.needs.length > 1 ? 'Most urgent first. ' : ''}Checked at{' '}
             {utcClock(Math.min(...times) + clockOffset)} UTC
             {failed.length > 0 ? '.' : `, and again every ${String(CHECK_MS / 1000)} seconds.`}
@@ -111,15 +117,18 @@ export function OverviewScreen() {
       {failed.length > 0 ? <NotChecked failed={failed} /> : null}
       {seen.needs.length > 0 ? (
         <ol className="open-items" {...place}>
-          {seen.needs.map((need) => (
-            <NeedItem key={need.key} need={need} old={!sure.has(need.key)} />
+          {seen.needs.map((need, index) => (
+            <NeedItem key={need.key} need={need} old={!sure.has(need.key)} first={index === 0} />
           ))}
         </ol>
       ) : null}
       {seen.setup ? <FirstSteps setup={seen.setup} /> : null}
       <div className="focus-region" {...clearPlace}>
-        {clear.length > 0 ? <ClearList items={clear} /> : null}
+        {clear.length > 0 ? (
+          <ClearList items={clear} alone={seen.needs.length === 0 && seen.setup === null} />
+        ) : null}
       </div>
+      <LatestCalls />
     </Page>
   );
 }
@@ -155,23 +164,44 @@ function NotChecked({ failed }: { failed: Check[] }) {
   );
 }
 
-/** One line of the open items. The rail on its left carries the time. */
-function NeedItem({ need, old }: { need: Need; old: boolean }) {
+/** One thing to do. The first one is the most urgent and gets the most room. */
+function NeedItem({ need, old, first }: { need: Need; old: boolean; first: boolean }) {
   const id = useId();
   return (
     <li data-tone={need.tone}>
-      <p className="open-item-time">
-        <strong>{need.time.span}</strong> {need.time.words}
-      </p>
-      <div className="open-item-body">
-        <h2 id={`${id}title`}>{need.title}</h2>
-        <p>{need.text}</p>
+      <h2 id={`${id}title`}>
+        {need.tone === 'alarm' ? <OutcomeGlyph form="unknown" /> : null}
+        {need.tone === 'bad' ? <Icon name="alert" /> : null}
+        {need.title}
+      </h2>
+      {need.time === null ? null : (
+        <p className="open-item-time">
+          <strong>{need.time.span}</strong> {need.time.words}
+        </p>
+      )}
+      <div className="open-item-text">
+        <p>
+          {need.warning === undefined ? null : <strong>{need.warning} </strong>}
+          {need.text}
+        </p>
         {old ? <p>This could not be checked again. It may be settled by now.</p> : null}
-        <p className="open-item-who">{need.who}</p>
       </div>
+      {need.waiting === undefined ? null : (
+        <ul className="open-item-list">
+          {need.waiting.map(({ id: key, what, agent, left }) => (
+            <li key={key}>
+              <span className="open-item-what">{what}</span> <span>{agent}</span>{' '}
+              <span className="time">{left}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+      {first && need.call !== undefined ? <WhereItIs call={need.call} /> : null}
+      <p className="open-item-who">{need.who}</p>
       <Link
         to={need.to}
         className="button row-link"
+        data-tone={first && need.yours === true ? 'primary' : 'plain'}
         focusKey={need.key}
         id={`${id}action`}
         aria-labelledby={`${id}action ${id}title`}
@@ -182,21 +212,49 @@ function NeedItem({ need, old }: { need: Need; old: boolean }) {
   );
 }
 
-function ClearList({ items }: { items: Clear[] }) {
+/** How far the call got, and since when nobody knows more. */
+function WhereItIs({ call }: { call: NonNullable<Need['call']> }) {
   return (
-    <Section title="Checked, and nothing to do">
-      <dl className="facts">
+    <Crossing track="unconfirmed" form="unknown">
+      <p>
+        <Text>{call.agent}</Text>{' '}
+        <span>
+          asked at <ClockTime value={call.created_at} />
+        </span>
+      </p>
+      <p>
+        Left Aegis{' '}
+        {call.dispatched_at === null ? null : (
+          <span>
+            at <ClockTime value={call.dispatched_at} /> UTC
+          </span>
+        )}
+      </p>
+      <p>
+        <Text>{call.integration_id}</Text> <span>no answer</span>
+      </p>
+    </Crossing>
+  );
+}
+
+/** What was looked at and needs nobody. It is the whole answer if nothing does. */
+function ClearList({ items, alone }: { items: Clear[]; alone: boolean }) {
+  return (
+    <section className="all-clear" data-alone={alone}>
+      <h2 className={alone ? undefined : 'visually-hidden'}>Checked, and nothing to do</h2>
+      <ul>
         {items.map((item) => (
-          <div key={item.label} className="fact">
-            <dt>
+          <li key={item.label}>
+            <Icon name={item.icon} />
+            <p>
               <Link to={item.to} focusKey={item.label}>
                 {item.label}
-              </Link>
-            </dt>
-            <dd>{item.text}</dd>
-          </div>
+              </Link>{' '}
+              {item.text}
+            </p>
+          </li>
         ))}
-      </dl>
-    </Section>
+      </ul>
+    </section>
   );
 }

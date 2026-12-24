@@ -1,38 +1,40 @@
 import { Fragment, memo } from 'react';
-import type { EventRow } from '../../api/types.ts';
-import { CallTableHead } from '../../components/CallTable.tsx';
-import { AskedTo, AtTarget, FirstDecision, InsideAegis } from '../../components/Journey.tsx';
-import { Icon } from '../../components/Icon.tsx';
-import { Code, ShortId, Text } from '../../components/Text.tsx';
-import { RowTime } from '../../components/Time.tsx';
-import { actorText, eventText, outcomeLabel, reasonText, shortId } from '../../labels.ts';
-import { Link } from '../../router.tsx';
-import { paths } from '../../routes.ts';
-import { compareSeq, type FeedRow } from './feed.ts';
+import type { EventRow } from '../api/types.ts';
+import { compareSeq, type FeedRow } from '../feed.ts';
+import { actorText, eventText, outcomeLabel, reasonText, shortId } from '../labels.ts';
+import { Link } from '../router.tsx';
+import { paths } from '../routes.ts';
+import { CallTableHead } from './CallTable.tsx';
+import { Icon } from './Icon.tsx';
+import { AskedTo, AtTarget, FirstDecision, InsideAegis } from './Journey.tsx';
+import { Code, ShortId, Text } from './Text.tsx';
+import { RowTime } from './Time.tsx';
 
 interface FeedTableProps {
+  caption?: string;
   rows: FeedRow[];
   /** Current UTC day. Older rows also show their date. */
   today: string;
   /** Later events of a call may exist outside the filter. */
-  historical: boolean;
+  historical?: boolean;
   /** The independent verifier checked everything up to here. */
-  verifiedSeq: string | null;
-  /** The address of this list. */
-  list: string;
+  verifiedSeq?: string | null;
+  /** The address of this list, if a call can open beside it. */
+  list?: string | undefined;
   /** The call that is open beside it. */
-  open: string | null;
+  open?: string | null;
 }
 
 // The roles repeat what the elements mean because the narrow layout changes
 // their display, which removes table semantics in some browsers.
 export const FeedTable = memo(function FeedTable({
+  caption = 'Events, newest first',
   rows,
   today,
-  historical,
-  verifiedSeq,
+  historical = false,
+  verifiedSeq = null,
   list,
-  open,
+  open = null,
 }: FeedTableProps) {
   const mark =
     verifiedSeq === null
@@ -40,7 +42,7 @@ export const FeedTable = memo(function FeedTable({
       : rows.find((row) => compareSeq(row.latest.seq, verifiedSeq) <= 0)?.key;
   return (
     <table className="grid feed" role="table">
-      <caption className="visually-hidden">Events, newest first</caption>
+      <caption className="visually-hidden">{caption}</caption>
       <CallTableHead time="Time, UTC" seq />
       <tbody role="rowgroup">
         {rows.map((row) => (
@@ -85,7 +87,7 @@ const CallRow = memo(function CallRow({
   row: Extract<FeedRow, { kind: 'call' }>;
   today: string;
   historical: boolean;
-  list: string;
+  list: string | undefined;
   open: boolean;
 }) {
   const { latest } = row;

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { EventPage, EventRow } from '../../api/types.ts';
+import type { EventPage, EventRow } from './api/types.ts';
 import {
   compareSeq,
   emptyFeed,

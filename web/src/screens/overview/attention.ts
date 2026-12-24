@@ -1,5 +1,6 @@
 import type { Agent, Approval, CallPage, CallSummary, Health, Me } from '../../api/types.ts';
 import { endsSoon, works } from '../../credentials.ts';
+import type { IconName } from '../../components/icons.ts';
 import { visible } from '../../components/visible.ts';
 import { dispatchText, reasonText, toolSetText, toolWords } from '../../labels.ts';
 import { lookup } from '../../lookup.ts';
@@ -25,11 +26,19 @@ export interface Need {
   key: string;
   /** `alarm` belongs to unknown effects alone. */
   tone: 'bad' | 'alarm' | 'plain';
-  /** How long it has lasted or how long is left. */
-  time: { span: string; words: string };
+  /** How long it has lasted or how long is left. `null` if no time matters. */
+  time: { span: string; words: string } | null;
   title: string;
+  /** What nobody may overlook, before the rest. */
+  warning?: string;
   text: string;
+  /** The requests that end first, if there are several. */
+  waiting?: { id: string; what: string; agent: string; left: string }[];
+  /** The one call that this is about. */
+  call?: Pick<CallSummary, 'agent' | 'integration_id' | 'created_at' | 'dispatched_at'>;
   who: string;
+  /** This person can settle it. */
+  yours?: boolean;
   /** What the person does at the address. */
   action: string;
   to: string;
@@ -38,6 +47,7 @@ export interface Need {
 /** Something that was looked at and needs nobody. */
 export interface Clear {
   label: string;
+  icon: IconName;
   text: string;
   to: string;
 }
@@ -58,6 +68,9 @@ export interface Overview {
   /** Set until the first agent has called. */
   setup: Setup | null;
 }
+
+/** A card names this many requests. The queue has them all. */
+const MOST_WAITING = 4;
 
 /** More lines of one kind become one line that leads to their list. */
 export const MOST_OF_ONE_KIND = 4;
@@ -86,15 +99,26 @@ export function findNeeds(sources: Sources, me: Person, now: number): Overview {
     health ? clearDispatch(health) : null,
     health ? clearEvidence(health, now) : null,
     unknown && effects.length === 0
-      ? { label: 'Effects', text: 'No call has an unknown effect.', to: paths.calls('unknown') }
+      ? {
+          label: 'Effects',
+          icon: 'events',
+          text: 'No call has an unknown effect.',
+          to: paths.calls('unknown'),
+        }
       : null,
     reviews && waiting.length === 0
-      ? { label: 'Reviews', text: 'No request waits for a reviewer.', to: paths.approvals() }
+      ? {
+          label: 'Reviews',
+          icon: 'approvals',
+          text: 'No request waits for a reviewer.',
+          to: paths.approvals(),
+        }
       : null,
     agents ? clearCredentials(agents, tokens.length > 0, now) : null,
     health?.outdated_integrations.length === 0 && (setup === null || setup.connected === true)
       ? {
           label: 'Integrations',
+          icon: 'integrations',
           text: 'All use the tools of this release.',
           to: paths.integrations(),
         }
@@ -125,7 +149,7 @@ function setupOf(health: Health, agents: Agent[]): Setup | null {
   };
 }
 
-function since(at: string | null, now: number, words: string): Need['time'] {
+function since(at: string | null, now: number, words: string): NonNullable<Need['time']> {
   return at === null ? NOW : { span: age(now - toMillis(at)), words };
 }
 
@@ -215,10 +239,13 @@ function unknownEffects({ items, has_more: more }: CallPage, me: Person, now: nu
       tone: 'alarm',
       time: since(call.dispatched_at ?? call.created_at, now, 'without an answer'),
       title: `Settle whether ${attempted(call)}`,
-      text: `Effect unknown. Do not retry. The request may have reached the target. Aegis blocks new changes to ${resource} until ${
+      warning: 'Effect unknown. Do not retry.',
+      call,
+      text: `The request may have reached the target. Aegis blocks new changes to ${resource} until ${
         settles ? 'you record' : 'an operator records'
       } what the receipt shows.`,
       who: settles ? 'You can settle this' : 'Needs an operator',
+      yours: settles,
       action: settles ? 'Record the outcome' : 'See the call',
       to: paths.call(call.call_id),
     };
@@ -230,8 +257,10 @@ function unknownEffects({ items, has_more: more }: CallPage, me: Person, now: nu
       tone: 'alarm',
       time: NOW,
       title: `Settle ${more ? 'more than ' : ''}${String(rest)} other calls with an unknown effect`,
-      text: 'Do not retry them. Each blocks new changes to its resource until its outcome is recorded.',
+      warning: 'Do not retry them.',
+      text: 'Each blocks new changes to its resource until its outcome is recorded.',
       who: settles ? 'You can settle these' : 'Needs an operator',
+      yours: settles,
       action: 'List the calls',
       to: paths.calls('unknown'),
     });
@@ -253,8 +282,7 @@ function openReviews(all: Approval[], me: Person, now: number): Need[] {
   const [first] = open;
   if (!first) return isCut(all) ? [cutList(me)] : [];
   const mine = open.filter((each) => each.can_vote).length;
-  const words = toolWords(first.tool);
-  const asks = words ? words.verb : `run ${visible(first.tool)} on`;
+  const nothing = 'Nothing is sent before someone approves.';
   const count = `${String(open.length)}${isCut(all) ? '+' : ''}`;
   return [
     {
@@ -268,12 +296,36 @@ function openReviews(all: Approval[], me: Person, now: number): Need[] {
         open.length === 1
           ? '1 request waits for a reviewer'
           : `${count} requests wait for a reviewer`,
-      text: `${visible(first.agent)} asks to ${asks} ${visible(first.resource ?? first.tool)} on ${visible(first.target_label)}. Nothing is sent before someone approves.`,
+      text:
+        open.length === 1
+          ? `${visible(first.agent)} asks to ${asks(first)} on ${visible(first.target_label)}. ${nothing}`
+          : nothing,
+      ...(open.length === 1
+        ? {}
+        : {
+            waiting: open.slice(0, MOST_WAITING).map((each) => ({
+              id: each.id,
+              what: capital(asks(each)),
+              agent: visible(each.agent),
+              left: span(toMillis(each.expires_at) - now),
+            })),
+          }),
       who: reviewer(mine, open.length, me),
+      yours: mine > 0,
       action: mine > 0 ? 'Decide in the queue' : 'See the queue',
       to: paths.approvals(),
     },
   ];
+}
+
+/** close INC-2051 */
+function asks({ tool, resource }: Approval): string {
+  const words = toolWords(tool);
+  return `${words ? words.verb : `run ${visible(tool)} on`} ${visible(resource ?? tool)}`;
+}
+
+function capital(text: string): string {
+  return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
 /** Every listed review is decided, but the server lists no more than this many. */
@@ -341,6 +393,7 @@ function credentials(agents: Agent[], me: Person, now: number): Need[] {
             ? 'After a token expires, Aegis refuses every call with it.'
             : `Aegis refuses every call of ${String(without)} of them, because they have no valid credential.`,
         who,
+        yours: isOperator(me),
         action: 'List the agents',
         to: paths.agents(),
       },
@@ -353,6 +406,7 @@ function credentials(agents: Agent[], me: Person, now: number): Need[] {
       key: `agent:${agent.id}`,
       tone: 'plain' as const,
       who,
+      yours: isOperator(me),
       action: isOperator(me) ? 'Rotate credential' : 'See the agent',
       to: paths.agent(agent.id),
     };
@@ -402,7 +456,7 @@ function tools({ outdated_integrations: outdated }: Health): Need[] {
       {
         key: 'integrations',
         tone: 'plain',
-        time: { span: 'No limit', words: '' },
+        time: null,
         title: `Bring the tools of ${String(outdated.length)} integrations up to date`,
         text:
           silent === 0
@@ -417,7 +471,7 @@ function tools({ outdated_integrations: outdated }: Health): Need[] {
   return outdated.map((each) => ({
     key: `integration:${each.id}`,
     tone: 'plain',
-    time: { span: 'No limit', words: '' },
+    time: null,
     title:
       each.tool_set === 'older'
         ? `Apply the newer tools for ${visible(each.target_label)}`
@@ -433,8 +487,7 @@ function tools({ outdated_integrations: outdated }: Health): Need[] {
 
 function clearDispatch(health: Health): Clear | null {
   if (health.dispatch.status !== 'open') return null;
-  const [title, detail] = dispatchText('open');
-  return { label: 'Dispatch', text: `${title}. ${detail}`, to: paths.health() };
+  return { label: 'Dispatch', icon: 'send', text: 'Open.', to: paths.health() };
 }
 
 function clearEvidence(health: Health, now: number): Clear | null {
@@ -442,11 +495,11 @@ function clearEvidence(health: Health, now: number): Clear | null {
   if ((status !== 'verified' && status !== 'partial') || seq === null) return null;
   // The line about the freeze says what the newest report found.
   if (health.dispatch.status === 'frozen') return null;
-  const when = at === null ? '' : `, ${age(now - toMillis(at))} ago`;
-  const rest = status === 'partial' ? ' Newer events follow with its next report.' : '';
+  const when = at === null ? '' : `, checked ${age(now - toMillis(at))} ago`;
   return {
     label: 'Evidence',
-    text: `No mismatch. The independent verifier checked everything up to sequence ${seq}${when}.${rest}`,
+    icon: 'verified',
+    text: `No mismatch up to sequence ${seq}${when}.`,
     to: paths.health(),
   };
 }
@@ -459,6 +512,7 @@ function clearCredentials(agents: Agent[], others: boolean, now: number): Clear 
   if (next === undefined) return null;
   return {
     label: others ? 'Other credentials' : 'Credentials',
+    icon: 'agents',
     text: `The next one expires in ${age(toMillis(next) - now)}.`,
     to: paths.agents(),
   };

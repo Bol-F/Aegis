@@ -1,4 +1,4 @@
-import type { EventPage, EventRow } from '../../api/types.ts';
+import type { EventPage, EventRow } from './api/types.ts';
 
 // Pure feed logic. Sequences are decimal strings that may exceed what a number
 // can hold, so they are compared as text.

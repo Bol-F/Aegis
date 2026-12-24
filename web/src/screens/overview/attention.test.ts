@@ -259,7 +259,7 @@ describe('findNeeds', () => {
       agent('mcp', null, { credentials: [mcp] }),
     ];
     const found = find({ agents });
-    expect(found.needs.map((need) => [need.title, need.time.span])).toEqual([
+    expect(found.needs.map((need) => [need.title, need.time?.span])).toEqual([
       ['Give never a new token', 'Now'],
       ['Give ended a new token', 'Now'],
       ['Replace the token of soon', '3 h 59 min'],

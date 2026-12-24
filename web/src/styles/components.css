@@ -678,6 +678,175 @@ fieldset legend {
   }
 }
 
+/* Two places side by side, for a page that starts with boxes. */
+.loading[data-shape='cards']::after {
+  block-size: 11rem;
+  background:
+    linear-gradient(var(--inside), var(--inside)) 0 0 / calc(56% - 0.875rem) 100% no-repeat,
+    linear-gradient(var(--inside), var(--inside)) 100% 0 / 44% 100% no-repeat;
+}
+
+/* The way of one call as a drawing. The wall opens only where something passed. */
+
+.crossing {
+  --mark: 2.375rem;
+  --thick: 3px;
+  --way-color: var(--ink-soft);
+  --ground: var(--outside);
+  --line: linear-gradient(var(--way-color), var(--way-color));
+  display: grid;
+  grid-template-columns:
+    var(--mark) minmax(2rem, 1fr) var(--wall-width) minmax(2rem, var(--reach, 7rem))
+    var(--mark);
+  align-items: center;
+  gap: 0.25rem 0;
+}
+
+.crossing[data-form='done'] {
+  --way-color: var(--done);
+}
+
+.crossing[data-form='failed'] {
+  --way-color: var(--failed);
+}
+
+.crossing[data-form='unknown'] {
+  --way-color: var(--unknown);
+}
+
+.crossing-mark {
+  display: grid;
+  place-items: center;
+  inline-size: var(--mark);
+  block-size: var(--mark);
+  border-radius: var(--radius-round);
+  background: var(--ink);
+  color: var(--outside);
+}
+
+.crossing-mark .icon {
+  font-size: var(--icon-large);
+}
+
+.crossing-mark[data-side='outside'] {
+  border: 1.5px solid var(--line-control);
+  background: transparent;
+  color: var(--ink-quiet);
+}
+
+.crossing-mark:has(.glyph) {
+  border: 0;
+}
+
+.crossing-mark .glyph {
+  inline-size: 100%;
+  block-size: 100%;
+}
+
+.crossing-way {
+  block-size: 1.5rem;
+  margin-inline: 0.25rem;
+  background: var(--line) 0 50% / 100% var(--thick) no-repeat;
+}
+
+.crossing[data-track='unconfirmed'] .crossing-way[data-side='outside'] {
+  background-image: repeating-linear-gradient(90deg, var(--way-color) 0 8px, transparent 8px 13px);
+}
+
+.crossing-wall {
+  align-self: stretch;
+  min-block-size: 4.25rem;
+  background: var(--wall);
+}
+
+.crossing:is([data-track='reached'], [data-track='unconfirmed']) .crossing-wall {
+  background:
+    var(--line) 0 50% / 100% var(--thick) no-repeat,
+    linear-gradient(
+      var(--wall) calc(50% - 0.625rem),
+      var(--ground) 0 calc(50% + 0.625rem),
+      var(--wall) 0
+    );
+}
+
+.crossing:is([data-track='reached'], [data-track='unconfirmed']) .crossing-way[data-side='inside'] {
+  margin-inline-end: 0;
+}
+
+.crossing:is([data-track='reached'], [data-track='unconfirmed'])
+  .crossing-way[data-side='outside'] {
+  margin-inline-start: 0;
+}
+
+.crossing[data-track='stopped'] .crossing-way[data-side='inside'] {
+  margin-inline-end: 1.5rem;
+  background:
+    linear-gradient(var(--failed), var(--failed)) 100% 50% / var(--thick) 100% no-repeat,
+    var(--line) 0 50% / 100% var(--thick) no-repeat;
+}
+
+.crossing[data-track='held'] .crossing-way[data-side='inside'] {
+  margin-inline-end: 0.75rem;
+  background:
+    linear-gradient(var(--link), var(--link)) 100% 50% / var(--thick) 100% no-repeat,
+    linear-gradient(var(--link), var(--link)) calc(100% - 0.5rem) 50% / var(--thick) 100% no-repeat,
+    var(--line) 0 50% / calc(100% - 1rem) var(--thick) no-repeat;
+}
+
+/* Nothing was sent, so this is only where it would go. */
+.crossing:is([data-track='stopped'], [data-track='held']) .crossing-way[data-side='outside'] {
+  background-image: repeating-linear-gradient(90deg, var(--line-way) 0 5px, transparent 5px 11px);
+}
+
+.crossing > p {
+  grid-row: 2;
+  align-self: start;
+  color: var(--ink-quiet);
+  font-size: var(--size-dense);
+  line-height: 1.4;
+}
+
+.crossing > p:first-of-type {
+  grid-column: 1 / 3;
+}
+
+/* It ends at the wall, so that the third one has the outside for itself. */
+.crossing > p:nth-of-type(2) {
+  grid-column: 2 / 4;
+  text-align: end;
+}
+
+.crossing > p:nth-of-type(3) {
+  grid-column: 4 / 6;
+  text-align: end;
+}
+
+.crossing > p > span {
+  display: block;
+}
+
+/* Three captions have no room beside each other on a phone. */
+@media (width < 40rem) {
+  .crossing > p:nth-of-type(2) {
+    grid-area: 3 / 1 / auto / -1;
+    text-align: start;
+  }
+
+  .crossing > p:nth-of-type(2) > span {
+    display: inline;
+  }
+}
+
+.crossing > p,
+.crossing > p > .untrusted {
+  font-weight: var(--weight-text);
+}
+
+.crossing > p > .untrusted {
+  color: var(--ink);
+  font-weight: var(--weight-strong);
+}
+
 /* Facts */
 
 .facts {
@@ -716,6 +885,19 @@ fieldset legend {
   display: block;
   color: var(--ink-soft);
   font-size: var(--size-dense);
+}
+
+/* Leads from a part of a page to the page that has all of it. */
+.more {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  font-weight: var(--weight-strong);
+  text-decoration-color: transparent;
+}
+
+.more:hover {
+  text-decoration-color: currentColor;
 }
 
 /* What is active, each with a way out. */

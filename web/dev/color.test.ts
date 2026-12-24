@@ -29,7 +29,14 @@ describe('color', () => {
 
   // The pages of screens.css still wait for their new design.
   it('takes every color, type size and radius of a new component from the tokens', async () => {
-    const files = ['base.css', 'components.css', 'shell.css', 'list.css', 'call.css'];
+    const files = [
+      'base.css',
+      'components.css',
+      'shell.css',
+      'list.css',
+      'call.css',
+      'overview.css',
+    ];
     const raw: string[] = [];
     for (const name of files) {
       const css = (await readFile(new URL(name, folder), 'utf8')).replace(/\/\*[^]*?\*\//g, '');

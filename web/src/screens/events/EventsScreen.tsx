@@ -14,12 +14,14 @@ import { useAnnounce, useAnnounceChange } from '../../components/Announcer.tsx';
 import { Button } from '../../components/Button.tsx';
 import { CallTablePlaceholder } from '../../components/CallTable.tsx';
 import { CallViews, UnknownEffectLine } from '../../components/CallViews.tsx';
+import { FeedTable } from '../../components/FeedTable.tsx';
 import { useFocusRescue, useLeavingFocus } from '../../components/focus.ts';
 import { Icon } from '../../components/Icon.tsx';
 import { LoadError, Loading, Notice } from '../../components/Notice.tsx';
 import { Page } from '../../components/Page.tsx';
 import { describeError, wasAnswered } from '../../api/errors.ts';
 import { serverNow, useConnection, useNow, useServerNow } from '../../connection.ts';
+import { groupEvents, searchedDownTo, type FeedRow, type FeedState } from '../../feed.ts';
 import { useOwnChanges } from '../../ownChanges.ts';
 import { useCache } from '../../resource.ts';
 import { Link, navigate } from '../../router.tsx';
@@ -27,9 +29,7 @@ import { canOpen, paths, seesAllAgents } from '../../routes.ts';
 import { useApi, useMe } from '../../session.tsx';
 import { age, utcClock, utcDay, utcParts } from '../../time.ts';
 import { ActiveFilters } from './ActiveFilters.tsx';
-import { groupEvents, searchedDownTo, type FeedRow, type FeedState } from './feed.ts';
 import { FeedStore } from './feedStore.ts';
-import { FeedTable } from './FeedTable.tsx';
 import { FilterBar } from './FilterBar.tsx';
 import {
   hasFilters,

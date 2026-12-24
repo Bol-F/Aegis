@@ -1,0 +1,465 @@
+/*
+ * What needs a person, the most urgent first and largest. Then one line about
+ * what is fine, and what the agents did last on the ground of the events.
+ */
+.open-items {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+  gap: 0.875rem;
+}
+
+.open-items > li {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-rows: auto 1fr;
+  gap: 0.25rem var(--space-5);
+  padding: 1.125rem 1.25rem;
+  border: 2px solid transparent;
+  border-radius: var(--radius-card);
+  background: var(--inside);
+  transition: background-color var(--quick);
+}
+
+.open-items > li:hover {
+  background: var(--inside-hover);
+}
+
+.open-items h2 {
+  display: flex;
+  align-items: baseline;
+  gap: 0.5em;
+}
+
+.open-items h2 > :is(.glyph, .icon) {
+  inline-size: 1.2em;
+  block-size: 1.2em;
+  translate: 0 0.2em;
+}
+
+.open-item-text {
+  grid-column: 1;
+  max-inline-size: 62ch;
+  color: var(--ink-soft);
+}
+
+.open-item-text strong {
+  color: var(--ink);
+}
+
+.open-item-list {
+  grid-column: 1 / -1;
+  align-self: start;
+  margin-block: var(--space-3) var(--space-4);
+}
+
+.open-items > li:has(> .open-item-list) {
+  grid-template-rows: auto auto 1fr auto;
+}
+
+.open-item-list > li {
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) auto;
+  gap: 0 var(--space-4);
+  padding-block: 0.4375rem;
+  border-block-start: 1px solid var(--line);
+  color: var(--ink-soft);
+}
+
+.open-item-list .time {
+  text-align: end;
+}
+
+.open-item-what {
+  color: var(--ink);
+  font-weight: var(--weight-strong);
+}
+
+.open-item-time {
+  grid-area: 1 / 2 / span 2;
+  color: var(--ink-quiet);
+  font-size: var(--size-dense);
+  line-height: 1.35;
+  text-align: end;
+}
+
+.open-item-time strong {
+  display: block;
+  color: var(--ink);
+  font-size: var(--size-large);
+  font-weight: var(--weight-title);
+  letter-spacing: -0.02em;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+.open-item-who {
+  align-self: end;
+  padding-block: 0.3125rem;
+  color: var(--ink-quiet);
+  font-size: var(--size-dense);
+}
+
+.open-items .button {
+  grid-column: 2;
+  align-self: end;
+  justify-self: end;
+}
+
+.open-items .row-link:hover {
+  background: var(--outside);
+}
+
+.open-items .button[data-tone='primary']:hover {
+  background: var(--action-hover);
+}
+
+/* The first one takes the height of the others, or the whole width. */
+
+.open-items > li:first-child {
+  grid-template-rows: auto auto 1fr auto;
+  padding: 1.375rem 1.625rem;
+}
+
+.open-items > li:first-child h2 {
+  font-size: var(--size-title);
+  letter-spacing: -0.018em;
+  line-height: 1.2;
+  text-wrap: pretty;
+}
+
+.open-items > li:first-child .open-item-text {
+  margin-block-start: 0.25rem;
+  font-size: var(--size-answer);
+}
+
+.open-items > li:first-child .open-item-time strong {
+  font-size: var(--size-verdict);
+}
+
+.open-items > li:first-child .button {
+  min-block-size: 2.75rem;
+  padding-inline: 1.25rem;
+}
+
+.open-items > li:first-child .open-item-who {
+  padding-block: 0.75rem;
+}
+
+.open-items > li:only-child {
+  grid-column: 1 / -1;
+}
+
+.open-items:has(> :nth-child(3)) > :first-child {
+  grid-row: span 2;
+}
+
+.open-items:has(> :nth-child(4)) > :first-child {
+  grid-row: span 3;
+}
+
+.open-items:has(> :nth-child(5)) {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.open-items:has(> :nth-child(5)) > :first-child {
+  grid-column: 1 / -1;
+  grid-row: auto;
+}
+
+/* Only an unknown effect may use amber, and it has it wherever it stands. */
+.open-items > li[data-tone='alarm'],
+.open-items > li[data-tone='alarm']:hover {
+  border-color: var(--unknown-fill);
+  background: var(--outside);
+}
+
+.open-items [data-tone='alarm'] .open-item-text strong {
+  color: var(--unknown);
+}
+
+.open-items > li[data-tone='bad'],
+.open-items > li[data-tone='bad']:hover {
+  background: var(--failed-soft);
+}
+
+.open-items [data-tone='bad'] :is(h2 > .icon, .open-item-time strong) {
+  color: var(--failed-text);
+}
+
+.open-items [data-tone='bad'] :is(.open-item-time, .open-item-who) {
+  color: var(--ink-soft);
+}
+
+.open-items .crossing {
+  grid-column: 1 / -1;
+  align-self: center;
+  margin-block: var(--space-4) var(--space-2);
+}
+
+/* What needs nobody */
+
+.all-clear ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-6);
+}
+
+.all-clear li {
+  display: flex;
+  align-items: center;
+  gap: 0.4375rem;
+  color: var(--ink-soft);
+}
+
+.all-clear .icon {
+  color: var(--ink-quiet);
+  font-size: var(--icon);
+}
+
+.all-clear a {
+  color: var(--ink);
+  font-weight: var(--weight-strong);
+  text-decoration-color: transparent;
+}
+
+.all-clear a:hover {
+  text-decoration-color: currentColor;
+}
+
+.all-clear[data-alone='true'] {
+  display: grid;
+  gap: var(--space-4);
+  padding: 1.375rem 1.625rem;
+  border-radius: var(--radius-card);
+  background: var(--inside);
+}
+
+.all-clear[data-alone='true'] ul {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(21rem, 100%), 1fr));
+  gap: var(--space-3) var(--space-6);
+}
+
+.all-clear[data-alone='true'] li {
+  align-items: flex-start;
+}
+
+.all-clear[data-alone='true'] .icon {
+  margin-block-start: 0.1rem;
+}
+
+.all-clear[data-alone='true'] a {
+  display: block;
+}
+
+/* What the agents did last */
+
+.latest {
+  container: list / inline-size;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+main > .latest {
+  margin-inline: 0;
+}
+
+.latest > :not(.sides) {
+  margin-inline: var(--gutter);
+}
+
+.latest .section-head {
+  justify-content: flex-start;
+  min-block-size: 2.25rem;
+}
+
+.latest .more {
+  margin-inline-start: auto;
+}
+
+.latest .feed thead th {
+  position: static;
+}
+
+/* The way to the first call. Each step leads to the next one. */
+
+.first-steps {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  padding: 1.5rem 0 1.625rem 1.625rem;
+  border-radius: var(--radius-card);
+  background: var(--inside);
+}
+
+.first-steps > li {
+  --mark: 2.25rem;
+  position: relative;
+  display: grid;
+  align-content: start;
+  gap: var(--space-1);
+  padding-inline-end: 1.625rem;
+  color: var(--ink-soft);
+}
+
+.step-mark {
+  display: grid;
+  place-items: center;
+  inline-size: var(--mark);
+  block-size: var(--mark);
+  margin-block-end: var(--space-2);
+  border: 1.5px solid var(--line-control);
+  border-radius: var(--radius-round);
+  background: var(--outside);
+  color: var(--ink-soft);
+  font-weight: var(--weight-title);
+}
+
+.step-mark .icon {
+  font-size: var(--icon-large);
+}
+
+.first-steps [data-now='true'] .step-mark {
+  border-color: transparent;
+  background: var(--action);
+  color: var(--on-action);
+}
+
+.first-steps [data-done='true'] .step-mark {
+  border-color: transparent;
+  background: var(--ink);
+  color: var(--outside);
+}
+
+/* Solid behind what is done, and dashed on the way that is left. */
+.first-steps > li:not(:last-child)::before {
+  content: '';
+  position: absolute;
+  inset-block-start: calc((var(--mark) - var(--way-width)) / 2);
+  inset-inline: calc(var(--mark) + 0.375rem) 0.375rem;
+  block-size: var(--way-width);
+  background: repeating-linear-gradient(90deg, var(--line-way) 0 8px, transparent 8px 13px);
+}
+
+.first-steps > [data-done='true']:not(:last-child)::before {
+  background: var(--ink-quiet);
+}
+
+.first-steps h3 {
+  color: var(--ink);
+  font-size: var(--size-section);
+  font-weight: var(--weight-title);
+}
+
+.step-state {
+  color: var(--ink);
+  font-size: var(--size-dense);
+  font-weight: var(--weight-strong);
+}
+
+.first-steps [data-now='true'] .step-state {
+  color: var(--link);
+}
+
+@media (width < 72rem) {
+  .open-items,
+  .open-items:has(> :nth-child(5)) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .open-items:has(> :nth-child(n)) > :first-child {
+    grid-row: auto;
+  }
+
+  .first-steps {
+    grid-template-columns: minmax(0, 1fr);
+    padding: 1.25rem;
+  }
+
+  .first-steps > li {
+    grid-template-columns: var(--mark) minmax(0, 1fr);
+    column-gap: var(--space-4);
+    padding: 0 0 var(--space-5);
+  }
+
+  .first-steps > li:last-child {
+    padding: 0;
+  }
+
+  .first-steps > li > * {
+    grid-column: 2;
+  }
+
+  .first-steps .step-mark {
+    grid-area: 1 / 1 / span 2;
+    margin: 0;
+  }
+
+  .first-steps > li:not(:last-child)::before {
+    inset-block: calc(var(--mark) + 0.375rem) 0.375rem;
+    inset-inline: calc((var(--mark) - var(--way-width)) / 2) auto;
+    inline-size: var(--way-width);
+    block-size: auto;
+    background: repeating-linear-gradient(var(--line-way) 0 8px, transparent 8px 13px);
+  }
+}
+
+@media (width < 40rem) {
+  .open-items > li,
+  .open-items > li:first-child {
+    padding: 1rem;
+  }
+
+  .open-items .open-item-who,
+  .open-items > li:first-child .open-item-who {
+    grid-column: 1 / -1;
+    padding-block: 0;
+  }
+
+  .open-items .open-item-text {
+    grid-column: 1 / -1;
+  }
+
+  .open-items .open-item-time {
+    grid-row: 1;
+    max-inline-size: 7rem;
+  }
+
+  .open-items .button {
+    grid-column: 1 / -1;
+    justify-self: stretch;
+    margin-block-start: var(--space-2);
+  }
+
+  .all-clear ul {
+    display: grid;
+  }
+
+  .all-clear li {
+    align-items: flex-start;
+  }
+
+  .all-clear .icon {
+    margin-block-start: 0.15rem;
+  }
+}
+
+/* The time is beside the title only where both have room. */
+@media (width < 24rem) {
+  .open-items .open-item-time,
+  .open-items > li:first-child .open-item-time {
+    grid-area: auto / 1 / auto / -1;
+    max-inline-size: none;
+    text-align: start;
+  }
+
+  .open-items .open-item-time strong {
+    display: inline;
+  }
+
+  .open-items h2 {
+    grid-column: 1 / -1;
+  }
+}

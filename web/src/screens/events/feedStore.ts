@@ -1,7 +1,7 @@
 import type { ManagementClient } from '../../api/client.ts';
 import { isAbort } from '../../api/errors.ts';
 import type { EventQuery } from '../../api/types.ts';
-import { emptyFeed, feedReducer, type FeedAction, type FeedState } from './feed.ts';
+import { emptyFeed, feedReducer, type FeedAction, type FeedState } from '../../feed.ts';
 
 export const POLL_MS = 2000;
 const PAGE_SIZE = 50;

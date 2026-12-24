@@ -91,9 +91,10 @@ export function LoadError({
   );
 }
 
-export function Loading({ what }: { what: string }) {
+/** The places of what is still on its way have its shape, so that little moves. */
+export function Loading({ what, shape = 'rows' }: { what: string; shape?: 'rows' | 'cards' }) {
   return (
-    <p className="loading" role="status">
+    <p className="loading" role="status" data-shape={shape}>
       Loading {what}
     </p>
   );

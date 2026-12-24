@@ -224,7 +224,7 @@ interface LinkProps extends Omit<ComponentProps<'a'>, 'href'> {
   /** Lets focus return to this link after going back. */
   focusKey?: string;
   /** The address of the list that the call at `to` stands in. */
-  list?: string;
+  list?: string | undefined;
 }
 
 export function Link({ to, focusKey, list, onClick, ...rest }: LinkProps) {
