@@ -1,0 +1,671 @@
+/*
+ * A review stands at the wall. The request is inside, the decision is right
+ * before the wall, and what the target gets is behind it.
+ */
+.time-left {
+  color: var(--ink);
+  font-weight: var(--weight-title);
+}
+
+/* The last minute. Amber belongs to unknown effects, so this turns around. */
+.time-left[data-urgent] > .time {
+  padding-inline: 0.3em;
+  border-radius: var(--radius-small);
+  background: var(--ink);
+  color: var(--outside);
+}
+
+.review {
+  --card: 23.5rem;
+  --beyond: 20.5rem;
+  flex: 1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) var(--card) var(--wall-width) var(--beyond);
+  grid-template-rows: auto 1fr;
+  align-items: start;
+  gap: var(--space-5) var(--gutter);
+  padding: var(--space-4) var(--gutter) var(--page-end);
+  margin-block-end: calc(-1 * var(--page-end));
+  background: linear-gradient(
+    to right,
+    var(--inside) calc(100% - var(--beyond) - 2 * var(--gutter) - var(--wall-width)),
+    var(--wall) 0 calc(100% - var(--beyond) - 2 * var(--gutter)),
+    var(--outside) 0
+  );
+}
+
+main > .review {
+  margin-inline: 0;
+}
+
+/* Its wall is the one of the page, and reaches from the title to the end. */
+.review > .crossing {
+  --reach: calc(var(--beyond) + var(--gutter) - var(--mark));
+  grid-column: 1 / -1;
+}
+
+.review > .crossing .crossing-wall {
+  --middle: calc(50% + var(--space-4) / 2);
+  min-block-size: 3rem;
+  margin-block: calc(-1 * var(--space-4)) 0;
+}
+
+.review-status {
+  color: var(--ink-soft);
+}
+
+.crossing > .review-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-1) var(--space-3);
+  padding-inline-end: var(--gutter);
+}
+
+.review-status strong {
+  color: var(--ink);
+  font-weight: var(--weight-title);
+}
+
+.review-request,
+.review-request > .section,
+.beyond,
+.vote-panel,
+.vote-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.review-request {
+  align-items: stretch;
+}
+
+.review-request .muted {
+  max-inline-size: var(--measure);
+  font-size: var(--size-dense);
+}
+
+.review-request .facts + .facts {
+  padding-block-start: var(--space-4);
+  border-block-start: 1px solid var(--line);
+}
+
+.review-evidence {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-4);
+}
+
+.review-evidence > div {
+  align-self: stretch;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+/* What the target gets */
+
+.beyond {
+  grid-area: 2 / 4;
+}
+
+.beyond h2 {
+  font-size: var(--size-large);
+  letter-spacing: -0.012em;
+  line-height: 1.25;
+}
+
+.beyond > p {
+  color: var(--ink-soft);
+}
+
+.beyond li {
+  display: flex;
+  gap: var(--space-3);
+  padding-block: var(--space-3);
+  border-block-start: 1px solid var(--line);
+  color: var(--ink-soft);
+}
+
+.beyond li .icon {
+  margin-block-start: 0.05rem;
+  color: var(--link);
+  font-size: var(--icon-large);
+}
+
+.beyond li + li .icon {
+  color: var(--ink-quiet);
+}
+
+.beyond h3 {
+  color: var(--ink);
+}
+
+/* Nobody may overlook an unknown effect. */
+.beyond[data-form='unknown'] {
+  padding: var(--space-4);
+  border: 2px solid var(--unknown-fill);
+  border-radius: var(--radius-card);
+}
+
+.beyond[data-form='unknown'] h2 {
+  color: var(--unknown);
+}
+
+/* The decision */
+
+.vote-panel {
+  grid-area: 2 / 2;
+  padding: 1.25rem;
+  border-radius: var(--radius-panel);
+  background: var(--outside);
+  box-shadow: var(--shadow-panel);
+}
+
+.decision-bar {
+  display: grid;
+  gap: 0.125rem;
+  background: var(--outside);
+}
+
+.decision-bar dt {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+.decision-bar dd {
+  overflow-wrap: anywhere;
+}
+
+.decision-bar-time dd {
+  margin-block-end: var(--space-2);
+  font-size: var(--size-body);
+}
+
+.decision-bar .time-left {
+  font-weight: var(--weight-text);
+}
+
+.decision-bar .time-left > .time {
+  margin-inline-end: 0.125rem;
+  font-size: var(--size-figure);
+  font-weight: var(--weight-title);
+  letter-spacing: -0.035em;
+  line-height: 1.1;
+}
+
+.decision-bar-change dd {
+  font-size: var(--size-large);
+  font-weight: var(--weight-title);
+  letter-spacing: -0.012em;
+  line-height: 1.3;
+}
+
+.decision-bar-target dd {
+  color: var(--ink-soft);
+}
+
+/* One size for both, so that neither answer looks like the expected one. */
+.vote-choices {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.vote-choices legend {
+  margin-block-end: var(--space-2);
+  font-weight: var(--weight-strong);
+}
+
+.vote-form > .button {
+  min-block-size: 2.875rem;
+}
+
+.vote-hint {
+  color: var(--ink-soft);
+  font-size: var(--size-dense);
+}
+
+.next-review {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-4);
+}
+
+@media (width < 82rem) {
+  .review {
+    --card: 21rem;
+    --beyond: 17rem;
+  }
+}
+
+/* The wall lies across the page, with the target below it. */
+@media (width < 70rem) {
+  .review {
+    grid-template-columns: minmax(0, 1fr) var(--card);
+    grid-template-rows: none;
+    align-content: start;
+    background: var(--inside);
+    padding-block-end: 0;
+  }
+
+  .review > .crossing {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-1) var(--space-4);
+  }
+
+  .review > .crossing > :not(p),
+  .review > .crossing > p:nth-of-type(3) {
+    display: none;
+  }
+
+  .crossing > .review-status {
+    justify-content: flex-start;
+    padding: 0;
+  }
+
+  .beyond,
+  .beyond[data-form='unknown'] {
+    grid-area: 3 / 1 / auto / -1;
+    align-self: stretch;
+    padding: var(--space-5) var(--gutter) calc(var(--page-end) + var(--space-5));
+    margin: var(--space-2) calc(-1 * var(--gutter)) 0;
+    border: 0;
+    border-block-start: var(--wall-width) solid var(--wall);
+    border-radius: 0;
+    background: var(--outside);
+  }
+
+  .beyond[data-form='unknown'] {
+    background: var(--unknown-soft);
+  }
+}
+
+@media (width < 56.25rem) {
+  .review {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .vote-panel {
+    margin-block-end: var(--page-end);
+  }
+
+  /* Without a choice to make, what happened comes before the details. */
+  .vote-panel[data-offer='false'] {
+    order: -1;
+    margin-block-end: 0;
+  }
+
+  .review > .crossing {
+    order: -2;
+  }
+
+  .vote-choices {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .vote-choices .field-error {
+    grid-column: 1 / -1;
+  }
+}
+
+/*
+ * The decision stays at the edge of the screen that a thumb reaches. A low
+ * window has no room for that, so there only the three facts stay.
+ */
+@media (width < 56.25rem) and (height >= 36rem) {
+  .vote-panel[data-offer='true'] {
+    position: sticky;
+    inset-block-end: calc(4.125rem + env(safe-area-inset-bottom));
+    z-index: 3;
+    gap: var(--space-3);
+    padding: var(--space-3) var(--gutter) var(--space-3);
+    margin: 0 calc(-1 * var(--gutter));
+    border-radius: var(--radius-panel) var(--radius-panel) 0 0;
+    box-shadow: var(--shadow-dialog);
+  }
+
+  .review:has(.vote-panel[data-offer='true']) .beyond {
+    padding-block-end: var(--space-5);
+    margin-block-end: calc(-1 * var(--space-5));
+  }
+
+  .vote-panel[data-offer='true'] .vote-form {
+    gap: var(--space-3);
+  }
+
+  .vote-panel[data-offer='true'] legend {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  /* The reasons depend on the decision, so they come with it. */
+  .vote-form:not(:has(.vote-choices :checked)) > .field {
+    display: none;
+  }
+
+  .review-request :is(a, button) {
+    scroll-margin-block-end: 18rem;
+  }
+}
+
+@media (width < 56.25rem), (height < 36rem) {
+  .decision-bar {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 0 var(--space-4);
+    align-items: center;
+  }
+
+  .decision-bar-change {
+    grid-area: 1 / 1;
+  }
+
+  .decision-bar-target {
+    grid-area: 2 / 1;
+  }
+
+  .decision-bar-time {
+    grid-area: 1 / 2 / span 2;
+  }
+
+  .decision-bar-time dd {
+    margin: 0;
+  }
+
+  .decision-bar .time-left > .time {
+    font-size: var(--size-verdict);
+  }
+
+  .decision-bar-change dd {
+    font-size: var(--size-section);
+  }
+
+  .decision-bar-target dd {
+    font-size: var(--size-dense);
+  }
+
+  .decision-bar-more {
+    display: none;
+  }
+}
+
+@media (height < 36rem) {
+  .decision-bar {
+    position: sticky;
+    inset-block-start: 0;
+    z-index: 1;
+    padding-block: var(--space-2);
+    border-block-end: 1px solid var(--line);
+  }
+
+  .vote-panel :is(input, select, button, a) {
+    scroll-margin-block-start: 5rem;
+  }
+}
+
+/* The queue. Each request is held at the wall. */
+
+.queue-view {
+  container: list / inline-size;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+}
+
+main > .queue-view {
+  margin-inline: 0;
+}
+
+.queue-view > .sides {
+  --outside-width: 27cqi;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+}
+
+.queue-view > .sides > .open-queue > div:not(.queue-bar),
+.queue-view > .sides > .open-queue,
+.queue-view > .sides > .section {
+  margin-inline: 0;
+}
+
+.queue-view .section > :is(.section-head, .notice, p),
+.queue-bar {
+  max-inline-size: calc(100% - var(--outside-width) - 2 * var(--gutter));
+  margin-inline: var(--gutter);
+}
+
+/* It has its height before a button is in it, so that nothing below moves. */
+.queue-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-4);
+  min-block-size: 3.25rem;
+  color: var(--ink-soft);
+}
+
+.queue thead th {
+  position: static;
+}
+
+.feed.queue tbody td {
+  block-size: 3rem;
+}
+
+.feed.queue .cell-left {
+  inline-size: 9.5rem;
+  padding-inline-start: var(--edge-start);
+}
+
+.feed.decided .cell-left {
+  inline-size: 17rem;
+}
+
+.feed.queue .cell-owner {
+  inline-size: 11rem;
+  color: var(--ink-soft);
+}
+
+.feed.queue .cell-expiry {
+  inline-size: 15rem;
+  padding-inline-end: 0;
+  color: var(--ink-quiet);
+}
+
+.feed.queue .cell-outcome {
+  inline-size: var(--outside-width);
+}
+
+.feed.queue tbody .cell-outcome,
+.feed.queue th.cell-outcome {
+  padding-inline-start: calc(var(--wall-width) + 1.125rem);
+}
+
+.feed.decided tbody .cell-outcome {
+  padding-inline-start: var(--wall-width);
+}
+
+.feed.decided th.cell-outcome {
+  padding-inline-start: calc(var(--wall-width) + 2.75rem);
+}
+
+.open-queue .cell-outcome .journey::before {
+  display: none;
+}
+
+.open-queue tbody .time-left {
+  font-size: var(--size-large);
+  letter-spacing: -0.015em;
+}
+
+.queue [data-ended] {
+  color: var(--ink-quiet);
+}
+
+.queue-note {
+  color: var(--ink-soft);
+  font-size: var(--size-dense);
+}
+
+@container list (width < 67rem) {
+  .queue-view > .sides {
+    --outside-width: 25cqi;
+  }
+
+  .feed.queue .cell-left {
+    inline-size: 7.5rem;
+  }
+
+  .feed.decided .cell-left {
+    inline-size: 12.5rem;
+  }
+
+  .feed.queue .cell-owner {
+    inline-size: 8rem;
+  }
+
+  .feed.queue .cell-expiry {
+    inline-size: 9.5rem;
+  }
+}
+
+/* On a tablet and a phone, three lines before the wall. */
+@container list (width < 52rem) {
+  .queue-view > .sides {
+    --outside-width: max(9.5rem, 34cqi);
+  }
+
+  .queue thead .cell-request {
+    grid-area: decision;
+    padding-inline-start: var(--gutter);
+  }
+
+  .queue thead tr {
+    grid-template-columns: minmax(0, 1fr) var(--outside-width);
+    grid-template-areas: 'decision outcome';
+  }
+
+  .queue thead :is(.cell-left, .cell-owner, .cell-expiry) {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    padding: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .feed.queue tbody tr {
+    grid-template-rows: auto auto auto;
+    grid-template-columns: minmax(0, 1fr) auto var(--outside-width);
+    grid-template-areas:
+      'request left outcome'
+      'owner owner outcome'
+      'expiry expiry outcome';
+  }
+
+  .feed.decided tbody tr {
+    grid-template-columns: auto minmax(0, 1fr) var(--outside-width);
+    grid-template-areas:
+      'request request outcome'
+      'left owner outcome'
+      'expiry expiry outcome';
+  }
+
+  .feed.queue tbody :is(.cell-request, .cell-left, .cell-owner, .cell-expiry, .cell-outcome) {
+    inline-size: auto;
+    block-size: auto;
+  }
+
+  .feed.queue tbody .cell-request {
+    grid-area: request;
+    padding: 0.625rem 0.75rem 0 var(--gutter);
+  }
+
+  .feed.queue tbody .cell-left {
+    grid-area: left;
+    min-inline-size: 4.25rem;
+    padding: 0.5rem 0.75rem 0 0;
+    text-align: end;
+  }
+
+  .feed.queue tbody [data-ended] .cell-left {
+    max-inline-size: 4.25rem;
+    font-size: var(--size-dense);
+  }
+
+  .feed.decided tbody .cell-left {
+    padding: 0.125rem 0 0 var(--gutter);
+    text-align: start;
+  }
+
+  .feed.queue tbody .cell-owner {
+    grid-area: owner;
+    padding: 0.125rem 0.75rem 0 var(--gutter);
+  }
+
+  .feed.decided tbody .cell-owner {
+    padding-inline-start: 0.375rem;
+  }
+
+  .feed.queue tbody .cell-expiry {
+    grid-area: expiry;
+    padding: 0.25rem 0 0.625rem var(--gutter);
+    font-size: var(--size-dense);
+  }
+
+  .feed.queue tbody .cell-outcome {
+    grid-row: 1 / -1;
+    display: grid;
+    grid-template-rows: subgrid;
+    padding-block: 0;
+    padding-inline-end: 0.375rem;
+  }
+
+  .feed.queue .cell-outcome .journey {
+    grid-row: 3;
+    padding-block: 0.25rem 0.625rem;
+  }
+
+  .open-queue .queue .cell-outcome .journey {
+    align-self: end;
+  }
+
+  .queue-view .section > :is(.section-head, .notice, p) {
+    max-inline-size: none;
+  }
+
+  .queue-view .section > .section-head {
+    margin-inline-end: calc(var(--outside-width) + 0.75rem);
+  }
+}
+
+.review-end {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+}
+
+.review-end .icon {
+  margin-block-start: 0.1rem;
+  color: var(--ink-quiet);
+  font-size: var(--icon);
+}
+
+.review-end[data-form='rejected'] .icon {
+  color: var(--failed);
+}

@@ -560,7 +560,10 @@ export function verdict({ state, reason }: { state: string; reason: string | nul
 }
 
 /** Answers "did it happen?" in one short sentence. */
-export function answer(call: CallDetail): { short: string; detail: string } {
+export function answer(call: Pick<CallDetail, 'state' | 'reason'>): {
+  short: string;
+  detail: string;
+} {
   switch (call.state) {
     case 'denied':
       return { short: 'It did not happen.', detail: 'Aegis denied it and sent nothing.' };

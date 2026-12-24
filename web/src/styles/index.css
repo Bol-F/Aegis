@@ -8,4 +8,5 @@
 @import './list.css' layer(screens);
 @import './call.css' layer(screens);
 @import './overview.css' layer(screens);
+@import './reviews.css' layer(screens);
 @import './utilities.css' layer(utilities);

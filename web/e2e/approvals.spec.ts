@@ -432,6 +432,8 @@ test('keeps the target, the change and the time in view on a phone', async ({ pa
   await page.setViewportSize({ width: 390, height: 844 });
   await open(page, 'demo-reviewer', review('pending'));
   const bar = page.locator('.decision-bar');
+  // The reasons depend on the decision, so on a phone they come with it.
+  await page.getByRole('radio', { name: approve }).check();
   for (const step of [
     page.getByRole('radio', { name: approve }),
     page.getByLabel('Review reason'),
@@ -449,6 +451,52 @@ test('keeps the target, the change and the time in view on a phone', async ({ pa
       bar.evaluate((element) => element.getBoundingClientRect().bottom),
     ]);
     expect(top).toBeGreaterThanOrEqual(bottom);
+  }
+});
+
+for (const [width, height] of [
+  [1440, 900],
+  [1280, 720],
+  [1024, 768],
+  [390, 844],
+  [360, 740],
+] as const) {
+  test(`can be decided without scrolling at ${String(width)} by ${String(height)}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height });
+    await open(page, 'demo-reviewer', review('pending'));
+    await expect(page.locator('.decision-bar')).toBeInViewport({ ratio: 1 });
+    await expect(page.getByText('Status to closed')).toBeInViewport({ ratio: 1 });
+    await expect(page.getByRole('radio', { checked: true })).toHaveCount(0);
+    await page.getByRole('radio', { name: approve }).check();
+    await page.getByLabel('Review reason').selectOption('matches_ticket');
+    for (const control of [
+      page.locator('.choice').first(),
+      page.locator('.choice').last(),
+      page.getByLabel('Review reason'),
+      next(page),
+    ]) {
+      await expect(control).toBeInViewport({ ratio: 1 });
+    }
+    expect(await page.evaluate(() => window.scrollY)).toBe(0);
+  });
+}
+
+test('covers nothing that has the focus with the decision on a phone', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await open(page, 'demo-reviewer', review('pending'));
+  const panel = page.locator('.vote-panel');
+  for (const control of [
+    page.getByRole('link', { name: /^Open the ticket/ }),
+    page.getByRole('button', { name: 'Show safe evidence' }),
+  ]) {
+    await control.focus();
+    const [bottom, top] = await Promise.all([
+      control.evaluate((element) => element.getBoundingClientRect().bottom),
+      panel.evaluate((element) => element.getBoundingClientRect().top),
+    ]);
+    expect(bottom).toBeLessThanOrEqual(top);
   }
 });
 

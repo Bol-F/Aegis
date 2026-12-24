@@ -3,18 +3,22 @@ import { flushSync } from 'react-dom';
 import type { Approval } from '../../api/types.ts';
 import { Button } from '../../components/Button.tsx';
 import { useListFocus } from '../../components/focus.ts';
+import { Icon } from '../../components/Icon.tsx';
+import type { IconName } from '../../components/icons.ts';
 import { LoadError, Loading, Notice, StaleNotice } from '../../components/Notice.tsx';
-import { Outcome } from '../../components/Outcome.tsx';
+import { OutcomeGlyph } from '../../components/Outcome.tsx';
 import { Page, Section } from '../../components/Page.tsx';
 import { Text } from '../../components/Text.tsx';
-import { ClockTime, DateTime } from '../../components/Time.tsx';
-import { approvalStateText, cannotVoteText, toolWords } from '../../labels.ts';
+import { ClockTime, RowTime } from '../../components/Time.tsx';
+import { useServerNow } from '../../connection.ts';
+import { approvalStateText, cannotVoteText, outcomeLabel, toolWords } from '../../labels.ts';
 import { useResource, type ResourceState } from '../../resource.ts';
 import { isCut, OPEN_LIMIT } from '../../reviewCount.ts';
 import { useOpenReviews } from '../../ReviewWatch.tsx';
 import { Link } from '../../router.tsx';
 import { paths } from '../../routes.ts';
 import { useApi, useMe } from '../../session.tsx';
+import { utcDay } from '../../time.ts';
 import { useSteadyRows, type SteadyRow } from './steady.ts';
 import { TimeLeft } from './TimeLeft.tsx';
 import { resourceOf } from './vote.ts';
@@ -85,7 +89,7 @@ export function ApprovalsScreen() {
     <Page
       documentTitle="Reviews"
       heading="Reviews"
-      lead={
+      note={
         <p>
           {reviewer
             ? 'Requests that wait for a person. The one that expires first is on top.'
@@ -95,23 +99,26 @@ export function ApprovalsScreen() {
     >
       <StaleNotice of={open} what="The list of open reviews" />
       {open.data ? (
-        <>
-          <OpenQueue waiting={waiting} cut={isCut(open.data)} />
-          <StaleNotice of={ended} what="The list of ended reviews" />
-          {decided.length > 0 || (ended.error && !ended.data) ? (
-            <Section title="Decided and ended reviews">
-              {ended.error && !ended.data ? (
-                <LoadError error={ended.error} onRetry={() => void ended.refresh()} />
-              ) : null}
-              {decided.length > 0 ? <DecidedTable approvals={decided} /> : null}
-              {(ended.data?.length ?? 0) >= ENDED_LIMIT ? (
-                <p className="muted">
-                  Aegis lists the {ENDED_LIMIT} newest ended reviews here. There may be older ones.
-                </p>
-              ) : null}
-            </Section>
-          ) : null}
-        </>
+        <div className="queue-view">
+          <div className="sides">
+            <OpenQueue waiting={waiting} cut={isCut(open.data)} />
+            <StaleNotice of={ended} what="The list of ended reviews" />
+            {decided.length > 0 || (ended.error && !ended.data) ? (
+              <Section title="Decided and ended reviews">
+                {ended.error && !ended.data ? (
+                  <LoadError error={ended.error} onRetry={() => void ended.refresh()} />
+                ) : null}
+                {decided.length > 0 ? <DecidedTable approvals={decided} /> : null}
+                {(ended.data?.length ?? 0) >= ENDED_LIMIT ? (
+                  <p className="muted">
+                    Aegis lists the {ENDED_LIMIT} newest ended reviews here. There may be older
+                    ones.
+                  </p>
+                ) : null}
+              </Section>
+            ) : null}
+          </div>
+        </div>
       ) : open.error ? (
         <LoadError error={open.error} onRetry={() => void open.refresh()} />
       ) : (
@@ -195,30 +202,20 @@ function OpenQueue({
 
 function OpenTable({ rows, reviewer }: { rows: SteadyRow[]; reviewer: boolean }) {
   return (
-    <table className="grid queue" role="table">
+    <table className="grid feed queue" role="table">
       <caption className="visually-hidden">Open reviews, soonest expiry first</caption>
       <thead role="rowgroup">
         <tr role="row">
-          <th role="columnheader" scope="col" className="cell-left">
-            Time left
-          </th>
-          <th role="columnheader" scope="col">
-            Request
-          </th>
-          <th role="columnheader" scope="col">
-            Destination
-          </th>
-          <th role="columnheader" scope="col">
-            Owner
-          </th>
-          <th role="columnheader" scope="col">
-            Expires, UTC
-          </th>
+          <Column name="cell-left">Time left</Column>
+          <Column name="cell-request">Request</Column>
+          <Column name="cell-owner">Owner</Column>
+          <Column name="cell-expiry">Expires, UTC</Column>
+          <Column name="cell-target cell-outcome">Destination</Column>
         </tr>
       </thead>
       <tbody role="rowgroup">
         {rows.map(({ approval, ended }) => (
-          <tr key={approval.id} role="row" data-ended={ended ? true : undefined}>
+          <tr key={approval.id} role="row" data-kind="call" data-ended={ended ? true : undefined}>
             <td role="cell" className="cell-left">
               {ended ? 'No longer open' : <TimeLeft expiresAt={approval.expires_at} />}
             </td>
@@ -228,18 +225,27 @@ function OpenTable({ rows, reviewer }: { rows: SteadyRow[]; reviewer: boolean })
                 <p className="queue-note">{cannotVoteText(approval.cannot_vote_reason)}</p>
               ) : null}
             </td>
-            <td role="cell" className="cell-target">
-              <span className="narrow-only">at </span>
-              <Text>{approval.target_label}</Text>
-            </td>
             <td role="cell" className="cell-owner">
               <span className="narrow-only">owned by </span>
               <Text>{approval.owner}</Text>
             </td>
             <td role="cell" className="cell-expiry">
-              <span className="narrow-only">until </span>
-              <ClockTime value={approval.expires_at} />
-              <span className="narrow-only"> UTC</span>
+              <div className="journey">
+                <span>
+                  <span className="narrow-only">until </span>
+                  <ClockTime value={approval.expires_at} />
+                  <span className="narrow-only"> UTC</span>
+                </span>
+                <span className="way" data-track={ended ? 'stopped' : 'held'} />
+              </div>
+            </td>
+            <td role="cell" className="cell-target cell-outcome">
+              <div className="journey">
+                <span>
+                  <span className="narrow-only">at </span>
+                  <Text>{approval.target_label}</Text>
+                </span>
+              </div>
             </td>
           </tr>
         ))}
@@ -248,80 +254,111 @@ function OpenTable({ rows, reviewer }: { rows: SteadyRow[]; reviewer: boolean })
   );
 }
 
+function Column({ name, children }: { name: string; children: string }) {
+  return (
+    <th role="columnheader" scope="col" className={name}>
+      {children}
+    </th>
+  );
+}
+
+const endIcons: Record<string, IconName> = {
+  approved: 'approved',
+  consumed: 'approved',
+  rejected: 'rejected',
+  expired: 'expired',
+  invalidated: 'invalidated',
+};
+
+/** How the review ended. What the target got stands on the other side of the wall. */
+function ReviewEnd({ approval }: { approval: Approval }) {
+  const { state } = approval;
+  return (
+    <span className="review-end" data-form={state}>
+      <Icon name={endIcons[state] ?? 'other'} />
+      <span>{state === 'consumed' ? 'Approval used' : approvalStateText(approval)}</span>
+    </span>
+  );
+}
+
 /** Without an approval nothing was sent, so there is no outcome to repeat. */
 function CallOutcome({ approval }: { approval: Approval }) {
-  switch (approval.call_state) {
-    case 'approved':
-      return <span className="muted">Nothing sent yet</span>;
-    case 'rejected':
-    case 'expired':
-    case 'invalidated':
-      return <span className="muted">Nothing sent</span>;
-    default:
-      return <Outcome state={approval.call_state} reason={approval.call_reason} full />;
-  }
+  const { form, track, full } = outcomeLabel(approval.call_state, approval.call_reason);
+  const sent = track === 'reached' || track === 'unconfirmed';
+  return (
+    <div className="journey" data-track={track} data-form={form}>
+      {sent ? <OutcomeGlyph form={form} /> : null}
+      <span className="journey-words">
+        <span className="journey-end" data-form={form}>
+          {sent ? full : track === 'held' ? 'Nothing sent yet' : 'Nothing sent'}
+        </span>
+      </span>
+    </div>
+  );
 }
 
 function DecidedTable({ approvals }: { approvals: Approval[] }) {
   // A row moves when an approval is used, and leaves when newer ones push it out.
   const place = useListFocus();
+  const today = utcDay(useServerNow());
   return (
     <div className="focus-region" {...place}>
-      <table className="grid queue decided" role="table">
+      <table className="grid feed queue decided" role="table">
         <caption className="visually-hidden">
           Decided and ended reviews. Approvals that the agent can still use come first, then the
           newest requests.
         </caption>
         <thead role="rowgroup">
           <tr role="row">
-            <th role="columnheader" scope="col">
-              Review
-            </th>
-            <th role="columnheader" scope="col">
-              Request
-            </th>
-            <th role="columnheader" scope="col">
-              Call outcome
-            </th>
-            <th role="columnheader" scope="col">
-              Decided by
-            </th>
-            <th role="columnheader" scope="col">
-              Decided
-            </th>
+            <Column name="cell-left">Review</Column>
+            <Column name="cell-request">Request</Column>
+            <Column name="cell-owner">Decided by</Column>
+            <Column name="cell-expiry">Decided, UTC</Column>
+            <Column name="cell-target cell-outcome">Call outcome</Column>
           </tr>
         </thead>
         <tbody role="rowgroup">
-          {approvals.map((approval) => (
-            <tr key={approval.id} role="row">
-              <td role="cell" className="cell-left">
-                {approval.state === 'consumed' ? 'Approval used' : approvalStateText(approval)}
-              </td>
-              <td role="cell" className="cell-request">
-                <RequestLink approval={approval} />
-              </td>
-              <td role="cell" className="cell-target">
-                <CallOutcome approval={approval} />
-              </td>
-              <td role="cell" className="cell-owner">
-                {approval.reviewer === null ? (
-                  <span className="muted">No one</span>
-                ) : (
-                  <>
-                    <span className="narrow-only">by </span>
-                    <Text>{approval.reviewer}</Text>
-                  </>
-                )}
-              </td>
-              <td role="cell" className="cell-expiry">
-                {approval.voted_at === null ? (
-                  <span className="muted">Not decided</span>
-                ) : (
-                  <DateTime value={approval.voted_at} />
-                )}
-              </td>
-            </tr>
-          ))}
+          {approvals.map((approval) => {
+            const { form, track } = outcomeLabel(approval.call_state, approval.call_reason);
+            return (
+              <tr
+                key={approval.id}
+                role="row"
+                data-kind="call"
+                data-state={form === 'unknown' ? 'unknown' : undefined}
+              >
+                <td role="cell" className="cell-left">
+                  <ReviewEnd approval={approval} />
+                </td>
+                <td role="cell" className="cell-request">
+                  <RequestLink approval={approval} />
+                </td>
+                <td role="cell" className="cell-owner">
+                  {approval.reviewer === null ? (
+                    <span className="muted">No one</span>
+                  ) : (
+                    <>
+                      <span className="narrow-only">by </span>
+                      <Text>{approval.reviewer}</Text>
+                    </>
+                  )}
+                </td>
+                <td role="cell" className="cell-expiry">
+                  <div className="journey">
+                    {approval.voted_at === null ? (
+                      <span className="note">Not decided</span>
+                    ) : (
+                      <RowTime value={approval.voted_at} today={today} />
+                    )}
+                    <span className="way" data-track={track} data-form={form} />
+                  </div>
+                </td>
+                <td role="cell" className="cell-target cell-outcome">
+                  <CallOutcome approval={approval} />
+                </td>
+              </tr>
+            );
+          })}
         </tbody>
       </table>
     </div>

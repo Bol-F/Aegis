@@ -3,19 +3,22 @@ import { describeError, isUncertain } from '../../api/errors.ts';
 import type { Approval, Vote, VoteReason } from '../../api/types.ts';
 import { useAnnounceChange } from '../../components/Announcer.tsx';
 import { Button } from '../../components/Button.tsx';
+import { Crossing } from '../../components/Crossing.tsx';
 import { Decision } from '../../components/Decision.tsx';
 import { Fact, Facts } from '../../components/Facts.tsx';
 import { SelectField } from '../../components/Field.tsx';
 import { useFocusRescue, useLeavingFocus } from '../../components/focus.ts';
+import { Icon } from '../../components/Icon.tsx';
 import { AskedTo } from '../../components/Journey.tsx';
 import { ActionError, LoadError, Loading, Notice, StaleNotice } from '../../components/Notice.tsx';
 import { Outcome } from '../../components/Outcome.tsx';
-import { Page, Section } from '../../components/Page.tsx';
+import { Heading, Page, Section } from '../../components/Page.tsx';
 import { Code, Text } from '../../components/Text.tsx';
 import { ClockTime, DateTime } from '../../components/Time.tsx';
 import { visible } from '../../components/visible.ts';
 import { useServerNow } from '../../connection.ts';
 import {
+  answer,
   approvalStateText,
   cannotVoteText,
   changeText,
@@ -93,6 +96,7 @@ export function ApprovalScreen({ id }: { id: string }) {
 
   const data = approval.data;
   const words = toolWords(data.tool);
+  const outcome = outcomeLabel(data.call_state, data.call_reason);
   return (
     <Page
       documentTitle={documentTitle}
@@ -109,12 +113,26 @@ export function ApprovalScreen({ id }: { id: string }) {
           <Text>{resourceOf(data)}</Text>
         </>
       }
-      lead={<ReviewStatus approval={data} />}
     >
       <StaleNotice of={approval} />
-      {data.state === 'pending' ? <DecisionBar approval={data} /> : null}
-      <div className="review-columns">
+      <div className="review">
+        <Crossing track={outcome.track} form={outcome.form}>
+          <p>
+            <Text>{data.agent}</Text>{' '}
+            <span>
+              asked at <ClockTime value={data.created_at} /> UTC
+            </span>
+          </p>
+          <ReviewStatus approval={data} />
+          <p>
+            <Text>{data.target_label}</Text>{' '}
+            <span>
+              <Code>{data.integration_id}</Code>
+            </span>
+          </p>
+        </Crossing>
         <ReviewFacts approval={data} />
+        <Beyond approval={data} />
         <VotePanel
           approval={data}
           onRecord={approval.replace}
@@ -152,10 +170,17 @@ function ReviewStatus({ approval }: { approval: Approval }) {
   );
 }
 
-/** What is changed, where, and how long is left. It stays in view while someone decides. */
+/** What is changed, where, and how long is left. It stays beside the controls. */
 function DecisionBar({ approval }: { approval: Approval }) {
   return (
     <dl className="decision-bar">
+      <div className="decision-bar-time">
+        <dt>Time left</dt>
+        <dd>
+          <TimeLeft expiresAt={approval.expires_at} spelled />{' '}
+          <span className="decision-bar-more">to decide</span>
+        </dd>
+      </div>
       <div className="decision-bar-change">
         <dt>Change</dt>
         <dd>
@@ -168,12 +193,6 @@ function DecisionBar({ approval }: { approval: Approval }) {
           <Text>{approval.target_label}</Text>
         </dd>
       </div>
-      <div className="decision-bar-time">
-        <dt>Time left</dt>
-        <dd>
-          <TimeLeft expiresAt={approval.expires_at} />
-        </dd>
-      </div>
     </dl>
   );
 }
@@ -183,29 +202,37 @@ function ReviewFacts({ approval }: { approval: Approval }) {
   const ticket = ticketLink(approval.ticket_url);
   const words = toolWords(approval.tool);
   return (
-    <div>
+    <div className="review-request">
       <Section title={isOpen(approval) ? 'What you are deciding' : 'The request'}>
-        <Facts columns={2}>
-          <Fact label="Requester">
-            <Text>{approval.agent}</Text>
-          </Fact>
-          <Fact label="Owner">
-            <Text>{approval.owner}</Text>
-          </Fact>
-          <Fact label="Operation">
-            {words ? words.operation : 'Run a tool'} (<Code>{approval.tool}</Code>)
-          </Fact>
-          <Fact label="Destination">
-            <Text>{approval.target_label}</Text>, <Code>{approval.integration_id}</Code> revision{' '}
-            {approval.integration_revision}
+        <Facts>
+          <Fact label="Change">
+            <strong>
+              <Text>{changeText(approval)}</Text>
+            </strong>
           </Fact>
           {Object.entries(approval.facts).map(([name, value]) => (
             <Fact key={name} label={fieldLabel(name)}>
               <Text>{fieldValue(value)}</Text>
             </Fact>
           ))}
-          <Fact label="Change">
-            <Text>{changeText(approval)}</Text>
+          <Fact label="Destination">
+            <Text>{approval.target_label}</Text>, <Code>{approval.integration_id}</Code> revision{' '}
+            {approval.integration_revision}
+          </Fact>
+          <Fact label="Operation">
+            {words ? words.operation : 'Run a tool'} (<Code>{approval.tool}</Code>)
+          </Fact>
+          <Fact label="Valid for">This call once</Fact>
+        </Facts>
+        <Facts>
+          <Fact label="Requester">
+            <Text>{approval.agent}</Text>
+          </Fact>
+          <Fact label="Owner">
+            <Text>{approval.owner}</Text>
+          </Fact>
+          <Fact label="Requested">
+            <DateTime value={approval.created_at} />
           </Fact>
           <Fact label="Policy">
             {canOpen('policies', me) ? (
@@ -216,10 +243,6 @@ function ReviewFacts({ approval }: { approval: Approval }) {
               <Code>{approval.policy_revision}</Code>
             )}
             , rule <Code>{approval.matched_rule}</Code>
-          </Fact>
-          <Fact label="Valid for">This call once</Fact>
-          <Fact label="Requested">
-            <DateTime value={approval.created_at} />
           </Fact>
         </Facts>
       </Section>
@@ -234,6 +257,55 @@ function ReviewFacts({ approval }: { approval: Approval }) {
         Aegis checked these values itself. It does not show ticket text or anything the agent wrote.
       </p>
       {canOpen('call', me) ? <CallEvidence callId={approval.call_id} /> : null}
+    </div>
+  );
+}
+
+/** What the target got, or what it would get after each decision. */
+function Beyond({ approval }: { approval: Approval }) {
+  const call = { state: approval.call_state, reason: approval.call_reason };
+  if (approval.state !== 'pending') {
+    const { form, track } = outcomeLabel(call.state, call.reason);
+    return (
+      <div className="beyond" data-form={form}>
+        <h2>
+          {track === 'held' ? (
+            'Nothing sent yet'
+          ) : track === 'stopped' ? (
+            'Nothing sent'
+          ) : (
+            <Outcome state={call.state} reason={call.reason} full />
+          )}
+        </h2>
+        <p>{answer(call).detail}</p>
+      </div>
+    );
+  }
+  const you = approval.can_vote;
+  return (
+    <div className="beyond">
+      <h2>Nothing sent yet</h2>
+      <ul>
+        <li>
+          <Icon name="approved" />
+          <div>
+            <h3>{you ? 'If you approve' : 'If it is approved'}</h3>
+            <p>
+              The agent may make this change once, before <ClockTime value={approval.expires_at} />{' '}
+              UTC.
+            </p>
+          </div>
+        </li>
+        <li>
+          <Icon name="rejected" />
+          <div>
+            <h3>
+              {you ? 'If you reject, or time runs out' : 'If it is rejected, or time runs out'}
+            </h3>
+            <p>Nothing is sent. The agent must ask again.</p>
+          </div>
+        </li>
+      </ul>
     </div>
   );
 }
@@ -264,6 +336,7 @@ function VotePanel({ approval, onRecord, onExpire }: VotePanelProps) {
   const note = latest !== null && stillTrue(latest, approval, now) ? latest : null;
   const expiredHere = approval.state === 'pending' && toMillis(approval.expires_at) <= now;
   const busy = state.step === 'checking' || state.step === 'sending';
+  const offer = mayOffer(approval, state, now);
 
   const expire = useEffectEvent(onExpire);
   useEffect(() => {
@@ -349,7 +422,8 @@ function VotePanel({ approval, onRecord, onExpire }: VotePanelProps) {
   }
 
   return (
-    <div className="vote-panel" {...region}>
+    <div className="vote-panel" data-offer={offer && note === null} {...region}>
+      {approval.state === 'pending' ? <DecisionBar approval={approval} /> : null}
       {note ? (
         <div ref={result} tabIndex={-1} className="vote-result">
           <VoteResult note={note} approval={approval} />
@@ -383,8 +457,11 @@ function VotePanel({ approval, onRecord, onExpire }: VotePanelProps) {
           <p>{cannotVoteText(approval.cannot_vote_reason)}</p>
         </Notice>
       ) : null}
-      {mayOffer(approval, state, now) ? (
-        <Section title="Your decision">
+      {offer ? (
+        <div className="vote-form">
+          <Heading depth={2} className="visually-hidden">
+            Your decision
+          </Heading>
           <fieldset
             className="vote-choices"
             disabled={busy}
@@ -447,12 +524,14 @@ function VotePanel({ approval, onRecord, onExpire }: VotePanelProps) {
           <Button tone="primary" disabled={busy} onClick={(event) => void ask(event.currentTarget)}>
             Continue
           </Button>
-          <p className="muted">
+          <p className="vote-hint">
             {state.step === 'checking'
               ? 'Reading the current record first.'
-              : 'You confirm on the next step. Approval permits one resubmission by the original agent before expiry. If the agent does not come back in time, nothing is sent.'}
+              : vote === 'approve'
+                ? 'You confirm on the next step. If the agent does not come back in time, nothing is sent.'
+                : 'You confirm on the next step.'}
           </p>
-        </Section>
+        </div>
       ) : null}
       {state.step === 'confirming' || state.step === 'sending' ? (
         <VoteDialog
@@ -586,9 +665,6 @@ function Decided({
             <DateTime value={approval.voted_at} />
           </Fact>
         )}
-        <Fact label="Call">
-          <Outcome state={approval.call_state} reason={approval.call_reason} full />
-        </Fact>
       </Facts>
     </Section>
   );

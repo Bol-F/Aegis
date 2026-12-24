@@ -761,10 +761,10 @@ fieldset legend {
 
 .crossing:is([data-track='reached'], [data-track='unconfirmed']) .crossing-wall {
   background:
-    var(--line) 0 50% / 100% var(--thick) no-repeat,
+    var(--line) 0 var(--middle, 50%) / 100% var(--thick) no-repeat,
     linear-gradient(
-      var(--wall) calc(50% - 0.625rem),
-      var(--ground) 0 calc(50% + 0.625rem),
+      var(--wall) calc(var(--middle, 50%) - 0.625rem),
+      var(--ground) 0 calc(var(--middle, 50%) + 0.625rem),
       var(--wall) 0
     );
 }
@@ -821,7 +821,7 @@ fieldset legend {
   text-align: end;
 }
 
-.crossing > p > span {
+.crossing > p:not(.review-status) > span {
   display: block;
 }
 
@@ -832,7 +832,7 @@ fieldset legend {
     text-align: start;
   }
 
-  .crossing > p:nth-of-type(2) > span {
+  .crossing > p:nth-of-type(2):not(.review-status) > span {
     display: inline;
   }
 }
