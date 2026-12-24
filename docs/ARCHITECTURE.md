@@ -499,7 +499,7 @@ On 22 December 2026 (UTC) `deploy/lab.ps1 load` ran for ten minutes after a five
 
 The first two rows come from the health page. They cover the latest 2,048 calls of each series and mix reads with denials. An event took 1,965 bytes and a call 914 bytes, both with indexes. Lock waits were not measured. These numbers say nothing about another computer or a customer network.
 
-Before U1, a first visit to the console transferred about 450 KB. U2 measures it again. The largest content was visible after 0.4 s here, and after about 3 s with a simulated 1.6 Mbit/s connection, 150 ms of delay and a four times slower processor (medians of five loads).
+A first visit to the console transfers 666 KB since U2, and about 450 KB before U1. The largest content is visible after 0.2 s here, and after 3.7 s with a simulated 1.6 Mbit/s connection, 150 ms of delay and a four times slower processor (medians of five loads). Before U1 these times were 0.4 s and about 3 s. The server sends the files uncompressed, and the browser keeps them.
 
 **10×, 100 calls/s.** Retest with quotas explicitly adjusted. Profile the head row, pool occupancy and feed queries first. If p95 crosses budget or head wait exceeds 5 ms, tune transactions and separate management reads from dispatch resources. Add tenant/time indexes and bounded history. Split listener deployments only for demonstrated contention or a trust requirement. Share database reservations and revocation checks. Make limits cluster-wide before adding replicas. Replicate reads only for stale-tolerant history.
 
@@ -547,6 +547,9 @@ This is the layout through P5. A directory marked P5 does not exist yet. P6 plac
       screens/                     Sign-in, overview, events, calls, reviews, agents,
                                    integrations, policies and health
       components/                  Shared accessible controls and safe field renderers
+      styles/                      Design tokens and the styles of the console
+    dev/                           Mock server, its contract test and the check of the styles
+    e2e/                           Browser tests
   tests/                           Cross-module checks and synthetic fixtures
     boundaries/                    Allowed imports and dependency graph checks
     fixtures/                      Synthetic services, for tests and the lab only
