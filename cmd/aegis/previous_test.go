@@ -3,6 +3,7 @@ package main
 import (
 	"archive/tar"
 	"bytes"
+	"context"
 	json "encoding/json/v2"
 	"errors"
 	"io"
@@ -20,11 +21,13 @@ import (
 	"github.com/Bol-F/Aegis/tests/connectors/notes"
 )
 
-// The last commits before M1 and before M2. Their real binaries create the
+// The last commits before M1, before M2 and before M2.5. Their real binaries create the
 // installations that are upgraded here, and serve them again afterwards.
 const (
 	beforeM1 = "dafdd881d2fcb8d151f83e7c3144e5b54aaf3815"
 	beforeM2 = "73776697fa342290d966138dd86794f4b95c2687"
+
+	beforePolicies = "9707e4a9f1e7dae0de8420c54d56d11682d5cd67"
 )
 
 // buildPrevious compiles a previous release from Git history. A missing commit
@@ -258,4 +261,78 @@ func TestOlderReleaseRefusesConnectorKey(t *testing.T) {
 	if err == nil || !strings.Contains(string(out), "unknown_field") {
 		t.Errorf("%v: %s", err, out)
 	}
+}
+
+// as sends a request of a signed-in person to the console of the old release.
+func (p *previous) as(b *browser, path string) reply {
+	return p.send("GET", p.page, path, managementHost, "", func(r *http.Request) { r.AddCookie(b.cookie) })
+}
+
+// M2.5: the same from the last commit before conditions, groups and limits.
+func TestReleaseBeforeConditions(t *testing.T) { upgradeAndBack(t, beforePolicies) }
+
+// M2.5: a release that does not know policy/v2 decides nothing while such a
+// policy is active, and sends nothing. The way back is a stored revision that it
+// knows, published online or offline before it starts.
+func TestRollbackWithConditions(t *testing.T) {
+	binary := buildPrevious(t, beforePolicies)
+	var old *previous
+	c := newReviewed(t, roomy, func(config *Config) { old = newPrevious(t, binary, *config) })
+	c.grant(c.otto, allowRead, reviewClose)
+	known := c.otto.do("GET", "/api/v1/policies/active", "").json["revision"].(string)
+	starts := func() (string, bool) {
+		ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+		defer cancel()
+		out, err := exec.CommandContext(ctx, binary, "serve", "--config", old.config).CombinedOutput()
+		return string(out), err == nil || ctx.Err() != nil
+	}
+
+	// The old process still runs while the new policy becomes active.
+	stop := old.serve()
+	want(t, old.call(getBody), 200, "completed")
+	c.publishes(c.promised(20))
+	body := closing("INC-1043", 3)
+	p := c.ask(body)
+	c.approve(p)
+	sent := c.tickets.Stats().Requests
+	want(t, old.call(getBody), 503, "policy_unavailable")
+	want(t, old.call(body), 503, "policy_unavailable")
+	want(t, old.call(body, p.key, header("Aegis-Approval-ID", p.approval)), 503, "policy_unavailable")
+	if n := c.tickets.Stats().Requests; n != sent {
+		t.Errorf("the old release sent %d calls", n-sent)
+	}
+	// Its console still lists events and policies. It cannot say what an agent may
+	// do.
+	for path, status := range map[string]int{"/api/v1/policies": 200, "/api/v1/events": 200, "/api/v1/agents/" + c.agentID("triage-bot"): 503} {
+		if r := old.as(c.otto, path); r.status != status {
+			t.Errorf("%s: %d %.300s", path, r.status, r.body)
+		}
+	}
+	stop()
+	c.app.close()
+	if out, started := starts(); started || !strings.Contains(out, "the active policy cannot be evaluated") {
+		t.Fatalf("the old release started: %s", out)
+	}
+	if n := c.tickets.Stats().Requests; n != sent {
+		t.Errorf("the old release sent %d calls", n-sent)
+	}
+
+	// Offline, because neither release has to run for it.
+	if out, err := c.again(known, "otto"); err != nil {
+		t.Fatalf("%q %v", out, err)
+	}
+	stop = old.serve()
+	want(t, old.call(getBody), 200, "completed")
+	want(t, old.call(getting("INC-1044")), 200, "completed")
+	want(t, old.call(body, p.key, header("Aegis-Approval-ID", p.approval)), 409, "approval_invalidated")
+	stop()
+
+	// Forward again. The stored policy with conditions can become active again.
+	c.start()
+	if out, err := c.again("p4", "otto"); err != nil || strings.Contains(out, "wider") {
+		t.Fatalf("%q %v", out, err)
+	}
+	want(t, c.call(getting("INC-1044")), 403, "no_grant")
+	want(t, c.call(getBody), 200, "completed")
+	c.checkLedger()
 }

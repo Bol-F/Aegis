@@ -4,14 +4,17 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 	"uuid"
 
 	"github.com/Bol-F/Aegis/internal/connectors/spec"
 	"github.com/Bol-F/Aegis/internal/connectors/tickets"
 	"github.com/Bol-F/Aegis/internal/model"
+	"github.com/Bol-F/Aegis/internal/policy"
 	"github.com/Bol-F/Aegis/internal/ports"
 	"github.com/Bol-F/Aegis/internal/strict"
 )
@@ -230,8 +233,8 @@ func TestLimitsAreSeparate(t *testing.T) {
 	// only a damaged database could hold. They still do not count here.
 	theirs := c.neighbour()
 	c.hours(1)
-	c.rewrite(`INSERT INTO aegis.calls SELECT (jsonb_populate_record(c, jsonb_build_object('tenant_id', $1::text, 'id', gen_random_uuid(), 'created_at', clock_timestamp()))).*
-		FROM aegis.calls c CROSS JOIN generate_series(1, 1) WHERE c.decision = 'allow'`, theirs.config.TenantID.String())
+	c.rewrite(`INSERT INTO aegis.calls SELECT r.* FROM aegis.calls c
+		CROSS JOIN LATERAL jsonb_populate_record(c, jsonb_build_object('tenant_id', $1::text, 'id', gen_random_uuid(), 'created_at', clock_timestamp())) r WHERE c.decision = 'allow'`, theirs.config.TenantID.String())
 	want(t, c.call(getBody, night), 200, "completed")
 }
 
@@ -350,25 +353,149 @@ func TestDiscoveryWithConditions(t *testing.T) {
 	}
 }
 
-// M2.5: a document at every bound can be published and evaluated.
-func TestLargestPolicy(t *testing.T) {
-	c := newReviewed(t, roomy)
-	rules := []string{}
-	for i := range 100 {
-		rules = append(rules, c.rule(fmt.Sprintf("rule-%d", i), "conditional@1", []string{"incident.get", "incident.close"}[i%2], "require_approval", `{"arguments":{"incident_id":{"in":["INC-1042","INC-7"]}}}`))
+// numbered repeats a value n times with the numbers after its own.
+func numbered(value string, n int) string {
+	out := strings.Builder{}
+	for i := range n {
+		out.WriteString(strings.Replace(value, "900000", strconv.Itoa(900_000+i), 1))
 	}
-	document := c.triage("triage-bot", rules...)
-	pretty := strings.ReplaceAll(document, `,"`, ",\n"+strings.Repeat(" ", 100)+`"`)
-	if len(pretty) < 64<<10 || len(pretty) > 256<<10 {
-		t.Fatalf("%d bytes do not test the limit of the body", len(pretty))
+	return out.String()
+}
+
+// M2.5: a document at the bounds for its size and for the number of rules can be
+// compared, tried, published and evaluated within the normal deadline.
+func TestLargestPolicy(t *testing.T) {
+	c := newReviewed(t, func(c *Config) { c.Limits.AgentPerSecond, c.Limits.AgentBurst = 1000, 1000 })
+	want(t, c.call(getBody), 200, "completed")
+	// Each rule can list more values, which fill the document to the byte.
+	closes := c.rule("closes", "exact", "incident.close", "require_approval")
+	listed := map[int]string{}
+	for i, tool := range []string{"incident.get", "incident.close"} {
+		listed[i] = c.rule("rule-N", "conditional@1", tool, "require_approval", `{"arguments":{"incident_id":{"in":["INC-1"]}}}`)
+	}
+	empty := c.triage("triage-bot")
+	document := func(rules, padding int) string {
+		const value = `,"INC-900000"`
+		out := []string{}
+		for i := range rules - 1 {
+			more := min(padding/len(value), 49)
+			padding -= more * len(value)
+			out = append(out, strings.NewReplacer("rule-N", fmt.Sprintf("rule-%d", i), "rule_N", fmt.Sprintf("rule_%d", i), `"INC-1"`, fmt.Sprintf(`"INC-%d"%s`, i+1, numbered(value, more))).Replace(listed[i%2]))
+		}
+		return strings.NewReplacer(`"lab-policy"`, `"lab-policy`+strings.Repeat("x", padding)+`"`, `"rules":[]`, `"rules":[`+strings.Join(append(out, closes), ",")+`]`).Replace(empty)
+	}
+	padding := policy.MaxBytes - len(document(200, 0))
+	if padding < 0 {
+		t.Fatalf("%d bytes are left to the bound", padding)
+	}
+	largest := document(200, padding)
+	pretty := strings.ReplaceAll(largest, `,"`, ",\n"+strings.Repeat(" ", 40)+`"`)
+	if len(largest) != policy.MaxBytes || len(pretty) < 2*policy.MaxBytes || len(pretty) > 4*policy.MaxBytes-20 {
+		t.Fatalf("%d and %d bytes do not test the bounds", len(largest), len(pretty))
+	}
+	for _, x := range []struct{ name, document, problem string }{
+		{"one byte more", document(200, padding+1), `{"path":"document","code":"too_large"}`},
+		{"one rule more", document(201, 0), `{"path":"rules","code":"invalid_value"}`},
+	} {
+		if r := c.publish(c.otto, x.document); r.status != 422 || !strings.Contains(r.body, x.problem) {
+			t.Errorf("%s: %.300s", x.name, r.body)
+		}
+	}
+	if r := c.try("preview", pretty); r.json["valid"] != true || len(r.json["changes"].([]any)) == 0 {
+		t.Errorf("preview: %.300s", r.body)
+	}
+	if r := c.try("dry-run", pretty); r.json["stricter"] != 1.0 {
+		t.Errorf("dry run: %.300s", r.body)
 	}
 	c.publishes(pretty)
-	c.ask(closeBody)
-	if r := c.publish(c.otto, pretty+strings.Repeat(" ", 256<<10)); r.status != 413 {
+	for range 20 {
+		want(t, c.call(getBody), 403, "no_grant")
+	}
+	p := c.ask(closeBody)
+	c.approve(p)
+	want(t, c.resume(p, closeBody), 200, "completed")
+	if r := c.publish(c.otto, largest+strings.Repeat(" ", 4*policy.MaxBytes)); r.status != 413 {
 		t.Errorf("too large: %d %s", r.status, r.body)
 	}
-	if r := c.publish(c.otto, c.triage("triage-bot", append(slices.Clone(rules), rules...)...)); r.status != 422 || !strings.Contains(r.body, "duplicate_rule_id") {
-		t.Errorf("repeated rules: %d %.300s", r.status, r.body)
+}
+
+// M2.5: a call whose admission got no answer counts once if it was stored, and
+// not at all otherwise.
+func TestLimitAfterInterruptedCommit(t *testing.T) {
+	for name, x := range map[string]struct {
+		how           func(*severed)
+		status        int
+		reason, other string
+	}{
+		"stored":     {lost, 502, "dispatch_expired", "one_read"},
+		"not stored": {func(s *severed) { s.hangUp(); _ = s.server.Close() }, 200, "completed", "one_read"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c, cut := withCutter(t, roomy)
+			c.publishes(c.triage("triage-bot", c.rule("reads", "exact", "incident.get", "allow"), c.rule("one-read", "limit@1", "incident.get", "deny", `{"calls":1,"per":"hour"}`)))
+			key := header("Idempotency-Key", uuid.New().String())
+			done := cut.cut(x.how)
+			want(t, c.call(getBody, key), 503, "storage_unavailable")
+			finished(t, done)
+			want(t, c.call(getBody, key), x.status, x.reason)
+			want(t, c.call(getBody, key), x.status, x.reason)
+			want(t, c.call(getBody), 403, x.other)
+			if n := c.calls(); n != 2 {
+				t.Errorf("%d calls are stored", n)
+			}
+			c.checkLedger()
+		})
+	}
+}
+
+// M2.5: a limit counts what was allowed before the process ended, also a call
+// whose outcome was never stored.
+func TestLimitAfterCrash(t *testing.T) {
+	c := newReviewed(t, roomy)
+	c.publishes(c.promised(2))
+	want(t, c.call(getBody), 200, "completed")
+	key := header("Idempotency-Key", uuid.New().String())
+	c.exec(`ALTER TABLE aegis.events ADD CONSTRAINT broken CHECK (kind <> 'call.succeeded') NOT VALID`)
+	if r := c.call(getting("INC-1043"), key); r.status != 503 || r.json["state"] != "dispatching" {
+		t.Fatalf("unrecorded outcome: %d %s", r.status, r.body)
+	}
+	c.app.close()
+	c.exec(`ALTER TABLE aegis.events DROP CONSTRAINT broken`)
+	c.start()
+	want(t, c.call(getBody), 403, "hourly_reads")
+	if err := c.app.core.Sweep(t.Context(), 0); err != nil {
+		t.Fatal(err)
+	}
+	if r := c.call(getting("INC-1043"), key); r.json["replayed"] != true || r.json["state"] != "abandoned" {
+		t.Errorf("repeated: %d %s", r.status, r.body)
+	}
+	want(t, c.call(getBody), 403, "hourly_reads")
+	if n := c.tickets.Stats().Requests; n != 2 {
+		t.Errorf("%d requests were sent", n)
+	}
+	c.checkLedger()
+}
+
+// M2.5: counting stays within the normal deadline if the agent made as many
+// calls in the last hour as its rate allows.
+func TestLimitInALongHistory(t *testing.T) {
+	c := newReviewed(t, func(c *Config) { c.Limits.AgentPerSecond, c.Limits.AgentBurst = 1000, 1000 })
+	c.publishes(c.promised(1000))
+	want(t, c.call(getBody), 200, "completed")
+	// 900 permitted calls and then denials, ten calls a second.
+	c.rewrite(`INSERT INTO aegis.calls SELECT r.* FROM aegis.calls c CROSS JOIN generate_series(1, 36000) n CROSS JOIN LATERAL jsonb_populate_record(c, jsonb_build_object(
+		'id', gen_random_uuid(), 'retry_digest', '\x' || encode(sha256(n::text::bytea), 'hex'), 'created_at', clock_timestamp() - n * interval '0.1 second', 'decision', CASE WHEN n <= 900 THEN 'allow' ELSE 'deny' END, 'state', CASE WHEN n <= 900 THEN 'succeeded' ELSE 'denied' END,
+		'dispatched_at', CASE WHEN n <= 900 THEN clock_timestamp() END)) r WHERE $1`, true)
+	for range 99 {
+		want(t, c.call(getBody), 200, "completed")
+	}
+	want(t, c.call(getBody), 403, "hourly_reads")
+	begin := time.Now()
+	if r := c.try("dry-run", c.promised(500)); r.json["same"] != 1.0 || r.json["stricter"] != 199.0 {
+		t.Errorf("dry run: %.300s", r.body)
+	}
+	if took := time.Since(begin); took > 2*time.Second {
+		t.Errorf("the dry run took %v", took)
 	}
 }
 
@@ -546,8 +673,8 @@ func TestDryRunIsBounded(t *testing.T) {
 	want(t, c.call(getBody), 200, "completed")
 	theirs := c.neighbour()
 	copies := func(tenant uuid.UUID, from, to int) {
-		c.rewrite(`INSERT INTO aegis.calls SELECT (jsonb_populate_record(c, jsonb_build_object('tenant_id', $1::text, 'id', gen_random_uuid(), 'retry_digest', '\x' || encode(sha256(n::text::bytea), 'hex'),
-			'created_at', c.created_at - n * interval '1 second'))).* FROM aegis.calls c CROSS JOIN generate_series($3::int, $4::int) n
+		c.rewrite(`INSERT INTO aegis.calls SELECT r.* FROM aegis.calls c CROSS JOIN generate_series($3::int, $4::int) n CROSS JOIN LATERAL jsonb_populate_record(c, jsonb_build_object(
+			'tenant_id', $1::text, 'id', gen_random_uuid(), 'retry_digest', '\x' || encode(sha256(n::text::bytea), 'hex'), 'created_at', c.created_at - n * interval '1 second')) r
 			WHERE c.id = (SELECT id FROM aegis.calls WHERE tenant_id = $2 ORDER BY created_at DESC LIMIT 1)`,
 			tenant.String(), c.config.TenantID, from, to)
 	}
