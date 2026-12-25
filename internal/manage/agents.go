@@ -47,6 +47,9 @@ type accessBody struct {
 	Integration string      `json:"integration"`
 	Tool        string      `json:"tool"`
 	Verdict     verdictBody `json:"verdict"`
+	// Depends means that the verdict is the most that some request may get and
+	// that others get less.
+	Depends bool `json:"depends_on_request"`
 }
 
 type verdictBody struct {
@@ -99,7 +102,7 @@ func (s *Server) describeAgent(a ports.AgentRecord, inv inventory) agentBody {
 			if a.Active {
 				o = inv.policy.Outlook(a.ID, i.ID, t.Name, t.MinimumDecision)
 			}
-			out.Access = append(out.Access, accessBody{Integration: i.Slug, Tool: t.Name, Verdict: verdict(o.Verdict)})
+			out.Access = append(out.Access, accessBody{Integration: i.Slug, Tool: t.Name, Verdict: verdict(o.Verdict), Depends: o.Varies})
 		}
 	}
 	return out

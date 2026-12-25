@@ -439,7 +439,7 @@ func TestConfigurationChanges(t *testing.T) {
 	for _, b := range []*browser{ana, rita, oona} {
 		for _, x := range [][3]string{
 			{"POST", "/api/v1/agents", create("rogue-bot")}, {"PATCH", agent, `{"status":"disabled"}`}, {"POST", agent + "/rotate", `{}`},
-			{"POST", "/api/v1/policies", c.document(allowRead)}, {"POST", "/api/v1/policies/preview", c.document(allowRead)}, {"GET", "/api/v1/people", ""},
+			{"POST", "/api/v1/policies", c.document(allowRead)}, {"POST", "/api/v1/policies/preview", c.document(allowRead)}, {"POST", "/api/v1/policies/dry-run", c.document(allowRead)}, {"GET", "/api/v1/people", ""},
 		} {
 			want(t, b.do(x[0], x[1], x[2], header("If-Match", `"1"`)), 403, "forbidden")
 		}

@@ -295,33 +295,95 @@ paths:
         "503": { $ref: "#/components/responses/Error" }
   /api/v1/policies/preview:
     post:
-      description: Operator only. Validates a candidate and compares decisions with the active policy. Changes nothing.
+      description: >
+        Operator only. Validates a candidate and compares it with the active
+        policy for every possible request. Changes nothing.
       requestBody: { content: { application/json: { schema: { type: object, additionalProperties: false, required: [document], properties: { document: { $ref: "#/components/schemas/PolicyDocument" } } } } } }
       responses:
         "200":
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  valid: { type: boolean }
-                  compared_with:
-                    type: object
-                    description: The active policy that the comparison used. Publish with this etag.
-                    properties: { revision: { type: string, examples: [p2] }, etag: { type: string } }
-                  problems: { type: array, items: { $ref: "#/components/schemas/Problem" } }
-                  changes:
-                    type: array
-                    description: Only agent and tool pairs whose decision changes. New grants come first.
-                    items:
-                      type: object
-                      properties:
-                        agent: { type: string }
-                        integration: { type: string }
-                        tool: { type: string }
-                        before: { $ref: "#/components/schemas/Verdict" }
-                        after: { $ref: "#/components/schemas/Verdict" }
-                        widens: { type: boolean }
+                allOf:
+                  - { $ref: "#/components/schemas/Candidate" }
+                  - type: object
+                    properties:
+                      changes:
+                        type: array
+                        description: >
+                          Every way in which some request is decided differently. An
+                          agent and a tool can have several. Wider ones come first.
+                        items:
+                          type: object
+                          properties:
+                            agent: { type: string }
+                            integration: { type: string }
+                            tool: { type: string }
+                            before: { $ref: "#/components/schemas/Verdict" }
+                            after: { $ref: "#/components/schemas/Verdict" }
+                            widens: { type: boolean }
+                            example:
+                              description: >
+                                One request that is decided differently. What it leaves out
+                                does not matter for the difference. null means that the
+                                rules tell too many kinds of requests apart to compare
+                                them all. before and after are then the most that some
+                                request may get, and the change counts as wider.
+                              oneOf: [{ $ref: "#/components/schemas/RequestExample" }, { type: "null" }]
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "413": { $ref: "#/components/responses/Error" }
+        "415": { $ref: "#/components/responses/Error" }
+        "500": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /api/v1/policies/dry-run:
+    post:
+      description: >
+        Operator only. Decides stored calls again with the active policy and with
+        a candidate. It reads the newest calls of every agent that the candidate
+        affects. Limits count the calls that were really made before each one, so
+        a call that would have been allowed adds nothing. Changes and sends
+        nothing.
+      requestBody: { content: { application/json: { schema: { type: object, additionalProperties: false, required: [document], properties: { document: { $ref: "#/components/schemas/PolicyDocument" } } } } } }
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - { $ref: "#/components/schemas/Candidate" }
+                  - type: object
+                    properties:
+                      agents:
+                        type: array
+                        description: >
+                          The affected agents, each with the number of its calls that were
+                          decided again and the time of the oldest one. At most 200 each,
+                          and fewer if many agents or high limits are involved.
+                        items: { type: object, properties: { agent: { type: string }, examined: { type: integer }, since: { type: [string, "null"], format: date-time } } }
+                      same: { type: integer }
+                      stricter: { type: integer }
+                      wider: { type: integer }
+                      calls:
+                        type: array
+                        description: The calls that are decided differently. Wider ones come first, then the newest. At most 100.
+                        items:
+                          type: object
+                          properties:
+                            call_id: { type: string, format: uuid }
+                            at: { type: string, format: date-time }
+                            agent: { type: string }
+                            integration: { type: string }
+                            tool: { type: string }
+                            resource: { type: string }
+                            state: { description: What became of the call. Another check than the policy may have decided it., $ref: "#/components/schemas/CallState" }
+                            reason: { type: string }
+                            approval_id: { description: Set if the call needed a review, type: [string, "null"] }
+                            before: { $ref: "#/components/schemas/Verdict" }
+                            after: { $ref: "#/components/schemas/Verdict" }
+                            widens: { type: boolean }
+                      omitted: { type: integer, description: Differing calls that are counted but not listed }
         "400": { $ref: "#/components/responses/Error" }
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
@@ -544,8 +606,11 @@ components:
               state: { enum: [active, expired, revoked] }
         access:
           type: array
-          description: The active policy's decision for each registered tool.
-          items: { type: object, properties: { integration: { type: string }, tool: { type: string }, verdict: { $ref: "#/components/schemas/Verdict" } } }
+          description: >
+            The most that the active policy may grant for each registered tool.
+            depends_on_request means that other requests get less, because of a
+            condition or a limit.
+          items: { type: object, properties: { integration: { type: string }, tool: { type: string }, verdict: { $ref: "#/components/schemas/Verdict" }, depends_on_request: { type: boolean } } }
     IssuedCredential:
       type: object
       properties:
@@ -727,6 +792,27 @@ components:
               type: object
               description: Display names for the IDs used in the document.
               properties: { agents: { type: object, additionalProperties: { type: string } }, integrations: { type: object, additionalProperties: { type: string } } }
+    Candidate:
+      type: object
+      properties:
+        valid: { type: boolean }
+        problems: { type: array, items: { $ref: "#/components/schemas/Problem" } }
+        digest: { type: [string, "null"], description: SHA-256 of a valid document in canonical form. A published revision with this digest has the same content. }
+        compared_with:
+          type: object
+          description: The active policy that the comparison used. Publish with this etag.
+          properties: { revision: { type: string, examples: [p2] }, etag: { type: string } }
+    RequestExample:
+      type: object
+      properties:
+        arguments: { type: object, additionalProperties: { type: [string, integer, boolean] } }
+        other: { type: array, items: { type: string }, description: Arguments with any value that no rule names }
+        absent: { type: array, items: { type: string }, description: Arguments that the request leaves out }
+        calls:
+          type: object
+          description: How many calls of the tool the agent already made in the minute or hour before.
+          additionalProperties: { type: integer }
+          propertyNames: { enum: [minute, hour] }
     Problem: { type: object, properties: { path: { type: string, examples: ["rules[2].effect"] }, code: { type: string, examples: [below_minimum_decision, unknown_agent, unknown_group, unknown_integration, unknown_tool, unknown_kind, unknown_argument, impossible_value, duplicate_rule_id, duplicate_agent, too_many_for_one_tool, too_large, invalid_value, reserved_reason] } } }
     PolicyProblems: { type: object, properties: { reason: { const: policy_invalid }, problems: { type: array, items: { $ref: "#/components/schemas/Problem" } } } }
     VoteReason: { enum: [verified_with_requester, matches_ticket, wrong_target, not_needed, insufficient_context, suspicious_request] }

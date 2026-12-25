@@ -15,6 +15,7 @@ import (
 	"github.com/Bol-F/Aegis/internal/identity"
 	"github.com/Bol-F/Aegis/internal/model"
 	"github.com/Bol-F/Aegis/internal/policy"
+	"github.com/Bol-F/Aegis/internal/policy/rules"
 	"github.com/Bol-F/Aegis/internal/ports"
 	"github.com/Bol-F/Aegis/internal/wire"
 )
@@ -153,85 +154,247 @@ func set(ids []uuid.UUID) map[uuid.UUID]bool {
 	return out
 }
 
+// candidateBody says whether a candidate is valid and what it was compared with.
+type candidateBody struct {
+	Valid    bool             `json:"valid"`
+	Problems []policy.Problem `json:"problems"`
+	// Digest identifies a valid document, whatever its spelling.
+	Digest *string `json:"digest"`
+	// The baseline is part of the answer. Publishing with its tag then fails if
+	// another policy became active after this comparison.
+	ComparedWith baselineBody `json:"compared_with"`
+}
+
+type baselineBody struct {
+	Revision string `json:"revision"`
+	ETag     string `json:"etag"`
+}
+
+// candidate is a document compared with the active policy.
+type candidate struct {
+	body         candidateBody
+	active, next *policy.Compiled
+	names        map[uuid.UUID]string
+	changes      []policy.Change
+}
+
+// compare reads a candidate and compares it. It reads configuration and changes
+// nothing. It answers failures itself.
+func (s *Server) compare(w http.ResponseWriter, r *http.Request) (out candidate, ok bool) {
+	doc, ok := document(w, r)
+	if !ok {
+		return out, false
+	}
+	_, agents, integrations, err := s.labels(r.Context())
+	if err != nil {
+		s.fail(w, r, err)
+		return out, false
+	}
+	active, err := s.inventoryView(r.Context())
+	if err != nil {
+		s.fail(w, r, err)
+		return out, false
+	}
+	refs := policy.References{Agents: map[uuid.UUID]bool{}, Integrations: map[uuid.UUID]bool{}, Tools: s.tools}
+	var who, where []uuid.UUID
+	out.active, out.names = active.policy, map[uuid.UUID]string{}
+	for _, a := range agents {
+		refs.Agents[a.ID], out.names[a.ID] = true, a.Slug
+		who = append(who, a.ID)
+	}
+	for _, i := range integrations {
+		refs.Integrations[i.ID], out.names[i.ID] = true, i.Slug
+		where = append(where, i.ID)
+	}
+	label := model.RevisionLabel(active.revision)
+	out.body = candidateBody{Problems: policy.Check(doc, s.registry, refs), ComparedWith: baselineBody{label, label}}
+	if len(out.body.Problems) > 0 {
+		return out, true
+	}
+	content, digest, err := policy.Encode(doc)
+	if err == nil {
+		out.next, err = policy.Compile(content, digest, s.registry)
+	}
+	if err != nil {
+		s.fail(w, r, err)
+		return out, false
+	}
+	out.body.Valid, out.body.Problems, out.body.Digest = true, []policy.Problem{}, &digest
+	out.changes = policy.Compare(out.active, out.next, who, where, s.tools)
+	return out, true
+}
+
 type changeBody struct {
+	Agent       string       `json:"agent"`
+	Integration string       `json:"integration"`
+	Tool        string       `json:"tool"`
+	Before      verdictBody  `json:"before"`
+	After       verdictBody  `json:"after"`
+	Widens      bool         `json:"widens"`
+	Example     *exampleBody `json:"example"`
+}
+
+// exampleBody is one request that is decided differently. What it leaves out does
+// not matter.
+type exampleBody struct {
+	Arguments map[string]any       `json:"arguments"`
+	Other     []string             `json:"other"`
+	Absent    []string             `json:"absent"`
+	Calls     map[model.Window]int `json:"calls"`
+}
+
+// preview compares the decisions for every possible request.
+func (s *Server) preview(w http.ResponseWriter, r *http.Request, _ identity.Principal) {
+	found, ok := s.compare(w, r)
+	if !ok {
+		return
+	}
+	changes := []changeBody{}
+	for _, c := range found.changes {
+		var example *exampleBody
+		if e := c.Example; e != nil {
+			example = &exampleBody{e.Arguments, orNone(e.Other), orNone(e.Absent), e.Calls}
+		}
+		for _, agent := range c.Agents {
+			changes = append(changes, changeBody{Agent: found.names[agent], Integration: found.names[c.Integration], Tool: c.Tool,
+				Before: verdict(c.Before), After: verdict(c.After), Widens: c.Widens(), Example: example})
+		}
+	}
+	slices.SortStableFunc(changes, func(a, b changeBody) int {
+		return cmp.Or(widerFirst(a.Widens, b.Widens), cmp.Compare(a.After.Decision.Strictness(), b.After.Decision.Strictness()))
+	})
+	wire.JSON(w, http.StatusOK, struct {
+		candidateBody
+		Changes []changeBody `json:"changes"`
+	}{found.body, changes})
+}
+
+func widerFirst(a, b bool) int {
+	switch {
+	case a == b:
+		return 0
+	case a:
+		return -1
+	}
+	return 1
+}
+
+func orNone(names []string) []string {
+	if names == nil {
+		return []string{}
+	}
+	return names
+}
+
+// Bounds of a dry run. The last one bounds the calls that are counted for the
+// limits, which take most of the time.
+const (
+	dryRunEach    = 200
+	dryRunTotal   = 10_000
+	dryRunCounted = 1_000_000
+	dryRunListed  = 100
+)
+
+// examined returns how many calls of each agent a dry run reads.
+func examined(agents int, most map[model.Window]int) int {
+	counted := 1
+	for _, n := range most {
+		counted += n
+	}
+	return max(1, min(dryRunEach, dryRunTotal/agents, dryRunCounted/(agents*counted)))
+}
+
+type dryRunAgent struct {
+	Agent    string  `json:"agent"`
+	Examined int     `json:"examined"`
+	Since    *string `json:"since"`
+}
+
+type dryRunCall struct {
+	CallID      uuid.UUID   `json:"call_id"`
+	At          string      `json:"at"`
 	Agent       string      `json:"agent"`
 	Integration string      `json:"integration"`
 	Tool        string      `json:"tool"`
+	Resource    string      `json:"resource"`
+	State       string      `json:"state"`
+	Reason      string      `json:"reason"`
+	ApprovalID  *uuid.UUID  `json:"approval_id"`
 	Before      verdictBody `json:"before"`
 	After       verdictBody `json:"after"`
 	Widens      bool        `json:"widens"`
 }
 
-// preview compares decisions. It reads configuration and changes nothing.
-func (s *Server) preview(w http.ResponseWriter, r *http.Request, _ identity.Principal) {
-	doc, ok := document(w, r)
+// dryRun decides the newest calls of every agent that the candidate affects
+// again, with the active policy and with the candidate. Limits see the calls that
+// were really made, so nothing is simulated. It changes and sends nothing.
+func (s *Server) dryRun(w http.ResponseWriter, r *http.Request, _ identity.Principal) {
+	found, ok := s.compare(w, r)
 	if !ok {
 		return
 	}
-	_, agents, integrations, err := s.labels(r.Context())
-	if err != nil {
-		s.fail(w, r, err)
-		return
-	}
-	refs := policy.References{Agents: map[uuid.UUID]bool{}, Integrations: map[uuid.UUID]bool{}, Tools: s.tools}
-	var who, where []uuid.UUID
-	names := map[uuid.UUID]string{}
-	for _, a := range agents {
-		refs.Agents[a.ID], names[a.ID] = true, a.Slug
-		who = append(who, a.ID)
-	}
-	for _, i := range integrations {
-		refs.Integrations[i.ID], names[i.ID] = true, i.Slug
-		where = append(where, i.ID)
-	}
-	active, err := s.inventoryView(r.Context())
-	if err != nil {
-		s.fail(w, r, err)
-		return
-	}
-	// The baseline is part of the answer. Publishing with its tag then fails if
-	// another policy became active after this comparison.
-	type baseline struct {
-		Revision string `json:"revision"`
-		ETag     string `json:"etag"`
-	}
-	label := model.RevisionLabel(active.revision)
 	out := struct {
-		Valid        bool             `json:"valid"`
-		Problems     []policy.Problem `json:"problems"`
-		Changes      []changeBody     `json:"changes"`
-		ComparedWith baseline         `json:"compared_with"`
-	}{Problems: policy.Check(doc, s.registry, refs), Changes: []changeBody{}, ComparedWith: baseline{label, label}}
-	if len(out.Problems) > 0 {
+		candidateBody
+		Agents   []dryRunAgent `json:"agents"`
+		Same     int           `json:"same"`
+		Stricter int           `json:"stricter"`
+		Wider    int           `json:"wider"`
+		Calls    []dryRunCall  `json:"calls"`
+		Omitted  int           `json:"omitted"`
+	}{candidateBody: found.body, Agents: []dryRunAgent{}, Calls: []dryRunCall{}}
+	var agents []uuid.UUID
+	at := map[uuid.UUID]*dryRunAgent{}
+	for _, c := range found.changes {
+		for _, id := range c.Agents {
+			if at[id] == nil {
+				agents, at[id] = append(agents, id), &dryRunAgent{Agent: found.names[id]}
+			}
+		}
+	}
+	if len(agents) == 0 {
 		wire.JSON(w, http.StatusOK, out)
 		return
 	}
-	out.Valid, out.Problems = true, []policy.Problem{}
-	content, digest, err := policy.Encode(doc)
+	most := found.active.Windows()
+	for window, n := range found.next.Windows() {
+		most[window] = max(most[window], n)
+	}
+	calls, err := s.store.RecentCalls(r.Context(), agents, examined(len(agents), most), most)
 	if err != nil {
 		s.fail(w, r, err)
 		return
 	}
-	next, err := policy.Compile(content, digest, s.registry)
-	if err != nil {
-		s.fail(w, r, err)
-		return
-	}
-	for _, c := range policy.Compare(active.policy, next, who, where, s.tools) {
-		for _, agent := range c.Agents {
-			out.Changes = append(out.Changes, changeBody{Agent: names[agent], Integration: names[c.Integration], Tool: c.Tool,
-				Before: verdict(c.Before), After: verdict(c.After), Widens: c.Widens()})
+	for _, c := range calls { // Newest first.
+		tool, known := s.tools[c.Tool]
+		if !known {
+			continue // This release cannot make such a call any more.
 		}
-	}
-	slices.SortStableFunc(out.Changes, func(a, b changeBody) int {
-		if a.Widens != b.Widens {
-			if a.Widens {
-				return -1
-			}
-			return 1
+		of := at[c.AgentID]
+		of.Examined++
+		of.Since = model.Ptr(stamp(c.CreatedAt))
+		in := rules.Input{AgentID: c.AgentID, IntegrationID: c.IntegrationID, Tool: c.Tool, Resource: c.Resource, Arguments: c.SafeSummary, Used: c.Used}
+		before, after := found.active.Evaluate(in, tool.Minimum), found.next.Evaluate(in, tool.Minimum)
+		wider := after.Decision.Strictness() < before.Decision.Strictness()
+		switch {
+		case before.Decision == after.Decision:
+			out.Same++
+			continue
+		case wider:
+			out.Wider++
+		default:
+			out.Stricter++
 		}
-		return cmp.Compare(a.After.Decision.Strictness(), b.After.Decision.Strictness())
-	})
+		state, reason := c.Current()
+		out.Calls = append(out.Calls, dryRunCall{CallID: c.ID, At: stamp(c.CreatedAt), Agent: c.Agent, Integration: c.Integration, Tool: c.Tool, Resource: c.Resource,
+			State: state, Reason: reason, ApprovalID: c.ApprovalID, Before: verdict(before), After: verdict(after), Widens: wider})
+	}
+	for _, id := range agents {
+		out.Agents = append(out.Agents, *at[id])
+	}
+	slices.SortStableFunc(out.Calls, func(a, b dryRunCall) int { return widerFirst(a.Widens, b.Widens) })
+	if len(out.Calls) > dryRunListed {
+		out.Omitted, out.Calls = len(out.Calls)-dryRunListed, out.Calls[:dryRunListed]
+	}
 	wire.JSON(w, http.StatusOK, out)
 }
 

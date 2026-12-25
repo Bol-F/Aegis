@@ -371,3 +371,195 @@ func TestLargestPolicy(t *testing.T) {
 		t.Errorf("repeated rules: %d %.300s", r.status, r.body)
 	}
 }
+
+// try sends a candidate to the preview or the dry run.
+func (c *reviewed) try(what, document string) reply {
+	c.t.Helper()
+	r := c.otto.do("POST", "/api/v1/policies/"+what, `{"document":`+document+`}`)
+	if r.status != 200 {
+		c.t.Fatalf("%s: %d %s", what, r.status, r.body)
+	}
+	return r
+}
+
+// differences are the changes of a preview in short.
+func differences(r reply) []string {
+	out := []string{}
+	for _, v := range r.json["changes"].([]any) {
+		c := v.(map[string]any)
+		example := "not compared"
+		if e, ok := c["example"].(map[string]any); ok {
+			example = fmt.Sprint(e["arguments"], e["other"], e["absent"], e["calls"])
+		}
+		out = append(out, fmt.Sprint(c["agent"], " ", c["tool"], " ", at(reply{json: c}, "before", "decision"), " to ", at(reply{json: c}, "after", "decision"), " ", example, " ", c["widens"]))
+	}
+	return out
+}
+
+// M2.5: the preview names every way in which some request is decided
+// differently, and an example for each.
+func TestPreviewOfConditions(t *testing.T) {
+	c := newReviewed(t, roomy)
+	c.publishes(c.promised(20))
+	list := func(ids string) string {
+		return c.rule("assigned-incidents", "conditional@1", "incident.get", "allow", `{"resource":{"in":[`+ids+`]}}`)
+	}
+	limit := func(n int) string {
+		return c.rule("hourly-reads", "limit@1", "incident.get", "deny", fmt.Sprintf(`{"calls":%d,"per":"hour"}`, n))
+	}
+	closes := c.rule("closing-reviewed", "exact", "incident.close", "require_approval")
+	for _, x := range []struct {
+		name, document string
+		want           []string
+	}{
+		{"the same", c.promised(20), nil},
+		{"one more incident", c.triage("triage-bot", list(`"INC-1042","INC-1043","INC-1044"`), limit(20), closes),
+			[]string{"triage-bot incident.get deny to allow map[incident_id:INC-1044] [] [] map[hour:0] true"}},
+		{"another incident", c.triage("triage-bot", list(`"INC-1042","INC-1044"`), limit(20), closes),
+			[]string{"triage-bot incident.get deny to allow map[incident_id:INC-1044] [] [] map[hour:0] true", "triage-bot incident.get allow to deny map[incident_id:INC-1043] [] [] map[hour:0] false"}},
+		{"higher limit", c.promised(21), []string{"triage-bot incident.get deny to allow map[incident_id:INC-1042] [] [] map[hour:20] true"}},
+		{"no conditions", c.triage("triage-bot", c.rule("reads", "exact", "incident.get", "allow"), limit(20), closes),
+			[]string{"triage-bot incident.get deny to allow map[] [incident_id] [] map[hour:0] true"}},
+		{"close without a review", c.triage("triage-bot", list(`"INC-1042","INC-1043"`), limit(20)),
+			[]string{"triage-bot incident.close require_approval to deny map[] [] [] map[] false"}},
+	} {
+		if got := differences(c.try("preview", x.document)); !slices.Equal(got, x.want) {
+			t.Errorf("%s: %q, want %q", x.name, got, x.want)
+		}
+	}
+	// The digest is that of the published revision, whatever the spelling was.
+	spelled := strings.Replace(c.promised(20), `"calls":20`, "\n\"calls\" : 20", 1)
+	active := c.otto.do("GET", "/api/v1/policies/active", "")
+	if r := c.try("preview", spelled); r.json["digest"] != active.json["digest"] || r.json["valid"] != true {
+		t.Errorf("digest %v, want %v", r.json["digest"], active.json["digest"])
+	}
+	if r := c.try("preview", strings.Replace(spelled, "INC-1043", "INC1043", 1)); r.json["digest"] != nil || !strings.Contains(r.body, `"path":"rules[0].params.resource","code":"impossible_value"`) {
+		t.Errorf("a typing error: %s", r.body)
+	}
+	// The agent page shows the most that a request may get and that others get less.
+	for _, v := range c.otto.do("GET", "/api/v1/agents/"+c.agentID("triage-bot"), "").json["access"].([]any) {
+		a := v.(map[string]any)
+		want := map[any]string{"incident.get": "allow assigned-incidents true", "incident.close": "require_approval closing-reviewed false"}[a["tool"]]
+		if got := fmt.Sprint(at(reply{json: a}, "verdict", "decision"), " ", at(reply{json: a}, "verdict", "rule"), " ", a["depends_on_request"]); a["integration"] == "lab-tickets" && got != want {
+			t.Errorf("%s: %s, want %s", a["tool"], got, want)
+		}
+	}
+}
+
+// M2.5: a dry run repeats what the policy decided about stored calls, names what
+// a draft would change, and leaves everything as it is.
+func TestDryRun(t *testing.T) {
+	c := newReviewed(t, roomy)
+	old := c.rule("old-versions", "conditional@1", "incident.close", "deny", `{"arguments":{"expected_version":{"at_most":2}}}`)
+	document := c.promised(2, old)
+	c.publishes(document)
+	stored := map[string]string{} // What the policy decided about each call.
+	keep := func(decision string, r reply) {
+		t.Helper()
+		id, _ := r.json["call_id"].(string)
+		if id == "" {
+			t.Fatalf("%d %s", r.status, r.body)
+		}
+		stored[id] = decision
+	}
+	keep("allow assigned_incidents", c.call(getBody))
+	keep("deny no_grant", c.call(getting("INC-1044")))
+	keep("allow assigned_incidents", c.call(getting("INC-1043")))
+	keep("deny hourly_reads", c.call(getBody))
+	p := c.ask(closeBody)
+	c.approve(p)
+	keep("require_approval closing_reviewed", c.resume(p, closeBody))
+	keep("deny old_versions", c.call(closing("INC-1043", 2)))
+	for id, want := range stored {
+		if r := c.status(id); strings.HasPrefix(want, "deny") && r.json["reason"] != strings.Fields(want)[1] {
+			t.Fatalf("%s: %s, want %s", id, r.body, want)
+		}
+	}
+
+	state := func() string {
+		return fmt.Sprint(c.count(`SELECT count(*) FROM aegis.events`), c.count(`SELECT count(*) FROM aegis.calls`), c.count(`SELECT generation FROM aegis.tenants`),
+			c.count(`SELECT active_policy_revision FROM aegis.tenants`), c.tickets.Stats().Requests)
+	}
+	run := func(document string) (reply, map[string]string) {
+		t.Helper()
+		before := state()
+		r := c.try("dry-run", document)
+		if after := state(); after != before {
+			t.Fatalf("a dry run changed something: %s, then %s", before, after)
+		}
+		out := map[string]string{}
+		for _, v := range r.json["calls"].([]any) {
+			x := reply{json: v.(map[string]any)}
+			out[x.json["call_id"].(string)] = fmt.Sprint(at(x, "before", "decision"), " ", at(x, "before", "reason"), " to ", at(x, "after", "decision"), " ", at(x, "after", "reason"))
+		}
+		return r, out
+	}
+	numbers := func(r reply) string {
+		return fmt.Sprint(r.json["same"], r.json["stricter"], r.json["wider"], r.json["omitted"])
+	}
+
+	// The active policy decides every call again as it did.
+	r, changed := run(c.triage("triage-bot"))
+	if len(changed) != 3 || numbers(r) != "3 3 0 0" {
+		t.Errorf("%s: %s", numbers(r), r.body)
+	}
+	for id, got := range changed {
+		if want := stored[id] + " to deny no_grant"; got != want {
+			t.Errorf("%s: %s, want %s", id, got, want)
+		}
+	}
+	if a := r.json["agents"].([]any); len(a) != 1 || a[0].(map[string]any)["agent"] != "triage-bot" || a[0].(map[string]any)["examined"] != 6.0 || a[0].(map[string]any)["since"] == nil {
+		t.Errorf("agents %v", a)
+	}
+	// So does a draft with the same rules, although the active policy grants
+	// nothing any more.
+	c.publishes(c.triage("triage-bot"))
+	r, changed = run(document)
+	if len(changed) != 3 || numbers(r) != "3 0 3 0" {
+		t.Errorf("%s: %s", numbers(r), r.body)
+	}
+	for id, got := range changed {
+		if want := "deny no_grant to " + stored[id]; got != want {
+			t.Errorf("%s: %s, want %s", id, got, want)
+		}
+	}
+	// The close shows that a person allowed it.
+	for _, v := range r.json["calls"].([]any) {
+		if x := v.(map[string]any); (x["call_id"] == p.call) != (x["approval_id"] == p.approval) || x["state"] != "succeeded" {
+			t.Errorf("%v", x)
+		}
+	}
+	// A draft that changes nothing examines nothing, and a bad one says why.
+	if r, _ = run(c.triage("")); len(r.json["agents"].([]any)) != 0 || r.json["valid"] != true {
+		t.Errorf("no change: %s", r.body)
+	}
+	if r, _ = run(strings.Replace(document, `"INC-1043"`, `"INC1043"`, 1)); r.json["valid"] != false || !strings.Contains(r.body, `"rules[0].params.resource"`) {
+		t.Errorf("a bad draft: %s", r.body)
+	}
+	c.checkLedger()
+}
+
+// M2.5: a dry run lists 100 calls and counts the others. It never reads the calls
+// of another tenant.
+func TestDryRunIsBounded(t *testing.T) {
+	c := newReviewed(t, roomy)
+	want(t, c.call(getBody), 200, "completed")
+	theirs := c.neighbour()
+	copies := func(tenant uuid.UUID, from, to int) {
+		c.rewrite(`INSERT INTO aegis.calls SELECT (jsonb_populate_record(c, jsonb_build_object('tenant_id', $1::text, 'id', gen_random_uuid(), 'retry_digest', '\x' || encode(sha256(n::text::bytea), 'hex'),
+			'created_at', c.created_at - n * interval '1 second'))).* FROM aegis.calls c CROSS JOIN generate_series($3::int, $4::int) n
+			WHERE c.id = (SELECT id FROM aegis.calls WHERE tenant_id = $2 ORDER BY created_at DESC LIMIT 1)`,
+			tenant.String(), c.config.TenantID, from, to)
+	}
+	copies(theirs.config.TenantID, 1, 50)
+	copies(c.config.TenantID, 1, 149)
+	r := c.try("dry-run", c.triage("triage-bot", c.rule("closing-reviewed", "exact", "incident.close", "require_approval")))
+	if got := fmt.Sprint(r.json["same"], r.json["stricter"], r.json["wider"], r.json["omitted"], len(r.json["calls"].([]any))); got != "0 150 0 50 100" {
+		t.Errorf("%s: %.600s", got, r.body)
+	}
+	copies(c.config.TenantID, 150, 300)
+	r = c.try("dry-run", c.triage("triage-bot"))
+	if a := r.json["agents"].([]any); len(a) != 1 || a[0].(map[string]any)["examined"] != 200.0 {
+		t.Errorf("agents %v", a)
+	}
+}

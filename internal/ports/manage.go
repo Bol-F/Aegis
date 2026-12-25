@@ -126,6 +126,12 @@ func (c CallRecord) Current() (state, reason string) {
 	return c.State, c.Reason
 }
 
+// RecentCall is a stored call with what a limit would have counted before it.
+type RecentCall struct {
+	CallRecord
+	Used map[model.Window]int
+}
+
 // SessionTx changes sessions together with their evidence.
 type SessionTx interface {
 	LedgerTx
@@ -156,5 +162,8 @@ type Investigation interface {
 	Call(ctx context.Context, id uuid.UUID) (CallRecord, error)
 	// Calls returns up to Limit calls.
 	Calls(ctx context.Context, f CallFilter) (CallPage, error)
+	// RecentCalls returns the newest calls of each agent, newest first. most
+	// holds the highest limit of each window.
+	RecentCalls(ctx context.Context, agents []uuid.UUID, each int, most map[model.Window]int) ([]RecentCall, error)
 	TenantLabel(ctx context.Context) (string, error)
 }

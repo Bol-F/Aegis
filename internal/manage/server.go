@@ -157,6 +157,7 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("GET /api/v1/policies/active", s.signedIn(s.policy, Analyst, Operator))
 	mux.HandleFunc("GET /api/v1/policies/{revision}", s.signedIn(s.policy, Analyst, Operator))
 	mux.HandleFunc("POST /api/v1/policies/preview", s.signedIn(s.preview, Operator))
+	mux.HandleFunc("POST /api/v1/policies/dry-run", s.signedIn(s.dryRun, Operator))
 	mux.HandleFunc("GET /api/v1/health", s.signedIn(s.health, Analyst, Operator))
 	if s.provider != nil {
 		mux.HandleFunc("GET /auth/login", s.login)

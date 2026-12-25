@@ -393,6 +393,17 @@ func (c *Compiled) Limits(in rules.Input, floor model.Decision) map[model.Window
 	return out
 }
 
+// Windows returns the highest limit of each window in the document.
+func (c *Compiled) Windows() map[model.Window]int {
+	out := map[model.Window]int{}
+	for i := range c.rules {
+		if l := c.rules[i].clause.Limit; l != nil {
+			out[l.Window] = max(out[l.Window], l.Calls)
+		}
+	}
+	return out
+}
+
 // Outlook says what an agent may expect from a tool before its request is
 // known. It never decides a call.
 type Outlook struct {

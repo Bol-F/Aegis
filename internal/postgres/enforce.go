@@ -327,11 +327,15 @@ func (s *summaryColumn) Scan(src any) error {
 	if err := json.Unmarshal(data, &m); err != nil {
 		return err
 	}
+	*s = wholeNumbers(m)
+	return nil
+}
+
+func wholeNumbers(m map[string]any) map[string]any {
 	for name, v := range m {
 		if n, ok := v.(float64); ok && n == math.Trunc(n) && math.Abs(n) <= 1<<53 {
 			m[name] = int64(n)
 		}
 	}
-	*s = m
-	return nil
+	return m
 }

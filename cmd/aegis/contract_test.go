@@ -781,8 +781,12 @@ func walkManagement(t *testing.T, c *reviewed) {
 	do(c.otto, "GET", "/api/v1/events?limit=100", "", 200)
 
 	// Every kind of rule and every operator of the second document version.
-	c.publishes(c.promised(20, c.rule("old-versions", "conditional@1", "incident.close", "deny",
-		`{"arguments":{"expected_version":{"at_least":1,"at_most":2},"resolution":{"equals":"duplicate"}}}`)))
+	every := c.promised(20, c.rule("old-versions", "conditional@1", "incident.close", "deny",
+		`{"arguments":{"expected_version":{"at_least":1,"at_most":2},"resolution":{"equals":"duplicate"}}}`))
+	do(c.otto, "POST", "/api/v1/policies/preview", `{"document":`+every+`}`, 200)
+	do(c.otto, "POST", "/api/v1/policies/dry-run", `{"document":`+every+`}`, 200)
+	do(c.otto, "POST", "/api/v1/policies/dry-run", invalid, 200)
+	c.publishes(every)
 
 	do(c.as("lab-analyst"), "DELETE", "/api/v1/session", "", 204)
 	want(t, c.manage("DELETE", "/api/v1/session", ""), 401, "unauthenticated")
