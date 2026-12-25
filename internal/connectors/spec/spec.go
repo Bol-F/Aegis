@@ -33,8 +33,11 @@ type Exchange interface {
 	// An error means that this target does not take the object.
 	Request(in ports.Invocation) (Request, error)
 	// Outcome says what an answer proves. It is asked only when an answer
-	// arrived. A result must name the requested object, and a finished write
-	// needs a receipt. The zero outcome means that the effect is unknown.
+	// arrived. An answer about another object than the requested one proves
+	// nothing. A result has exactly the fields of the output schema, and a
+	// finished write needs a receipt. Aegis checks the names of the fields and
+	// not their values, so never copy free text of the target. The zero outcome
+	// means that the effect is unknown.
 	Outcome(in ports.Invocation, reply Reply) ports.Outcome
 }
 

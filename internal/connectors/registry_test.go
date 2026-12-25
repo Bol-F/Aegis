@@ -2,6 +2,7 @@ package connectors
 
 import (
 	"crypto/x509"
+	"log/slog"
 	"net/netip"
 	"strings"
 	"testing"
@@ -27,7 +28,7 @@ func TestTargetConnector(t *testing.T) {
 	}
 	for spoken, fits := range map[string]string{"": kind, kind: kind, "other@1": "other@1"} {
 		target.Connector = spoken
-		r, err := NewRegistry(c, map[string]Target{"lab": target})
+		r, err := NewRegistry(c, map[string]Target{"lab": target}, slog.New(slog.DiscardHandler))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -46,7 +47,7 @@ func TestTargetConnector(t *testing.T) {
 		}
 	}
 	for name, change := range map[string]func(*Target){
-		"unknown connector":      func(x *Target) { x.Connector = "tickets@2" },
+		"no connector":           func(x *Target) { x.Connector = "tickets" },
 		"disabled connector":     func(x *Target) { x.Connector = DisabledKind },
 		"connector without code": func(x *Target) { x.Connector = "broken@1" },
 		"settings of another":    func(x *Target) { x.Settings = []byte(`{"canary-4711":1}`) },
@@ -57,7 +58,7 @@ func TestTargetConnector(t *testing.T) {
 		x := target
 		x.Connector = ""
 		change(&x)
-		_, err := NewRegistry(c, map[string]Target{"lab": x})
+		_, err := NewRegistry(c, map[string]Target{"lab": x}, slog.New(slog.DiscardHandler))
 		if err == nil || !strings.HasPrefix(err.Error(), "target lab: ") || strings.Contains(err.Error(), "4711") {
 			t.Errorf("%s: %v", name, err)
 		}

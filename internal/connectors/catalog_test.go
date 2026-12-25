@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math/rand/v2"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/Bol-F/Aegis/internal/connectors/spec"
@@ -43,9 +44,9 @@ func connector(kind string, tools []ports.Tool) spec.Connector {
 }
 
 func synthetic(name string, since int) ports.Tool {
-	return ports.Tool{Name: name, Effect: model.Read, MinimumDecision: model.Allow, Since: since, ResourceField: "id",
+	return ports.Tool{Name: name, Title: "Synthetic", Description: "A synthetic tool.", Effect: model.Read, MinimumDecision: model.Allow, Since: since, ResourceField: "id",
 		InputSchema:  []byte(`{"type":"object","required":["id"],"properties":{"id":{"type":"string"}}}`),
-		OutputSchema: []byte(`{"type":"object"}`), Decode: func([]byte) (model.Arguments, error) { return nil, nil }}
+		OutputSchema: []byte(`{"type":"object","properties":{"id":{"type":"string"}}}`), Decode: func([]byte) (model.Arguments, error) { return nil, nil }}
 }
 
 // Properties over random histories of a connector: an integration keeps exactly
@@ -59,7 +60,9 @@ func TestToolSetHistory(t *testing.T) {
 		releases := 1 + r.IntN(4)
 		for v := 1; v <= releases; v++ {
 			for i := range 1 + r.IntN(3) {
-				tools = append(tools, synthetic(fmt.Sprintf("t%d.%d.%d", r.IntN(1000), v, i), v))
+				tool := synthetic(fmt.Sprintf("t%d.%d.%d", r.IntN(1000), v, i), v)
+				tool.MinimumDecision = model.RequireApproval // so each field can change alone
+				tools = append(tools, tool)
 			}
 		}
 		r.Shuffle(len(tools), func(i, j int) { tools[i], tools[j] = tools[j], tools[i] })
@@ -101,11 +104,11 @@ func TestToolSetHistory(t *testing.T) {
 		case 0:
 			changed[victim].Effect = model.Write
 		case 1:
-			changed[victim].MinimumDecision = model.RequireApproval
+			changed[victim].MinimumDecision = model.Allow
 		case 2:
 			changed[victim].InputSchema = []byte(`{"type":"object","required":["id"],"properties":{"id":{"type":"string","maxLength":9}}}`)
 		case 3:
-			changed[victim].OutputSchema = []byte(`{"type":"string"}`)
+			changed[victim].OutputSchema = []byte(`{"type":"object","properties":{"name":{"type":"string"}}}`)
 		}
 		names, got := build(connector(kind, changed)).Applied(in)
 		if belongs := tools[victim].Since <= applied; belongs != (got == ports.ToolSetUnknown) || belongs != (len(names) == 0) {
@@ -122,26 +125,51 @@ func TestCatalogRefusals(t *testing.T) {
 	optional.InputSchema = []byte(`{"properties":{"id":{"type":"string"}}}`)
 	number.InputSchema = []byte(`{"required":["id"],"properties":{"id":{"type":"integer"}}}`)
 	unnamed.ResourceField = ""
+	changed := func(change func(*ports.Tool)) []spec.Connector {
+		tool := good
+		change(&tool)
+		return []spec.Connector{connector("aa@1", []ports.Tool{tool})}
+	}
+	output := func(schema string) []spec.Connector {
+		return changed(func(t *ports.Tool) { t.OutputSchema = []byte(schema) })
+	}
+	name := func(text string) []spec.Connector { return changed(func(t *ports.Tool) { t.Name = text }) }
 	one := func(tools ...ports.Tool) []spec.Connector { return []spec.Connector{connector("aa@1", tools)} }
 	unbuilt := one(good)
 	unbuilt[0].Build = nil
 	named := func(kind string) []spec.Connector { return []spec.Connector{connector(kind, []ports.Tool{good})} }
 	for name, list := range map[string][]spec.Connector{
-		"kind twice":          {connector("aa@1", []ports.Tool{good}), connector("aa@1", []ports.Tool{synthetic("a.c", 1)})},
-		"the disabled kind":   named(DisabledKind),
-		"no kind":             named(""),
-		"no major":            named("aa"),
-		"major 0":             named("aa@0"),
-		"no tools":            one(),
-		"no build function":   unbuilt,
-		"tool twice":          one(good, good),
-		"tool in two kinds":   {connector("aa@1", []ports.Tool{good}), connector("bb@1", []ports.Tool{good})},
-		"no set":              one(synthetic("a.b", 0)),
-		"skipped set":         one(good, synthetic("a.c", 3)),
-		"tool without decode": one(noDecoder),
-		"optional resource":   one(optional),
-		"number as resource":  one(number),
-		"unnamed resource":    one(unnamed),
+		"kind twice":             {connector("aa@1", []ports.Tool{good}), connector("aa@1", []ports.Tool{synthetic("a.c", 1)})},
+		"the disabled kind":      named(DisabledKind),
+		"no kind":                named(""),
+		"no major":               named("aa"),
+		"major 0":                named("aa@0"),
+		"no tools":               one(),
+		"no build function":      unbuilt,
+		"tool twice":             one(good, good),
+		"tool in two kinds":      {connector("aa@1", []ports.Tool{good}), connector("bb@1", []ports.Tool{good})},
+		"no set":                 one(synthetic("a.b", 0)),
+		"skipped set":            one(good, synthetic("a.c", 3)),
+		"tool without decode":    one(noDecoder),
+		"optional resource":      one(optional),
+		"number as resource":     one(number),
+		"unnamed resource":       one(unnamed),
+		"kind in capitals":       named("Aa@1"),
+		"kind with a space":      named("a a@1"),
+		"long kind":              named(strings.Repeat("a", 42) + "@1"),
+		"no name":                name(""),
+		"name with a space":      name("a b"),
+		"name in capitals":       name("A.b"),
+		"long name":              name(strings.Repeat("a", 64)),
+		"no title":               changed(func(t *ports.Tool) { t.Title = "" }),
+		"no description":         changed(func(t *ports.Tool) { t.Description = "" }),
+		"no effect":              changed(func(t *ports.Tool) { t.Effect = "" }),
+		"unknown effect":         changed(func(t *ports.Tool) { t.Effect = "delete" }),
+		"write without a review": changed(func(t *ports.Tool) { t.Effect = model.Write }),
+		"no output":              output(``),
+		"output list":            output(`[]`),
+		"output without fields":  output(`{"type":"object"}`),
+		"required but unknown":   output(`{"type":"object","required":["b"],"properties":{"a":{"type":"string"}}}`),
 	} {
 		if _, err := NewCatalog(list); err == nil {
 			t.Errorf("%s was accepted", name)

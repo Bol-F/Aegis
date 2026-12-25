@@ -111,7 +111,7 @@ func build(ctx context.Context, c Config, log *slog.Logger) (*app, error) {
 	if err != nil {
 		return nil, err
 	}
-	targets, err := c.registry(catalog)
+	targets, err := c.registry(catalog, log)
 	if err != nil {
 		return nil, err
 	}

@@ -8,6 +8,7 @@ import (
 	"encoding/json/jsontext"
 	json "encoding/json/v2"
 	"fmt"
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -30,6 +31,7 @@ type Catalog struct {
 	tools  []ports.Tool
 	sets   map[string][]toolSet // by kind, oldest first
 	builds map[string]func([]byte) (spec.Exchange, error)
+	output map[string]fields // by tool
 }
 
 var _ ports.Catalog = (*Catalog)(nil)
@@ -43,7 +45,7 @@ var (
 // NewCatalog registers the connector that refuses everything and the given
 // ones.
 func NewCatalog(list []spec.Connector) (*Catalog, error) {
-	c := &Catalog{sets: map[string][]toolSet{}, builds: map[string]func([]byte) (spec.Exchange, error){}}
+	c := &Catalog{sets: map[string][]toolSet{}, builds: map[string]func([]byte) (spec.Exchange, error){}, output: map[string]fields{}}
 	for _, f := range append([]spec.Connector{{Kind: DisabledKind}}, list...) {
 		if _, taken := c.sets[f.Kind]; taken || !kindPattern.MatchString(f.Kind) {
 			return nil, fmt.Errorf("connector %q has no valid kind or is registered twice", f.Kind)
@@ -56,9 +58,11 @@ func NewCatalog(list []spec.Connector) (*Catalog, error) {
 		slices.SortFunc(tools, byName)
 		newest := 1
 		for _, t := range tools {
-			if _, taken := c.Tool(t.Name); taken || !toolPattern.MatchString(t.Name) || t.Decode == nil || !t.MinimumDecision.Valid() || t.Since < 1 || !identifies(t) {
+			output, described := outputOf(t)
+			if _, taken := c.Tool(t.Name); taken || !described || !complete(t) || !identifies(t) {
 				return nil, fmt.Errorf("tool %q is incomplete or registered twice", t.Name)
 			}
+			c.output[t.Name] = output
 			newest = max(newest, t.Since)
 			c.tools = append(c.tools, named(t))
 		}
@@ -75,6 +79,40 @@ func NewCatalog(list []spec.Connector) (*Catalog, error) {
 	}
 	slices.SortFunc(c.tools, byName)
 	return c, nil
+}
+
+// complete reports whether a call of the tool can be decided and stored. The
+// ledger takes only reads and writes, and a write never starts without a
+// review.
+func complete(t ports.Tool) bool {
+	effect := t.Effect == model.Read || (t.Effect == model.Write && t.MinimumDecision != model.Allow)
+	return effect && t.MinimumDecision.Valid() && toolPattern.MatchString(t.Name) && t.Title != "" && t.Description != "" && t.Decode != nil && t.Since > 0
+}
+
+// fields are the names in the output schema of a tool.
+type fields struct{ known, required []string }
+
+func outputOf(t ports.Tool) (fields, bool) {
+	var schema struct {
+		Required   []string                  `json:"required"`
+		Properties map[string]jsontext.Value `json:"properties"`
+	}
+	if json.Unmarshal(t.OutputSchema, &schema) != nil || len(schema.Properties) == 0 {
+		return fields{}, false
+	}
+	out := fields{slices.Collect(maps.Keys(schema.Properties)), schema.Required}
+	return out, !slices.ContainsFunc(out.required, func(name string) bool { return !slices.Contains(out.known, name) })
+}
+
+// hold reports whether a result has every required field and no unknown one.
+// It does not look at the values.
+func (f fields) hold(result map[string]any) bool {
+	for name := range result {
+		if !slices.Contains(f.known, name) {
+			return false
+		}
+	}
+	return !slices.ContainsFunc(f.required, func(name string) bool { _, ok := result[name]; return !ok })
 }
 
 // identifies reports whether every accepted request names its resource.

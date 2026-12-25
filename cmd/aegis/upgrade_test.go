@@ -25,7 +25,7 @@ func (c change) Summary() map[string]any { return c.Fields() }
 func changeTool(since int) ports.Tool {
 	return ports.Tool{Name: "change.get", Title: "Read change", Description: "Synthetic.", Effect: model.Read, MinimumDecision: model.Allow, Since: since, ResourceField: "change_id",
 		InputSchema:  []byte(`{"type":"object","additionalProperties":false,"required":["change_id"],"properties":{"change_id":{"type":"string"}}}`),
-		OutputSchema: []byte(`{"type":"object"}`),
+		OutputSchema: []byte(`{"type":"object","properties":{"status":{"type":"string"}}}`),
 		Decode: func(raw []byte) (model.Arguments, error) {
 			var in struct {
 				ID *string `json:"change_id"`
@@ -157,7 +157,7 @@ func TestNewTool(t *testing.T) {
 func TestChangedTool(t *testing.T) {
 	c := newReviewed(t)
 	changed := tickets.Tools()
-	changed[0].OutputSchema = []byte(`{"type":"object"}`)
+	changed[0].OutputSchema = []byte(`{"type":"object","properties":{"incident_id":{"type":"string"},"version":{"type":"integer"},"status":{"type":"string"}}}`)
 	c.release(ticketsWith(changed))
 	want(t, c.call(getBody), 503, "dispatch_disabled")
 	set, tools, health := c.toolSet()
@@ -195,7 +195,7 @@ func TestDiscoveryAfterChange(t *testing.T) {
 		t.Fatalf("before: %s", got)
 	}
 	changed := tickets.Tools()
-	changed[0].OutputSchema = []byte(`{"type":"object"}`)
+	changed[0].OutputSchema = []byte(`{"type":"object","properties":{"status":{"type":"string"}}}`)
 	p.release(ticketsWith(changed))
 	if got := list(); strings.Contains(got, "incident.get") || !strings.Contains(got, `"tools":[]`) {
 		t.Errorf("after: %s", got)

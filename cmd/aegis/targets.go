@@ -5,6 +5,7 @@ import (
 	"encoding/json/jsontext"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"net/netip"
 	"net/url"
@@ -206,7 +207,7 @@ func plainName(name string) bool {
 	return name != "" && !strings.ContainsAny(name, `/\:`) && !strings.HasPrefix(name, ".")
 }
 
-func (c *Config) registry(catalog *connectors.Catalog) (*connectors.Registry, error) {
+func (c *Config) registry(catalog *connectors.Catalog, log *slog.Logger) (*connectors.Registry, error) {
 	targets := map[string]connectors.Target{}
 	for name, t := range c.Targets {
 		networks, err := c.networks(name, t)
@@ -228,7 +229,7 @@ func (c *Config) registry(catalog *connectors.Catalog) (*connectors.Registry, er
 		}
 		targets[name] = connectors.Target{Connector: t.Connector, Settings: t.Settings, Origin: t.Origin, RootCAs: roots, Networks: networks, Credentials: credentials}
 	}
-	return connectors.NewRegistry(catalog, targets)
+	return connectors.NewRegistry(catalog, targets, log)
 }
 
 func (c *Config) provider() (*identity.Provider, error) {

@@ -5,6 +5,7 @@ import (
 	"crypto/x509"
 	"io"
 	"log"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -52,7 +53,7 @@ func newLab(t *testing.T, handler func(*service.Service) http.Handler) *lab {
 	shelf := serve(t, handler(l.notes))
 	shelf.Connector, shelf.Settings = notes.Connector.Kind, []byte(`{"shelves":["blue"]}`)
 	l.targets = map[string]connectors.Target{"shelf": shelf, "lab": serve(t, http.HandlerFunc(func(http.ResponseWriter, *http.Request) { l.tickets++ }))}
-	if l.registry, err = connectors.NewRegistry(l.catalog, l.targets); err != nil {
+	if l.registry, err = connectors.NewRegistry(l.catalog, l.targets, slog.New(slog.DiscardHandler)); err != nil {
 		t.Fatal(err)
 	}
 	return l
@@ -174,7 +175,7 @@ func TestShelves(t *testing.T) {
 		if settings == "" {
 			target.Settings = nil
 		}
-		_, err := connectors.NewRegistry(l.catalog, map[string]connectors.Target{"shelf": target})
+		_, err := connectors.NewRegistry(l.catalog, map[string]connectors.Target{"shelf": target}, slog.New(slog.DiscardHandler))
 		if err == nil || strings.Contains(err.Error(), "4711") {
 			t.Errorf("%s: %v", settings, err)
 		}

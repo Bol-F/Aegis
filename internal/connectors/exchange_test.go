@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -108,7 +109,7 @@ func TestTicketExchange(t *testing.T) {
 	var mu sync.Mutex
 	var results []result
 	run := func(key string, target Target, in ports.Integration, call ports.Invocation, requests func() string) {
-		r, err := NewRegistry(catalog, map[string]Target{"lab": target})
+		r, err := NewRegistry(catalog, map[string]Target{"lab": target}, slog.New(slog.DiscardHandler))
 		if err != nil {
 			t.Errorf("%s: %v", key, err)
 			return

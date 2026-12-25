@@ -5,6 +5,7 @@ import (
 	"crypto/x509"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/netip"
 	"slices"
 
@@ -35,21 +36,24 @@ type Registry struct {
 	catalog  *Catalog
 	targets  map[string]target
 	disabled Disabled
+	log      *slog.Logger
 }
 
 // target is ready for use and never changes.
 type target struct {
 	kind        string
-	exchange    spec.Exchange
+	exchange    spec.Exchange // nil if this release does not have the connector
 	client      *outbound.Client
 	credentials map[string]string
 }
 
 var _ ports.Connectors = (*Registry)(nil)
 
-// NewRegistry checks every target once at startup.
-func NewRegistry(catalog *Catalog, targets map[string]Target) (*Registry, error) {
-	r := &Registry{catalog: catalog, targets: map[string]target{}}
+// NewRegistry checks every target once at startup. A target of a connector that
+// this release does not have only closes its own integrations, so a rollback
+// needs no other configuration file.
+func NewRegistry(catalog *Catalog, targets map[string]Target, log *slog.Logger) (*Registry, error) {
+	r := &Registry{catalog: catalog, targets: map[string]target{}, log: log}
 	for name, t := range targets {
 		fail := func(err error) (*Registry, error) { return nil, fmt.Errorf("target %s: %w", name, err) }
 		client, err := outbound.New(outbound.Address{Origin: t.Origin, RootCAs: t.RootCAs, Networks: t.Networks})
@@ -57,7 +61,9 @@ func NewRegistry(catalog *Catalog, targets map[string]Target) (*Registry, error)
 			return fail(err)
 		}
 		kind, exchange, err := catalog.speak(t.Connector, t.Settings)
-		if err != nil {
+		if errors.Is(err, errUnknown) && kindPattern.MatchString(kind) {
+			log.Warn("target names a connector that this release does not have, so nothing is sent to it", "target", name, "connector", kind)
+		} else if err != nil {
 			return fail(err)
 		}
 		for credential, value := range t.Credentials {
@@ -70,14 +76,19 @@ func NewRegistry(catalog *Catalog, targets map[string]Target) (*Registry, error)
 	return r, nil
 }
 
+var errUnknown = errors.New("the connector is unknown")
+
 // speak builds the connector of a target.
 func (c *Catalog) speak(kind string, settings []byte) (string, spec.Exchange, error) {
 	if kind == "" {
 		kind = original
 	}
+	if !c.Knows(kind) {
+		return kind, nil, fmt.Errorf("%w: %q", errUnknown, kind)
+	}
 	build := c.builds[kind]
 	if build == nil {
-		return kind, nil, fmt.Errorf("connector %q is unknown", kind)
+		return kind, nil, fmt.Errorf("connector %s has no target", kind)
 	}
 	exchange, err := build(settings)
 	if err == nil && exchange == nil {
@@ -104,7 +115,7 @@ func (r *Registry) Credential(target, name string) bool {
 // it speaks the connector of that revision.
 func (r *Registry) Reaches(in ports.Integration) bool {
 	t, ok := r.targets[in.TargetRef]
-	return ok && t.kind == in.Connector
+	return ok && t.exchange != nil && t.kind == in.Connector
 }
 
 // credential names what an operation needs.
@@ -145,15 +156,51 @@ func (c *call) Invoke(ctx context.Context, in ports.Invocation) ports.Outcome {
 	if !known || !c.registry.Enabled(c.integration, tool.Name) {
 		return spec.Failed(model.ReasonDispatchDisabled)
 	}
-	request, err := c.target.exchange.Request(in)
-	if err != nil {
+	request, err := c.request(in)
+	if errors.Is(err, errPanic) {
+		return spec.Failed(model.ReasonInternal)
+	} else if err != nil {
 		return spec.Failed(model.ReasonDispatchDisabled)
 	}
 	reply, failure := c.target.client.Send(ctx, tool.Effect, c.target.credentials[credential(c.integration, tool.Effect)], request)
 	if failure != nil {
 		return *failure
 	}
-	return judge(tool.Effect, reply.Status, c.target.exchange.Outcome(in, reply))
+	o := c.outcome(in, reply)
+	if o.Status == ports.OutcomeSucceeded && !c.registry.catalog.output[tool.Name].hold(o.Result) {
+		o = ports.Outcome{} // A field that no contract names could be any text of the target.
+	}
+	return judge(tool.Effect, reply.Status, o)
+}
+
+var errPanic = errors.New("the connector panicked")
+
+// request asks the connector what to send. If it panics, nothing was sent.
+func (c *call) request(in ports.Invocation) (r spec.Request, err error) {
+	defer func() {
+		if recover() != nil {
+			c.panicked(in, "request")
+			err = errPanic
+		}
+	}()
+	return c.target.exchange.Request(in)
+}
+
+// outcome asks the connector what an answer means. If it panics, it has said
+// nothing.
+func (c *call) outcome(in ports.Invocation, reply spec.Reply) (o ports.Outcome) {
+	defer func() {
+		if recover() != nil {
+			c.panicked(in, "outcome")
+			o = ports.Outcome{}
+		}
+	}()
+	return c.target.exchange.Outcome(in, reply)
+}
+
+// panicked logs no value, because it can hold data of a request or a target.
+func (c *call) panicked(in ports.Invocation, step string) {
+	c.registry.log.Error("connector panic", "connector", c.target.kind, "tool", in.Action.Tool, "step", step, "call_id", in.OperationID)
 }
 
 // reasons are the failures that a connector may report. No text of a target

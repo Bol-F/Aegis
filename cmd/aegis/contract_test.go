@@ -781,7 +781,7 @@ func walkManagement(t *testing.T, c *reviewed) {
 
 	// A release that changed a tool shows up on the health page.
 	changed := tickets.Tools()
-	changed[0].OutputSchema = []byte(`{"type":"object"}`)
+	changed[0].OutputSchema = []byte(`{"type":"object","properties":{"status":{"type":"string"}}}`)
 	c.release(ticketsWith(changed))
 	do(c.otto, "GET", "/api/v1/health", "", 200)
 	c.config.connectors = nil

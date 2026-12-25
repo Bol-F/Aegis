@@ -337,7 +337,7 @@ func TestConnectorChangedDuringReview(t *testing.T) {
 			changed := notes.Connector
 			changed.Tools = slices.Clone(changed.Tools)
 			for i := range changed.Tools {
-				changed.Tools[i].OutputSchema = []byte(`{"type":"object"}`)
+				changed.Tools[i].OutputSchema = []byte(`{"type":"object","properties":{"status":{"type":"string"}}}`)
 			}
 			c.connectors = append(connectors.BuiltIn(), changed)
 		}},
@@ -370,10 +370,14 @@ func TestConnectorChangedDuringReview(t *testing.T) {
 		s := newShelved(t)
 		p := s.ask(body)
 		s.approve(p)
+		// The same configuration file, so its target names a connector that this
+		// release does not have.
 		with := s.config
 		s.config.connectors = nil
-		s.config.Targets = map[string]TargetConfig{"lab": with.Targets["lab"]}
 		s.start()
+		if got := s.logs.String(); !strings.Contains(got, `"msg":"target names a connector that this release does not have, so nothing is sent to it","target":"shelf","connector":"notes@1"`) {
+			t.Errorf("log: %s", got)
+		}
 		want(t, s.resume(p, body), 400, "invalid_request")
 		want(t, s.call(getBody), 200, "completed")
 		if r := s.otto.do("GET", "/api/v1/calls/"+p.call, ""); r.json["state"] != "approved" || r.json["tool"] != "note.write" || r.json["resource"] != "blue/7" {
