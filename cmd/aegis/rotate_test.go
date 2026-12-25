@@ -3,6 +3,8 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -80,8 +82,10 @@ func TestRotateSigningKey(t *testing.T) {
 	if lines, err = rotateSigningKey(t.Context(), w.config, next); err != nil || !strings.HasPrefix(lines[0], "the audit key is now ") {
 		t.Fatalf("%q %v", lines, err)
 	}
-	if lines, err = rotateSigningKey(t.Context(), w.config, next); err != nil || len(lines) != 1 || !strings.Contains(lines[0], "already") {
-		t.Errorf("a repeat: %q %v", lines, err)
+	// The answer may be lost, so a repeat prints the line again.
+	_, retired, _ := strings.Cut(lines[1], "forever: ")
+	if again, err := rotateSigningKey(t.Context(), w.config, next); err != nil || !strings.Contains(again[0], "already") || !slices.Equal(again[1:], lines[1:]) {
+		t.Errorf("a repeat: %q %v", again, err)
 	}
 	lines, err = rotateSigningKey(t.Context(), w.config, filepath.Join(newKeys(t), fileSigningKey))
 	w.refused("a third key", "neither the configured nor the new key", lines, err)
@@ -112,27 +116,52 @@ func TestRotateSigningKey(t *testing.T) {
 	if got := shown(); got != "partial" {
 		t.Errorf("without the retired key an old call is %v", got)
 	}
-	write(t, filepath.Join(w.config.SecretsDir, fileRetiredKeys), content(t, oldKey))
-	w.start()
-	w.listen()
-	if report, err := w.with(oldKey, newKey); err != nil || report.Status != evidence.Verified {
-		t.Fatalf("after the next start: %+v %v", report, err)
+	key, last, _ := strings.Cut(retired, " ")
+	if last != strconv.Itoa(w.count(`SELECT max(seq) FROM aegis.events WHERE kind = 'audit.key_rotated'`)) || key != content(t, oldKey) {
+		t.Errorf("the line for the retired key is %q", retired)
 	}
-	if got := shown(); got != "verified" {
-		t.Errorf("with the retired key an old call is %v", got)
+	file := filepath.Join(w.config.SecretsDir, fileRetiredKeys)
+	// The old key is worth nothing after the event that replaced it.
+	for line, status := range map[string]string{key + " 3": "mismatch", retired: "verified"} {
+		write(t, file, line)
+		w.start()
+		w.listen()
+		if report, err := w.with(oldKey, newKey); err != nil || report.Status != evidence.Verified {
+			t.Fatalf("after the next start: %+v %v", report, err)
+		}
+		if got := shown(); got != status {
+			t.Errorf("with %q an old call is %v", line, got)
+		}
 	}
+	for line, want := range map[string]string{key: "must be a public key and the number", key + " x": "must be a public key and the number", "zz 5": "must be a public key and the number",
+		retired + "\n" + retired: "its own last event", retired + "\n" + key + " 4": "listed twice", content(t, newKey) + " 5": "is the key in use", key + " 0": "its own last event"} {
+		write(t, file, line)
+		if _, err := w.config.auditKeys(); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%q: %v", line, err)
+		}
+	}
+	write(t, file, retired)
 	if created, err := seed(t.Context(), w.config); err != nil || created {
 		t.Errorf("the next bootstrap: %v %v", created, err)
 	}
 
 	// A backup from before the rotation continues only through the same key.
-	w.put(oldSet, fileSigningKey, fileVerifyKey)
+	use := func(set, line string) {
+		t.Helper()
+		w.put(set, fileSigningKey, fileVerifyKey)
+		write(t, file, line)
+	}
+	use(oldSet, retired)
+	if _, err := w.config.auditKeys(); err == nil {
+		t.Error("the key in use may stay in the list of retired keys")
+	}
+	use(oldSet, "")
 	restore()
 	w.app.close()
-	w.put(newSet, fileSigningKey, fileVerifyKey)
+	use(newSet, retired)
 	lines, err = recoverCopy(t.Context(), w.config, recovery{head: w.head})
 	w.refused("the new key on an old copy", "repeat each rotation to the same new key", lines, err)
-	w.put(oldSet, fileSigningKey, fileVerifyKey)
+	use(oldSet, "")
 	accept := func(code string) (evidence.Report, error) {
 		t.Helper()
 		v := w.verifier(false)
@@ -151,7 +180,8 @@ func TestRotateSigningKey(t *testing.T) {
 	if lines, err = rotateSigningKey(t.Context(), w.config, next); err != nil {
 		t.Fatalf("%q %v", lines, err)
 	}
-	w.put(newSet, fileSigningKey, fileVerifyKey)
+	_, retired, _ = strings.Cut(lines[1], "forever: ")
+	use(newSet, retired)
 	code = w.recovered(w.head)
 	w.start()
 	w.listen()
@@ -180,7 +210,7 @@ func TestRotateBindingKey(t *testing.T) {
 	if lines, err = rotateBindingKey(t.Context(), c.config, next); err != nil || !strings.HasPrefix(lines[1], "1 open reviews ended") {
 		t.Fatalf("%q %v", lines, err)
 	}
-	if lines, err = rotateBindingKey(t.Context(), c.config, next); err != nil || len(lines) != 1 || !strings.Contains(lines[0], "already") {
+	if lines, err = rotateBindingKey(t.Context(), c.config, next); err != nil || len(lines) != 3 || !strings.Contains(lines[0], "already") {
 		t.Errorf("a repeat: %q %v", lines, err)
 	}
 	if n := c.count(`SELECT count(*) FROM aegis.events WHERE kind = 'approval.invalidated' AND payload -> 'safe_summary' ->> 'cause' = 'binding_changed'`); n != 1 || c.kinds("binding.key_rotated") != 1 {

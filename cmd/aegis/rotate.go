@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/hex"
 	"errors"
 	"flag"
 	"fmt"
@@ -52,12 +53,22 @@ func rotateSigningKey(ctx context.Context, c Config, path string) ([]string, err
 	if err != nil {
 		return nil, err
 	}
-	return c.rotate(ctx, "audit key", next.KeyID(), []string{
-		fmt.Sprintf("add the present content of %s as a line to %s, which stays forever", fileVerifyKey, fileRetiredKeys),
-		fmt.Sprintf("put the new files in the place of %s and %s before you start a gateway", fileSigningKey, fileVerifyKey),
-		"the verifier needs both public keys, and an older backup needs the old signing key",
-	}, func(store postgres.OwnerStore, writer *evidence.Writer) (bool, error) {
-		return store.RotateAuditKey(ctx, postgres.Rotation{Old: writer.KeyID(), New: next.KeyID()}, writer.Append)
+	old, err := c.signer()
+	if err != nil {
+		return nil, err
+	}
+	var after []string
+	return c.rotate(ctx, "audit key", next.KeyID(), &after, func(store postgres.OwnerStore, writer *evidence.Writer) (bool, error) {
+		changed, through, err := store.RotateAuditKey(ctx, postgres.Rotation{Old: writer.KeyID(), New: next.KeyID()}, writer.Append)
+		if writer.KeyID() != next.KeyID() {
+			// Also after a repeat: the first answer may be lost.
+			after = []string{
+				fmt.Sprintf("add this line to %s, it stays there forever: %s %d", fileRetiredKeys, hex.EncodeToString(old.Public()), through),
+				fmt.Sprintf("put the new files in the place of %s and %s before you start a gateway", fileSigningKey, fileVerifyKey),
+				"the verifier needs both public keys, and an older backup needs the old signing key",
+			}
+		}
+		return changed, err
 	})
 }
 
@@ -70,30 +81,36 @@ func rotateBindingKey(ctx context.Context, c Config, path string) ([]string, err
 	if err != nil {
 		return nil, err
 	}
-	after := []string{fmt.Sprintf("put the new file in the place of %s before you start a gateway", fileBindingKey),
-		"a repeated request from before the change is refused as idempotency_mismatch, and an older backup needs the old key"}
-	return c.rotate(ctx, "action binding key", evidence.KeyID(next), after, func(store postgres.OwnerStore, writer *evidence.Writer) (bool, error) {
+	var after []string
+	return c.rotate(ctx, "action binding key", evidence.KeyID(next), &after, func(store postgres.OwnerStore, writer *evidence.Writer) (bool, error) {
 		changed, reviews, err := store.RotateBindingKey(ctx, postgres.Rotation{Old: evidence.KeyID(old), New: evidence.KeyID(next), Cause: string(review.BindingChanged)}, writer.Append)
-		after[0] = fmt.Sprintf("%d open reviews ended; %s", reviews, after[0])
+		if changed {
+			after = []string{fmt.Sprintf("%d open reviews ended", reviews)}
+		}
+		if evidence.KeyID(old) != evidence.KeyID(next) {
+			after = append(after, fmt.Sprintf("put the new file in the place of %s before you start a gateway", fileBindingKey),
+				"a repeated request from before the change is refused as idempotency_mismatch, and an older backup needs the old key")
+		}
 		return changed, err
 	})
 }
 
-func (c *Config) rotate(ctx context.Context, name, next string, after []string, change func(postgres.OwnerStore, *evidence.Writer) (bool, error)) ([]string, error) {
+func (c *Config) rotate(ctx context.Context, name, next string, after *[]string, change func(postgres.OwnerStore, *evidence.Writer) (bool, error)) ([]string, error) {
 	store, writer, closeDB, err := c.owner(ctx)
 	if err != nil {
 		return nil, err
 	}
 	defer closeDB()
+	first := fmt.Sprintf("the %s is now %s", name, next)
 	switch changed, err := change(store, writer); {
 	case errors.Is(err, ports.ErrCommitUncertain):
 		return nil, fmt.Errorf("nobody knows whether the %s was replaced, so run the same command again before you exchange a file: %w", name, err)
 	case err != nil:
 		return nil, err
 	case !changed:
-		return []string{fmt.Sprintf("the %s is %s already, nothing was changed", name, next)}, nil
+		first = fmt.Sprintf("the %s is %s already, nothing was changed", name, next)
 	}
-	return append([]string{fmt.Sprintf("the %s is now %s", name, next)}, after...), nil
+	return append([]string{first}, *after...), nil
 }
 
 // readKey reads a new 32-byte key from a file outside the secrets directory.

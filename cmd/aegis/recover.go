@@ -152,7 +152,7 @@ func position(h evidence.SavedHead) (int64, []byte, error) {
 // of it. It returns the end of the ledger and whether the saved position is
 // part of it.
 func (c *Config) intact(ctx context.Context, saved *evidence.SavedHead) (end *evidence.SavedHead, kept bool, err error) {
-	trusted, err := c.auditKeys()
+	keys, err := c.auditKeys()
 	if err != nil {
 		return nil, false, err
 	}
@@ -165,46 +165,61 @@ func (c *Config) intact(ctx context.Context, saved *evidence.SavedHead) (end *ev
 		failed = export(ctx, *c, 0, out)
 		_ = out.CloseWithError(failed)
 	}()
-	report := evidence.WalkRestored(trusted, saved).Next(in)
+	report := evidence.WalkRestored(keys.Trusted, saved).Next(in)
 	_ = in.Close() // Ends the export after a mismatch.
 	<-exported
 	switch {
 	case failed != nil && !errors.Is(failed, io.ErrClosedPipe):
 		return nil, false, failed
 	case report.Status == evidence.Mismatch:
-		return nil, false, fmt.Errorf("the copy is not intact at event %d: %s, use another backup", report.BadSeq, report.Detail)
+		return nil, false, fmt.Errorf("the copy is not intact at event %d: %s; check that the key files are from the time of this backup, otherwise use another one", report.BadSeq, report.Detail)
 	case report.Last == nil:
 		return nil, false, errors.New(report.Detail)
 	}
 	return report.Last, report.Status == evidence.Verified, nil
 }
 
-// fileRetiredKeys holds the public audit keys that were replaced, one in each
-// line. Without it, events from before a rotation cannot be checked here.
+// fileRetiredKeys holds the public audit keys that were replaced. Each line is
+// a key and the last event that it signed, as aegis admin rotate prints it.
+// Without it, events from before a rotation cannot be checked here.
 const fileRetiredKeys = "audit_retired.pub"
 
 // auditKeys are the public keys that this installation signed with.
-func (c *Config) auditKeys() (evidence.Trusted, error) {
+func (c *Config) auditKeys() (evidence.Keyring, error) {
+	var none evidence.Keyring
 	signer, err := c.signer()
 	if err != nil {
-		return nil, err
+		return none, err
 	}
-	keys := [][]byte{signer.Public()}
+	var retired []evidence.Retired
 	data, err := os.ReadFile(filepath.Join(c.SecretsDir, fileRetiredKeys))
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return nil, fmt.Errorf("secret file %s is not readable", fileRetiredKeys)
+		return none, fmt.Errorf("secret file %s is not readable", fileRetiredKeys)
 	}
 	for line := range strings.Lines(string(data)) {
-		if line = strings.TrimSpace(line); line == "" {
+		fields := strings.Fields(line)
+		if len(fields) == 0 {
 			continue
 		}
-		key, err := hex.DecodeString(line)
-		if err != nil {
-			return nil, fmt.Errorf("secret file %s does not hold public keys", fileRetiredKeys)
+		var r evidence.Retired
+		ok := len(fields) == 2
+		if ok {
+			r.Key, ok = parseKey(fields[0])
 		}
-		keys = append(keys, key)
+		if ok {
+			r.Through, err = strconv.ParseInt(fields[1], 10, 64)
+			ok = err == nil
+		}
+		if !ok {
+			return none, fmt.Errorf("each line of secret file %s must be a public key and the number of its last event", fileRetiredKeys)
+		}
+		retired = append(retired, r)
 	}
-	return evidence.NewTrusted(keys...)
+	keys, err := evidence.NewKeyring(signer.Public(), retired...)
+	if err != nil {
+		return none, fmt.Errorf("secret file %s: %w", fileRetiredKeys, err)
+	}
+	return keys, nil
 }
 
 // noRules is a policy that denies everything.

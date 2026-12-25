@@ -3,6 +3,7 @@ package evidence
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"crypto/ed25519"
 	"encoding/hex"
 	"encoding/json/jsontext"
@@ -143,6 +144,62 @@ func NewTrusted(keys ...[]byte) (Trusted, error) {
 	return out, nil
 }
 
+// Retired is a public key that was replaced. Through is the event that handed
+// the ledger over, the last one that the key signed.
+type Retired struct {
+	Key     []byte
+	Through int64
+}
+
+// Keyring knows which key was in use at each event. Someone who can write to
+// the database and holds a retired key could otherwise add a later event that
+// looks authentic by itself.
+type Keyring struct {
+	Trusted
+	current string
+	retired []keyPeriod // in the order of use
+}
+
+type keyPeriod struct {
+	id      string
+	through int64
+}
+
+// NewKeyring returns the keys of one installation.
+func NewKeyring(current []byte, retired ...Retired) (Keyring, error) {
+	keys, periods := [][]byte{current}, []keyPeriod{}
+	for _, r := range retired {
+		keys, periods = append(keys, r.Key), append(periods, keyPeriod{KeyID(r.Key), r.Through})
+	}
+	trusted, err := NewTrusted(keys...)
+	if err != nil {
+		return Keyring{}, err
+	}
+	slices.SortFunc(periods, func(a, b keyPeriod) int { return cmp.Compare(a.through, b.through) })
+	for i, p := range periods {
+		switch {
+		case p.id == KeyID(current):
+			return Keyring{}, errors.New("a retired audit key is the key in use")
+		case p.through < 1, i > 0 && p.through == periods[i-1].through:
+			return Keyring{}, errors.New("each retired audit key needs its own last event")
+		}
+	}
+	if len(trusted) != len(keys) {
+		return Keyring{}, errors.New("a retired audit key is listed twice")
+	}
+	return Keyring{Trusted: trusted, current: KeyID(current), retired: periods}, nil
+}
+
+// at returns the ID of the key that signed this event.
+func (k Keyring) at(seq int64) string {
+	for _, p := range k.retired {
+		if seq <= p.through {
+			return p.id
+		}
+	}
+	return k.current
+}
+
 // Authenticity is what one stored event proves by itself.
 type Authenticity int
 
@@ -154,21 +211,26 @@ const (
 	Authentic
 )
 
-// Check verifies the signature of one stored event with the key that it names.
-// It says nothing about missing events or about when that key was in use.
-func Check(r Record, trusted Trusted) Authenticity {
+// Check verifies one stored event with the key that was in use at its place in
+// the ledger. It says nothing about missing events.
+func Check(r Record, seq int64, keys Keyring) Authenticity {
 	line, err := exportLine(r)
 	if err != nil {
 		return Forged
 	}
 	canonical, p, tag, err := parseLine(line)
-	key, known := trusted[p.KeyID]
-	switch {
-	case err != nil:
+	if err != nil {
 		return Forged
+	}
+	return keys.check(canonical, p, tag, seq)
+}
+
+func (k Keyring) check(canonical []byte, p payload, tag []byte, seq int64) Authenticity {
+	key, known := k.Trusted[p.KeyID]
+	switch {
 	case !known:
 		return Foreign
-	case !ed25519.Verify(key, message(canonical), tag):
+	case p.KeyID != k.at(seq), p.Seq != strconv.FormatInt(seq, 10), !ed25519.Verify(key, message(canonical), tag):
 		return Forged
 	}
 	return Authentic
@@ -176,7 +238,7 @@ func Check(r Record, trusted Trusted) Authenticity {
 
 // Find returns one event of an export if its signature is valid. The rest of
 // the export is not checked.
-func Find(r io.Reader, trusted Trusted, tenant uuid.UUID, seq int64) (Record, error) {
+func Find(r io.Reader, keys Keyring, tenant uuid.UUID, seq int64) (Record, error) {
 	s, failed := open(r)
 	if failed != nil {
 		return Record{}, errors.New(failed.Detail)
@@ -190,13 +252,22 @@ func Find(r io.Reader, trusted Trusted, tenant uuid.UUID, seq int64) (Record, er
 		if err != nil || p.Seq != want {
 			continue
 		}
-		key, known := trusted[p.KeyID]
-		if !known || p.TenantID != tenant || !ed25519.Verify(key, message(canonical), tag) {
+		if p.TenantID != tenant || keys.check(canonical, p, tag, seq) != Authentic {
 			return Record{}, fmt.Errorf("event %d in the export has no valid signature", seq)
 		}
 		return Record{Payload: canonical, Tag: tag}, nil
 	}
 	return Record{}, fmt.Errorf("the export does not hold event %d", seq)
+}
+
+// Same reports whether both records are the same signed event.
+func Same(a, b Record) bool {
+	first, err := exportLine(a)
+	if err != nil {
+		return false
+	}
+	second, err := exportLine(b)
+	return err == nil && bytes.Equal(first, second)
 }
 
 // Follows reports whether the second event names the first as the one before.

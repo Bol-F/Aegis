@@ -2,6 +2,8 @@ package main
 
 import (
 	"bytes"
+	json "encoding/json/v2"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -38,16 +40,22 @@ func TestRepair(t *testing.T) {
 			t.Errorf("%s added an event", what)
 		}
 	}
-	if line, err := repairEvent(t.Context(), w.config, repair{5, good, file("none")}); err != nil || !strings.Contains(line, "intact") {
+	if line, err := repairEvent(t.Context(), w.config, repair{5, good, file("none")}); err != nil || !strings.Contains(line, "original already") {
 		t.Errorf("an intact event: %q %v", line, err)
 	}
 
 	for name, damage := range map[string]string{
 		"a changed event": `UPDATE aegis.events SET payload = jsonb_set(payload, '{reason}', '"changed"') WHERE seq = $1`,
 		"a changed tag":   `UPDATE aegis.events SET tag = decode(repeat('ab', 64), 'hex') WHERE seq = $1`,
-		"a missing event": `DELETE FROM aegis.events WHERE seq = $1`,
+		// An export line of this would hold its first 1024 bytes.
+		"an event with a tag of its own": `UPDATE aegis.events SET payload = payload || jsonb_build_object('tag', '00', 'reason', repeat('x', 5000)) WHERE seq = $1`,
+		"a missing event":                `DELETE FROM aegis.events WHERE seq = $1`,
 	} {
 		w.rewrite(damage, 5)
+		var damaged string
+		if err := w.db.Admin(t).QueryRow(t.Context(), `SELECT coalesce(max(payload::text), '') FROM aegis.events WHERE seq = 5`).Scan(&damaged); err != nil {
+			t.Fatal(err)
+		}
 		if report, _ := w.check(false); report.Status != evidence.Mismatch || report.BadSeq != 5 {
 			t.Fatalf("%s: %+v", name, report)
 		}
@@ -66,8 +74,17 @@ func TestRepair(t *testing.T) {
 		if err != nil || !strings.Contains(line, "original again") {
 			t.Fatalf("%s: %q %v", name, line, err)
 		}
-		if _, err := os.Stat(keep); (err == nil) != (name != "a missing event") {
-			t.Errorf("%s: the damaged event was kept: %v", name, err == nil)
+		var kept struct {
+			Seq    string `json:"seq"`
+			Stored []byte `json:"stored_base64"`
+			Tag    string `json:"tag"`
+		}
+		if data, err := os.ReadFile(keep); name == "a missing event" {
+			if !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("%s was kept: %v", name, err)
+			}
+		} else if err := json.Unmarshal(data, &kept, json.RejectUnknownMembers(true)); err != nil || string(kept.Stored) != damaged || len(kept.Tag) != 128 {
+			t.Errorf("%s: the kept copy is not complete: %v %d of %d bytes", name, err, len(kept.Stored), len(damaged))
 		}
 		if err := unfreeze(t.Context(), w.config); err == nil {
 			t.Errorf("%s: dispatch opened before the next check", name)
@@ -79,7 +96,7 @@ func TestRepair(t *testing.T) {
 		w.verified(false)
 		want(t, w.call(getBody), 200, "completed")
 	}
-	if n := w.kinds("ledger.repaired"); n != 3 {
+	if n := w.kinds("ledger.repaired"); n != 4 {
 		t.Errorf("%d repairs", n)
 	}
 
@@ -89,7 +106,8 @@ func TestRepair(t *testing.T) {
 	for _, seq := range []int{7, 8, end} {
 		w.rewrite(`UPDATE aegis.events SET payload = jsonb_set(payload, '{reason}', '"changed"') WHERE seq = $1`, seq)
 	}
-	for i, seq := range []int{7, 8, end} {
+	refuse("a damaged event after it", "repair event 8 first", repair{7, good, file("early")})
+	for i, seq := range []int{end, 8, 7} {
 		if _, err := repairEvent(t.Context(), w.config, repair{int64(seq), good, file("neighbour" + string(rune('a'+i)))}); err != nil {
 			t.Fatal(err)
 		}
@@ -103,15 +121,34 @@ func TestRepair(t *testing.T) {
 	other := save("other.ndjson")
 	fork := w.count(`SELECT max(seq) FROM aegis.events`)
 	restore()
-	w.as("lab-reviewer")
-	w.as("lab-operator")
-	w.as("lab-operator")
-	w.as("lab-operator")
-	w.as("lab-operator")
-	w.as("lab-operator")
-	if n := w.count(`SELECT max(seq) FROM aegis.events`); n <= fork {
+	for w.count(`SELECT max(seq) FROM aegis.events`) < fork {
+		w.as("lab-reviewer")
+	}
+	if n := w.count(`SELECT max(seq) FROM aegis.events`); n != fork {
 		t.Fatalf("the ledger has %d events, the other history %d", n, fork)
 	}
-	w.rewrite(`UPDATE aegis.events SET payload = jsonb_set(payload, '{reason}', '"changed"') WHERE seq = $1`, fork)
-	refuse("an event of another history", "does not follow", repair{int64(fork), other, file("fork")})
+	damage := `UPDATE aegis.events SET payload = jsonb_set(payload, '{reason}', '"changed"') WHERE seq = $1`
+	good = save("this.ndjson")
+	w.rewrite(damage, fork)
+	refuse("the last event of another history", "does not end with this event", repair{int64(fork), other, file("fork")})
+	if _, err := repairEvent(t.Context(), w.config, repair{int64(fork), good, file("last")}); err != nil {
+		t.Fatal(err)
+	}
+	refuse("an event of another history", "another history", repair{int64(fork), other, file("fork")})
+	w.rewrite(damage, fork)
+	refuse("a damaged event of another history", "another history", repair{int64(fork), other, file("fork")})
+	// The event of the other history is authentic, but it does not belong here.
+	keys, err := w.config.auditKeys()
+	if err != nil {
+		t.Fatal(err)
+	}
+	original, err := evidence.Find(strings.NewReader(content(t, other)), keys, w.config.TenantID, int64(fork))
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.rewrite(`UPDATE aegis.events SET payload = $2::jsonb, tag = $3 WHERE seq = $1`, fork, string(original.Payload), original.Tag)
+	if line, err := repairEvent(t.Context(), w.config, repair{int64(fork), good, file("swapped")}); err != nil || !strings.Contains(line, "original again") {
+		t.Errorf("an authentic event in the wrong ledger: %q %v", line, err)
+	}
+	w.verified(false)
 }

@@ -76,7 +76,7 @@ type Deps struct {
 	Store    Store
 	Ledger   identity.Appender
 	// AuditKeys check stored events before they are shown as verified.
-	AuditKeys evidence.Trusted
+	AuditKeys evidence.Keyring
 	Catalog   ports.Catalog
 	Registry  *rules.Registry
 	// Status reports connector configuration without exposing the connector.
@@ -98,7 +98,7 @@ type Server struct {
 	config    ports.ConfigStore
 	evidence  ports.Investigation
 	ledger    identity.Appender
-	auditKeys evidence.Trusted
+	auditKeys evidence.Keyring
 	catalog   ports.Catalog
 	tools     map[string]policy.Tool
 	registry  *rules.Registry

@@ -384,7 +384,7 @@ func (s *Server) callDetail(r *http.Request, p identity.Principal, id uuid.UUID)
 		}
 		// The verifier confirmed what was stored at that time. The signature
 		// shows whether this is still what is stored.
-		signature := evidence.Check(ports.LedgerRecord{Payload: e.Payload, Tag: e.Tag}, s.auditKeys)
+		signature := evidence.Check(ports.LedgerRecord{Payload: e.Payload, Tag: e.Tag}, e.Seq, s.auditKeys)
 		proven = min(proven, signature)
 		out.Events = append(out.Events, timelineEvent{eventRow: row, RequestID: rec.RequestID, CredentialID: rec.CredentialID, SafeSummary: rec.SafeSummary,
 			Verified: signature == evidence.Authentic && covered(assurance, e.Seq)})

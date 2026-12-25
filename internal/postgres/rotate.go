@@ -23,12 +23,20 @@ type Rotation struct {
 }
 
 // RotateAuditKey records the key that signs every later event. The old key signs
-// that record. It returns false if the new key is in use already.
-func (s OwnerStore) RotateAuditKey(ctx context.Context, in Rotation, record Append) (bool, error) {
-	return s.rotate(ctx, in, `SELECT key_id FROM aegis.audit_heads`, func(ctx context.Context, l ledger) error {
+// that record, and through is its number. It returns false if the new key is in
+// use already.
+func (s OwnerStore) RotateAuditKey(ctx context.Context, in Rotation, record Append) (changed bool, through int64, err error) {
+	changed, err = s.rotate(ctx, in, `SELECT key_id FROM aegis.audit_heads`, func(ctx context.Context, l ledger) error {
 		// append_event moves the head to the new key.
 		return record(ctx, l, offline(model.KindAuditKeyRotated, map[string]any{"new_key_id": in.New}))
 	})
+	if err != nil {
+		return false, 0, err
+	}
+	err = s.tx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT coalesce(max(seq), 0) FROM aegis.events WHERE kind = $1`, model.KindAuditKeyRotated).Scan(&through)
+	})
+	return changed, through, err
 }
 
 // RotateBindingKey replaces the key of request digests and approvals. Open

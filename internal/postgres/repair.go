@@ -1,6 +1,7 @@
 package postgres
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -17,17 +18,20 @@ type Repair struct {
 	Seq int64
 	// Good is the original, whose signature was checked.
 	Good ports.LedgerRecord
-	// Intact reports whether a stored event is what was signed.
-	Intact func(ports.LedgerRecord) bool
-	// Follows reports whether the second event names the first as the one before.
-	Follows func(first, second ports.LedgerRecord) bool
+	// Same reports whether a stored event is the original.
+	Same func(stored ports.LedgerRecord) bool
+	// Next reports whether the stored event after it is authentic and names the
+	// original as the one before.
+	Next func(stored ports.LedgerRecord) bool
 	// Keep saves the damaged event before it is replaced.
 	Keep func(ports.LedgerRecord) error
 }
 
 // Repair replaces one event that is damaged or missing. It returns false if the
-// stored event is intact. It signs nothing again: a wrong original could not
-// pass the check of the verifier either.
+// original is stored already. A valid signature does not show that an event
+// belongs to this ledger: a lost history of the same installation has valid
+// signatures too. Only the next event, or the head after the last one, proves
+// that, because it names the tag of its predecessor.
 func (s OwnerStore) Repair(ctx context.Context, in Repair, record Append) (bool, error) {
 	err := s.tx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		if err := lockConfiguration(ctx, tx, s.known); err != nil {
@@ -41,36 +45,26 @@ func (s OwnerStore) Repair(ctx context.Context, in Repair, record Append) (bool,
 		if in.Seq < 1 || in.Seq > head.Seq {
 			return fmt.Errorf("the ledger has no event %d", in.Seq)
 		}
-		rows, err := tx.Query(ctx, `SELECT seq, payload::text, tag FROM aegis.events WHERE seq BETWEEN $1 - 1 AND $1 + 1`, in.Seq)
+		stored, found, err := event(ctx, tx, in.Seq)
 		if err != nil {
 			return err
 		}
-		stored := map[int64]ports.LedgerRecord{}
-		var seq int64
-		var payload string
-		var tag []byte
-		if _, err := pgx.ForEachRow(rows, []any{&seq, &payload, &tag}, func() error {
-			stored[seq] = ports.LedgerRecord{Payload: []byte(payload), Tag: append([]byte(nil), tag...)}
-			return nil
-		}); err != nil {
-			return err
-		}
-		damaged, found := stored[in.Seq]
-		if found && in.Intact(damaged) {
+		if found && in.Same(stored) {
 			return errUnchanged
 		}
-		// An event of another history can carry a valid signature too. A damaged
-		// neighbour says nothing.
-		if before, ok := stored[in.Seq-1]; ok && in.Intact(before) && !in.Follows(before, in.Good) {
-			return fmt.Errorf("the event does not follow event %d of this ledger", in.Seq-1)
-		}
-		if after, ok := stored[in.Seq+1]; ok && in.Intact(after) && !in.Follows(in.Good, after) {
-			return fmt.Errorf("event %d of this ledger does not follow the event", in.Seq+1)
+		if in.Seq == head.Seq {
+			if !bytes.Equal(in.Good.Tag, head.Tag) {
+				return fmt.Errorf("the ledger does not end with this event %d, so the export is from another history", in.Seq)
+			}
+		} else if next, ok, err := event(ctx, tx, in.Seq+1); err != nil {
+			return err
+		} else if !ok || !in.Next(next) {
+			return fmt.Errorf("event %d does not confirm this event: repair event %d first if it is damaged too, otherwise the export is from another history", in.Seq+1, in.Seq+1)
 		}
 		was := "missing"
 		if found {
 			was = "changed"
-			if err := in.Keep(damaged); err != nil {
+			if err := in.Keep(stored); err != nil {
 				return err
 			}
 		}
@@ -84,4 +78,14 @@ func (s OwnerStore) Repair(ctx context.Context, in Repair, record Append) (bool,
 		return false, nil
 	}
 	return err == nil, err
+}
+
+func event(ctx context.Context, tx pgx.Tx, seq int64) (out ports.LedgerRecord, found bool, err error) {
+	var payload string
+	err = tx.QueryRow(ctx, `SELECT payload::text, tag FROM aegis.events WHERE seq = $1`, seq).Scan(&payload, &out.Tag)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return out, false, nil
+	}
+	out.Payload = []byte(payload)
+	return out, err == nil, err
 }

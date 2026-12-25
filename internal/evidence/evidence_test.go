@@ -207,10 +207,10 @@ func TestImpossibleRecords(t *testing.T) {
 		if got := Verify(strings.NewReader(export(t, m.rows, 1, GenesisTag())), trust(t, s), head); got.Status != Mismatch || got.BadSeq != 2 {
 			t.Errorf("%s: %+v", name, got)
 		}
-		if got := Check(m.rows[1], trust(t, s)); got != Forged {
+		if got := Check(m.rows[1], 2, keyring(t, s)); got != Forged {
 			t.Errorf("%s: check says %d", name, got)
 		}
-		if got := Check(m.rows[0], trust(t, s)); got != Authentic {
+		if got := Check(m.rows[0], 1, keyring(t, s)); got != Authentic {
 			t.Errorf("%s: the neighbour is %d", name, got)
 		}
 	}
@@ -219,7 +219,7 @@ func TestImpossibleRecords(t *testing.T) {
 	if got := Verify(strings.NewReader(long), trust(t, s), headAt(good, 1, s.KeyID())); got.Status != Mismatch || got.BadSeq != 2 {
 		t.Errorf("an endless line: %+v", got)
 	}
-	if got := Check(good.rows[0], trust(t, signer(t, otherSeed))); got != Foreign {
+	if got := Check(good.rows[0], 1, keyring(t, signer(t, otherSeed))); got != Foreign {
 		t.Errorf("another key: %d", got)
 	}
 }
@@ -279,6 +279,50 @@ func TestVerifyKeyRotation(t *testing.T) {
 	}
 	if got := Verify(strings.NewReader(text), trust(t, old), head); got.Status != Incomplete || got.BadSeq != 4 {
 		t.Fatalf("without the new key: %+v", got)
+	}
+}
+
+func keyring(t *testing.T, s *Signer, retired ...Retired) Keyring {
+	t.Helper()
+	out, err := NewKeyring(s.Public(), retired...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+// M2.7: a retired key proves only the events from before its replacement, and
+// an event proves itself only at its own place.
+func TestRetiredKey(t *testing.T) {
+	old, next := signer(t, testSeed), signer(t, otherSeed)
+	m := chain(t, 5) // All signed with the old key.
+	keys := keyring(t, next, Retired{old.Public(), 3})
+	for i, want := range []Authenticity{Authentic, Authentic, Authentic, Forged, Forged} {
+		if got := Check(m.rows[i], int64(i+1), keys); got != want {
+			t.Errorf("event %d: %d, want %d", i+1, got, want)
+		}
+	}
+	if got := Check(m.rows[1], 3, keys); got != Forged {
+		t.Errorf("an event in another place: %d", got)
+	}
+	if got := Check(m.rows[1], 2, keyring(t, next)); got != Foreign {
+		t.Errorf("without the retired key: %d", got)
+	}
+	text := export(t, m.rows, 1, GenesisTag())
+	if _, err := Find(strings.NewReader(text), keys, tenant, 3); err != nil {
+		t.Error(err)
+	}
+	if _, err := Find(strings.NewReader(text), keys, tenant, 4); err == nil {
+		t.Error("a later event of the retired key was found")
+	}
+
+	// Of three keys each has its own range.
+	third := signer(t, bytes.Repeat([]byte{11}, 32))
+	keys = keyring(t, third, Retired{next.Public(), 4}, Retired{old.Public(), 2})
+	for i, want := range []Authenticity{Authentic, Authentic, Forged, Forged, Forged} {
+		if got := Check(m.rows[i], int64(i+1), keys); got != want {
+			t.Errorf("event %d of three keys: %d, want %d", i+1, got, want)
+		}
 	}
 }
 

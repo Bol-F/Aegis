@@ -2,10 +2,14 @@ package main
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/hex"
+	json "encoding/json/v2"
 	"errors"
 	"flag"
 	"fmt"
 	"os"
+	"strconv"
 
 	"github.com/Bol-F/Aegis/internal/evidence"
 	"github.com/Bol-F/Aegis/internal/ports"
@@ -45,7 +49,7 @@ func repairEvent(ctx context.Context, c Config, in repair) (string, error) {
 	if in.seq < 1 || in.from == "" || in.keep == "" {
 		return "", errors.New("repair needs --seq, --from and --keep")
 	}
-	trusted, err := c.auditKeys()
+	keys, err := c.auditKeys()
 	if err != nil {
 		return "", err
 	}
@@ -54,7 +58,7 @@ func repairEvent(ctx context.Context, c Config, in repair) (string, error) {
 		return "", errors.New("the export is not readable")
 	}
 	defer func() { _ = f.Close() }()
-	good, err := evidence.Find(f, trusted, c.TenantID, in.seq)
+	good, err := evidence.Find(f, keys, c.TenantID, in.seq)
 	if err != nil {
 		return "", err
 	}
@@ -65,15 +69,27 @@ func repairEvent(ctx context.Context, c Config, in repair) (string, error) {
 	defer closeDB()
 	ctx, cancel := context.WithTimeout(ctx, maintenanceTimeout)
 	defer cancel()
-	changed, err := store.Repair(ctx, postgres.Repair{Seq: in.seq, Good: good, Follows: evidence.Follows,
-		Intact: func(r ports.LedgerRecord) bool { return evidence.Check(r, trusted) == evidence.Authentic },
+	changed, err := store.Repair(ctx, postgres.Repair{Seq: in.seq, Good: good,
+		Same: func(stored ports.LedgerRecord) bool { return evidence.Same(stored, good) },
+		Next: func(stored ports.LedgerRecord) bool {
+			return evidence.Check(stored, in.seq+1, keys) == evidence.Authentic && evidence.Follows(good, stored)
+		},
 		Keep: func(r ports.LedgerRecord) error {
 			// Never overwrite evidence.
 			out, err := os.OpenFile(in.keep, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 			if err != nil {
 				return errors.New("the damaged event could not be saved, so nothing was changed: --keep must name a new file")
 			}
-			return errors.Join(evidence.WriteLine(out, r), out.Sync(), out.Close())
+			// An export line would shorten what no gateway could have written.
+			stored, err := json.Marshal(map[string]string{"seq": strconv.FormatInt(in.seq, 10), "stored_base64": base64.StdEncoding.EncodeToString(r.Payload),
+				"tag": hex.EncodeToString(r.Tag)}, json.Deterministic(true))
+			if err == nil {
+				_, err = out.Write(append(stored, '\n'))
+			}
+			if err = errors.Join(err, out.Sync(), out.Close()); err != nil {
+				return errors.New("the damaged event could not be saved completely, so nothing was changed")
+			}
+			return nil
 		}}, writer.Append)
 	switch {
 	case errors.Is(err, ports.ErrCommitUncertain):
@@ -81,7 +97,7 @@ func repairEvent(ctx context.Context, c Config, in repair) (string, error) {
 	case err != nil:
 		return "", err
 	case !changed:
-		return fmt.Sprintf("event %d is intact, nothing was changed", in.seq), nil
+		return fmt.Sprintf("event %d is the original already, nothing was changed", in.seq), nil
 	}
 	return fmt.Sprintf("event %d is the original again, wait until the verifier has confirmed the whole ledger and run aegis admin unfreeze", in.seq), nil
 }
