@@ -394,6 +394,9 @@ const (
 	KindAuditKeyRotated     = "audit.key_rotated"
 	// KindLedgerRecovered is the first event after a restore from a backup.
 	KindLedgerRecovered = "ledger.recovered"
+	// KindBindingKeyRotated marks where digests of requests and identities stop
+	// being comparable with later ones.
+	KindBindingKeyRotated = "binding.key_rotated"
 )
 
 // TimeFormat is UTC with exactly six fractional digits, so stored times also

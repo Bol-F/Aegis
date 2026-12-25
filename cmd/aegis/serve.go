@@ -194,7 +194,11 @@ func build(ctx context.Context, c Config, log *slog.Logger) (*app, error) {
 	if err != nil {
 		return nil, err
 	}
-	deps := manage.Deps{Sessions: identity.NewSessions(store, writer), Store: store, Ledger: writer, AuditKey: signer.Public(), Catalog: catalog, Registry: registry,
+	auditKeys, err := c.auditKeys()
+	if err != nil {
+		return nil, err
+	}
+	deps := manage.Deps{Sessions: identity.NewSessions(store, writer), Store: store, Ledger: writer, AuditKeys: auditKeys, Catalog: catalog, Registry: registry,
 		Status: status, TicketURL: c.ticketLink, Ready: (&readiness{check: ready}).get, Assets: assets, Metrics: metrics, Log: log}
 	if provider, err := c.provider(); err != nil {
 		return nil, err

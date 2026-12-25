@@ -154,18 +154,19 @@ const (
 	Authentic
 )
 
-// Check verifies the signature of one stored event with one key. It says
-// nothing about missing events.
-func Check(r Record, key ed25519.PublicKey) Authenticity {
+// Check verifies the signature of one stored event with the key that it names.
+// It says nothing about missing events or about when that key was in use.
+func Check(r Record, trusted Trusted) Authenticity {
 	line, err := exportLine(r)
 	if err != nil {
 		return Forged
 	}
 	canonical, p, tag, err := parseLine(line)
+	key, known := trusted[p.KeyID]
 	switch {
 	case err != nil:
 		return Forged
-	case p.KeyID != KeyID(key):
+	case !known:
 		return Foreign
 	case !ed25519.Verify(key, message(canonical), tag):
 		return Forged

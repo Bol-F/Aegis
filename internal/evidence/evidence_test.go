@@ -207,10 +207,10 @@ func TestImpossibleRecords(t *testing.T) {
 		if got := Verify(strings.NewReader(export(t, m.rows, 1, GenesisTag())), trust(t, s), head); got.Status != Mismatch || got.BadSeq != 2 {
 			t.Errorf("%s: %+v", name, got)
 		}
-		if got := Check(m.rows[1], s.Public()); got != Forged {
+		if got := Check(m.rows[1], trust(t, s)); got != Forged {
 			t.Errorf("%s: check says %d", name, got)
 		}
-		if got := Check(m.rows[0], s.Public()); got != Authentic {
+		if got := Check(m.rows[0], trust(t, s)); got != Authentic {
 			t.Errorf("%s: the neighbour is %d", name, got)
 		}
 	}
@@ -219,7 +219,7 @@ func TestImpossibleRecords(t *testing.T) {
 	if got := Verify(strings.NewReader(long), trust(t, s), headAt(good, 1, s.KeyID())); got.Status != Mismatch || got.BadSeq != 2 {
 		t.Errorf("an endless line: %+v", got)
 	}
-	if got := Check(good.rows[0], signer(t, otherSeed).Public()); got != Foreign {
+	if got := Check(good.rows[0], trust(t, signer(t, otherSeed))); got != Foreign {
 		t.Errorf("another key: %d", got)
 	}
 }

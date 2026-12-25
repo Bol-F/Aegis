@@ -31,11 +31,13 @@ const adminUsage = `usage: aegis admin apply --file <changes.json> [--config <ae
        aegis admin publish --revision <p7> [--replaces <p9> --publisher <person>] [--config <aegis.json>]
        aegis admin recover (--head <head.json> | --without-head) [--confirm <event>] [--config <aegis.json>]
        aegis admin unfreeze [--config <aegis.json>]
+       aegis admin rotate (--signing-key <file> | --binding-key <file>) [--config <aegis.json>]
 
   apply     bring people, roles, integrations and OAuth clients to the state in the file
   publish   show what a stored policy revision would change, and with --replaces make it active again
   recover   after every restore from a backup: show, and with --confirm end, all authority in the copy
   unfreeze  reopen dispatch after the verifier has confirmed the ledger again
+  rotate    hand over to a new audit signing key or action binding key while every gateway is stopped
 
 These changes need the database owner and the signing key, and apply also needs
 the action binding key. Run them offline.`
@@ -51,6 +53,8 @@ func runAdmin(ctx context.Context, args []string) error {
 		return runPublish(ctx, args[1:])
 	case "recover":
 		return runRecover(ctx, args[1:])
+	case "rotate":
+		return runRotate(ctx, args[1:])
 	case "unfreeze":
 		return runUnfreeze(ctx, args[1:])
 	default:

@@ -4,7 +4,6 @@ package manage
 
 import (
 	"context"
-	"crypto/ed25519"
 	"crypto/subtle"
 	"errors"
 	"io/fs"
@@ -76,10 +75,10 @@ type Deps struct {
 	Provider Provider
 	Store    Store
 	Ledger   identity.Appender
-	// AuditKey checks stored events before they are shown as verified.
-	AuditKey ed25519.PublicKey
-	Catalog  ports.Catalog
-	Registry *rules.Registry
+	// AuditKeys check stored events before they are shown as verified.
+	AuditKeys evidence.Trusted
+	Catalog   ports.Catalog
+	Registry  *rules.Registry
 	// Status reports connector configuration without exposing the connector.
 	Status func(ports.Integration) ports.ConnectorStatus
 	// TicketURL returns the operator-configured link to a resource, or nil.
@@ -92,26 +91,26 @@ type Deps struct {
 
 // Server is the management API.
 type Server struct {
-	cfg      Config
-	sessions *identity.Sessions
-	provider Provider
-	store    Store
-	config   ports.ConfigStore
-	evidence ports.Investigation
-	ledger   identity.Appender
-	auditKey ed25519.PublicKey
-	catalog  ports.Catalog
-	tools    map[string]policy.Tool
-	registry *rules.Registry
-	status   func(ports.Integration) ports.ConnectorStatus
-	ticket   func(ports.Integration, string) *string
-	ready    func(context.Context) error
-	assets   fs.FS
-	metrics  *telemetry.Metrics
-	log      *slog.Logger
-	signIns  *rate.Limiter
-	cursors  callCursors
-	started  time.Time
+	cfg       Config
+	sessions  *identity.Sessions
+	provider  Provider
+	store     Store
+	config    ports.ConfigStore
+	evidence  ports.Investigation
+	ledger    identity.Appender
+	auditKeys evidence.Trusted
+	catalog   ports.Catalog
+	tools     map[string]policy.Tool
+	registry  *rules.Registry
+	status    func(ports.Integration) ports.ConnectorStatus
+	ticket    func(ports.Integration, string) *string
+	ready     func(context.Context) error
+	assets    fs.FS
+	metrics   *telemetry.Metrics
+	log       *slog.Logger
+	signIns   *rate.Limiter
+	cursors   callCursors
+	started   time.Time
 	// One comparison and one dry run at a time. Votes and revocations then always
 	// find a free connection, and their answers need memory only once.
 	comparing, repeating chan struct{}
@@ -127,7 +126,7 @@ func New(cfg Config, d Deps) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Server{cfg: cfg, sessions: d.Sessions, provider: d.Provider, store: d.Store, config: d.Store, evidence: d.Store, ledger: d.Ledger, auditKey: d.AuditKey,
+	return &Server{cfg: cfg, sessions: d.Sessions, provider: d.Provider, store: d.Store, config: d.Store, evidence: d.Store, ledger: d.Ledger, auditKeys: d.AuditKeys,
 		catalog: d.Catalog, tools: tools, registry: d.Registry, status: d.Status, ticket: d.TicketURL, ready: d.Ready, assets: d.Assets, metrics: d.Metrics, log: d.Log,
 		signIns: rate.NewLimiter(1, 10), cursors: cursors, started: time.Now().UTC(),
 		comparing: make(chan struct{}, 1), repeating: make(chan struct{}, 1)}, nil

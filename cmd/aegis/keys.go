@@ -104,11 +104,16 @@ func (c *Config) key(name string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	key, err := hex.DecodeString(text)
-	if err != nil || len(key) != 32 {
+	key, ok := parseKey(text)
+	if !ok {
 		return nil, fmt.Errorf("secret file %s does not hold a 32-byte key", name)
 	}
 	return key, nil
+}
+
+func parseKey(text string) ([]byte, bool) {
+	key, err := hex.DecodeString(text)
+	return key, err == nil && len(key) == 32
 }
 
 func (c *Config) signer() (*evidence.Signer, error) {

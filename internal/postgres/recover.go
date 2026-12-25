@@ -116,7 +116,7 @@ func recoverAll(ctx context.Context, l ledger, in Recovery, out Recovered, recor
 	for _, step := range []struct {
 		count *int
 		run   func(context.Context, applier, Recovery) (int, error)
-	}{{&out.Reviews, endReviews}, {&out.Agents, disableAgents}, {&out.Clients, revokeClients}, {&out.People, disablePeople},
+	}{{&out.Reviews, func(ctx context.Context, a applier, in Recovery) (int, error) { return endReviews(ctx, a, in.Cause) }}, {&out.Agents, disableAgents}, {&out.Clients, revokeClients}, {&out.People, disablePeople},
 		{&out.Integrations, disconnect}, {&out.Policy, emptyPolicy}} {
 		if *step.count, err = step.run(ctx, a, in); err != nil {
 			return out, err
@@ -125,9 +125,8 @@ func recoverAll(ctx context.Context, l ledger, in Recovery, out Recovered, recor
 	return out, nil
 }
 
-// endReviews closes every open review. Its grant may have been used after the
-// copy was made.
-func endReviews(ctx context.Context, a applier, in Recovery) (int, error) {
+// endReviews closes every open review for one cause.
+func endReviews(ctx context.Context, a applier, cause string) (int, error) {
 	rows, err := a.tx.Query(ctx, `SELECT call_id FROM aegis.approvals WHERE state IN ('pending', 'approved') ORDER BY created_at, id`)
 	if err != nil {
 		return 0, err
@@ -150,7 +149,7 @@ func endReviews(ctx context.Context, a applier, in Recovery) (int, error) {
 		}
 		call.State, call.Reason = model.StateInvalidated, model.ReasonApprovalInvalidated
 		e := call.Event(model.KindApprovalInvalidated)
-		e.SafeSummary[model.SummaryCause] = in.Cause
+		e.SafeSummary[model.SummaryCause] = cause
 		if err := a.record(e); err != nil {
 			return 0, err
 		}

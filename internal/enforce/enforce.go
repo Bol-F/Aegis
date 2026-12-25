@@ -7,6 +7,7 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"errors"
+	"fmt"
 	"log/slog"
 	"sync"
 	"time"
@@ -159,6 +160,10 @@ func (s *Service) admit(ctx context.Context, tx ports.EnforceTx, caller model.Ca
 	cfg, err := tx.LockConfig(ctx)
 	if err != nil {
 		return out, err
+	}
+	if cfg.BindingKeyID != s.bindID {
+		// The key was replaced, or another database is in the place of the first.
+		return out, fmt.Errorf("the action binding key does not match the database: %w", ports.ErrUnavailable)
 	}
 	agent, err := tx.Agent(ctx, caller.AgentID)
 	if err != nil {
