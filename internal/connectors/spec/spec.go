@@ -40,7 +40,7 @@ type Exchange interface {
 
 // Request is one HTTP request without its address and credential. A read is a
 // GET without a body. A write is a POST, PUT, PATCH or DELETE and always has a
-// body, because the start of the body shows that something was sent.
+// body, which can be read only once and so never be sent twice.
 type Request struct {
 	Method string
 	Path   string

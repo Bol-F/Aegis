@@ -94,6 +94,10 @@ func TestRequestRules(t *testing.T) {
 		"write without a body": {model.Write, spec.Request{Method: "DELETE", Path: "/a"}},
 		"write that waits":     {model.Write, spec.Request{Method: "POST", Path: "/a", Body: []byte("x"), Header: map[string]string{"expect": "100-continue"}}},
 		"other connection":     {model.Read, spec.Request{Method: "GET", Path: "/a", Header: map[string]string{"Upgrade": "h2c"}}},
+		"connection header":    {model.Read, spec.Request{Method: "GET", Path: "/a", Header: map[string]string{"connection": "X-Operation"}}},
+		"TE":                   {model.Read, spec.Request{Method: "GET", Path: "/a", Header: map[string]string{"TE": "trailers"}}},
+		"trailer":              {model.Write, spec.Request{Method: "POST", Path: "/a", Body: []byte("x"), Header: map[string]string{"trailer": "X-Operation"}}},
+		"transfer encoding":    {model.Write, spec.Request{Method: "POST", Path: "/a", Body: []byte("x"), Header: map[string]string{"transfer-encoding": "gzip"}}},
 	} {
 		if _, failure := send(t, address(s), c.effect, c.r); failure == nil || failure.Status != ports.OutcomeFailed {
 			t.Errorf("%s: %+v", name, failure)

@@ -13,10 +13,12 @@ import (
 	"mime"
 	"net"
 	"net/http"
+	"net/http/httptrace"
 	"net/netip"
 	"net/url"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/Bol-F/Aegis/internal/connectors/spec"
@@ -115,23 +117,16 @@ func approved(networks []netip.Prefix, ip netip.Addr) bool {
 	return slices.ContainsFunc(networks, func(p netip.Prefix) bool { return p.Contains(ip) })
 }
 
-// once notes when the transport starts to read a body. It has no way to
-// rewind, so the transport can never send it twice.
-type once struct {
-	io.Reader
-	used *bool
-}
-
-func (o *once) Read(p []byte) (int, error) {
-	*o.used = true
-	return o.Reader.Read(p)
-}
+// once is a body that the transport cannot rewind, so it can never send it
+// twice.
+type once struct{ io.Reader }
 
 // Close implements io.Closer.
-func (o *once) Close() error { return nil }
+func (once) Close() error { return nil }
 
 // Send sends one request at most once. If no answer arrived, it returns what
-// that proves: a read failed, a write is unknown once its body was started.
+// that proves: a read failed, and a write is unknown once its headers were
+// written, because a target can act on them alone.
 func (c *Client) Send(ctx context.Context, effect model.Effect, credential string, r spec.Request) (reply spec.Reply, failure *ports.Outcome) {
 	fail := func(o ports.Outcome) (spec.Reply, *ports.Outcome) { return spec.Reply{}, &o }
 	if credential == "" || !valid(effect, r) {
@@ -139,14 +134,15 @@ func (c *Client) Send(ctx context.Context, effect model.Effect, credential strin
 	}
 	ctx, cancel := context.WithTimeout(ctx, Timeout)
 	defer cancel()
-	var sent bool
-	reply, err := c.exchange(ctx, credential, r, &sent)
+	var sent atomic.Bool // The transport writes in a goroutine of its own.
+	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{WroteHeaders: func() { sent.Store(true) }})
+	reply, err := c.exchange(ctx, credential, r)
 	switch {
 	case err == nil:
 		return reply, nil
 	case effect == model.Read && ctx.Err() != nil:
 		return fail(spec.Failed(model.ReasonTargetTimeout))
-	case effect == model.Read || !sent:
+	case effect == model.Read || !sent.Load():
 		return fail(spec.Failed(model.ReasonTargetUnavailable)) // A read, or nothing left this process.
 	default:
 		return fail(spec.Unknown())
@@ -156,8 +152,7 @@ func (c *Client) Send(ctx context.Context, effect model.Effect, credential strin
 // writes are the methods that may change something.
 var writes = []string{http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete}
 
-// own are the headers of the connection. With Expect a target could act before
-// the body starts, and the write would count as never sent.
+// own are the headers of the connection, which no connector may change.
 var own = []string{"Connection", "Expect", "Te", "Trailer", "Transfer-Encoding", "Upgrade"}
 
 // valid refuses a request whose fate could not be told, and a path that a
@@ -179,7 +174,7 @@ func valid(effect model.Effect, r spec.Request) bool {
 	return ok && !slices.ContainsFunc(strings.Split(path, "/"), func(s string) bool { return s == "" || s == "." || s == ".." })
 }
 
-func (c *Client) exchange(ctx context.Context, credential string, r spec.Request, sent *bool) (spec.Reply, error) {
+func (c *Client) exchange(ctx context.Context, credential string, r spec.Request) (spec.Reply, error) {
 	u := *c.origin
 	u.Path = r.Path
 	req := (&http.Request{Method: r.Method, URL: &u, Host: u.Host, Proto: "HTTP/1.1", ProtoMajor: 1, ProtoMinor: 1, Header: http.Header{}}).WithContext(ctx)
@@ -187,7 +182,7 @@ func (c *Client) exchange(ctx context.Context, credential string, r spec.Request
 		req.Header.Set(name, value)
 	}
 	if r.Body != nil {
-		req.Body, req.ContentLength = &once{Reader: bytes.NewReader(r.Body), used: sent}, -1
+		req.Body, req.ContentLength = once{bytes.NewReader(r.Body)}, -1
 	}
 	// These come last, so a connector cannot replace them.
 	req.Header.Set("Authorization", "Bearer "+credential)
