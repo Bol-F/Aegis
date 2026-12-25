@@ -167,9 +167,7 @@ func (c *call) Invoke(ctx context.Context, in ports.Invocation) ports.Outcome {
 		return *failure
 	}
 	o := c.outcome(in, reply)
-	if o.Status == ports.OutcomeSucceeded && !c.registry.catalog.output[tool.Name].hold(o.Result) {
-		o = ports.Outcome{} // A field that no contract names could be any text of the target.
-	}
+	o.Result = c.registry.catalog.output[tool.Name].keep(o.Result)
 	return judge(tool.Effect, reply.Status, o)
 }
 

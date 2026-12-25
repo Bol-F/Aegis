@@ -36,8 +36,9 @@ type Exchange interface {
 	// arrived. An answer about another object than the requested one proves
 	// nothing. A result has exactly the fields of the output schema, and a
 	// finished write needs a receipt. Aegis checks the names of the fields and
-	// not their values, so never copy free text of the target. The zero outcome
-	// means that the effect is unknown.
+	// that the values have a JSON form. It does not judge the values, so never
+	// copy free text of the target. The zero outcome means that the effect is
+	// unknown.
 	Outcome(in ports.Invocation, reply Reply) ports.Outcome
 }
 

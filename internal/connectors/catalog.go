@@ -104,15 +104,24 @@ func outputOf(t ports.Tool) (fields, bool) {
 	return out, !slices.ContainsFunc(out.required, func(name string) bool { return !slices.Contains(out.known, name) })
 }
 
-// hold reports whether a result has every required field and no unknown one.
-// It does not look at the values.
-func (f fields) hold(result map[string]any) bool {
-	for name := range result {
+// keep returns a copy of a result, because the connector may fill the same map
+// for its next answer. It returns nothing if a required field is missing, if a
+// field is unknown and so could be any text of the target, or if a value has no
+// JSON and so would cost the caller the whole answer. It does not judge values.
+func (f fields) keep(result map[string]any) map[string]any {
+	own := maps.Clone(result)
+	for name := range own {
 		if !slices.Contains(f.known, name) {
-			return false
+			return nil
 		}
 	}
-	return !slices.ContainsFunc(f.required, func(name string) bool { _, ok := result[name]; return !ok })
+	if slices.ContainsFunc(f.required, func(name string) bool { _, ok := own[name]; return !ok }) {
+		return nil
+	}
+	if _, err := json.Marshal(own); err != nil {
+		return nil
+	}
+	return own
 }
 
 // identifies reports whether every accepted request names its resource.

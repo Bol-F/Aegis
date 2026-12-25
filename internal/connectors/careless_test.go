@@ -5,11 +5,13 @@ import (
 	"crypto/x509"
 	"io"
 	"log/slog"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
 	"strings"
 	"testing"
+	"uuid"
 
 	"github.com/Bol-F/Aegis/internal/connectors/spec"
 	"github.com/Bol-F/Aegis/internal/model"
@@ -28,6 +30,7 @@ func (c careless) Outcome(ports.Invocation, spec.Reply) ports.Outcome { return c
 // A mistake in a connector never leaves a call open, never hides that a write
 // may have happened, and hands no undeclared field to an agent.
 func TestCarelessConnector(t *testing.T) {
+	const operation = "0b9f7a52-3c1d-4e8f-9a6b-5d4c3b2a1f0e"
 	var out bytes.Buffer
 	log := slog.New(slog.NewJSONHandler(&out, nil))
 	var requests int
@@ -60,6 +63,8 @@ func TestCarelessConnector(t *testing.T) {
 		"no judgment":      {true, broken, spec.Failed(model.ReasonTargetInvalid), spec.Unknown(), 1},
 		"undeclared field": {true, done(map[string]any{"words": 1, "text": "canary-4711"}), spec.Failed(model.ReasonTargetInvalid), spec.Unknown(), 1},
 		"missing field":    {true, done(map[string]any{"state": "open"}), spec.Failed(model.ReasonTargetInvalid), spec.Unknown(), 1},
+		"cut text":         {true, done(map[string]any{"words": 1, "state": "\xd0"}), spec.Failed(model.ReasonTargetInvalid), spec.Unknown(), 1},
+		"no number":        {true, done(map[string]any{"words": math.NaN()}), spec.Failed(model.ReasonTargetInvalid), spec.Unknown(), 1},
 		"declared fields":  {true, done(map[string]any{"words": 1}), ports.Outcome{Status: ports.OutcomeSucceeded, Reason: model.ReasonCompleted}, ports.Outcome{Status: ports.OutcomeSucceeded, Reason: model.ReasonCompleted, ReceiptRef: "r-1"}, 1},
 	} {
 		for effect, tool := range map[model.Effect]ports.Tool{model.Read: reader, model.Write: writer} {
@@ -92,7 +97,7 @@ func TestCarelessConnector(t *testing.T) {
 						t.Errorf("%s, %s: the panic reaches the caller", name, effect)
 					}
 				}()
-				got = used.Invoke(t.Context(), ports.Invocation{Action: model.Action{Tool: tool.Name}})
+				got = used.Invoke(t.Context(), ports.Invocation{OperationID: uuid.MustParse(operation), Action: model.Action{Tool: tool.Name}})
 			}()
 			want := map[model.Effect]ports.Outcome{model.Read: x.read, model.Write: x.write}[effect]
 			if got.Status != want.Status || got.Reason != want.Reason || got.ReceiptRef != want.ReceiptRef || (got.Result != nil) != (want.Status == ports.OutcomeSucceeded) || requests != x.sent {
@@ -100,8 +105,48 @@ func TestCarelessConnector(t *testing.T) {
 			}
 		}
 	}
-	if got := out.String(); strings.Contains(got, "4711") || strings.Count(got, `"msg":"connector panic"`) != 4 {
+	got := out.String()
+	for _, tool := range []string{"x.get", "x.set"} {
+		for _, step := range []string{"request", "outcome"} {
+			if !strings.Contains(got, `"msg":"connector panic","connector":"careless@1","tool":"`+tool+`","step":"`+step+`","call_id":"`+operation+`"}`) {
+				t.Errorf("no line for the %s of %s", step, tool)
+			}
+		}
+	}
+	if strings.Contains(got, "4711") || strings.Count(got, "\n") != 4 {
 		t.Errorf("log: %s", got)
+	}
+}
+
+// A connector may fill the same map for its next answer. A result that was
+// checked does not change any more.
+func TestResultIsKept(t *testing.T) {
+	reused := map[string]any{"id": "first"}
+	c := connector("careless@1", []ports.Tool{synthetic("x.get", 1)})
+	c.Build = func([]byte) (spec.Exchange, error) {
+		return careless{func() (spec.Request, error) { return spec.Request{Method: "GET", Path: "/a"}, nil },
+			func() ports.Outcome { return ports.Outcome{Status: ports.OutcomeSucceeded, Result: reused} }}, nil
+	}
+	catalog, err := NewCatalog([]spec.Connector{c})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	defer s.Close()
+	roots := x509.NewCertPool()
+	roots.AddCert(s.Certificate())
+	r, err := NewRegistry(catalog, map[string]Target{"lab": {Connector: "careless@1", Origin: s.URL, RootCAs: roots, Networks: []netip.Prefix{netip.MustParsePrefix("127.0.0.0/8")}, Credentials: map[string]string{"c": "credential"}}}, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	used, err := r.For(ports.Integration{Connector: "careless@1", TargetRef: "lab", ReadCredential: "c", CatalogDigest: catalog.Digest("careless@1")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := used.Invoke(t.Context(), ports.Invocation{Action: model.Action{Tool: "x.get"}})
+	reused["id"], reused["text"] = "second", "canary-4711"
+	if len(first.Result) != 1 || first.Result["id"] != "first" {
+		t.Errorf("the result became %v", first.Result)
 	}
 }
 

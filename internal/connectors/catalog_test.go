@@ -165,6 +165,7 @@ func TestCatalogRefusals(t *testing.T) {
 		"no description":         changed(func(t *ports.Tool) { t.Description = "" }),
 		"no effect":              changed(func(t *ports.Tool) { t.Effect = "" }),
 		"unknown effect":         changed(func(t *ports.Tool) { t.Effect = "delete" }),
+		"no minimum decision":    changed(func(t *ports.Tool) { t.MinimumDecision = "" }),
 		"write without a review": changed(func(t *ports.Tool) { t.Effect = model.Write }),
 		"no output":              output(``),
 		"output list":            output(`[]`),
