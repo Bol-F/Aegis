@@ -104,14 +104,19 @@ type Server struct {
 	metrics  *telemetry.Metrics
 	log      *slog.Logger
 	signIns  *rate.Limiter
+	cursors  callCursors
 	started  time.Time
 }
 
 // New returns a Server.
-func New(cfg Config, d Deps) *Server {
+func New(cfg Config, d Deps) (*Server, error) {
+	cursors, err := newCallCursors()
+	if err != nil {
+		return nil, err
+	}
 	return &Server{cfg: cfg, sessions: d.Sessions, provider: d.Provider, store: d.Store, config: d.Store, evidence: d.Store, ledger: d.Ledger, auditKey: d.AuditKey,
 		catalog: d.Catalog, registry: d.Registry, status: d.Status, ticket: d.TicketURL, ready: d.Ready, assets: d.Assets, metrics: d.Metrics, log: d.Log,
-		signIns: rate.NewLimiter(1, 10), started: time.Now().UTC()}
+		signIns: rate.NewLimiter(1, 10), cursors: cursors, started: time.Now().UTC()}, nil
 }
 
 // Routes returns the complete handler without the shared Guard.
@@ -124,6 +129,7 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("DELETE /api/v1/session", s.signedIn(s.signOut))
 	mux.HandleFunc("GET /api/v1/me", s.signedIn(s.me))
 	mux.HandleFunc("GET /api/v1/events", s.signedIn(s.events, Analyst, Operator, Developer))
+	mux.HandleFunc("GET /api/v1/calls", s.signedIn(s.calls, Analyst, Operator, Developer))
 	mux.HandleFunc("GET /api/v1/calls/{call_id}", s.signedIn(s.call, Analyst, Operator, Developer, Reviewer))
 	mux.HandleFunc("POST /api/v1/calls/{call_id}/reconcile", s.signedIn(s.reconcile, Operator))
 	mux.HandleFunc("GET /api/v1/approvals", s.signedIn(s.approvals, Reviewer, Analyst, Operator))

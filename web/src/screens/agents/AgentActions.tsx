@@ -1,10 +1,12 @@
-import { useState, type ReactNode, type RefObject, type SubmitEvent } from 'react';
+import { useEffect, useRef, useState, type RefObject, type SubmitEvent } from 'react';
+import { flushSync } from 'react-dom';
 import { isUncertain, statusOf } from '../../api/errors.ts';
 import type { Agent, IssuedCredential } from '../../api/types.ts';
 import { useAnnounce } from '../../components/Announcer.tsx';
 import { Button } from '../../components/Button.tsx';
-import { Dialog } from '../../components/Dialog.tsx';
+import { ConfirmButton, Dialog } from '../../components/Dialog.tsx';
 import { InputField, SelectField } from '../../components/Field.tsx';
+import { focusFirstError, holdFocus } from '../../components/focus.ts';
 import { ActionError, LoadError, Loading, Notice } from '../../components/Notice.tsx';
 import { Text } from '../../components/Text.tsx';
 import { visible } from '../../components/visible.ts';
@@ -12,79 +14,122 @@ import { useResource } from '../../resource.ts';
 import { useApi } from '../../session.tsx';
 import { hoursError, parseHours } from './validation.ts';
 
-interface ActionProps {
+export interface ActionProps {
   agent: Agent;
   returnFocus: RefObject<HTMLElement | null>;
   onRecord: (agent: Agent) => void;
-  onRefresh: () => Promise<void>;
+  /** Reads the agent again. Answers `undefined` if Aegis did not say what it has. */
+  reread: () => Promise<Agent | undefined>;
   onClose: () => void;
+}
+
+interface Failure {
+  error: unknown;
+  /** Whether the agent was read again after it. */
+  checked: boolean;
 }
 
 /**
  * Sends one conditional change. After a stale tag or a lost answer it reads the
- * agent again, so the next attempt starts from what the server has now.
+ * agent again. That finds a change that was made, and otherwise the next attempt
+ * starts from what the server has now.
  */
-function useAgentChange(onRefresh: () => Promise<void>) {
+function useAgentChange({ agent, reread }: Pick<ActionProps, 'agent' | 'reread'>) {
+  // The page behind the dialog keeps reading. What a person is asked must not
+  // change meanwhile, and the old tag makes the server refuse if it did.
+  const [asked, setAsked] = useState(agent);
   const [busy, setBusy] = useState(false);
-  const [failure, setFailure] = useState<unknown>(null);
+  const [failure, setFailure] = useState<Failure | null>(null);
+  /** After a lost answer the change can still arrive, and then the page shows it. */
+  const awaited = useRef<((now: Agent) => boolean) | null>(null);
 
-  async function run(change: () => Promise<void>) {
+  useEffect(() => {
+    if (awaited.current?.(agent)) awaited.current = null;
+  }, [agent]);
+
+  async function run(
+    change: (asked: Agent) => Promise<void>,
+    /** Looks for the change in the agent, if it can be seen there. */
+    found: (now: Agent) => boolean = () => false,
+  ) {
+    const giveBack = holdFocus();
     setBusy(true);
     setFailure(null);
+    awaited.current = null;
     try {
-      await change();
+      await change(asked);
     } catch (error) {
-      if (isUncertain(error) || statusOf(error) === 412) await onRefresh();
-      setFailure(error);
+      const now = isUncertain(error) || statusOf(error) === 412 ? await reread() : undefined;
+      if (now && found(now)) return;
+      if (isUncertain(error)) awaited.current = found;
+      flushSync(() => {
+        if (now) setAsked(now);
+        setFailure({ error, checked: now !== undefined });
+        setBusy(false);
+      });
+      giveBack();
     } finally {
       setBusy(false);
     }
   }
 
-  return { busy, failure, run };
+  return { asked, busy, failure, run };
 }
 
-function ChangeFailure({ failure, lost }: { failure: unknown; lost: ReactNode }) {
+function ChangeFailure({ failure, lost }: { failure: Failure | null; lost?: string }) {
   if (!failure) return null;
-  if (isUncertain(failure)) {
+  const { error, checked } = failure;
+  if (isUncertain(error)) {
     return (
       <Notice tone="warn" title="The answer was lost" role="alert">
-        <p>{lost}</p>
-      </Notice>
-    );
-  }
-  if (statusOf(failure) === 412) {
-    return (
-      <Notice tone="warn" title="This agent changed" role="alert">
         <p>
-          Someone changed it after you opened it. Nothing was done. The page now shows the current
-          values. Check them, then try again.
+          {lost ??
+            (checked
+              ? 'Aegis does not show the change. It may still arrive. Look at the page again before you repeat it.'
+              : 'The change may have been made, and that could not be checked. Look at the page once Aegis answers again.')}
         </p>
       </Notice>
     );
   }
-  return <ActionError error={failure} />;
+  if (statusOf(error) === 412) {
+    return (
+      <Notice tone="warn" title="This agent changed" role="alert">
+        <p>
+          It changed after you opened this, so Aegis did nothing now.{' '}
+          {checked
+            ? 'The page shows the current values. Check them, then try again.'
+            : 'The current values could not be read. Look at the page before you try again.'}
+        </p>
+      </Notice>
+    );
+  }
+  return <ActionError error={error} />;
 }
 
 export function RotateCredential({
   agent,
   returnFocus,
-  onRefresh,
+  reread,
   onClose,
   onIssued,
 }: ActionProps & { onIssued: (issued: IssuedCredential) => void }) {
   const api = useApi();
   const [hours, setHours] = useState('24');
   const [tried, setTried] = useState(false);
-  const { busy, failure, run } = useAgentChange(onRefresh);
+  const { asked, busy, failure, run } = useAgentChange({ agent, reread });
   const ttl = parseHours(hours);
 
-  function submit(event: SubmitEvent) {
+  function submit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
-    setTried(true);
-    if (ttl === null) return;
-    void run(async () => {
-      onIssued(await api.rotateAgent(agent.id, agent.etag, ttl));
+    if (ttl === null) {
+      flushSync(() => {
+        setTried(true);
+      });
+      focusFirstError(event.currentTarget);
+      return;
+    }
+    void run(async ({ id, etag }) => {
+      onIssued(await api.rotateAgent(id, etag, ttl));
     });
   }
 
@@ -96,7 +141,7 @@ export function RotateCredential({
       dismissible={!busy}
     >
       <p>
-        Every credential and MCP token that <Text>{agent.name}</Text> holds stops working at once.
+        Every credential and MCP token that <Text>{asked.name}</Text> holds stops working at once.
         You get one new token to install.
       </p>
       <form className="stack" onSubmit={submit} noValidate>
@@ -120,20 +165,20 @@ export function RotateCredential({
           <Button onClick={onClose} disabled={busy}>
             Cancel
           </Button>
-          <Button type="submit" tone="strong" busy={busy}>
+          <ConfirmButton type="submit" tone="strong" busy={busy}>
             {busy ? 'Rotating' : 'Rotate credential'}
-          </Button>
+          </ConfirmButton>
         </div>
       </form>
     </Dialog>
   );
 }
 
-export function ChangeStatus({ agent, returnFocus, onRecord, onRefresh, onClose }: ActionProps) {
+export function ChangeStatus({ agent, returnFocus, onRecord, reread, onClose }: ActionProps) {
   const api = useApi();
-  const announce = useAnnounce();
-  const { busy, failure, run } = useAgentChange(onRefresh);
-  const disabling = agent.status === 'active';
+  const { asked, busy, failure, run } = useAgentChange({ agent, reread });
+  const disabling = asked.status === 'active';
+  const wanted = disabling ? 'disabled' : 'active';
 
   return (
     <Dialog
@@ -145,59 +190,69 @@ export function ChangeStatus({ agent, returnFocus, onRecord, onRefresh, onClose 
       <p>
         {disabling ? (
           <>
-            Aegis will deny every new request from <Text>{agent.name}</Text>. A call that is already
+            Aegis will deny every new request from <Text>{asked.name}</Text>. A call that is already
             on its way to the target may still finish.
           </>
         ) : (
           <>
-            <Text>{agent.name}</Text> may ask again. The active policy decides what it gets.
+            <Text>{asked.name}</Text> may ask again. The active policy decides what it gets.
           </>
         )}
       </p>
-      <ChangeFailure
-        failure={failure}
-        lost="The change may have been made. The page now shows what Aegis has. Check the status before you try again."
-      />
+      <ChangeFailure failure={failure} />
       <div className="dialog-actions">
         <Button onClick={onClose} disabled={busy}>
           Cancel
         </Button>
-        <Button
-          tone={disabling ? 'strong' : 'primary'}
+        <ConfirmButton
+          tone={disabling ? 'danger' : 'primary'}
           busy={busy}
           onClick={() =>
-            void run(async () => {
-              onRecord(
-                await api.updateAgent(agent.id, agent.etag, {
-                  status: disabling ? 'disabled' : 'active',
-                }),
-              );
-              announce(disabling ? 'Agent disabled.' : 'Agent enabled.');
-              onClose();
-            })
+            void run(
+              async ({ id, etag }) => {
+                onRecord(await api.updateAgent(id, etag, { status: wanted }));
+                onClose();
+              },
+              (now) => {
+                if (now.status !== wanted) return false;
+                onClose();
+                return true;
+              },
+            )
           }
         >
           {disabling ? 'Disable agent' : 'Enable agent'}
-        </Button>
+        </ConfirmButton>
       </div>
     </Dialog>
   );
 }
 
-export function ChangeOwner({ agent, returnFocus, onRecord, onRefresh, onClose }: ActionProps) {
+export function ChangeOwner({ agent, returnFocus, onRecord, reread, onClose }: ActionProps) {
   const api = useApi();
   const announce = useAnnounce();
   const people = useResource('people', (read) => api.people(read));
   const [owner, setOwner] = useState(agent.owner_id);
-  const { busy, failure, run } = useAgentChange(onRefresh);
+  const { asked, busy, failure, run } = useAgentChange({ agent, reread });
+
+  function done() {
+    announce('Owner changed.');
+    onClose();
+  }
 
   function submit(event: SubmitEvent) {
     event.preventDefault();
-    void run(async () => {
-      onRecord(await api.updateAgent(agent.id, agent.etag, { owner_id: owner }));
-      announce('Owner changed.');
-      onClose();
-    });
+    void run(
+      async ({ id, etag }) => {
+        onRecord(await api.updateAgent(id, etag, { owner_id: owner }));
+        done();
+      },
+      (now) => {
+        if (now.owner_id !== owner) return false;
+        done();
+        return true;
+      },
+    );
   }
 
   return (
@@ -219,7 +274,7 @@ export function ChangeOwner({ agent, returnFocus, onRecord, onRefresh, onClose }
             }}
           >
             {people.data
-              .filter((person) => person.status === 'active' || person.id === agent.owner_id)
+              .filter((person) => person.status === 'active' || person.id === asked.owner_id)
               .map((person) => (
                 <option key={person.id} value={person.id}>
                   {visible(person.display_name)}
@@ -231,22 +286,19 @@ export function ChangeOwner({ agent, returnFocus, onRecord, onRefresh, onClose }
         ) : (
           <Loading what="possible owners" />
         )}
-        <ChangeFailure
-          failure={failure}
-          lost="The change may have been made. The page now shows what Aegis has."
-        />
+        <ChangeFailure failure={failure} />
         <div className="dialog-actions">
           <Button onClick={onClose} disabled={busy}>
             Cancel
           </Button>
-          <Button
+          <ConfirmButton
             type="submit"
             tone="primary"
             busy={busy}
-            disabled={!people.data || owner === agent.owner_id}
+            disabled={!people.data || owner === asked.owner_id}
           >
             {busy ? 'Changing owner' : 'Change owner'}
-          </Button>
+          </ConfirmButton>
         </div>
       </form>
     </Dialog>

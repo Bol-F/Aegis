@@ -5,6 +5,7 @@ import type {
   Agent,
   Approval,
   CallDetail,
+  CallSummary,
   Decision,
   EventRow,
   Feature,
@@ -26,6 +27,13 @@ export const HOSTILE = '<img src=x onerror=alert(1)>';
 /** Reverses the text after it in a careless interface. */
 export const REVERSED = 'ops\u202Etxt.exe';
 
+const ACCESS = 'access-bot';
+const ONCALL = 'oncall-bot';
+const PLATFORM = 'platform-team';
+const ARCHIVE = 'Ticket archive';
+const OTHER_TICKET = 'INC-2071';
+const OTHER_LINK = `https://tickets.example.test/incidents/${OTHER_TICKET}`;
+
 /** What the server accepts as a new name. */
 export const NAME = /^[a-z][a-z0-9-]{1,62}$/;
 
@@ -38,7 +46,7 @@ export function idOf(name: string): string {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-a${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
 }
 
-function iso(millis: number): string {
+export function iso(millis: number): string {
   return new Date(millis).toISOString().replace('Z', '000Z');
 }
 
@@ -58,6 +66,8 @@ interface Persona {
   roles: Role[];
   features: Feature[];
   empty?: boolean;
+  /** Some names in the data then try to break the page. Only tests ask for it. */
+  hostile?: boolean;
 }
 
 /** The reader token chooses who signs in. These are labels, not secrets. */
@@ -67,13 +77,48 @@ export const personas: Record<string, Persona> = {
   'demo-reviewer': { name: 'demo-reviewer', roles: ['reviewer'], features: allFeatures },
   'demo-developer': { name: 'demo-developer', roles: ['developer'], features: allFeatures },
   'demo-lead': { name: 'demo-lead', roles: ['analyst', 'reviewer'], features: allFeatures },
+  /** Owns agents and reviews those of others, so the own calls are not the approved ones. */
+  'demo-owner': { name: 'demo-reviewer', roles: ['developer', 'reviewer'], features: allFeatures },
   'demo-p1': { name: 'demo-analyst', roles: ['analyst'], features: ['events'] },
+  /** An installation without reviews. Its pages ask for no number in the navigation. */
+  'demo-p2': {
+    name: 'demo-operator',
+    roles: ['operator'],
+    features: allFeatures.filter((each) => each !== 'approvals' && each !== 'reconcile'),
+  },
+  /** Without calls and reviews, no page has a number that a timer asks for. */
+  'demo-quiet': {
+    name: 'demo-operator',
+    roles: ['operator'],
+    features: ['agents', 'integrations', 'policies', 'health'],
+  },
   'demo-empty': { name: 'demo-operator', roles: ['operator'], features: allFeatures, empty: true },
+  'demo-operator-hostile': {
+    name: 'demo-operator',
+    roles: ['operator'],
+    features: allFeatures,
+    hostile: true,
+  },
+  'demo-reviewer-hostile': {
+    name: 'demo-reviewer',
+    roles: ['reviewer'],
+    features: allFeatures,
+    hostile: true,
+  },
+  'demo-lead-hostile': {
+    name: 'demo-lead',
+    roles: ['analyst', 'reviewer'],
+    features: allFeatures,
+    hostile: true,
+  },
 };
 
 export type StoredEvent = Omit<TimelineEvent, 'verified'>;
 export type StoredCall = Omit<CallDetail, 'events' | 'verification' | 'can_reconcile'>;
-export type StoredApproval = Omit<Approval, 'can_vote' | 'cannot_vote_reason'> & {
+export type StoredApproval = Omit<
+  Approval,
+  'can_vote' | 'cannot_vote_reason' | 'call_state' | 'call_reason'
+> & {
   blocked: string | null;
   version: number;
 };
@@ -102,7 +147,7 @@ const people: Person[] = [
   ['demo-analyst', 'analyst'],
   ['demo-developer', 'developer'],
   ['ticket-team', 'developer'],
-  [HOSTILE, 'developer'],
+  [PLATFORM, 'developer'],
 ].map(([name = '', role = '']) => ({
   id: idOf(`person:${name}`),
   display_name: name,
@@ -115,9 +160,30 @@ const agentOwners: [name: string, owner: string][] = [
   ['resolver-bot', 'ticket-team'],
   ['report-bot', 'demo-developer'],
   ['retired-bot', 'ticket-team'],
-  [HOSTILE, HOSTILE],
-  [REVERSED, 'ticket-team'],
+  [ACCESS, PLATFORM],
+  // Its review tells this person that owners cannot review.
+  [ONCALL, 'demo-reviewer'],
 ];
+
+const hostileNames = new Map([
+  [ACCESS, HOSTILE],
+  [idOf(`agent:${ACCESS}`), idOf(`agent:${HOSTILE}`)],
+  [ONCALL, REVERSED],
+  [idOf(`agent:${ONCALL}`), idOf(`agent:${REVERSED}`)],
+  [PLATFORM, HOSTILE],
+  [ARCHIVE, HOSTILE],
+  [OTHER_TICKET, HOSTILE],
+  // Not a web address, so the interface must not turn it into a link.
+  [OTHER_LINK, 'javascript:alert(1)'],
+]);
+
+/** The same data, with the names of the test for hostile text if someone asks for them. */
+function named<T>(value: T, hostile = false): T {
+  if (!hostile) return value;
+  return JSON.parse(JSON.stringify(value), (_key, each: unknown) =>
+    typeof each === 'string' ? (hostileNames.get(each) ?? each) : each,
+  ) as T;
+}
 
 function rule(
   id: string,
@@ -140,12 +206,12 @@ function rule(
 const blockClose = rule('block-close', 'triage-bot', 'incident.close', 'deny', 'close_forbidden');
 const triageRead = rule('triage-read', 'triage-bot', 'incident.get', 'allow', 'triage_reads');
 const reportRead = rule('report-read', 'report-bot', 'incident.get', 'allow', 'report_reads');
-const reviewClose = rule(
-  'review-close',
-  'resolver-bot',
-  'incident.close',
-  'require_approval',
-  'close_needs_review',
+const reviewClose = [
+  ['review-close', 'resolver-bot'],
+  ['oncall-close', ONCALL],
+  ['access-close', ACCESS],
+].map(([id = '', agent = '']) =>
+  rule(id, agent, 'incident.close', 'require_approval', 'close_needs_review'),
 );
 
 function policyDocument(rules: PolicyRule[]): PolicyDocument {
@@ -160,7 +226,7 @@ const revisions: PolicyRule[][] = [
     { ...triageRead, reason: 'triage_reads' },
     rule('resolver-read', 'resolver-bot', 'incident.get', 'allow', 'resolver_reads'),
   ],
-  [blockClose, triageRead, reportRead, reviewClose],
+  [blockClose, triageRead, reportRead, ...reviewClose],
 ];
 
 const reach: Record<Decision, number> = { deny: 0, require_approval: 1, allow: 2 };
@@ -175,9 +241,10 @@ const approved: Step[] = [
   ['approval.granted', 48_000],
 ];
 
+const close = { tool: 'incident.close' as const };
+const review = { ...close, agent: 'resolver-bot', rule: 'review-close' };
+
 function specs(): CallSpec[] {
-  const close = { tool: 'incident.close' as const };
-  const review = { ...close, agent: 'resolver-bot', rule: 'review-close' };
   return [
     {
       ...close,
@@ -198,7 +265,7 @@ function specs(): CallSpec[] {
       agoMs: 3_000,
       decision: 'allow',
       state: 'dispatching',
-      reason: 'in_progress',
+      reason: 'report_reads',
       rule: 'report-read',
       steps: [['call.permitted', 11]],
     },
@@ -243,7 +310,8 @@ function specs(): CallSpec[] {
     {
       ...review,
       name: 'pending-own',
-      agent: REVERSED,
+      agent: ONCALL,
+      rule: 'oncall-close',
       resource: 'INC-2060',
       agoMs: 22_000,
       decision: 'require_approval',
@@ -255,8 +323,9 @@ function specs(): CallSpec[] {
     {
       ...review,
       name: 'pending-hostile',
-      agent: HOSTILE,
-      resource: HOSTILE,
+      agent: ACCESS,
+      rule: 'access-close',
+      resource: OTHER_TICKET,
       agoMs: 9_000,
       decision: 'require_approval',
       state: 'pending',
@@ -264,9 +333,7 @@ function specs(): CallSpec[] {
       steps: [['approval.requested', 15]],
       approval: {
         state: 'pending',
-        target_label: HOSTILE,
-        // Not a web address, so the interface must not turn it into a link.
-        ticket_url: 'javascript:alert(1)',
+        ticket_url: OTHER_LINK,
       },
     },
     {
@@ -440,8 +507,8 @@ function specs(): CallSpec[] {
     },
     {
       name: 'hostile',
-      agent: HOSTILE,
-      resource: HOSTILE,
+      agent: ACCESS,
+      resource: OTHER_TICKET,
       agoMs: 12_000,
       decision: 'deny',
       state: 'denied',
@@ -451,7 +518,7 @@ function specs(): CallSpec[] {
     },
     {
       name: 'reversed',
-      agent: REVERSED,
+      agent: ONCALL,
       resource: 'INC-3001',
       agoMs: 75_000,
       decision: 'deny',
@@ -529,7 +596,7 @@ function filler(index: number): CallSpec {
 
 export class World {
   readonly me: Me;
-  readonly people = people;
+  readonly people: Person[];
   readonly agents: Agent[];
   readonly integrations: Integration[];
   readonly policies: Policy[] = [];
@@ -538,6 +605,9 @@ export class World {
   readonly events: StoredEvent[] = [];
   readonly startedAt: number;
   verification: Verification;
+  /** Only a closed dispatch has a time and a reason. */
+  dispatch: Health['dispatch'] = { status: 'open', since: null, reason: null };
+  outdated: Health['outdated_integrations'] = [];
   ready = true;
   /** How many events one page of the feed examines, as in internal/postgres/feed.go. */
   feedWindow = 50_000;
@@ -557,28 +627,34 @@ export class World {
       csrf_token: csrfToken,
       session_expires_at: iso(now + 8 * HOUR),
     };
-    this.integrations = persona.empty ? [] : integrations();
+    this.people = named(people, persona.hostile);
+    this.integrations = persona.empty ? [] : named(integrations(), persona.hostile);
     this.agents = persona.empty
       ? []
-      : agentOwners.map(([name, owner]) => this.#agent(name, owner, now));
+      : named(agentOwners, persona.hostile).map(([name, owner]) => this.#agent(name, owner, now));
     revisions.slice(0, persona.empty ? 1 : undefined).forEach((rules, index) => {
       this.addPolicy(
-        policyDocument(persona.empty ? [] : rules),
-        index === 0 ? 'offline operator' : 'demo-operator',
+        policyDocument(persona.empty ? [] : named(rules, persona.hostile)),
+        index === 0 ? 'Offline setup' : 'demo-operator',
         now - (30 - index * 7) * HOUR,
       );
     });
-    this.verification = persona.features.includes('health')
+    const verifier = persona.features.includes('health') && !persona.empty;
+    this.verification = verifier
       ? { status: 'partial', verified_seq: '0', reported_at: iso(now - 4 * MINUTE) }
       : { status: 'none', verified_seq: null, reported_at: null };
-    if (!persona.empty) this.#fill(now, persona.features);
+    if (persona.empty) {
+      // Without an integration no connector is active.
+      this.dispatch = { status: 'disabled', since: null, reason: null };
+      this.#setUp(now);
+    } else this.#fill(now, persona);
   }
 
   // Building
 
   #agent(name: string, owner: string, now: number): Agent {
     const id = idOf(`agent:${name}`);
-    const person = people.find((each) => each.display_name === owner);
+    const person = this.people.find((each) => each.display_name === owner);
     const retired = name === 'retired-bot';
     return {
       id,
@@ -621,10 +697,24 @@ export class World {
     };
   }
 
-  #fill(now: number, features: Feature[]): void {
+  /** What a new installation has recorded before the first agent exists. */
+  #setUp(now: number): void {
+    const offline = { actor: null, actor_type: 'offline_operator' as const };
+    this.#record('system.bootstrapped', now - 6 * MINUTE, null, offline);
+    for (const _ of this.people.slice(0, 4)) {
+      this.#record('membership.changed', now - 6 * MINUTE, null, offline);
+    }
+    this.#record('policy.published', now - 6 * MINUTE, null, { ...offline, policy_revision: 'p1' });
+    this.recordAdmin('session.opened');
+  }
+
+  #fill(now: number, { features, hostile = false }: Persona): void {
     const reviews = features.includes('approvals');
     const timeline: { at: number; add: () => void }[] = [];
-    const all = [...specs(), ...Array.from({ length: 90 }, (_, index) => filler(index))].filter(
+    const chosen = named(specs(), hostile);
+    const own = chosen.find((each) => each.name === 'pending-hostile')?.approval;
+    if (hostile && own) own.target_label = HOSTILE;
+    const all = [...chosen, ...Array.from({ length: 90 }, (_, index) => filler(index))].filter(
       (spec) => reviews || spec.approval === undefined,
     );
     for (const spec of all) {
@@ -694,6 +784,7 @@ export class World {
     const close = tool === 'incident.close';
     const agent = this.agents.find((each) => each.name === spec.agent);
     const last = spec.steps.at(-1)?.[1] ?? 0;
+    // Nobody knows when an unknown effect ended. An operator who settles it ends it.
     const unfinished = ['pending', 'approved', 'dispatching', 'unknown'].includes(spec.state);
     const reserved = spec.steps.some(([kind]) => kind === 'call.permitted');
     const summary = {
@@ -725,7 +816,8 @@ export class World {
       matched_rules: spec.rule ? [spec.rule] : [],
       safe_summary: summary,
       dispatch_reserved: reserved,
-      target_receipt_ref: spec.receipt ?? null,
+      // What an operator found is no answer of the target.
+      target_receipt_ref: spec.effect ? null : (spec.receipt ?? null),
       approval_id: spec.approval ? idOf(`approval:${spec.name}`) : null,
       reconciliation: spec.effect
         ? {
@@ -744,7 +836,6 @@ export class World {
         call_id: id,
         etag: `${approvalId.slice(0, 8)}-1`,
         version: 1,
-        call_state: spec.state,
         created_at: iso(start),
         expires_at: iso(start + 5 * MINUTE),
         agent: spec.agent,
@@ -775,9 +866,14 @@ export class World {
   ): StoredEvent {
     const call = callId === null ? undefined : this.calls.get(callId);
     const seq = String(this.events.length + 1);
-    const [state, decision, reason] = projected(kind, call);
+    const [state, decision, reason] = this.#projected(kind, call);
     const review = kind === 'approval.granted' || kind === 'approval.rejected';
-    const system = ['call.unknown', 'call.abandoned', 'approval.expired', 'approval.invalidated'];
+    const system = ['call.abandoned', 'approval.expired', 'approval.invalidated'];
+    const causes: Record<string, object> = {
+      'approval.expired': { cause: 'overdue' },
+      'approval.invalidated': { cause: 'policy_changed' },
+    };
+    const vote = this.approvals.get(call?.approval_id ?? '')?.vote_reason ?? null;
     const event: StoredEvent = {
       seq,
       event_id: idOf(`event:${this.me.csrf_token}:${seq}`),
@@ -794,12 +890,47 @@ export class World {
       policy_revision: call?.policy_revision ?? null,
       resource: call?.resource ?? null,
       request_id: system.includes(kind) ? null : idOf(`request:${kind}:${seq}`),
-      credential_id: review || system.includes(kind) ? null : (call?.credential_id ?? null),
-      safe_summary: call ? { ...call.safe_summary } : {},
+      credential_id:
+        review || kind === 'call.reconciled' || system.includes(kind)
+          ? null
+          : (call?.credential_id ?? null),
+      safe_summary: {
+        ...call?.safe_summary,
+        ...causes[kind],
+        ...(review && vote !== null ? { vote_reason: vote } : {}),
+      },
       ...change,
     };
     this.events.push(event);
     return event;
+  }
+
+  /** The state, the decision and the reason that an event of this kind carries. */
+  #projected(
+    kind: string,
+    call: StoredCall | undefined,
+  ): [state: string | null, decision: string | null, reason: string | null] {
+    if (!call) return [null, null, null];
+    const policy = this.policies.find((each) => each.revision === call.policy_revision);
+    const rules = policy?.document.rules ?? [];
+    const matched = rules.find((each) => each.id === call.matched_rules[0]);
+    switch (kind) {
+      case 'approval.requested':
+        return ['pending', 'require_approval', 'approval_required'];
+      case 'approval.granted':
+        return ['approved', 'require_approval', 'approval_required'];
+      case 'approval.rejected':
+      case 'approval.expired':
+      case 'approval.invalidated':
+        return [kind.slice('approval.'.length), 'require_approval', kind.replace('.', '_')];
+      case 'approval.consumed':
+      case 'call.permitted':
+        return ['dispatching', 'allow', matched?.reason ?? null];
+      case 'call.unknown':
+        return ['unknown', 'allow', 'outcome_unknown'];
+      default:
+        return [call.state, call.decision, call.reason];
+    }
   }
 
   // Changing. Each method does what another actor or a request would do.
@@ -847,6 +978,23 @@ export class World {
     }
   }
 
+  /** An agent asks for a change that a person must review. */
+  addReview(name: string): void {
+    const spec: CallSpec = {
+      ...review,
+      name,
+      resource: `INC-${String(7000 + this.approvals.size)}`,
+      agoMs: 0,
+      decision: 'require_approval',
+      state: 'pending',
+      reason: 'approval_required',
+      steps: [['approval.requested', 0]],
+      approval: { state: 'pending' },
+    };
+    this.#addCall(spec, Date.now());
+    this.#record('approval.requested', Date.now(), idOf(`call:${name}`));
+  }
+
   touch(record: { etag: string; id: string }): void {
     const version = (this.#versions.get(record.id) ?? 1) + 1;
     this.#versions.set(record.id, version);
@@ -863,7 +1011,6 @@ export class World {
     const call = this.calls.get(approval.call_id);
     if (!call || state === 'pending' || state === 'consumed') return;
     call.state = state;
-    approval.call_state = state;
     call.reason = state === 'approved' ? 'approval_required' : `approval_${state}`;
     const kind = state === 'approved' ? 'approval.granted' : `approval.${state}`;
     if (state !== 'approved') call.completed_at = iso(Date.now());
@@ -874,18 +1021,30 @@ export class World {
   useApproval(approval: StoredApproval): void {
     const call = this.calls.get(approval.call_id);
     if (!call) return;
-    this.settle(approval, 'consumed', { call_state: 'succeeded' });
+    this.settle(approval, 'consumed', {});
+    call.decision = 'allow';
     this.recordCall(call.call_id, 'approval.consumed');
     this.recordCall(call.call_id, 'call.permitted');
     Object.assign(call, {
       state: 'succeeded',
-      decision: 'allow',
       reason: 'completed',
       dispatch_reserved: true,
       completed_at: iso(Date.now()),
       target_receipt_ref: 'rcpt-synthetic-9',
     });
     this.recordCall(call.call_id, 'call.succeeded');
+  }
+
+  /** An operator records what a receipt shows, and that ends the call. */
+  reconcile(call: StoredCall, effect: string, receipt: string, by: string): void {
+    const at = iso(Date.now());
+    Object.assign(call, {
+      state: 'reconciled',
+      reason: effect,
+      completed_at: at,
+      reconciliation: { effect, receipt_ref: receipt, by, at },
+    });
+    this.recordCall(call.call_id, 'call.reconciled', { actor: by, actor_type: 'person' });
   }
 
   /** Someone changed a stored event, so its signature is no longer valid. */
@@ -902,6 +1061,23 @@ export class World {
         this.settle(approval, 'expired', {});
       }
     }
+  }
+
+  /** One policy with many rules, three for each of many agents. */
+  addManyRules(count: number): void {
+    const now = Date.now();
+    const kinds = [
+      ['read', 'incident.get', 'allow', 'crew_reads'],
+      ['close', 'incident.close', 'require_approval', 'close_needs_review'],
+      ['stop', 'incident.close', 'deny', 'close_forbidden'],
+    ] as const;
+    const rules = Array.from({ length: count }, (_, index) => {
+      const name = `crew-bot-${String(Math.floor(index / 3) + 1).padStart(2, '0')}`;
+      if (index % 3 === 0) this.agents.push(this.#agent(name, 'ticket-team', now));
+      const [short, tool, effect, reason] = kinds[index % 3] ?? kinds[0];
+      return rule(`${name}-${short}`, name, tool, effect, reason);
+    });
+    this.addPolicy(policyDocument(rules), 'other-operator', now);
   }
 
   addPolicy(document: PolicyDocument, publisher: string, at: number): Policy {
@@ -1046,19 +1222,49 @@ export class World {
     };
   }
 
+  /** What the list of calls shows of one call. */
+  callSummary(call: StoredCall): CallSummary {
+    const sent = this.events.find(
+      (event) => event.call_id === call.call_id && event.kind === 'call.permitted',
+    );
+    return {
+      call_id: call.call_id,
+      created_at: call.created_at,
+      dispatched_at: sent?.at ?? null,
+      completed_at: call.completed_at,
+      state: call.state,
+      reason: call.reason,
+      decision: call.decision,
+      agent: call.agent,
+      owner: call.owner,
+      tool: call.tool,
+      effect: call.effect,
+      resource: call.resource,
+      integration_id: call.integration_id,
+      approval_id: call.approval_id,
+    };
+  }
+
   approvalView(stored: StoredApproval): Approval {
     const { blocked, version: _version, ...approval } = stored;
+    const call = this.calls.get(approval.call_id);
     const { roles } = this.me;
     const reason = !roles.includes('reviewer')
       ? roles.includes('operator')
         ? 'operator_cannot_review'
         : 'forbidden'
       : blocked;
+    const closed: Partial<Record<Approval['state'], string>> = {
+      expired: 'approval_expired',
+      invalidated: 'invalidated',
+    };
     const open = approval.state === 'pending';
     return {
       ...approval,
+      call_state: call?.state ?? '',
+      call_reason: call?.reason ?? '',
       can_vote: open && reason === null,
-      cannot_vote_reason: open ? reason : 'already_decided',
+      cannot_vote_reason: open ? reason : (closed[approval.state] ?? 'already_decided'),
     };
   }
 
@@ -1069,8 +1275,8 @@ export class World {
     return {
       ready: this.ready,
       started_at: iso(this.startedAt),
-      dispatch: { status: 'open', since: iso(this.startedAt + 40_000), reason: null },
-      outdated_integrations: [],
+      dispatch: this.dispatch,
+      outdated_integrations: this.outdated,
       evidence: {
         last_seq: last?.seq ?? '0',
         last_event_at: last?.at ?? null,
@@ -1099,46 +1305,13 @@ export class World {
         rejection_not_logged: 0,
         sign_in_failed: 2,
         dispatch_refused: 0,
-        outcome_unknown: count('unknown'),
+        // It counts every lost answer since the start, also the settled ones.
+        outcome_unknown: this.events.filter((event) => event.kind === 'call.unknown').length,
         completion_unwritten: 0,
         sweep_failed: 0,
         token_unverifiable: 0,
       },
     };
-  }
-}
-
-function projected(
-  kind: string,
-  call: StoredCall | undefined,
-): [state: string | null, decision: string | null, reason: string | null] {
-  if (!call) return [null, null, null];
-  const rule = call.matched_rules[0];
-  const ruleReason =
-    rule === 'triage-read'
-      ? 'triage_reads'
-      : rule === 'report-read'
-        ? 'report_reads'
-        : 'close_needs_review';
-  switch (kind) {
-    case 'call.denied':
-      return ['denied', 'deny', call.reason];
-    case 'approval.requested':
-      return ['pending', 'require_approval', 'approval_required'];
-    case 'approval.granted':
-      return ['approved', 'require_approval', null];
-    case 'approval.consumed':
-      return ['approved', null, null];
-    case 'call.permitted':
-      return ['dispatching', 'allow', ruleReason];
-    case 'call.unknown':
-      return ['unknown', null, 'outcome_unknown'];
-    case 'approval.rejected':
-    case 'approval.expired':
-    case 'approval.invalidated':
-      return [kind.slice('approval.'.length), 'require_approval', kind.replace('.', '_')];
-    default:
-      return [call.state, null, call.reason];
   }
 }
 
@@ -1156,15 +1329,15 @@ function integrations(): Integration[] {
       tool_set: 'current',
       tools: [
         {
-          name: 'incident.get',
-          effect: 'read',
-          minimum_decision: 'allow',
-          dispatch_enabled: true,
-        },
-        {
           name: 'incident.close',
           effect: 'write',
           minimum_decision: 'require_approval',
+          dispatch_enabled: true,
+        },
+        {
+          name: 'incident.get',
+          effect: 'read',
+          minimum_decision: 'allow',
           dispatch_enabled: true,
         },
       ],
@@ -1182,7 +1355,7 @@ function integrations(): Integration[] {
       revision: 1,
       connector: 'disabled@1',
       dispatch_enabled: false,
-      target_label: HOSTILE,
+      target_label: ARCHIVE,
       read_credential: 'missing',
       write_credential: 'not_required',
       tool_set: 'none',

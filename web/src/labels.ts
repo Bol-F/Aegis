@@ -1,25 +1,48 @@
-import type { Approval, CallDetail, Verification, Vote, VoteReason } from './api/types.ts';
+import type {
+  Approval,
+  CallDetail,
+  CallState,
+  Verification,
+  Vote,
+  VoteReason,
+} from './api/types.ts';
+import { lookup } from './lookup.ts';
 
 // Decision and outcome are separate facts. A decision is what Aegis ruled. An
 // outcome is what is known about the target. They never share a word or a form.
 
-export type DecisionForm = 'deny' | 'allow' | 'review' | 'other';
+export type DecisionForm = 'deny' | 'allow' | 'review' | ReviewForm | 'other';
+
+/** What became of a review that a rule asked for. */
+export type ReviewForm = 'approved' | 'rejected' | 'expired' | 'invalidated';
 
 export interface DecisionLabel {
   form: DecisionForm;
   word: string;
-  /** Used where there is room for it. */
-  long: string;
 }
 
 const decisions: Record<string, DecisionLabel> = {
-  deny: { form: 'deny', word: 'DENY', long: 'DENY' },
-  allow: { form: 'allow', word: 'ALLOW', long: 'ALLOW' },
-  require_approval: { form: 'review', word: 'REVIEW', long: 'REVIEW REQUIRED' },
+  deny: { form: 'deny', word: 'Denied' },
+  allow: { form: 'allow', word: 'Allowed' },
+  require_approval: { form: 'review', word: 'Review required' },
 };
 
 export function decisionLabel(decision: string): DecisionLabel {
-  return decisions[decision] ?? { form: 'other', word: decision, long: decision };
+  return lookup(decisions, decision) ?? { form: 'other', word: decision };
+}
+
+export const reviewWords: Record<ReviewForm, string> = {
+  approved: 'Approved',
+  rejected: 'Rejected',
+  expired: 'Expired',
+  invalidated: 'No longer valid',
+};
+
+/** How the review of a call ended. `null` while it waits for a person. */
+export function reviewOf(state: string): ReviewForm | null {
+  if (state === 'pending') return null;
+  // Only a vote lets a held call get further than Aegis.
+  return Object.hasOwn(reviewWords, state) ? (state as ReviewForm) : 'approved';
 }
 
 export type OutcomeForm =
@@ -29,68 +52,154 @@ export type OutcomeForm =
   | 'waiting'
   /** Reserved, with no result yet. */
   | 'open'
+  /** The target or a receipt confirmed the effect. Nothing else may use it. */
   | 'done'
+  /** A receipt shows that nothing happened. */
+  | 'undone'
   | 'failed'
   | 'unknown'
-  /** A person recorded the result from a receipt. */
+  /** A person settled it, but this page does not know how. */
   | 'attested';
+
+/** How far a call got on the way to its target. */
+export type Track =
+  /** The target answered, or a receipt shows the effect. */
+  | 'reached'
+  /** It was sent, or may have been, and no answer proves that it arrived. */
+  | 'unconfirmed'
+  /** Aegis ended it and sent nothing. */
+  | 'stopped'
+  /** Aegis holds it and has sent nothing so far. */
+  | 'held';
 
 export interface OutcomeLabel {
   form: OutcomeForm;
+  track: Track;
   short: string;
   full: string;
   final: boolean;
 }
 
+const ended = (short: string): OutcomeLabel => ({
+  form: 'stopped',
+  track: 'stopped',
+  short,
+  full: `${short}. Nothing was sent.`,
+  final: true,
+});
+
 const outcomes: Record<string, OutcomeLabel> = {
-  denied: { form: 'stopped', short: 'Denied', full: 'Denied. Nothing was sent.', final: true },
+  denied: ended('Denied'),
+  rejected: ended('Rejected'),
+  expired: ended('Expired'),
+  invalidated: ended('No longer valid'),
   pending: {
     form: 'waiting',
+    track: 'held',
     short: 'Waiting for review',
     full: 'Waiting for review. Nothing was sent.',
     final: false,
   },
   approved: {
     form: 'waiting',
-    short: 'Approved · waiting for agent',
-    full: 'Approved · waiting for agent',
+    track: 'held',
+    short: 'Approved, waiting for agent',
+    full: 'Approved, waiting for agent',
     final: false,
-  },
-  rejected: {
-    form: 'stopped',
-    short: 'Rejected',
-    full: 'Rejected. Nothing was sent.',
-    final: true,
-  },
-  expired: { form: 'stopped', short: 'Expired', full: 'Expired. Nothing was sent.', final: true },
-  invalidated: {
-    form: 'stopped',
-    short: 'Invalidated',
-    full: 'Invalidated. Nothing was sent.',
-    final: true,
   },
   dispatching: {
     form: 'open',
+    track: 'unconfirmed',
     short: 'Dispatch reserved',
-    full: 'Dispatch reserved · completion unconfirmed',
+    full: 'Dispatch reserved, completion unconfirmed',
     final: false,
   },
-  succeeded: { form: 'done', short: 'Succeeded', full: 'Succeeded', final: true },
-  failed: { form: 'failed', short: 'Failed', full: 'Failed', final: true },
-  abandoned: { form: 'failed', short: 'Abandoned', full: 'Abandoned', final: true },
+  succeeded: {
+    form: 'done',
+    track: 'reached',
+    short: 'Succeeded',
+    full: 'Succeeded',
+    final: true,
+  },
+  abandoned: {
+    form: 'failed',
+    track: 'unconfirmed',
+    short: 'Interrupted',
+    full: 'Interrupted. A read changes nothing.',
+    final: true,
+  },
   unknown: {
     form: 'unknown',
+    track: 'unconfirmed',
     short: 'Effect unknown',
-    full: 'Effect unknown · do not retry',
+    full: 'Effect unknown. Do not retry.',
     final: false,
   },
-  reconciled: { form: 'attested', short: 'Reconciled', full: 'Reconciled', final: true },
 };
 
-export function outcomeLabel(state: string): OutcomeLabel {
+/** An operator settled the call. The reason says what the receipt showed. */
+const settlements: Record<string, OutcomeLabel> = {
+  effect_confirmed: {
+    form: 'done',
+    track: 'reached',
+    short: 'Happened',
+    full: 'Happened, by receipt',
+    final: true,
+  },
+  no_effect: {
+    form: 'undone',
+    // Nobody knows whether the request arrived, only that it changed nothing.
+    track: 'unconfirmed',
+    short: 'Did not happen',
+    full: 'Did not happen, by receipt',
+    final: true,
+  },
+};
+
+/** Aegis ended these itself, after the permit and before anything left it. */
+const neverSent: Record<string, OutcomeLabel> = {
+  dispatch_expired: ended('Too late to send'),
+  dispatch_disabled: ended('Failed inside Aegis'),
+  internal: ended('Failed inside Aegis'),
+};
+
+/** With any other reason nothing proves that the request arrived. */
+const targetAnswered = [
+  'target_rejected',
+  'target_not_found',
+  'target_conflict',
+  'target_response_invalid',
+];
+
+/** The state alone does not say whether a settled or a failed call reached the target. */
+export function outcomeLabel(state: string, reason: string | null): OutcomeLabel {
+  if (state === 'reconciled') {
+    return (
+      lookup(settlements, reason) ?? {
+        form: 'attested',
+        track: 'unconfirmed',
+        short: 'Settled',
+        full: 'Settled by an operator. This page does not know whether it happened.',
+        final: true,
+      }
+    );
+  }
+  if (state === 'failed') {
+    return (
+      lookup(neverSent, reason) ?? {
+        form: 'failed',
+        track: targetAnswered.includes(reason ?? '') ? 'reached' : 'unconfirmed',
+        // An unclear write never ends here. It becomes unknown.
+        short: 'Failed, nothing changed',
+        full: 'Failed. Nothing changed.',
+        final: true,
+      }
+    );
+  }
   return (
-    outcomes[state] ?? {
+    lookup(outcomes, state) ?? {
       form: 'unknown',
+      track: 'unconfirmed',
       short: state,
       full: `This page does not know the state ${state}. Treat the effect as unknown.`,
       final: false,
@@ -98,32 +207,143 @@ export function outcomeLabel(state: string): OutcomeLabel {
   );
 }
 
+const shortReasons: Record<string, string> = {
+  close_forbidden: 'A rule forbids it',
+  no_grant: 'No rule allows it',
+  agent_inactive: 'The agent is disabled',
+  below_minimum_decision: 'The rule checks too little',
+  approval_mismatch: 'It came back changed',
+  write_unresolved: 'An earlier change is unresolved',
+  too_many_pending: 'Too many open reviews',
+  dispatch_disabled: 'Switched off',
+  dispatch_frozen: 'Dispatch is frozen',
+  awaiting_checkpoint: 'Dispatch waits for the verifier',
+  target_timeout: 'no answer in time',
+  target_unavailable: 'not available',
+  target_rejected: 'refused by the target',
+  target_not_found: 'no such resource',
+  target_conflict: 'the target had another version',
+  target_response_invalid: 'unusable answer',
+};
+
+/** A reason in a few words, for a row. Rule authors choose some codes themselves. */
+export function shortReason(code: string): string {
+  return lookup(shortReasons, code) ?? code;
+}
+
+export interface Journey {
+  outcome: OutcomeLabel;
+  /** Why Aegis holds or ended it, on the inside of the wall. `null` once something was sent. */
+  inside: string | null;
+  /** What is known at the target, on the outside. */
+  target: string;
+  /** How that is known, or why it failed. */
+  detail: string | null;
+}
+
+const insideWords: Record<string, string> = {
+  rejected: 'Rejected by a reviewer',
+  expired: 'Time ran out',
+  invalidated: 'Review no longer valid',
+  pending: 'Waits for a reviewer',
+  approved: 'Waits for the agent',
+};
+
+/** One call in one row: how far it got, and what stopped it. */
+export function journeyOf(state: string, reason: string | null): Journey {
+  const outcome = outcomeLabel(state, reason);
+  switch (outcome.form) {
+    case 'stopped':
+      return {
+        outcome,
+        inside:
+          state === 'denied' && reason !== null
+            ? shortReason(reason)
+            : (lookup(insideWords, state) ?? outcome.short),
+        target: 'Nothing sent',
+        detail: null,
+      };
+    case 'waiting':
+      return {
+        outcome,
+        inside: lookup(insideWords, state) ?? outcome.short,
+        target: 'Nothing sent yet',
+        detail: null,
+      };
+    case 'open':
+      return { outcome, inside: null, target: 'No answer yet', detail: null };
+    case 'failed':
+      return {
+        outcome,
+        inside: null,
+        target: outcome.short,
+        detail:
+          state === 'abandoned'
+            ? 'a read changes nothing'
+            : reason === null
+              ? null
+              : shortReason(reason),
+      };
+    default:
+      return {
+        outcome,
+        inside: null,
+        target: outcome.short,
+        detail:
+          state === 'reconciled' && lookup(settlements, reason) !== undefined ? 'by receipt' : null,
+      };
+  }
+}
+
+/** What a list of calls in one state is called. The first four can still change. */
+export const callStates: Record<CallState, string> = {
+  unknown: 'Effect unknown',
+  pending: 'Waiting for a reviewer',
+  approved: 'Approved, not used yet',
+  dispatching: 'No answer yet',
+  succeeded: 'Succeeded',
+  failed: 'Failed',
+  abandoned: 'Interrupted reads',
+  reconciled: 'Settled by an operator',
+  denied: 'Denied',
+  rejected: 'Rejected by a reviewer',
+  expired: 'Expired before use',
+  invalidated: 'Review no longer valid',
+};
+
+export function isCallState(value: string | null): value is CallState {
+  return value !== null && Object.hasOwn(callStates, value);
+}
+
 interface ToolWords {
   /** triage-bot tried to _close_ INC-1042 */
   verb: string;
+  /** Settle whether triage-bot _closed_ INC-1042 */
+  past: string;
   /** _Close_ one incident */
   operation: string;
 }
 
 const tools: Record<string, ToolWords> = {
-  'incident.close': { verb: 'close', operation: 'Close one incident' },
-  'incident.get': { verb: 'read', operation: 'Read one incident' },
+  'incident.close': { verb: 'close', past: 'closed', operation: 'Close one incident' },
+  'incident.get': { verb: 'read', past: 'read', operation: 'Read one incident' },
 };
 
 export function toolWords(tool: string): ToolWords | null {
-  return tools[tool] ?? null;
+  return lookup(tools, tool) ?? null;
 }
 
 const reasons: Record<string, string> = {
   close_forbidden: 'A rule forbids this agent to close incidents.',
-  no_grant: 'No rule allows this, so Aegis denied it.',
+  no_grant: 'No rule allows this, so Aegis denies it.',
   agent_inactive: 'The agent is disabled.',
   below_minimum_decision: 'The policy allowed less checking than this tool requires.',
   approval_required: 'A person must review this first.',
   approval_not_granted: 'The review was not approved.',
   approval_rejected: 'A reviewer rejected it.',
   approval_expired: 'No one used the review in time.',
-  approval_invalidated: 'The policy, agent or destination changed after the request, or Aegis restarted after the vote.',
+  approval_invalidated:
+    'The policy, agent or destination changed after the request, or Aegis restarted after the vote.',
   approval_mismatch: 'The agent came back with a different request.',
   dispatch_disabled: 'Dispatch is switched off for this destination.',
   dispatch_frozen: 'Dispatch is frozen until an operator restores the evidence.',
@@ -132,15 +352,16 @@ const reasons: Record<string, string> = {
   completed: 'The target confirmed the operation.',
   in_progress: 'The target has not answered yet.',
   target_timeout: 'The target did not answer in time.',
-  target_unavailable: 'The target could not be reached.',
+  target_unavailable: 'The target was not available.',
   target_rejected: 'The target refused the operation.',
   target_not_found: 'The target does not have this resource.',
-  target_conflict: 'The resource changed after it was reviewed. The target changed nothing.',
+  target_conflict:
+    'The resource did not have the version that the request named. The target changed nothing.',
   target_response_invalid: 'The target sent an answer that Aegis could not accept.',
   outcome_unknown: 'The request may have reached the target. No reliable answer came back.',
-  interrupted: 'Aegis stopped before the answer arrived.',
-  effect_confirmed: 'An operator confirmed from a receipt that it happened.',
-  no_effect: 'An operator confirmed from a receipt that nothing happened.',
+  interrupted: 'Aegis recorded no answer. It stopped, or it could not store the answer.',
+  effect_confirmed: 'An operator recorded from a receipt that it happened.',
+  no_effect: 'An operator recorded from a receipt that nothing happened.',
   idempotency_mismatch: 'The agent reused a retry key for a different request.',
   retry_window_elapsed: 'The agent reused a retry key after its result had expired.',
   too_many_pending: 'This agent has too many requests waiting for review.',
@@ -159,7 +380,7 @@ const reasons: Record<string, string> = {
 
 /** Explains a reason code. Rule authors choose some codes, so not all have text. */
 export function reasonText(reason: string): string | null {
-  return reasons[reason] ?? null;
+  return lookup(reasons, reason) ?? null;
 }
 
 const events: Record<string, string> = {
@@ -176,7 +397,7 @@ const events: Record<string, string> = {
   'call.failed': 'The operation did not complete.',
   'call.abandoned': 'The read was interrupted. A read changes nothing.',
   'call.unknown': 'No reliable answer came back. The effect is unknown.',
-  'call.reconciled': 'An operator recorded what the target receipt shows.',
+  'call.reconciled': 'An operator settled the call from a receipt.',
   'system.bootstrapped': 'Installation set up',
   'schema.migrated': 'Database upgraded',
   'agent.created': 'Agent registered',
@@ -198,7 +419,7 @@ const events: Record<string, string> = {
 };
 
 export function eventText(kind: string): string | null {
-  return events[kind] ?? null;
+  return lookup(events, kind) ?? null;
 }
 
 const actors: Record<string, string> = {
@@ -210,7 +431,7 @@ const actors: Record<string, string> = {
 };
 
 export function actorText(actorType: string): string {
-  return actors[actorType] ?? actorType;
+  return lookup(actors, actorType) ?? actorType;
 }
 
 const byActors: Record<string, string> = {
@@ -223,21 +444,23 @@ const byActors: Record<string, string> = {
 
 /** call.denied _by agent_ triage-bot */
 export function byActorText(actorType: string): string {
-  return byActors[actorType] ?? `by ${actorType}`;
+  return lookup(byActors, actorType) ?? `by ${actorType}`;
 }
 
 const fields: Record<string, string> = {
   incident_id: 'Incident',
-  expected_version: 'Match version',
-  resolution: 'Resolution',
+  expected_version: 'Only at version',
+  // What the agent asked for. It does not say that anything was resolved.
+  resolution: 'Requested resolution',
   status: 'Status',
+  vote_reason: 'Reason given',
   version: 'Version',
   validation_code: 'Validation code',
 };
 
 /** Unknown fields keep their own name, which is safe to show as text. */
 export function fieldLabel(name: string): string {
-  return fields[name] ?? name;
+  return lookup(fields, name) ?? name;
 }
 
 export function fieldValue(value: unknown): string {
@@ -254,7 +477,11 @@ export interface EvidenceLabel {
   explanation: string;
 }
 
-export function verificationLabel(verification: Verification): EvidenceLabel {
+/** `events` are those of one call. Without them it is about the whole ledger. */
+export function verificationLabel(
+  verification: Verification,
+  events: readonly { verified: boolean }[] = [],
+): EvidenceLabel {
   const through =
     verification.verified_seq === null
       ? []
@@ -267,9 +494,24 @@ export function verificationLabel(verification: Verification): EvidenceLabel {
         explanation: 'An independent verifier checked every event shown here.',
       };
     case 'partial':
+      if (events.length > 0 && events.every((event) => !event.verified)) {
+        return {
+          tone: 'plain',
+          badges: ['Not verified yet'],
+          explanation:
+            verification.verified_seq === null
+              ? 'The independent verifier has not reached these events yet.'
+              : `The independent verifier has reached sequence ${verification.verified_seq}. These events are newer.`,
+        };
+      }
       return {
-        tone: 'warn',
-        badges: [...through, 'Newer events unverified'],
+        // The verifier runs behind by design, so this alone is no warning.
+        tone: 'plain',
+        // What is missing for a call comes first, and what is there after it.
+        badges:
+          events.length > 0
+            ? ['Newer events unverified', ...through]
+            : [...through, 'Newer events unverified'],
         explanation: 'The independent verifier has not reached the newest events yet.',
       };
     case 'stale':
@@ -305,8 +547,24 @@ export function verificationLabel(verification: Verification): EvidenceLabel {
   }
 }
 
+/** Where a call stands, in the words of the lists. An approval alone never reads as an effect. */
+export function verdict({ state, reason }: { state: string; reason: string | null }): string {
+  const outcome = outcomeLabel(state, reason);
+  if (outcome.form === 'unknown') return 'Effect unknown. Do not retry.';
+  if (state === 'dispatching') return 'No answer yet';
+  if (state === 'pending') return callStates.pending;
+  if (state === 'approved') return 'Waiting for the agent';
+  if (state === 'rejected') return callStates.rejected;
+  if (state === 'expired') return callStates.expired;
+  if (state === 'invalidated') return callStates.invalidated;
+  return outcome.form === 'done' || outcome.form === 'undone' ? outcome.full : outcome.short;
+}
+
 /** Answers "did it happen?" in one short sentence. */
-export function answer(call: CallDetail): { short: string; detail: string } {
+export function answer(call: Pick<CallDetail, 'state' | 'reason'>): {
+  short: string;
+  detail: string;
+} {
   switch (call.state) {
     case 'denied':
       return { short: 'It did not happen.', detail: 'Aegis denied it and sent nothing.' };
@@ -334,7 +592,7 @@ export function answer(call: CallDetail): { short: string; detail: string } {
     case 'succeeded':
       return { short: 'It happened.', detail: 'The target confirmed it.' };
     case 'failed':
-      return call.reason === 'dispatch_expired'
+      return outcomeLabel(call.state, call.reason).track === 'stopped'
         ? { short: 'It did not happen.', detail: 'Aegis sent nothing.' }
         : { short: 'It did not happen.', detail: 'The attempt failed with no effect.' };
     case 'abandoned':
@@ -344,17 +602,18 @@ export function answer(call: CallDetail): { short: string; detail: string } {
       };
     case 'unknown':
       return {
-        short: 'Nobody can say yet.',
+        short: 'Nobody can say yet whether it happened.',
         detail: 'The request may have reached the target, and no reliable answer came back.',
       };
-    case 'reconciled':
-      if (call.reconciliation?.effect === 'effect_confirmed') {
-        return { short: 'It happened.', detail: 'An operator confirmed it from a receipt.' };
-      }
-      if (call.reconciliation?.effect === 'no_effect') {
-        return { short: 'It did not happen.', detail: 'An operator confirmed it from a receipt.' };
-      }
-      return { short: 'Its outcome was recorded.', detail: 'See the reconciliation below.' };
+    case 'reconciled': {
+      const recorded = 'An operator recorded this from a receipt.';
+      if (call.reason === 'effect_confirmed') return { short: 'It happened.', detail: recorded };
+      if (call.reason === 'no_effect') return { short: 'It did not happen.', detail: recorded };
+      return {
+        short: 'Not known here.',
+        detail: 'An operator settled it, but this page does not know the result.',
+      };
+    }
     default:
       return {
         short: 'Not known.',
@@ -374,7 +633,9 @@ const cannotVote: Record<string, string> = {
 
 export function cannotVoteText(reason: string | null): string {
   if (reason === null) return 'You cannot decide this review.';
-  return cannotVote[reason] ?? `You cannot decide this review. Aegis gave the code ${reason}.`;
+  return (
+    lookup(cannotVote, reason) ?? `You cannot decide this review. Aegis gave the code ${reason}.`
+  );
 }
 
 /** The server refuses any other pair of vote and reason. */
@@ -404,15 +665,16 @@ export function approvalStateText(approval: Approval): string {
     case 'pending':
       return 'Waiting for a decision';
     case 'approved':
-      return 'Approved · waiting for agent';
+      return 'Approved, waiting for agent';
     case 'rejected':
       return 'Rejected';
     case 'consumed':
-      return `Approval used · ${outcomeLabel(approval.call_state).short}`;
+      return `Approval used. ${outcomeLabel(approval.call_state, approval.call_reason).full}`;
+    // Someone may have approved it before it ended.
     case 'expired':
-      return 'Expired';
+      return approval.reviewer === null ? 'Expired' : 'Approved, but not used in time';
     case 'invalidated':
-      return 'Invalidated';
+      return approval.reviewer === null ? 'No longer valid' : 'Approved, then no longer valid';
     default:
       return String(approval.state);
   }
@@ -428,10 +690,14 @@ export function reviewEndText(approval: Approval): string {
       return `${reviewer} approved this request. It waits for the agent.`;
     case 'rejected':
       return `${reviewer} rejected this request. Nothing was sent.`;
-    case 'consumed':
-      return `The agent used its approval. Outcome: ${outcomeLabel(approval.call_state).short}.`;
+    case 'consumed': {
+      const { full } = outcomeLabel(approval.call_state, approval.call_reason);
+      return `The agent used its approval. Outcome: ${full}${full.endsWith('.') ? '' : '.'}`;
+    }
     case 'expired':
-      return 'This review expired. Nothing was sent.';
+      return approval.reviewer === null
+        ? 'This review expired. Nothing was sent.'
+        : `${reviewer} approved this request, but the agent did not use it in time. Nothing was sent.`;
     case 'invalidated':
       return 'This review stopped being valid. Nothing was sent.';
     default:
@@ -455,7 +721,42 @@ const toolSets: Record<string, string> = {
 
 /** Says what an operator must do about the tools of an integration, if anything. */
 export function toolSetText(toolSet: string): string | null {
-  return toolSets[toolSet] ?? null;
+  return lookup(toolSets, toolSet) ?? null;
+}
+
+const dispatchStates = new Map<string, [title: string, detail: string]>([
+  [
+    'open',
+    [
+      'Open',
+      'Aegis sends what it permits, but nothing to an integration or tool that is switched off.',
+    ],
+  ],
+  [
+    'awaiting_checkpoint',
+    [
+      'Waiting for the verifier',
+      'No call leaves Aegis until the independent verifier confirms the evidence. Denials still work.',
+    ],
+  ],
+  [
+    'frozen',
+    [
+      'Frozen',
+      'The verifier found a mismatch. No call leaves Aegis until an operator clears this offline.',
+    ],
+  ],
+  ['disabled', ['Disabled', 'No connector is active, so no call leaves Aegis.']],
+]);
+
+/** A newer server may send a status that this page does not know. */
+export function dispatchText(status: string): [title: string, detail: string] {
+  return (
+    dispatchStates.get(status) ?? [
+      status,
+      'This page does not know this status. Do not assume that calls reach their targets.',
+    ]
+  );
 }
 
 const problems: Record<string, string> = {
@@ -470,7 +771,7 @@ const problems: Record<string, string> = {
 };
 
 export function problemText(code: string): string {
-  return problems[code] ?? `Aegis gave the code ${code}.`;
+  return lookup(problems, code) ?? `Aegis gave the code ${code}.`;
 }
 
 export function shortId(id: string): string {

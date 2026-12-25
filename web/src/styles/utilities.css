@@ -8,12 +8,19 @@
   white-space: nowrap;
 }
 
+/* Where a list has no visible column titles, a word says what a value is. */
 .narrow-only {
   display: none;
 }
 
-@media (width < 56rem) {
-  .narrow-only {
+@media (width < 56.25rem) {
+  .grid:not(.feed) .narrow-only {
+    display: inline;
+  }
+}
+
+@container list (width < 52rem) {
+  .feed .narrow-only {
     display: inline;
   }
 }

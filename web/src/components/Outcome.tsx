@@ -1,50 +1,58 @@
 import { outcomeLabel, type OutcomeForm } from '../labels.ts';
 import { visible } from './visible.ts';
 
+const ring = <circle cx="10" cy="10" r="7.8" className="glyph-line" />;
+
 const shapes: Record<OutcomeForm, React.ReactNode> = {
   stopped: (
     <>
-      <circle cx="8" cy="8" r="6" className="glyph-line" />
-      <path d="M4.5 8h7" className="glyph-line" />
+      {ring}
+      <path d="M6.500 10h7" className="glyph-line" />
     </>
   ),
   waiting: (
     <>
-      <circle cx="8" cy="8" r="6" className="glyph-line" />
-      <path d="M6.4 5.6v4.8M9.6 5.6v4.8" className="glyph-line" />
+      {ring}
+      <path d="M8 7.300v5.400M12 7.300v5.400" className="glyph-line" />
     </>
   ),
   open: (
     <>
-      <circle cx="8" cy="8" r="6" className="glyph-line" />
-      <path d="M8 2a6 6 0 0 0 0 12z" className="glyph-fill" />
+      {ring}
+      <path d="M10 5a5 5 0 0 1 0 10z" className="glyph-fill" />
     </>
   ),
   done: (
     <>
-      <circle cx="8" cy="8" r="7" className="glyph-fill" />
-      <path d="M4.8 8.3l2.2 2.2 4.2-4.8" className="glyph-cut" />
+      <circle cx="10" cy="10" r="9" className="glyph-fill" />
+      <path d="m6 10.400 2.700 2.700 5.300-5.800" className="glyph-cut" />
     </>
   ),
   failed: (
     <>
-      <rect x="1.5" y="1.5" width="13" height="13" className="glyph-fill" />
-      <path d="M5 5l6 6M11 5l-6 6" className="glyph-cut" />
+      <rect x="1.500" y="1.500" width="17" height="17" rx="4" className="glyph-fill" />
+      <path d="m6.700 6.700 6.600 6.600m0-6.600-6.600 6.600" className="glyph-cut" />
     </>
   ),
   unknown: (
     <>
-      <circle cx="8" cy="8" r="6.6" className="glyph-line glyph-broken" />
+      <path d="M10 1.500 18.500 10 10 18.500 1.500 10z" className="glyph-sign" />
       <path
-        d="M6.2 6.4c0-2.4 3.6-2.4 3.6 0 0 1.4-1.8 1.4-1.8 2.8M8 11.2v.6"
-        className="glyph-line"
+        d="M7.900 8.100c.1-1.200 1-2 2.200-2s2.200.8 2.200 1.900c0 1.400-2 1.600-2 3M10.200 13.700v.1"
+        className="glyph-cut"
       />
+    </>
+  ),
+  undone: (
+    <>
+      {ring}
+      <path d="m4.800 15.200 10.400-10.400" className="glyph-line" />
     </>
   ),
   attested: (
     <>
-      <circle cx="8" cy="8" r="6.4" className="glyph-line" />
-      <path d="M5.2 8.2l2 2 3.6-4.2" className="glyph-line" />
+      {ring}
+      <circle cx="10" cy="10" r="2.400" className="glyph-fill" />
     </>
   ),
 };
@@ -54,7 +62,7 @@ export function OutcomeGlyph({ form }: { form: OutcomeForm }) {
     <svg
       className="glyph"
       data-form={form}
-      viewBox="0 0 16 16"
+      viewBox="0 0 20 20"
       aria-hidden="true"
       focusable="false"
     >
@@ -63,9 +71,17 @@ export function OutcomeGlyph({ form }: { form: OutcomeForm }) {
   );
 }
 
-/** What is known about the target. Never boxed, always with a shape. */
-export function Outcome({ state, full = false }: { state: string; full?: boolean }) {
-  const label = outcomeLabel(state);
+/** What is known about the target. Never framed, always with a shape. */
+export function Outcome({
+  state,
+  reason,
+  full = false,
+}: {
+  state: string;
+  reason: string | null;
+  full?: boolean;
+}) {
+  const label = outcomeLabel(state, reason);
   return (
     <span className="outcome" data-form={label.form}>
       <OutcomeGlyph form={label.form} />

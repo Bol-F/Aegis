@@ -1,38 +1,53 @@
-import { useRef, useState, type RefObject } from 'react';
+import { useRef, useState } from 'react';
 import type { Agent, IssuedCredential } from '../../api/types.ts';
+import { CHECK_MS } from '../../check.ts';
+import { useAnnounceChange } from '../../components/Announcer.tsx';
 import { Button } from '../../components/Button.tsx';
 import { Decision } from '../../components/Decision.tsx';
 import { Fact, Facts } from '../../components/Facts.tsx';
+import { BeforeGate, BehindGate, gateOf } from '../../components/Gate.tsx';
+import { Icon } from '../../components/Icon.tsx';
+import type { IconName } from '../../components/icons.ts';
 import { LoadError, Loading, Notice, StaleNotice } from '../../components/Notice.tsx';
-import { Page, Section } from '../../components/Page.tsx';
+import { Page, PageState, Section } from '../../components/Page.tsx';
 import { Code, Text } from '../../components/Text.tsx';
 import { DateTime } from '../../components/Time.tsx';
+import { UnknownOf } from '../../components/UnknownOf.tsx';
+import { useServerNow } from '../../connection.ts';
+import { endsSoon, works } from '../../credentials.ts';
+import { reasonText, toolWords } from '../../labels.ts';
 import { useResource } from '../../resource.ts';
 import { BackLink, Link } from '../../router.tsx';
 import { canOpen, paths } from '../../routes.ts';
 import { useApi, useMe } from '../../session.tsx';
-import { ChangeOwner, ChangeStatus, RotateCredential } from './AgentActions.tsx';
+import { age, toMillis } from '../../time.ts';
+import { AgentStatus } from './AgentStatus.tsx';
+import { ChangeOwner, ChangeStatus, RotateCredential, type ActionProps } from './AgentActions.tsx';
+import { RequestExample } from './RequestExample.tsx';
 import { TokenDialog } from './TokenDialog.tsx';
 
 type OpenAction = 'rotate' | 'status' | 'owner' | null;
 
 export function AgentScreen({ id }: { id: string }) {
   const api = useApi();
-  const agent = useResource(`agent:${id}`, (read) => api.agent(id, read));
-  const back = (
-    <BackLink
-      fallback={paths.agents()}
-      label={(to) => (to.startsWith('/calls/') ? 'Back to the call' : 'Back to agents')}
-    />
+  const agent = useResource(
+    `agent:${id}`,
+    (read) => api.agent(id, read),
+    () => CHECK_MS,
   );
+  const back = <BackLink fallback={paths.agents()} />;
 
   if (!agent.data) {
     return (
-      <Page documentTitle="Agent" section="Configure / Agents" back={back} heading="Agent">
+      <Page documentTitle="Agent" back={back} heading="Agent">
         {agent.error ? (
-          <LoadError error={agent.error} onRetry={() => void agent.refresh()} />
+          <PageState>
+            <LoadError error={agent.error} onRetry={() => void agent.refresh()} />
+          </PageState>
         ) : (
-          <Loading what="this agent" />
+          <PageState>
+            <Loading what="this agent" />
+          </PageState>
         )}
       </Page>
     );
@@ -41,48 +56,48 @@ export function AgentScreen({ id }: { id: string }) {
     <AgentDetail
       agent={agent.data}
       back={back}
-      stale={<StaleNotice error={agent.error} loadedAt={agent.loadedAt} />}
+      stale={<StaleNotice of={agent} />}
       onRecord={agent.replace}
-      onRefresh={agent.refresh}
+      reread={agent.reread}
     />
   );
 }
 
-interface AgentDetailProps {
-  agent: Agent;
+interface AgentDetailProps extends Pick<ActionProps, 'agent' | 'onRecord' | 'reread'> {
   back: React.ReactNode;
   stale: React.ReactNode;
-  onRecord: (agent: Agent) => void;
-  onRefresh: () => Promise<void>;
 }
 
-function AgentDetail({ agent, back, stale, onRecord, onRefresh }: AgentDetailProps) {
+function AgentDetail({ agent, back, stale, onRecord, reread }: AgentDetailProps) {
   const me = useMe();
   const [open, setOpen] = useState<OpenAction>(null);
   // The token lives only here. Closing the dialog drops it.
   const [issued, setIssued] = useState<IssuedCredential | null>(null);
   const opener = useRef<HTMLButtonElement | null>(null);
+  // The page also shows what others change, and its buttons follow.
+  useAnnounceChange(agent.status === 'active' ? 'Agent enabled.' : 'Agent disabled.');
   const operator = me.roles.includes('operator');
 
-  const shared: {
-    agent: Agent;
-    returnFocus: RefObject<HTMLElement | null>;
-    onRecord: (agent: Agent) => void;
-    onRefresh: () => Promise<void>;
-    onClose: () => void;
-  } = {
+  const shared: ActionProps = {
     agent,
     returnFocus: opener,
     onRecord,
-    onRefresh,
+    reread,
     onClose: () => {
       setOpen(null);
     },
   };
 
-  function action(name: Exclude<OpenAction, null>, label: string) {
+  function action(
+    name: Exclude<OpenAction, null>,
+    label: string,
+    icon: IconName,
+    tone: 'plain' | 'risk' = 'plain',
+  ) {
     return (
       <Button
+        tone={tone}
+        icon={icon}
         onClick={(event) => {
           opener.current = event.currentTarget;
           setOpen(name);
@@ -96,26 +111,30 @@ function AgentDetail({ agent, back, stale, onRecord, onRefresh }: AgentDetailPro
   return (
     <Page
       documentTitle="Agent"
-      section="Configure / Agents"
       back={back}
       heading={<Text>{agent.name}</Text>}
-      lead={
-        <p>
-          <strong>{agent.status === 'active' ? 'Active' : 'Disabled'}</strong>, owned by{' '}
-          <Text>{agent.owner}</Text>.{' '}
+      note={
+        <>
+          <p>
+            <AgentStatus status={agent.status} /> and owned by <Text>{agent.owner}</Text>
+          </p>
+          <UnknownOf agent={agent.name} />
           {canOpen('events', me) ? (
-            <Link to={`${paths.events()}?agent=${encodeURIComponent(agent.name)}`}>
+            <Link className="more" to={`${paths.events()}?agent=${encodeURIComponent(agent.name)}`}>
               See its calls
+              <Icon name="more" />
             </Link>
           ) : null}
-        </p>
+        </>
       }
       actions={
         operator ? (
           <>
-            {action('rotate', 'Rotate credential')}
-            {action('owner', 'Change owner')}
-            {action('status', agent.status === 'active' ? 'Disable agent' : 'Enable agent')}
+            {action('owner', 'Change owner', 'owner')}
+            {action('rotate', 'Rotate credential', 'credential')}
+            {agent.status === 'active'
+              ? action('status', 'Disable agent', 'deny', 'risk')
+              : action('status', 'Enable agent', 'enable')}
           </>
         ) : null
       }
@@ -126,32 +145,40 @@ function AgentDetail({ agent, back, stale, onRecord, onRefresh }: AgentDetailPro
           <p>Aegis denies everything it asks for, whatever the policy says.</p>
         </Notice>
       ) : null}
-      <div className="agent-columns">
-        <div>
+      <div className="gate-view">
+        <div className="sides gate-page">
           <Section title="What the active policy decides">
             <AccessTable agent={agent} />
           </Section>
-          <Section title="Credentials">
-            <CredentialTable agent={agent} />
-          </Section>
+          <div className="gate-more">
+            <details className="disclosure">
+              <summary>How the agent sends a request</summary>
+              <RequestExample />
+            </details>
+          </div>
+          <div className="gate-facts">
+            <Section title="Credentials">
+              <CredentialList agent={agent} />
+            </Section>
+            <Section title="Identity">
+              <Facts>
+                <Fact label="Last call">
+                  {agent.last_call_at === null ? 'Never' : <DateTime value={agent.last_call_at} />}
+                </Fact>
+                <Fact label="Registered">
+                  <DateTime value={agent.created_at} />
+                </Fact>
+                <Fact label="Credential epoch">
+                  {agent.epoch}
+                  <span className="fact-note">each rotation adds one</span>
+                </Fact>
+                <Fact label="Agent ID">
+                  <Code>{agent.id}</Code>
+                </Fact>
+              </Facts>
+            </Section>
+          </div>
         </div>
-        <Section title="Identity">
-          <Facts>
-            <Fact label="Owner">
-              <Text>{agent.owner}</Text>
-            </Fact>
-            <Fact label="Registered">
-              <DateTime value={agent.created_at} />
-            </Fact>
-            <Fact label="Last call">
-              {agent.last_call_at === null ? 'Never' : <DateTime value={agent.last_call_at} />}
-            </Fact>
-            <Fact label="Credential epoch">{agent.epoch}</Fact>
-            <Fact label="Agent ID">
-              <Code>{agent.id}</Code>
-            </Fact>
-          </Facts>
-        </Section>
       </div>
       {open === 'rotate' ? (
         <RotateCredential
@@ -183,98 +210,147 @@ function AccessTable({ agent }: { agent: Agent }) {
     return <p className="muted">No integration offers a tool yet.</p>;
   }
   return (
-    <table className="grid access" role="table">
+    <table className="grid feed gates access" role="table">
       <caption className="visually-hidden">Decision for each registered tool</caption>
       <thead role="rowgroup">
         <tr role="row">
-          <th role="columnheader" scope="col">
+          <th role="columnheader" scope="col" className="cell-first">
             Tool
           </th>
-          <th role="columnheader" scope="col">
-            Integration
+          <th role="columnheader" scope="col" className="cell-why">
+            Why
           </th>
-          <th role="columnheader" scope="col">
+          <th role="columnheader" scope="col" className="cell-gate">
             Decision
           </th>
-          <th role="columnheader" scope="col">
-            Rule and reason
+          <th role="columnheader" scope="col" className="cell-outcome">
+            Target
           </th>
         </tr>
       </thead>
       <tbody role="rowgroup">
-        {agent.access.map((entry) => (
-          <tr key={`${entry.integration}/${entry.tool}`} role="row">
-            <td role="cell" className="cell-name">
-              <Text>{entry.tool}</Text>
-            </td>
-            <td role="cell" className="cell-target">
-              <Text>{entry.integration}</Text>
-            </td>
-            <td role="cell" className="cell-status">
-              <Decision value={entry.verdict.decision} />
-            </td>
-            <td role="cell" className="cell-owner">
-              {entry.verdict.rule === null ? 'No rule' : <Code>{entry.verdict.rule}</Code>},{' '}
-              <Text>{entry.verdict.reason}</Text>
-            </td>
-          </tr>
-        ))}
+        {agent.access.map((entry) => {
+          const gate = gateOf(entry.verdict.decision);
+          const words = toolWords(entry.tool);
+          return (
+            <tr key={`${entry.integration}/${entry.tool}`} role="row">
+              <td role="cell" className="cell-first">
+                {words?.operation ?? <Text>{entry.tool}</Text>}
+                {words ? (
+                  <span className="cell-note">
+                    <Code>{entry.tool}</Code>
+                  </span>
+                ) : null}
+              </td>
+              <td role="cell" className="cell-why">
+                <Verdict verdict={entry.verdict} />
+              </td>
+              <td role="cell" className="cell-gate">
+                <BeforeGate gate={gate}>
+                  <Decision value={entry.verdict.decision} />
+                </BeforeGate>
+              </td>
+              <td role="cell" className="cell-outcome">
+                <BehindGate gate={gate} place>
+                  <Text>{entry.integration}</Text>
+                </BehindGate>
+              </td>
+            </tr>
+          );
+        })}
       </tbody>
     </table>
+  );
+}
+
+/** The words first. The names that the policy uses stay beside them. */
+function Verdict({ verdict }: { verdict: Agent['access'][number]['verdict'] }) {
+  const text = reasonText(verdict.reason);
+  if (verdict.rule === null) {
+    return (
+      <>
+        {text ?? 'No rule decides this.'}
+        <span className="cell-note">
+          Reason <Code>{verdict.reason}</Code>
+        </span>
+      </>
+    );
+  }
+  return (
+    <>
+      {text ?? (
+        <>
+          The rule <Code>{verdict.rule}</Code> says so.
+        </>
+      )}
+      <span className="cell-note">
+        {text === null ? 'Reason ' : 'Rule '}
+        <Code>{text === null ? verdict.reason : verdict.rule}</Code>
+        {text === null ? null : (
+          <>
+            , reason <Code>{verdict.reason}</Code>
+          </>
+        )}
+      </span>
+    </>
   );
 }
 
 const credentialKinds = { rest_token: 'REST token', mcp_client: 'MCP client' };
 const credentialStates = { active: 'Active', expired: 'Expired', revoked: 'Revoked' };
 
-function CredentialTable({ agent }: { agent: Agent }) {
+/** A token runs out between two answers. */
+function stateNow(credential: Agent['credentials'][number], now: number) {
+  return credential.state === 'active' && !works(credential, now) ? 'expired' : credential.state;
+}
+
+function CredentialList({ agent }: { agent: Agent }) {
+  const now = useServerNow();
   if (agent.credentials.length === 0) {
     return <p className="muted">This agent has no credential, so it cannot sign in.</p>;
   }
   return (
-    <table className="grid credentials" role="table">
-      <caption className="visually-hidden">Credentials</caption>
-      <thead role="rowgroup">
-        <tr role="row">
-          <th role="columnheader" scope="col">
-            Kind
-          </th>
-          <th role="columnheader" scope="col">
-            Public ID
-          </th>
-          <th role="columnheader" scope="col">
-            State
-          </th>
-          <th role="columnheader" scope="col">
-            Expires
-          </th>
-        </tr>
-      </thead>
-      <tbody role="rowgroup">
-        {agent.credentials.map((credential) => (
-          <tr key={credential.id} role="row">
-            <td role="cell" className="cell-name">
-              {credentialKinds[credential.kind]}
-            </td>
-            <td role="cell" className="cell-target">
+    <ul className="credentials">
+      {agent.credentials.map((credential) => {
+        const state = stateNow(credential, now);
+        return (
+          <li key={credential.id} data-state={state}>
+            <Icon name={credential.kind === 'mcp_client' ? 'mcp' : 'credential'} />
+            <p>
+              <strong>{credentialKinds[credential.kind]}</strong>
+              <span className="credential-state">{credentialStates[state]}</span>
+            </p>
+            <p className="cell-note">
+              {credential.kind === 'mcp_client' ? 'Client ID' : 'Key ID'}{' '}
               <Code>{credential.hint}</Code>
-            </td>
-            <td role="cell" className="cell-status">
-              {credentialStates[credential.state]}
-            </td>
-            <td role="cell" className="cell-owner">
+            </p>
+            <p className="cell-note">
               {credential.expires_at === null ? (
-                'Set by the identity provider'
+                'The identity provider sets how long it works.'
               ) : (
                 <>
-                  <span className="narrow-only">Expires </span>
+                  {state === 'expired'
+                    ? 'Expired '
+                    : state === 'revoked'
+                      ? 'Would have worked until '
+                      : 'Expires '}
                   <DateTime value={credential.expires_at} />
+                  {works(credential, now) ? (
+                    <>
+                      , {age(toMillis(credential.expires_at) - now)} left
+                      {endsSoon(credential.expires_at, now) ? (
+                        <span className="badge" data-tone="warn">
+                          Ends soon
+                        </span>
+                      ) : null}
+                    </>
+                  ) : null}
                 </>
               )}
-            </td>
-          </tr>
-        ))}
-      </tbody>
-    </table>
+            </p>
+          </li>
+        );
+      })}
+    </ul>
   );
 }

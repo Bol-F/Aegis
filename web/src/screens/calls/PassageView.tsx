@@ -1,7 +1,10 @@
 import type { ReactNode } from 'react';
 import type { CallDetail } from '../../api/types.ts';
-import { Decision } from '../../components/Decision.tsx';
+import { Decision, ReviewResult } from '../../components/Decision.tsx';
+import { Icon } from '../../components/Icon.tsx';
+import type { IconName } from '../../components/icons.ts';
 import { Outcome, OutcomeGlyph } from '../../components/Outcome.tsx';
+import { Heading } from '../../components/Page.tsx';
 import { Code, Text } from '../../components/Text.tsx';
 import { ClockTime } from '../../components/Time.tsx';
 import { reasonText, type OutcomeForm } from '../../labels.ts';
@@ -15,15 +18,15 @@ const titles: Record<StationName, string> = {
   outcome: 'Outcome',
 };
 
-const reviewWords: Record<NonNullable<Passage['review']>, string> = {
-  waiting: 'Waiting for a reviewer',
-  approved: 'Approved',
-  rejected: 'Rejected',
-  expired: 'Expired',
-  invalidated: 'Invalidated',
+const icons: Record<StationName, IconName> = {
+  request: 'request',
+  decision: 'policy',
+  review: 'review',
+  dispatch: 'send',
+  outcome: 'other',
 };
 
-/** The whole call at a glance. The heavy line is where Aegis ends. */
+/** The whole call at a glance. The wall is where Aegis ends. */
 export function PassageView({ call }: { call: CallDetail }) {
   const passage = describePassage(call);
   const outcome = passage.stations.at(-1);
@@ -31,10 +34,16 @@ export function PassageView({ call }: { call: CallDetail }) {
   const dispatch = inside.at(-1);
   if (!outcome || !dispatch) return null;
   return (
-    <section className="passage" data-stations={passage.stations.length}>
-      <h2 className="visually-hidden">From request to outcome</h2>
+    <section
+      className="passage"
+      data-stations={passage.stations.length}
+      data-form={passage.outcome}
+    >
+      <Heading depth={2} className="visually-hidden">
+        From request to outcome
+      </Heading>
       <div className="passage-side" data-side="inside">
-        <h3>Inside Aegis</h3>
+        <Heading depth={3}>Inside Aegis</Heading>
         <ol>
           {inside.map((station) => (
             <StationView key={station.name} station={station}>
@@ -44,7 +53,7 @@ export function PassageView({ call }: { call: CallDetail }) {
         </ol>
       </div>
       <div className="passage-side" data-side="outside" data-arrival={dispatch.onward}>
-        <h3>At the target</h3>
+        <Heading depth={3}>At the target</Heading>
         <ol start={passage.stations.length}>
           <StationView station={outcome} form={passage.outcome}>
             <OutcomeFacts call={call} passage={passage} />
@@ -68,7 +77,11 @@ function StationView({
     <li className="station" data-name={station.name} data-reached={station.reached}>
       <span className="station-track" data-onward={station.onward}>
         <span className="station-mark">
-          {form && form !== 'stopped' && form !== 'waiting' ? <OutcomeGlyph form={form} /> : null}
+          {form === undefined ? (
+            <Icon name={icons[station.name]} />
+          ) : form === 'stopped' || form === 'waiting' ? null : (
+            <OutcomeGlyph form={form} />
+          )}
         </span>
       </span>
       <div className="station-body">
@@ -102,7 +115,7 @@ function StationFacts({
       return (
         <>
           <p>
-            <Decision value={passage.firstDecision} long />
+            <Decision value={passage.firstDecision} />
           </p>
           {passage.review === null ? (
             <Reason code={decisionReason(call)} />
@@ -114,7 +127,13 @@ function StationFacts({
     case 'review':
       return passage.review === null ? null : (
         <>
-          <p className="station-fact">{reviewWords[passage.review]}</p>
+          <p className="station-fact">
+            {passage.review === 'waiting' ? (
+              'Waiting for a reviewer'
+            ) : (
+              <ReviewResult form={passage.review} />
+            )}
+          </p>
           {passage.review === 'approved' && !call.dispatch_reserved ? (
             <p className="muted">Waiting for the agent to come back.</p>
           ) : null}
@@ -125,9 +144,11 @@ function StationFacts({
         <>
           <p className="station-fact">Dispatch reserved</p>
           <p className="muted">
-            {call.reason === 'dispatch_expired'
-              ? 'It came too late or was never confirmed, so Aegis sent nothing.'
-              : 'Permission to send, not proof that it happened.'}
+            {passage.outcome === 'stopped'
+              ? (reasonText(call.reason) ?? 'Aegis stopped here and sent nothing.')
+              : passage.outcome === 'open'
+                ? 'Permission to send, not proof that it happened.'
+                : 'Permission to send'}
           </p>
         </>
       ) : (
@@ -159,7 +180,7 @@ function Reason({ code }: { code: string | null }) {
 }
 
 function OutcomeFacts({ call, passage }: { call: CallDetail; passage: Passage }) {
-  if (!call.dispatch_reserved || call.reason === 'dispatch_expired') {
+  if (!call.dispatch_reserved || passage.outcome === 'stopped') {
     return (
       <>
         <p className="station-fact">
@@ -173,25 +194,19 @@ function OutcomeFacts({ call, passage }: { call: CallDetail; passage: Passage })
       </>
     );
   }
+  const receipt = call.reconciliation?.receipt_ref ?? call.target_receipt_ref;
   return (
     <>
       <p className="station-fact">
-        <Outcome state={call.state} full />
+        <Outcome state={call.state} reason={call.reason} full={passage.outcome !== 'unknown'} />
       </p>
-      {call.reconciliation === null ? (
+      {/* For the others the line below the title says it already. */}
+      {passage.outcome === 'failed' || reasonText(call.reason) === null ? (
         <p className="muted">{reasonText(call.reason) ?? <Code>{call.reason}</Code>}</p>
-      ) : (
-        <p className="muted">
-          {call.reconciliation.effect === 'effect_confirmed'
-            ? 'A receipt shows that it happened.'
-            : call.reconciliation.effect === 'no_effect'
-              ? 'A receipt shows that nothing happened.'
-              : 'An operator recorded the outcome.'}
-        </p>
-      )}
-      {call.target_receipt_ref === null ? null : (
+      ) : null}
+      {receipt === null ? null : (
         <p>
-          Receipt <Code>{call.target_receipt_ref}</Code>
+          Receipt <Code>{receipt}</Code>
         </p>
       )}
     </>

@@ -1,15 +1,15 @@
 import { useLayoutEffect, useRef, type RefObject } from 'react';
 import type { Approval, Vote, VoteReason } from '../../api/types.ts';
 import { Button } from '../../components/Button.tsx';
-import { Dialog } from '../../components/Dialog.tsx';
+import { ConfirmButton, Dialog } from '../../components/Dialog.tsx';
 import { Fact, Facts } from '../../components/Facts.tsx';
 import { Notice } from '../../components/Notice.tsx';
 import { Code, Text } from '../../components/Text.tsx';
+import { TimeLeft } from '../../components/TimeLeft.tsx';
 import { useServerNow } from '../../connection.ts';
 import { changeText, fieldLabel, fieldValue, reviewEndText, voteReasonText } from '../../labels.ts';
 import { toMillis } from '../../time.ts';
 import { ChangeList } from './ChangeList.tsx';
-import { TimeLeft } from './TimeLeft.tsx';
 import { resourceOf, type Change } from './vote.ts';
 
 interface VoteDialogProps {
@@ -41,6 +41,7 @@ export function VoteDialog({
   // While the vote is on its way, a closed record may show this very vote.
   const ended = !sending && latest.state !== 'pending';
   const closed = ended || (expired && !sending);
+  const facts = Object.entries(record.facts);
   const cancel = useRef<HTMLButtonElement>(null);
   const confirm = useRef<HTMLButtonElement>(null);
 
@@ -62,23 +63,26 @@ export function VoteDialog({
         </Notice>
       ) : null}
       <Facts>
+        {/* The same lines in the same order as on the page behind it. */}
+        <Fact label="Change">
+          <strong>
+            <Text>{changeText(record)}</Text>
+          </strong>
+        </Fact>
+        {facts.some(([, value]) => value === resourceOf(record)) ? null : (
+          <Fact label="Resource">
+            <Text>{resourceOf(record)}</Text>
+          </Fact>
+        )}
+        {facts.map(([name, value]) => (
+          <Fact key={name} label={fieldLabel(name)}>
+            <Text>{fieldValue(value)}</Text>
+          </Fact>
+        ))}
         <Fact label="Destination">
           <Text>{record.target_label}</Text>, <Code>{record.integration_id}</Code> revision{' '}
           {record.integration_revision}
         </Fact>
-        <Fact label="Resource">
-          <Text>{resourceOf(record)}</Text>
-        </Fact>
-        <Fact label="Change">
-          <Text>{changeText(record)}</Text>
-        </Fact>
-        {Object.entries(record.facts)
-          .filter(([, value]) => value !== resourceOf(record))
-          .map(([name, value]) => (
-            <Fact key={name} label={fieldLabel(name)}>
-              <Text>{fieldValue(value)}</Text>
-            </Fact>
-          ))}
         <Fact label="Your reason">{voteReasonText(reason)}</Fact>
         {ended ? null : (
           <Fact label="Time left">
@@ -99,7 +103,7 @@ export function VoteDialog({
             : 'This ends the request. The agent must ask again to try later.'}
         </p>
       )}
-      {expired && !ended ? (
+      {closed && !ended ? (
         <p className="field-error" role="alert">
           The review expired. You can no longer decide it.
         </p>
@@ -108,7 +112,7 @@ export function VoteDialog({
         <Button ref={cancel} onClick={onCancel} disabled={sending}>
           {closed ? 'Close' : 'Cancel'}
         </Button>
-        <Button
+        <ConfirmButton
           ref={confirm}
           tone={vote === 'approve' ? 'primary' : 'strong'}
           onClick={onConfirm}
@@ -120,7 +124,7 @@ export function VoteDialog({
             : vote === 'approve'
               ? 'Approve this exact change'
               : 'Reject request'}
-        </Button>
+        </ConfirmButton>
       </div>
     </Dialog>
   );

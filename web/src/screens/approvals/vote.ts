@@ -10,6 +10,8 @@ export type VoteNote =
   | { kind: 'recorded' }
   /** The answer was lost, and the server shows that the vote arrived. */
   | { kind: 'lost-recorded' }
+  /** The answer was lost, and the approval that arrived ended before it was used. */
+  | { kind: 'lost-ended' }
   /** The answer was lost, and the server shows no vote. Voting is safe again. */
   | { kind: 'lost-open' }
   /** The answer was lost, and the record ended some other way. */
@@ -128,13 +130,17 @@ export function stillTrue(note: VoteNote, record: Approval, now: number): boolea
 
 function resolveLostVote(vote: Vote, record: Approval, reviewer: string): VoteNote {
   if (record.state === 'pending') return { kind: 'lost-open' };
-  const arrived =
-    vote === 'approve'
-      ? record.state === 'approved' || record.state === 'consumed'
-      : record.state === 'rejected';
-  return arrived && record.reviewer === reviewer
-    ? { kind: 'lost-recorded' }
-    : { kind: 'lost-other' };
+  if (record.reviewer !== reviewer) return { kind: 'lost-other' };
+  switch (record.state) {
+    case 'approved':
+    case 'consumed':
+      return { kind: vote === 'approve' ? 'lost-recorded' : 'lost-other' };
+    case 'rejected':
+      return { kind: vote === 'reject' ? 'lost-recorded' : 'lost-other' };
+    default:
+      // Only an approval names a person on a review that ended by itself.
+      return { kind: vote === 'approve' ? 'lost-ended' : 'lost-other' };
+  }
 }
 
 export interface Change {
@@ -177,15 +183,4 @@ export function describeChanges(before: Approval, after: Approval): Change[] {
 /** Names what the request would change, such as INC-1042. */
 export function resourceOf(approval: Approval): string {
   return approval.resource ?? approval.tool;
-}
-
-/** Only a web address becomes a link. Anything else stays unlinked. */
-export function ticketLink(url: string | null): string | null {
-  if (url === null) return null;
-  try {
-    const parsed = new URL(url);
-    return parsed.protocol === 'https:' || parsed.protocol === 'http:' ? parsed.href : null;
-  } catch {
-    return null;
-  }
 }

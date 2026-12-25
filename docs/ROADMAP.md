@@ -1,8 +1,8 @@
 # Delivery gates
 
-Each phase ends in a runnable demonstration. Phases P1 to P4 and the milestones M1 and M1.5 are implemented. P5 and P6 need approval before they start. [Architecture](ARCHITECTURE.md) owns contracts and [threat IDs](THREAT_MODEL.md) identify the risks to verify.
+Each phase ends in a runnable demonstration. Phases P1 to P4, the milestones M1 and M1.5, the behavior of U1 and the design of U2 are implemented. P5 and P6 need approval before they start. [Architecture](ARCHITECTURE.md) owns contracts and [threat IDs](THREAT_MODEL.md) identify the risks to verify.
 
-**How to read the registers.** Results are from 23 December 2026, on one Windows machine with Docker Desktop. **Passed** names the automated test or command that shows it. **Open** says what is missing. All tests use synthetic services, so none of them replaces a test in a customer's network. The CI workflow runs the same tests on a pull request.
+**How to read the registers.** Results up to M1.5 are from 23 December 2026, those of U1 from 24 December and those of U2 from 25 December, on one Windows machine with Docker Desktop. **Passed** names the automated test or command that shows it. **Open** says what is missing. All tests use synthetic services, so none of them replaces a test in a customer's network. The CI workflow runs the same tests on a pull request, except the browser tests in Firefox and WebKit.
 
 ## P1 — One live denial
 
@@ -154,6 +154,41 @@ All P1 to P3 tests ran again with P4 in place. Covers C3–C5, G3–G4. **MVP st
 | M15-STL-01 | A process that stalls inside a transaction as `aegis_enforce`, `aegis_manage` or `aegis_owner` loses its locks after five seconds, and decisions recover. An export has no such limit. | Passed: TestStalledTransaction, TestSlowExport |
 | M15-API-01 | Every answer in the integration tests matches its published contract, and every declared answer occurs except those that need a full server or a fault in the program. A renamed field, a wrong state or reason for a status, a malformed identifier or time and a missing `Retry-After` are noticed. | Passed: TestContracts, TestContractMismatch and the shared test helpers |
 | M15-CUT-01 | A lost confirmation of a denial, a permitted read, a review request, a vote or a publication sends nothing, and the repeated request settles it. | Passed: TestInterruptedCommit |
+
+## U1 — A console that people can work with
+
+**Built. The owner rejected the visual design on 24 December 2026, so U2 replaced it and kept the behavior.** The console shows each person what needs them, and says whether a change happened. The backend got two read-only additions: `call_reason` on an approval and `GET /api/v1/calls`. [UI](UI.md) defines the pages and the [report](reports/U1.md) says which tests failed before the change.
+
+| Check | Pass condition | Result |
+|---|---|---|
+| U1-OUT-01 | A call settled as `no_effect` says in words and in shape that it did not happen, in the feed, on its page and in the ended reviews. Green stands only for an effect that the target or a receipt confirmed. | Passed: `labels.test.ts`, `color.test.ts`, `calls.spec.ts`, `events.spec.ts`, `approvals.spec.ts` |
+| U1-CAL-01 | The list of calls in one state now has pages and changes nothing. A developer gets only the calls of their own agents, a reviewer none, and nobody those of another tenant. | Passed: TestCallsByState, TestCallPagesWithEqualTimes, TestCallsOfAnotherTenant, TestContracts |
+| U1-CNT-01 | Everyone who can open the queue sees the number of open reviews on every page and in the page title. No number means that none is open. The requests for it do not keep an unattended session alive. | Passed: `review-count.spec.ts`, `reviewCount.test.ts` |
+| U1-MCK-01 | Every operation of the mock server under `/api/v1` answers as the management contract says. The sign-in at a provider is replaced by a sign-in without one. | Passed: `contract.test.ts` |
+| U1-OVW-01 | The overview lists what needs a person, the most urgent first, with a link to where it is settled. It says that nothing needs a person only if every source answered. | Passed: `overview.spec.ts`, `attention.test.ts` |
+| U1-REV-01 | On a phone the change, the target and the time left stay in view during a decision. Nothing is preselected and no row moves under a finger. | Passed: `approvals.spec.ts`, `steady.test.ts` |
+| U1-STA-01 | Every page has an answer for loading, empty, partial, failed, stale, no connection and no access. axe finds nothing in any of them, in both themes, and no page scrolls sideways from 360 to 1920 pixels. | Passed: `quality.spec.ts` |
+| U1-FOC-01 | An answer that changes the page never drops the keyboard and never reads the same failure out twice. | Passed: `focus.spec.ts`, also in Firefox and WebKit |
+| U1-BRW-01 | The browser tests pass in Chromium, Firefox and WebKit. | Passed in Chromium. The complete runs in the other two are U2-BRW-01 |
+| U1-USE-01 | A person who has never seen Aegis finds what needs them, and explains one call, in five minutes. | **Open.** It moved to U2, see U2-USE-01 |
+
+## U2 — A console that looks like a product
+
+**Built, and accepted by the owner on 25 December 2026.** U2 replaced the look of every page and kept the decisions, the states and the statements of U1. The owner chose the direction, "The crossing". The backend did not change. [UI](UI.md#design-system) describes the design system and the [report](reports/U2.md) has pictures, sizes and a script for a first visit.
+
+| Check | Pass condition | Result |
+|---|---|---|
+| U2-SYS-01 | Only `tokens.css` holds a color, a type size or a radius. Green stands only for a confirmed effect. The line of a call is dashed only behind the wall, where no reliable answer came back. Health dashes its line only while its last answer is old. | Passed: `color.test.ts`, `layout.spec.ts`, `configuration.spec.ts` |
+| U2-NOW-01 | An unknown effect shows on every page for everyone who can open calls. If Aegis stops answering, a number that is known stays, and none becomes `?`. A reviewer learns of the ones that somebody approved, also one who sees only the calls of their own agents. | Passed: `review-count.spec.ts`, `beside.spec.ts`, `approvals.spec.ts` |
+| U2-CMP-01 | A call opens beside its list from 1000 by 480 pixels and keeps the filters, the updates and the place of the row. | Passed: `beside.spec.ts`, `events.spec.ts`. No test covers the exact border or new events beside an open call |
+| U2-DEC-01 | On a screen of 1024 by 768 a person can decide without scrolling. On a phone the change, the time left and the decision stay in reach. A double-click confirms nothing. | Passed: `approvals.spec.ts`, `configuration.spec.ts` |
+| U2-REC-01 | The form for an outcome leads to the receipt. Someone who found none cannot record anything. | Passed: `calls.spec.ts` |
+| U2-GRA-01 | The comparison of two policies counts every change that grants more, also a deny that is gone. | Passed: `diff.test.ts`, `configuration.spec.ts` |
+| U2-JMP-01 | `Ctrl K` leads to a page, an agent or a call, offers only what the person can open, and stores nothing. | Passed: `goto.spec.ts`. ESLint refuses the storage of the browser |
+| U2-DAT-01 | The demo shows believable agents. The hostile names have personas of their own, and all their tests run. | Passed: `quality.spec.ts`, `approvals.spec.ts` |
+| U2-BRW-01 | The browser tests pass in Chromium, Firefox and WebKit. | Passed: 640 in Chromium, 640 in Firefox and 638 in WebKit, where the two about forced colors are skipped |
+| U2-REA-01 | The operator and the reviewer finish their work against the real server. | Passed in all three browsers for four changes: done, unknown and settled as happened, unknown and settled as not happened, and rejected. The script is not in the repository |
+| U2-USE-01 | A person who has never seen Aegis finds what needs them, and explains one call, in five minutes. | **Open.** The script is in the report, and no such person has tried it |
 
 ## P5 — Optional integrations and signals
 

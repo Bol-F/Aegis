@@ -1,4 +1,6 @@
 import type { EventQuery } from '../../api/types.ts';
+import { visible } from '../../components/visible.ts';
+import { decisionLabel, shortId } from '../../labels.ts';
 import { utcParts } from '../../time.ts';
 
 export const ranges = {
@@ -50,7 +52,7 @@ export function readFilters(search: string): Filters {
     agent: get('agent'),
     tool: get('tool'),
     decision: DECISIONS.includes(decision) ? decision : '',
-    range: custom || range in ranges ? (range as Filters['range']) : '',
+    range: custom || Object.hasOwn(ranges, range) ? (range as Filters['range']) : '',
     from: custom && utcParts(get('from')) ? get('from') : '',
     to: custom && utcParts(get('to')) ? get('to') : '',
   };
@@ -73,6 +75,42 @@ export function writeFilters(filters: Filters): string {
 
 export function hasFilters(filters: Filters): boolean {
   return writeFilters(filters) !== '';
+}
+
+export interface ActiveFilter {
+  key: string;
+  label: string;
+  /** What is left when this one is removed. */
+  without: Filters;
+}
+
+/** Every filter that is on, in words. */
+export function activeFilters(filters: Filters): ActiveFilter[] {
+  const active: ActiveFilter[] = [];
+  const add = (key: string, label: string, change: Partial<Filters>) => {
+    active.push({ key, label, without: { ...filters, ...change } });
+  };
+  if (filters.callId) add('callId', `Call ${shortId(filters.callId)}`, { callId: '' });
+  if (filters.agent) add('agent', `Agent: ${visible(filters.agent)}`, { agent: '' });
+  if (filters.tool) add('tool', `Tool: ${visible(filters.tool)}`, { tool: '' });
+  if (filters.decision) {
+    add('decision', `Decision: ${decisionLabel(filters.decision).word}`, { decision: '' });
+  }
+  if (filters.range === 'custom') {
+    const times = [
+      filters.from && `From ${moment(filters.from)}`,
+      filters.to && `Until ${moment(filters.to)}`,
+    ].filter(Boolean);
+    add('range', times.join(', ') || 'Times not chosen yet', { range: '', from: '', to: '' });
+  } else if (filters.range) {
+    add('range', ranges[filters.range].label, { range: '' });
+  }
+  return active;
+}
+
+function moment(value: string): string {
+  const parts = utcParts(value);
+  return parts ? `${parts.date}, ${parts.time} UTC` : visible(value);
 }
 
 export function toQuery(filters: Filters, now: number): EventQuery {

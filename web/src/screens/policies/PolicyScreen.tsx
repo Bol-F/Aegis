@@ -1,9 +1,12 @@
 import type { Policy, PolicyLabels, PolicyRule } from '../../api/types.ts';
+import { CHECK_MS } from '../../check.ts';
+import { useAnnounceChange } from '../../components/Announcer.tsx';
 import { Decision } from '../../components/Decision.tsx';
 import { Fact, Facts } from '../../components/Facts.tsx';
 import { SelectField } from '../../components/Field.tsx';
-import { LoadError, Loading, Notice, StaleNotice } from '../../components/Notice.tsx';
-import { Page, Section } from '../../components/Page.tsx';
+import { Icon } from '../../components/Icon.tsx';
+import { LoadError, Loading, StaleNotice } from '../../components/Notice.tsx';
+import { Page, PageState, Section } from '../../components/Page.tsx';
 import { Code, Text } from '../../components/Text.tsx';
 import { DateTime } from '../../components/Time.tsx';
 import { visible } from '../../components/visible.ts';
@@ -14,29 +17,28 @@ import { useApi, useMe } from '../../session.tsx';
 import { compareRules, type RuleChange } from './diff.ts';
 import { DraftNotice } from './DraftNotice.tsx';
 import { PolicyEditor } from './PolicyEditor.tsx';
-
-function backLabel(to: string): string {
-  if (to.startsWith('/calls/')) return 'Back to the call';
-  if (to.startsWith('/approvals/')) return 'Back to the review';
-  if (to.startsWith('/policies/')) return 'Back to the previous revision';
-  return 'Back to policies';
-}
+import { RuleTable } from './RuleTable.tsx';
 
 export function PolicyScreen({ revision }: { revision: string }) {
   const api = useApi();
   const me = useMe();
   const { search } = useLocation();
   const mode = editorMode(search);
-  const policy = useResource(`policy:${revision}`, (read) => api.policy(revision, read));
   const operator = me.roles.includes('operator');
-  const back = <BackLink fallback={paths.policies()} label={backLabel} />;
+  const editing = operator && mode !== null;
+  // The rules never change, but another revision can become the active one.
+  const policy = useResource(
+    `policy:${revision}`,
+    (read) => api.policy(revision, read),
+    () => (editing ? null : CHECK_MS),
+  );
+  const back = <BackLink fallback={paths.policies()} />;
   const documentTitle = `Policy ${revision}`;
 
   if (!policy.data) {
     return (
       <Page
         documentTitle={documentTitle}
-        section="Configure / Policies"
         back={back}
         heading={
           <>
@@ -45,15 +47,19 @@ export function PolicyScreen({ revision }: { revision: string }) {
         }
       >
         {policy.error ? (
-          <LoadError error={policy.error} onRetry={() => void policy.refresh()} />
+          <PageState>
+            <LoadError error={policy.error} onRetry={() => void policy.refresh()} />
+          </PageState>
         ) : (
-          <Loading what="this revision" />
+          <PageState>
+            <Loading what="this revision" />
+          </PageState>
         )}
       </Page>
     );
   }
 
-  if (operator && mode !== null) {
+  if (editing) {
     return <PolicyEditor key={mode} base={policy.data} intent={mode} />;
   }
 
@@ -61,17 +67,16 @@ export function PolicyScreen({ revision }: { revision: string }) {
   return (
     <Page
       documentTitle={documentTitle}
-      section="Configure / Policies"
       back={back}
       heading={
         <>
           Policy <Text>{data.revision}</Text>
         </>
       }
-      lead={
+      note={
         <p>
-          <strong>{data.active ? 'Active now.' : 'Replaced by a later revision.'}</strong> Published{' '}
-          <DateTime value={data.published_at} /> by <Text>{data.publisher}</Text>.
+          <Standing active={data.active} /> Published <DateTime value={data.published_at} /> by{' '}
+          <Text>{data.publisher}</Text>.
         </p>
       }
       actions={
@@ -92,16 +97,14 @@ export function PolicyScreen({ revision }: { revision: string }) {
         ) : null
       }
     >
-      <StaleNotice error={policy.error} loadedAt={policy.loadedAt} />
+      <StaleNotice of={policy} />
       <DraftNotice revision={data.revision} />
-      <Section title="Rules">
-        <p className="muted">
-          Order does not matter. A deny beats a review, and a review beats an allow. Without a
-          matching rule, Aegis denies.
-        </p>
-        <RuleTable rules={data.document.rules} labels={data.labels} />
-      </Section>
       <Comparison policy={data} />
+      <div className="gate-view">
+        <Section title="Rules">
+          <RuleTable key={data.revision} rules={data.document.rules} labels={data.labels} />
+        </Section>
+      </div>
       <Section title="Record">
         <Facts>
           <Fact label="Policy ID">
@@ -128,69 +131,45 @@ export function PolicyScreen({ revision }: { revision: string }) {
 function RuleTarget({ rule, labels }: { rule: PolicyRule; labels: PolicyLabels }) {
   return (
     <>
-      <Text>{labels.agents[rule.agent_id] ?? rule.agent_id}</Text> using <Text>{rule.tool}</Text> on{' '}
+      <Text>{labels.agents[rule.agent_id] ?? rule.agent_id}</Text> using <Code>{rule.tool}</Code> on{' '}
       <Text>{labels.integrations[rule.integration_id] ?? rule.integration_id}</Text>
     </>
   );
 }
 
-function RuleTable({ rules, labels }: { rules: PolicyRule[]; labels: PolicyLabels }) {
-  if (rules.length === 0) {
-    return (
-      <Notice title="This policy has no rules">
-        <p>Aegis denies every request while it is active.</p>
-      </Notice>
-    );
-  }
+/** A few changes are read at a glance. */
+const FEW = 10;
+
+/** Someone else can publish while this page is open, and then its button changes too. */
+function Standing({ active }: { active: boolean }) {
+  const text = active ? 'Active now.' : 'Replaced by a later revision.';
+  useAnnounceChange(text);
   return (
-    <table className="grid rules" role="table">
-      <caption className="visually-hidden">Rules</caption>
-      <thead role="rowgroup">
-        <tr role="row">
-          <th role="columnheader" scope="col">
-            Rule
-          </th>
-          <th role="columnheader" scope="col">
-            Decision
-          </th>
-          <th role="columnheader" scope="col">
-            Applies to
-          </th>
-          <th role="columnheader" scope="col">
-            Reason
-          </th>
-        </tr>
-      </thead>
-      <tbody role="rowgroup">
-        {rules.map((rule) => (
-          <tr key={rule.id} role="row">
-            <td role="cell" className="cell-name">
-              <Code>{rule.id}</Code>
-            </td>
-            <td role="cell" className="cell-status">
-              <Decision value={rule.effect} />
-            </td>
-            <td role="cell" className="cell-target">
-              <RuleTarget rule={rule} labels={labels} />
-            </td>
-            <td role="cell" className="cell-owner">
-              <Code>{rule.reason}</Code>
-            </td>
-          </tr>
-        ))}
-      </tbody>
-    </table>
+    <strong className="standing" data-active={active}>
+      <Icon name={active ? 'connected' : 'expired'} />
+      {text}
+    </strong>
   );
+}
+
+/** Aegis numbers the revisions from p1 on. `null` if there is none before. */
+function revisionBefore(revision: string): string | null {
+  const number = Number(/^p([1-9]\d*)$/.exec(revision)?.[1] ?? '1');
+  return number > 1 ? `p${String(number - 1)}` : null;
 }
 
 /** Compares with the previous revision, or with another one that the address names. */
 function Comparison({ policy }: { policy: Policy }) {
   const api = useApi();
   const { search } = useLocation();
-  const list = useResource('policies', (read) => api.policies(read));
+  const list = useResource(
+    'policies',
+    (read) => api.policies(read),
+    () => CHECK_MS,
+  );
   const items = list.data?.items ?? [];
-  const position = items.findIndex((item) => item.revision === policy.revision);
-  const previous = position === -1 ? undefined : items[position + 1]?.revision;
+  // The list is cut, so the one before may exist without being in it.
+  const previous = revisionBefore(policy.revision);
   const requested = new URLSearchParams(search).get('compare');
   const other = items.some((item) => item.revision === requested) ? requested : previous;
 
@@ -230,6 +209,9 @@ function Comparison({ policy }: { policy: Policy }) {
               );
             }}
           >
+            {items.some((item) => item.revision === other) ? null : (
+              <option value={other}>{visible(other)}</option>
+            )}
             {items
               .filter((item) => item.revision !== policy.revision)
               .map((item) => (
@@ -265,41 +247,84 @@ function ComparisonBody({ policy, other }: { policy: Policy; other: string }) {
   if (changes.length === 0) {
     return <p className="muted">Both revisions have the same rules.</p>;
   }
-  return (
+  const list = (
     <ul className="rule-changes">
       {changes.map((change) => (
-        <RuleChangeEntry key={change.id} change={change} labels={labels} />
+        <RuleChangeEntry
+          key={change.id}
+          change={change}
+          revision={policy.revision}
+          labels={labels}
+        />
       ))}
     </ul>
+  );
+  const grants = changes.filter((change) => change.grants).length;
+  return (
+    <>
+      <p>
+        {changes.length === 1 ? '1 rule differs. ' : `${String(changes.length)} rules differ. `}
+        {grants === 0
+          ? 'None grants more than before.'
+          : `${String(grants)} ${grants === 1 ? 'grants' : 'grant'} more than before.`}
+      </p>
+      {changes.length <= FEW ? (
+        list
+      ) : (
+        <details className="disclosure">
+          <summary>Show all {changes.length} changes</summary>
+          {list}
+        </details>
+      )}
+    </>
   );
 }
 
 const changeWords = { added: 'Added', removed: 'Removed', changed: 'Changed' };
 
-function RuleChangeEntry({ change, labels }: { change: RuleChange; labels: PolicyLabels }) {
+interface RuleChangeEntryProps {
+  change: RuleChange;
+  /** What the change led to. It need not be the active one. */
+  revision: string;
+  labels: PolicyLabels;
+}
+
+function RuleChangeEntry({ change, revision, labels }: RuleChangeEntryProps) {
   return (
     <li data-kind={change.kind}>
-      <p>
+      <p className="rule-change">
         <strong>{changeWords[change.kind]}</strong> <Code>{change.id}</Code>
-        {change.grants ? <span className="badge">Grants more</span> : null}
         {change.kind === 'removed' && change.before?.effect === 'deny' ? (
-          <span className="muted"> Another rule may now apply.</span>
+          <span className="cell-note">
+            {change.grants ? 'Another rule decides in ' : 'Still denied in '}
+            {visible(revision)}.
+          </span>
         ) : null}
       </p>
       {change.before ? (
         <p className="rule-before">
-          <span className="visually-hidden">Before: </span>
-          <Decision value={change.before.effect} />{' '}
-          <RuleTarget rule={change.before} labels={labels} />, <Code>{change.before.reason}</Code>
+          <span>Before</span>
+          <RuleLine rule={change.before} labels={labels} />
         </p>
       ) : null}
       {change.after ? (
         <p className="rule-after">
-          <span className="visually-hidden">After: </span>
-          <Decision value={change.after.effect} />{' '}
-          <RuleTarget rule={change.after} labels={labels} />, <Code>{change.after.reason}</Code>
+          <span>After</span>
+          <RuleLine rule={change.after} labels={labels} />
         </p>
       ) : null}
+      {change.grants ? <p className="rule-grants">Grants more</p> : null}
     </li>
+  );
+}
+
+function RuleLine({ rule, labels }: { rule: PolicyRule; labels: PolicyLabels }) {
+  return (
+    <>
+      <Decision value={rule.effect} />
+      <span>
+        <RuleTarget rule={rule} labels={labels} />, <Code>{rule.reason}</Code>
+      </span>
+    </>
   );
 }

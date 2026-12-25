@@ -2,10 +2,11 @@
 // own world, so browser tests can run side by side without sharing state.
 import { randomUUID } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import type { AgentStatus, EventRow, PolicyDocument, Vote } from '../src/api/types.ts';
+import type { AgentStatus, EventRow, Health, PolicyDocument, Vote } from '../src/api/types.ts';
 import {
   eventRow,
   idOf,
+  iso,
   NAME,
   personas,
   World,
@@ -148,6 +149,10 @@ async function serve(
       need('analyst', 'operator', 'developer');
       return [200, listEvents(world, query, everyone)];
     }
+    case 'GET calls': {
+      need('analyst', 'operator', 'developer');
+      return [200, listCalls(world, query, everyone)];
+    }
     case 'GET calls/:id': {
       const call = world.calls.get(id ?? '');
       // A reviewer needs the call behind a review, and no other.
@@ -169,20 +174,7 @@ async function serve(
         throw new Refusal(400, 'invalid_request');
       }
       if (call.state !== 'unknown') throw new Refusal(409, 'not_unknown');
-      const at = new Date().toISOString().replace('Z', '000Z');
-      Object.assign(call, {
-        state: 'reconciled',
-        reason: effect,
-        target_receipt_ref: receipt,
-        completed_at: at,
-        reconciliation: { effect, receipt_ref: receipt, by: world.me.display_name, at },
-      });
-      const approval = world.approvals.get(call.approval_id ?? '');
-      if (approval) approval.call_state = 'reconciled';
-      world.recordCall(call.call_id, 'call.reconciled', {
-        actor: world.me.display_name,
-        actor_type: 'person',
-      });
+      world.reconcile(call, effect, receipt, world.me.display_name);
       return [200, world.callDetail(call)];
     }
     case 'GET agents':
@@ -193,11 +185,12 @@ async function serve(
       const body = await readBody(req, ['name', 'owner_id', 'ttl_hours']);
       const { name, owner_id: ownerId, ttl_hours: ttl = 24 } = body;
       const owner = world.people.find((person) => person.id === ownerId);
-      if (typeof name !== 'string' || !NAME.test(name) || !owner) {
+      if (typeof name !== 'string' || !NAME.test(name) || !UUID.test(String(ownerId))) {
         throw new Refusal(400, 'invalid_request');
       }
+      if (!owner) throw new Refusal(422, 'unknown_owner');
       if (world.agents.some((agent) => agent.name === name)) throw new Refusal(409, 'name_taken');
-      const now = new Date().toISOString().replace('Z', '000Z');
+      const now = iso(Date.now());
       const agent = {
         id: idOf(`agent:${name}:${world.me.csrf_token}`),
         name,
@@ -216,6 +209,7 @@ async function serve(
       return [201, issue(world, agent.id, ttlHours(ttl))];
     }
     case 'GET agents/:id':
+      need('analyst', 'operator', 'developer');
       return [200, findAgent(world, id, everyone)];
     case 'PATCH agents/:id': {
       need('operator');
@@ -260,6 +254,7 @@ async function serve(
           active_revision: world.active.revision,
           items: world.policies
             .map(({ etag: _etag, document: _document, labels: _labels, ...summary }) => summary)
+            .slice(-100)
             .reverse(),
         },
       ];
@@ -304,13 +299,20 @@ async function serve(
     case 'GET approvals': {
       need('reviewer', 'analyst', 'operator');
       const all = [...world.approvals.values()];
+      // An approval that the agent has not used yet is open as well.
+      const isOpen = (each: StoredApproval) => ['pending', 'approved'].includes(each.state);
       const open = all
-        .filter((each) => each.state === 'pending')
-        .sort((a, b) => a.expires_at.localeCompare(b.expires_at));
+        .filter(isOpen)
+        .sort((a, b) => a.expires_at.localeCompare(b.expires_at))
+        .slice(0, 100);
       const decided = all
-        .filter((each) => each.state !== 'pending')
-        .sort((a, b) => b.created_at.localeCompare(a.created_at));
+        .filter((each) => !isOpen(each))
+        .sort((a, b) => b.created_at.localeCompare(a.created_at))
+        .slice(0, 50);
       const state = query.get('state');
+      if (query.size > 1 || (state !== null && state !== 'open' && state !== 'decided')) {
+        throw new Refusal(400, 'invalid_request');
+      }
       const chosen =
         state === 'open' ? open : state === 'decided' ? decided : [...open, ...decided];
       return [200, { items: chosen.map((each) => world.approvalView(each)) }];
@@ -319,7 +321,8 @@ async function serve(
       need('reviewer', 'analyst', 'operator');
       return [200, world.approvalView(findApproval(world, id))];
     case 'POST approvals/:id/vote': {
-      need('reviewer');
+      need('reviewer', 'operator');
+      if (!roles.includes('reviewer')) throw new Refusal(403, 'operator_cannot_review');
       const approval = findApproval(world, id);
       const { vote, reason } = await readBody(req, ['vote', 'reason']);
       if (vote !== 'approve' && vote !== 'reject') throw new Refusal(400, 'invalid_request');
@@ -352,6 +355,9 @@ function control(world: World, path: string, body: Json, endSession: () => void)
     case '/session/end':
       endSession();
       return [204];
+    case '/approval/request':
+      world.addReview(String(body['name']));
+      return [204];
     case '/approval/decide': {
       const vote = body['vote'] as Vote;
       decide(world, approval(), vote, 'other-reviewer', REASONS[vote][0] ?? '');
@@ -364,7 +370,7 @@ function control(world: World, path: string, body: Json, endSession: () => void)
       return [204];
     }
     case '/approval/expire-in':
-      approval().expires_at = new Date(Date.now() + Number(body['ms'])).toISOString();
+      approval().expires_at = iso(Date.now() + Number(body['ms']));
       return [204];
     case '/approval/use':
       world.useApproval(approval());
@@ -383,14 +389,48 @@ function control(world: World, path: string, body: Json, endSession: () => void)
       if (agent) world.touch(agent);
       return [204];
     }
+    case '/agent/status': {
+      const agent = world.agents.find((each) => each.name === body['name']);
+      if (!agent) throw new Refusal(404, 'not_found');
+      agent.status = body['status'] as AgentStatus;
+      world.touch(agent);
+      return [204];
+    }
+    case '/agent/expire': {
+      const agent = world.agents.find((each) => each.name === body['name']);
+      for (const credential of agent?.credentials ?? []) credential.expires_at = String(body['at']);
+      return [204];
+    }
     case '/policy/publish':
-      world.addPolicy(world.active.document, 'other-operator', Date.now());
+      for (let left = Number(body['count'] ?? 1); left > 0; left -= 1) {
+        world.addPolicy(world.active.document, 'other-operator', Date.now());
+      }
+      return [204];
+    case '/policy/large':
+      world.addManyRules(Number(body['rules']));
       return [204];
     case '/call/settle': {
       const call = world.calls.get(idOf(`call:${String(body['name'])}`));
       if (!call) throw new Refusal(404, 'not_found');
-      Object.assign(call, { state: 'succeeded', reason: 'completed' });
+      Object.assign(call, {
+        state: 'succeeded',
+        reason: 'completed',
+        completed_at: iso(Date.now()),
+      });
       world.recordCall(call.call_id, 'call.succeeded');
+      return [204];
+    }
+    case '/call/reconcile': {
+      const call = world.calls.get(idOf(`call:${String(body['name'])}`));
+      if (!call) throw new Refusal(404, 'not_found');
+      world.reconcile(call, String(body['effect']), 'rcpt-of-another', 'other-operator');
+      return [204];
+    }
+    case '/health': {
+      const { ready, dispatch, outdated_integrations: outdated } = body as Partial<Health>;
+      if (ready !== undefined) world.ready = ready;
+      if (dispatch) world.dispatch = dispatch;
+      if (outdated) world.outdated = outdated;
       return [204];
     }
     case '/verification':
@@ -411,11 +451,51 @@ function decide(
   world.settle(approval, vote === 'approve' ? 'approved' : 'rejected', {
     reviewer,
     vote_reason: reason,
-    voted_at: new Date().toISOString().replace('Z', '000Z'),
+    voted_at: iso(Date.now()),
   });
 }
 
 const LABEL = /^[a-z][a-z0-9._-]{1,62}$/;
+const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+const callQuery: Record<string, RegExp> = {
+  state:
+    /^(denied|dispatching|succeeded|failed|abandoned|unknown|pending|approved|rejected|expired|invalidated|reconciled)$/,
+  order: /^(newest|oldest)$/,
+  limit: /^([1-9]\d?|100)$/,
+  cursor: /^\d+$/,
+};
+
+/**
+ * The cursor of the real server looks different. A client only sends it back.
+ * For an owner a page examines a part of the history, so it can be short.
+ */
+function listCalls(world: World, query: URLSearchParams, everyone: boolean) {
+  const known = [...query].every(
+    ([name, value]) => query.getAll(name).length === 1 && callQuery[name]?.test(value),
+  );
+  const state = query.get('state');
+  if (!known || state === null) throw new Refusal(400, 'invalid_request');
+  const inState = [...world.calls.values()]
+    .filter((call) => call.state === state)
+    .sort((a, b) => b.created_at.localeCompare(a.created_at));
+  if (query.get('order') === 'oldest') inState.reverse();
+  const start = Number(query.get('cursor') ?? 0);
+  const limit = Number(query.get('limit') ?? 50);
+  const last = everyone ? Infinity : start + world.feedWindow;
+  const found = inState
+    .map((call, place) => ({ call, next: place + 1 }))
+    .slice(start, last)
+    .filter(({ call }) => everyone || world.owns(call.agent));
+  const items = found.slice(0, limit);
+  const next =
+    found.length > limit ? items.at(-1)?.next : inState.length >= last ? last : undefined;
+  return {
+    items: items.map(({ call }) => world.callSummary(call)),
+    next_cursor: next === undefined ? null : String(next),
+    has_more: next !== undefined,
+  };
+}
+
 const eventQuery: Record<string, RegExp> = {
   after_seq: /^\d+$/,
   before_seq: /^\d+$/,
@@ -526,7 +606,7 @@ function issue(world: World, agentId: string, hours: number) {
   for (const credential of agent.credentials) {
     if (credential.kind === 'rest_token') credential.state = 'revoked';
   }
-  const expires = new Date(Date.now() + hours * 3_600_000).toISOString().replace('Z', '000Z');
+  const expires = iso(Date.now() + hours * 3_600_000);
   agent.epoch += 1;
   agent.credentials.unshift({
     id: randomUUID(),

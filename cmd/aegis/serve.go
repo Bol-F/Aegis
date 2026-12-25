@@ -197,7 +197,10 @@ func build(ctx context.Context, c Config, log *slog.Logger) (*app, error) {
 		settings.MCPIntegration = c.MCP.Integration
 		settings.MCP = &manage.MCPInfo{URL: c.MCP.Resource, Issuer: c.MCP.Issuer, Scope: mcp.Scope, ProtocolVersion: mcp.Version, Tools: tools.ToolNames()}
 	}
-	server := manage.New(settings, deps)
+	server, err := manage.New(settings, deps)
+	if err != nil {
+		return nil, err
+	}
 	routes, front := server.Routes(), http.NewServeMux()
 	// Probes must always answer. They have no limit because they do no work of
 	// their own: readiness is shared.

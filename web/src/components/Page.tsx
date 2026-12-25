@@ -1,40 +1,81 @@
-import { useEffect, type ReactNode, type Ref } from 'react';
+import {
+  createContext,
+  use,
+  useEffect,
+  type ComponentProps,
+  type ReactNode,
+  type Ref,
+} from 'react';
+import { useReviewCount, withCount } from '../reviewCount.ts';
+
+/**
+ * A call can open beside its list. Then the list stays the page, and the call is
+ * one level below it, but the browser tab names the call.
+ */
+type PagePlace = 'whole' | 'list' | 'beside';
+export const PagePlaceContext = createContext<PagePlace>('whole');
+
+/** Inside a page that has nothing else to show, so that its one button is the main one. */
+export const PageStateContext = createContext(false);
 
 interface PageProps {
   /** Text of the browser tab. Never contains evidence beyond a short ID. */
   documentTitle: string;
-  section: string;
   heading: ReactNode;
+  /** How much is on the page, or that it is loading. */
+  note?: ReactNode;
   back?: ReactNode;
   actions?: ReactNode;
   lead?: ReactNode;
   children: ReactNode;
 }
 
-export function Page({
-  documentTitle,
-  section,
-  heading,
-  back,
-  actions,
-  lead,
-  children,
-}: PageProps) {
+export function Page({ documentTitle, heading, note, back, actions, lead, children }: PageProps) {
+  const count = useReviewCount();
+  const place = use(PagePlaceContext);
   useEffect(() => {
-    document.title = `${documentTitle} · Aegis`;
-  }, [documentTitle]);
+    if (place !== 'list') document.title = withCount(documentTitle, count);
+  }, [documentTitle, count, place]);
 
   return (
     <>
-      <div className="page-head">
-        <div className="page-path">{back ?? <span>{section}</span>}</div>
-        <h1 tabIndex={-1}>{heading}</h1>
-        {lead ? <div className="page-lead">{lead}</div> : null}
+      {/* A title with evidence in it can be long, and one with buttons is high. The others stay. */}
+      <div
+        className="page-head"
+        data-fixed={typeof heading === 'string' && !actions && place !== 'beside'}
+      >
+        <div className="page-title">
+          {back && place !== 'beside' ? <div className="page-back">{back}</div> : null}
+          <Heading depth={1} className="page-heading" tabIndex={-1}>
+            {heading}
+          </Heading>
+          {note ? <div className="page-note">{note}</div> : null}
+        </div>
         {actions ? <div className="page-actions">{actions}</div> : null}
       </div>
+      {lead ? <div className="page-lead">{lead}</div> : null}
       {children}
     </>
   );
+}
+
+/**
+ * Everything below the title, while a page loads, when it is empty and when it
+ * cannot be read. It has the two sides already, so the frame stays the same.
+ */
+export function PageState({ children }: { children: ReactNode }) {
+  return (
+    <PageStateContext value={true}>
+      <div className="page-state">{children}</div>
+    </PageStateContext>
+  );
+}
+
+/** The title of a page, of a part of it, or of a part of that. */
+export function Heading({ depth, ...rest }: { depth: 1 | 2 | 3 } & ComponentProps<'h1'>) {
+  const level = depth + (use(PagePlaceContext) === 'beside' ? 1 : 0);
+  const Tag = `h${String(level)}` as 'h1' | 'h2' | 'h3' | 'h4';
+  return <Tag data-depth={depth} {...rest} />;
 }
 
 export function Section({
@@ -52,9 +93,9 @@ export function Section({
   return (
     <section className="section">
       <div className="section-head">
-        <h2 ref={headingRef} tabIndex={headingRef ? -1 : undefined}>
+        <Heading depth={2} ref={headingRef} tabIndex={headingRef ? -1 : undefined}>
           {title}
-        </h2>
+        </Heading>
         {actions}
       </div>
       {children}

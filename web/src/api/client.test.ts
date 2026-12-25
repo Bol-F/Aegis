@@ -8,6 +8,7 @@ import {
   problemsOf,
   reasonOf,
   statusOf,
+  wasAnswered,
 } from './errors.ts';
 import type { PolicyDocument } from './types.ts';
 
@@ -19,7 +20,12 @@ function reply(status: number, body: unknown, headers: Record<string, string> = 
 
 function setup(...answers: (Response | Error)[]) {
   const sent: { path: string; init: RequestInit; headers: Headers }[] = [];
-  const hooks = { onUnauthenticated: vi.fn(), onAnswer: vi.fn(), onSilence: vi.fn() };
+  const hooks = {
+    onUnauthenticated: vi.fn(),
+    onAnswer: vi.fn(),
+    onSilence: vi.fn(),
+    onFault: vi.fn(),
+  };
   const client = new ManagementClient(hooks, (path, init = {}) => {
     sent.push({ path: path as string, init, headers: new Headers(init.headers) });
     const answer = answers.shift();
@@ -159,7 +165,12 @@ describe('ManagementClient', () => {
       late,
       Promise.resolve(reply(200, { csrf_token: 'csrf-2' })),
     ];
-    const hooks = { onUnauthenticated: vi.fn(), onAnswer: vi.fn(), onSilence: vi.fn() };
+    const hooks = {
+      onUnauthenticated: vi.fn(),
+      onAnswer: vi.fn(),
+      onSilence: vi.fn(),
+      onFault: vi.fn(),
+    };
     const client = new ManagementClient(
       hooks,
       () => answers.shift() ?? Promise.reject(new Error()),
@@ -185,6 +196,18 @@ describe('ManagementClient', () => {
     expect(isUncertain(error)).toBe(true);
     expect(describeError(error).title).toBe('Aegis did not answer');
     expect(hooks.onSilence).toHaveBeenCalledOnce();
+  });
+
+  it('tells a fault that Aegis reports from an answer of a proxy', async () => {
+    const own = setup(reply(503, { reason: 'storage_unavailable' }));
+    expect(wasAnswered(await failure(own.client.health()))).toBe(true);
+    expect(own.hooks.onFault).toHaveBeenCalledOnce();
+    expect(own.hooks.onSilence).not.toHaveBeenCalled();
+
+    const proxy = setup(new Response('gateway', { status: 502 }));
+    expect(wasAnswered(await failure(proxy.client.health()))).toBe(false);
+    expect(proxy.hooks.onSilence).toHaveBeenCalledOnce();
+    expect(proxy.hooks.onFault).not.toHaveBeenCalled();
   });
 
   it('tells a cancelled request from a lost one', async () => {
@@ -224,6 +247,17 @@ describe('error mapping', () => {
     expect(problemsOf(error)).toEqual(problems);
     expect(describeError(error).requestId).toBe('request-1');
     expect(isUncertain(error)).toBe(false);
+  });
+
+  it('has no words for a code that is the name of a property every object has', () => {
+    const odd = new ApiError({
+      kind: 'http',
+      status: 418,
+      reason: 'constructor',
+      requestId: null,
+      problems: [],
+    });
+    expect(describeError(odd).detail).toBe('It answered with the code constructor.');
   });
 
   it.each([

@@ -5,13 +5,17 @@
 }
 
 html {
-  background: var(--paper);
+  background: var(--outside);
   color: var(--ink);
   font-family: var(--font-text);
   font-size: 100%;
+  font-weight: var(--weight-text);
   line-height: 1.45;
   font-variant-numeric: tabular-nums;
   text-size-adjust: 100%;
+  -webkit-font-smoothing: antialiased;
+  accent-color: var(--action);
+  scrollbar-color: var(--line-strong) transparent;
   /* Keeps the page still when a short screen follows a long one. */
   overflow-y: scroll;
 }
@@ -19,10 +23,7 @@ html {
 body {
   margin: 0;
   min-block-size: 100dvb;
-}
-
-body:has(dialog[open]) {
-  overflow: hidden;
+  font-size: var(--size-body);
 }
 
 h1,
@@ -53,46 +54,58 @@ fieldset {
 
 h1 {
   font-size: var(--size-title);
-  font-weight: 700;
-  line-height: 1.15;
-  letter-spacing: -0.012em;
+  font-weight: var(--weight-title);
+  line-height: 1.2;
+  letter-spacing: -0.018em;
   text-wrap: balance;
 }
 
 h2 {
   font-size: var(--size-section);
-  font-weight: 700;
-  line-height: 1.25;
+  font-weight: var(--weight-title);
+  line-height: 1.3;
+  letter-spacing: -0.006em;
 }
 
 h3 {
-  font-size: var(--size-dense);
-  font-weight: 600;
+  font-size: var(--size-body);
+  font-weight: var(--weight-strong);
+}
+
+p {
+  text-wrap: pretty;
 }
 
 strong {
-  font-weight: 700;
+  font-weight: var(--weight-strong);
 }
 
 a {
-  color: var(--action);
+  color: var(--link);
+  text-decoration-color: var(--link-line);
   text-decoration-thickness: 1px;
-  text-underline-offset: 0.18em;
+  text-underline-offset: 0.2em;
 }
 
 a:hover {
-  color: var(--action-strong);
-  text-decoration-thickness: 2px;
+  color: var(--link-hover);
+  text-decoration-color: currentcolor;
 }
 
 :focus-visible {
-  outline: 3px solid var(--focus);
+  outline: 2.5px solid var(--focus);
   outline-offset: 2px;
+  border-radius: var(--radius-small);
 }
 
-/* The page title takes focus so that it is read out, not to be used. */
+::selection {
+  background: var(--selection);
+}
+
+/* A title takes focus so that it is read out, not to be used. */
 h1:focus,
 h2:focus,
+h3:focus,
 main:focus {
   outline: none;
 }
@@ -101,17 +114,19 @@ button,
 input,
 select {
   font: inherit;
+  letter-spacing: inherit;
   color: inherit;
 }
 
 table {
-  border-collapse: collapse;
+  border-collapse: separate;
+  border-spacing: 0;
   inline-size: 100%;
 }
 
 th {
   text-align: start;
-  font-weight: 600;
+  font-weight: var(--weight-label);
 }
 
 noscript {

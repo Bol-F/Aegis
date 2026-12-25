@@ -113,6 +113,30 @@ paths:
         "403": { $ref: "#/components/responses/Error" }
         "500": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
+  /api/v1/calls:
+    get:
+      description: >
+        Calls that are in one state now. The feed lists events instead, and an
+        old call.unknown event does not mean that the call is still unknown.
+        Continue with next_cursor while has_more is true. A call that changes
+        its state between two pages can drop out. A call whose review has run
+        out counts as expired at once. The list reads the records of the calls.
+        GET /api/v1/calls/{call_id} compares a record with its signed events.
+        Roles analyst and operator see the tenant. A developer sees calls of
+        owned agents. For a developer one page examines at most 50,000 calls of
+        that state, so a page can be short or empty while has_more is true.
+      parameters:
+        - { name: state, in: query, required: true, schema: { $ref: "#/components/schemas/CallState" } }
+        - { name: order, in: query, description: By created_at, schema: { enum: [newest, oldest], default: newest } }
+        - { name: limit, in: query, schema: { type: integer, default: 50, minimum: 1, maximum: 100 } }
+        - { name: cursor, in: query, description: "The next_cursor of the page before. It works only for the same person, state and order, and only until Aegis restarts. After that the answer is 400. Start again without it.", schema: { type: string } }
+      responses:
+        "200": { content: { application/json: { schema: { $ref: "#/components/schemas/CallPage" } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "500": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
   /api/v1/calls/{call_id}:
     get:
       description: Analyst and operator. A developer sees calls of owned agents. A reviewer sees calls that have a review. Anything else is 404.
@@ -395,14 +419,14 @@ components:
       properties:
         seq: { type: string }
         event_id: { type: string }
-        at: { type: string }
+        at: { type: string, format: date-time }
         kind: { type: string, examples: [call.denied] }
         actor: { type: [string, "null"] }
         actor_type: { enum: [agent, person, offline_operator, system, verifier] }
         agent: { type: [string, "null"] }
         tool: { type: [string, "null"] }
         call_id: { type: [string, "null"] }
-        decision: { type: [string, "null"] }
+        decision: { enum: [deny, allow, require_approval, null] }
         state: { type: [string, "null"] }
         reason: { type: [string, "null"], description: "For request.rejected the fixed code of the refusal." }
         policy_revision: { type: [string, "null"] }
@@ -415,17 +439,50 @@ components:
             request_id: { type: [string, "null"] }
             credential_id: { type: [string, "null"] }
             safe_summary: { type: object, additionalProperties: true }
-            verified: { type: boolean, description: Covered by a verified independent checkpoint, and the stored event still carries its valid signature. }
+            verified: { type: boolean, description: "Covered by a verified independent checkpoint, and the stored event still carries its valid signature." }
+    CallState:
+      enum: [denied, dispatching, succeeded, failed, abandoned, unknown, pending, approved, rejected, expired, invalidated, reconciled]
+    CompletedAt:
+      description: |
+        When the call ended. null while it can still go on, while its effect is
+        unknown, and for a review that ran out before Aegis stored its end. For
+        a reconciled call it is the time of the settlement. The event
+        call.unknown says when the effect became unknown.
+      type: [string, "null"]
+      format: date-time
+    CallPage:
+      type: object
+      properties:
+        items: { type: array, items: { $ref: "#/components/schemas/CallSummary" } }
+        next_cursor: { type: [string, "null"] }
+        has_more: { type: boolean }
+    CallSummary:
+      type: object
+      properties:
+        call_id: { type: string }
+        created_at: { type: string, format: date-time }
+        dispatched_at: { type: [string, "null"], format: date-time, description: When Aegis stored the permit. null means that nothing was sent. }
+        completed_at: { $ref: "#/components/schemas/CompletedAt" }
+        state: { $ref: "#/components/schemas/CallState" }
+        reason: { type: string }
+        decision: { enum: [deny, allow, require_approval] }
+        agent: { type: string }
+        owner: { type: string }
+        tool: { type: string }
+        effect: { enum: [read, write] }
+        resource: { type: string }
+        integration_id: { type: string }
+        approval_id: { type: [string, "null"] }
     CallDetail:
       type: object
       properties:
         call_id: { type: string }
         request_id: { type: string }
         credential_id: { type: string, format: uuid, description: The agent token or the OAuth client binding that made the call. }
-        created_at: { type: string }
-        completed_at: { type: [string, "null"] }
-        state: { type: string }
-        decision: { type: string }
+        created_at: { type: string, format: date-time }
+        completed_at: { $ref: "#/components/schemas/CompletedAt" }
+        state: { $ref: "#/components/schemas/CallState" }
+        decision: { enum: [deny, allow, require_approval] }
         reason: { type: string }
         agent: { type: string }
         agent_id: { type: string }
@@ -566,9 +623,10 @@ components:
         call_id: { type: string }
         etag: { type: string }
         state: { enum: [pending, approved, rejected, consumed, expired, invalidated] }
-        call_state: { type: string }
-        created_at: { type: string }
-        expires_at: { type: string }
+        call_state: { $ref: "#/components/schemas/CallState" }
+        call_reason: { type: string, description: "Why the call is in this state. A reconciled call has effect_confirmed or no_effect, and only the first one means that the change happened." }
+        created_at: { type: string, format: date-time }
+        expires_at: { type: string, format: date-time }
         agent: { type: string }
         owner: { type: string }
         tool: { type: string }
@@ -582,7 +640,7 @@ components:
         facts: { type: object, description: Validated arguments, additionalProperties: true }
         reviewer: { type: [string, "null"] }
         vote_reason: { type: [string, "null"] }
-        voted_at: { type: [string, "null"] }
+        voted_at: { type: [string, "null"], format: date-time }
         can_vote: { type: boolean }
         cannot_vote_reason: { type: [string, "null"] }
     Health:

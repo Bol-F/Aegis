@@ -1,0 +1,125 @@
+import { useState } from 'react';
+import type { PolicyLabels, PolicyRule } from '../../api/types.ts';
+import { Decision } from '../../components/Decision.tsx';
+import { InputField } from '../../components/Field.tsx';
+import { BeforeGate, BehindGate, gateOf } from '../../components/Gate.tsx';
+import { Notice } from '../../components/Notice.tsx';
+import { Code, Text } from '../../components/Text.tsx';
+import { findRules, ruleRows, rulesInWords } from './rules.ts';
+
+/** A few rules are read at a glance. More need a way to find one. */
+const FEW = 10;
+
+interface RuleTableProps {
+  rules: PolicyRule[];
+  labels: PolicyLabels;
+  /** Shows only this many rules, and no way to find others. */
+  limit?: number;
+}
+
+export function RuleTable({ rules, labels, limit }: RuleTableProps) {
+  const [query, setQuery] = useState('');
+  if (rules.length === 0) {
+    return (
+      <Notice title="This policy has no rules">
+        <p>Aegis denies every request while it is active.</p>
+      </Notice>
+    );
+  }
+  const rows = ruleRows(rules, labels);
+  const found = findRules(rows, query);
+  return (
+    <>
+      <div className="rules-bar">
+        <p>{rulesInWords(rows)}</p>
+        {limit === undefined && rules.length > FEW ? (
+          <>
+            <InputField
+              label="Find rules"
+              type="search"
+              placeholder="Agent, tool, decision or reason"
+              value={query}
+              onChange={(event) => {
+                setQuery(event.target.value);
+              }}
+            />
+            <p role="status">
+              {query.trim() === '' ? '' : `${String(found.length)} of ${String(rows.length)} shown`}
+            </p>
+          </>
+        ) : null}
+      </div>
+      {found.length === 0 ? (
+        <Notice title="No rule matches">
+          <p>Every word must occur in the rule. Try fewer words.</p>
+        </Notice>
+      ) : (
+        <div className="sides">
+          <table className="grid feed gates rules" role="table">
+            <caption className="visually-hidden">Rules by agent</caption>
+            <thead role="rowgroup">
+              <tr role="row">
+                <th role="columnheader" scope="col" className="cell-first">
+                  Agent
+                </th>
+                <th role="columnheader" scope="col" className="cell-tool">
+                  Tool
+                </th>
+                <th role="columnheader" scope="col" className="cell-rule">
+                  <span className="rule-names">
+                    <span>Rule</span> <span>Reason</span>
+                  </span>
+                </th>
+                <th role="columnheader" scope="col" className="cell-gate">
+                  Decision
+                </th>
+                <th role="columnheader" scope="col" className="cell-outcome">
+                  Target
+                </th>
+              </tr>
+            </thead>
+            <tbody role="rowgroup">
+              {found.slice(0, limit).map(({ rule, agent, integration, overruledBy }) => {
+                const gate = overruledBy === null ? gateOf(rule.effect) : 'stopped';
+                return (
+                  <tr key={rule.id} role="row">
+                    <td role="cell" className="cell-first">
+                      <Text>{agent}</Text>
+                    </td>
+                    <td role="cell" className="cell-tool">
+                      <Code>{rule.tool}</Code>
+                    </td>
+                    <td role="cell" className="cell-rule">
+                      <span className="rule-names">
+                        <Code>{rule.id}</Code> <Code>{rule.reason}</Code>
+                      </span>
+                      {overruledBy === null ? null : (
+                        <span className="cell-note">
+                          Never decides, because <Code>{overruledBy}</Code> is stricter
+                        </span>
+                      )}
+                    </td>
+                    <td role="cell" className="cell-gate">
+                      <BeforeGate gate={gate}>
+                        <Decision value={rule.effect} />
+                      </BeforeGate>
+                    </td>
+                    <td role="cell" className="cell-outcome">
+                      <BehindGate gate={gate} place>
+                        <Text>{integration}</Text>
+                      </BehindGate>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+      <p className="muted gate-foot">
+        Order does not matter. A deny beats a review, and a review beats an allow. Without a
+        matching rule, Aegis denies. It also denies everything to a disabled agent.
+      </p>
+    </>
+  );
+}

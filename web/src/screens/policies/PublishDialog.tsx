@@ -1,7 +1,7 @@
 import type { RefObject } from 'react';
 import type { PolicyChange } from '../../api/types.ts';
 import { Button } from '../../components/Button.tsx';
-import { Dialog } from '../../components/Dialog.tsx';
+import { ConfirmButton, Dialog } from '../../components/Dialog.tsx';
 import { Text } from '../../components/Text.tsx';
 import { ChangeEntries } from './PolicyChanges.tsx';
 
@@ -37,15 +37,19 @@ export function PublishDialog({
       {changes.length > 0 ? (
         <ChangeEntries changes={changes} />
       ) : (
-        <p>No agent gets a different answer than before.</p>
+        <p>No agent gets a different decision than before.</p>
       )}
       <div className="dialog-actions">
         <Button onClick={onCancel} disabled={busy}>
           Cancel
         </Button>
-        <Button tone={wider.length > 0 ? 'strong' : 'primary'} busy={busy} onClick={onConfirm}>
+        <ConfirmButton
+          tone={wider.length > 0 ? 'strong' : 'primary'}
+          busy={busy}
+          onClick={onConfirm}
+        >
           {busy ? 'Publishing' : 'Publish'}
-        </Button>
+        </ConfirmButton>
       </div>
     </Dialog>
   );

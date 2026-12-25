@@ -5,9 +5,14 @@
   overflow-wrap: anywhere;
 }
 
+/* Longer names wrap, so a hostile one cannot widen a page. */
+.untrusted[data-short] {
+  white-space: nowrap;
+}
+
 .code {
   font-family: var(--font-code);
-  font-size: 0.94em;
+  font-size: 0.93em;
 }
 
 .time {
@@ -22,91 +27,178 @@
   content: ', ';
 }
 
+.icon {
+  flex: none;
+  inline-size: 1em;
+  block-size: 1em;
+  fill: currentColor;
+}
+
+.mark {
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.mark-leg {
+  stroke-width: 5.2;
+}
+
+.mark-bar {
+  stroke-width: 4.6;
+}
+
 /*
- * A decision is ink in a box. The box is solid for a refusal, open for a
- * permission and broken for one that a person still has to make.
+ * A decision is a tag with a line icon. It says what Aegis ruled, and never what
+ * happened. An outcome has a solid shape of its own and no frame.
  */
+.decision,
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  max-inline-size: 100%;
+  min-block-size: 1.5625rem;
+  padding: 0.125rem 0.625rem 0.125rem 0.5rem;
+  border: 1.5px solid transparent;
+  border-radius: var(--radius-round);
+  background: var(--outside);
+  color: var(--ink-soft);
+  font-size: var(--size-small);
+  font-weight: var(--weight-strong);
+  line-height: 1.25;
+}
+
 .decision {
-  display: inline-block;
-  padding: 0.05em 0.45em;
-  border: 2px solid var(--ink);
-  font-size: 0.875em;
-  font-weight: 750;
-  line-height: 1.35;
-  letter-spacing: 0.02em;
   white-space: nowrap;
 }
 
-.decision[data-form='deny'] {
-  background: var(--ink);
-  color: var(--paper);
+.decision .icon,
+.badge .icon {
+  font-size: var(--size-body);
+}
+
+.decision:is(
+  [data-form='allow'],
+  [data-form='deny'],
+  [data-form='rejected'],
+  [data-form='approved'],
+  [data-form='expired'],
+  [data-form='invalidated']
+) {
+  border-color: var(--line-strong);
+}
+
+/* A refusal is routine. Only its icon is red, so that a failure stands out. */
+.decision:is([data-form='deny'], [data-form='rejected']) {
+  color: var(--ink);
+}
+
+.decision:is([data-form='deny'], [data-form='rejected']) .icon {
+  color: var(--failed);
 }
 
 .decision[data-form='review'] {
-  border-style: dashed;
+  border-color: var(--link);
+  color: var(--link);
 }
 
 .decision[data-form='other'] {
-  border-style: dotted;
+  border: 1.5px dotted var(--ink-soft);
   white-space: normal;
   overflow-wrap: anywhere;
 }
 
-/* An outcome is a shape and a color, never a box. */
+.badge[data-tone='good'] {
+  background: var(--inside-strong);
+  color: var(--ink);
+}
+
+.badge:is([data-tone='plain'], [data-tone='warn']) {
+  border-color: var(--line-control);
+}
+
+/* What nobody may read over, although nothing is wrong. */
+.badge[data-tone='strong'] {
+  background: var(--ink);
+  color: var(--outside);
+}
+
+.badge[data-tone='bad'] {
+  background: var(--failed);
+  color: var(--on-mark);
+}
+
+.verification {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.verification-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
 .outcome {
   display: inline-flex;
   align-items: flex-start;
-  gap: 0.4em;
-  font-weight: 600;
-  color: var(--ink-soft);
+  gap: 0.45em;
+  font-weight: var(--weight-strong);
 }
 
 .outcome .glyph {
-  margin-block-start: 0.16em;
-}
-
-.outcome[data-form='done'],
-.outcome[data-form='attested'] {
-  color: var(--done);
-}
-
-.outcome[data-form='failed'] {
-  color: var(--failed);
-}
-
-.outcome[data-form='unknown'] {
-  color: var(--unknown);
-}
-
-.outcome[data-form='waiting'],
-.outcome[data-form='open'] {
-  color: var(--action);
+  margin-block-start: 0.12em;
 }
 
 .glyph {
   flex: none;
-  inline-size: 1.05em;
-  block-size: 1.05em;
+  display: block;
+  inline-size: 1.2em;
+  block-size: 1.2em;
+  color: var(--ink-soft);
+}
+
+.glyph[data-form='done'] {
+  color: var(--done);
+}
+
+.glyph[data-form='failed'] {
+  color: var(--failed);
+}
+
+.glyph[data-form='unknown'] {
+  color: var(--unknown-fill);
+  --on-mark: var(--on-unknown);
 }
 
 .glyph-line {
   fill: none;
   stroke: currentColor;
-  stroke-width: 1.9;
-}
-
-.glyph-broken {
-  stroke-dasharray: 4.4 2.5;
+  stroke-width: 2.2;
+  stroke-linecap: round;
 }
 
 .glyph-fill {
   fill: currentColor;
 }
 
+/* The rim shows the amber sign on white as well. */
+.glyph-sign {
+  fill: currentColor;
+  stroke: var(--unknown);
+  stroke-width: 1.2;
+  stroke-linejoin: round;
+}
+
 .glyph-cut {
   fill: none;
-  stroke: var(--paper);
-  stroke-width: 1.9;
+  stroke: var(--on-mark);
+  stroke-width: 2.1;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 
 /* Controls */
@@ -115,71 +207,202 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  gap: var(--space-2);
   min-block-size: var(--target);
-  padding: 0.3rem 0.9rem;
-  border: 1px solid var(--edge);
+  padding: 0.3rem 1rem;
+  border: 1.5px solid var(--line-strong);
   border-radius: var(--radius-control);
-  background: var(--paper);
+  background: var(--outside);
   color: var(--ink);
-  font-weight: 600;
+  font-size: var(--size-body);
+  font-weight: var(--weight-strong);
   line-height: 1.2;
   text-align: center;
   text-decoration: none;
   cursor: pointer;
-  transition: background-color var(--quick);
+  transition:
+    background-color var(--quick),
+    border-color var(--quick);
 }
 
 .button:hover {
-  background: var(--band-strong);
+  border-color: var(--ink-quiet);
+  background: var(--inside);
   color: var(--ink);
 }
 
+.button:active {
+  background: var(--inside-strong);
+}
+
+.button .icon {
+  font-size: var(--icon);
+}
+
 .button[data-tone='primary'] {
-  border-color: var(--action);
+  border-color: transparent;
   background: var(--action);
   color: var(--on-action);
 }
 
 .button[data-tone='primary']:hover {
-  border-color: var(--action-strong);
-  background: var(--action-strong);
+  background: var(--action-hover);
 }
 
+.button[data-tone='primary']:active {
+  background: var(--action-pressed);
+}
+
+/* The same action while an answer is missing. Pressed, it leads to that answer. */
+.button[data-tone='waiting'] {
+  border-color: transparent;
+  background: var(--action-soft);
+  color: var(--ink);
+}
+
+.button[data-tone='waiting']:hover {
+  background: var(--action-soft-hover);
+}
+
+.button[data-tone='waiting']:active {
+  background: var(--action-soft-pressed);
+}
+
+/* Refuses or restricts. That is safe, so it is firm and not red. */
 .button[data-tone='strong'] {
-  border-color: var(--ink);
+  border-color: transparent;
   background: var(--ink);
-  color: var(--paper);
+  color: var(--outside);
 }
 
 .button[data-tone='strong']:hover {
-  background: color-mix(in oklab, var(--ink), var(--paper) 18%);
+  background: var(--ink-soft);
+}
+
+.button[data-tone='strong']:active {
+  background: var(--ink-quiet);
+}
+
+.button[data-tone='danger'] {
+  border-color: transparent;
+  background: var(--failed);
+  color: var(--on-mark);
+}
+
+.button[data-tone='danger']:hover {
+  background: var(--failed-hover);
+}
+
+.button[data-tone='danger']:active {
+  background: var(--failed-pressed);
+}
+
+/* Leads to a danger, and shows it before anyone presses it. */
+.button[data-tone='risk'] {
+  border-color: var(--failed);
+  color: var(--failed-text);
+}
+
+.button[data-tone='risk']:hover {
+  background: var(--failed-soft);
+}
+
+.button[data-tone='risk']:active {
+  background: var(--failed-soft-pressed);
 }
 
 .button[data-tone='quiet'] {
   border-color: transparent;
   background: transparent;
-  text-decoration: underline;
-  text-underline-offset: 0.18em;
-}
-
-.button[aria-pressed='true'] {
-  border-color: var(--ink);
-  box-shadow: inset 0 0 0 1px var(--ink);
-}
-
-.button:disabled,
-.button:disabled:hover,
-.button[aria-disabled='true'],
-.button[aria-disabled='true']:hover {
-  border: 1px dashed var(--edge);
-  background: transparent;
   color: var(--ink-soft);
+}
+
+.button[data-tone='quiet']:hover {
+  background: var(--inside);
+  color: var(--ink);
+}
+
+.button[data-tone='quiet']:active {
+  background: var(--inside-strong);
+}
+
+/* Also under the pointer, which often still rests on what it pressed. */
+.button[data-tone]:where(:not([data-soon])):is(:disabled, [aria-disabled='true']) {
+  border-color: var(--line);
+  background: transparent;
+  color: var(--ink-quiet);
   cursor: not-allowed;
 }
 
-.button[aria-busy='true'],
-.button[aria-busy='true']:hover {
+.button[data-tone='quiet']:is(:disabled, [aria-disabled='true']) {
+  border-color: transparent;
+  background: transparent;
+  color: var(--line-control);
+}
+
+.button[aria-busy='true'] {
   cursor: progress;
+}
+
+.button[aria-busy='true'] > .icon {
+  display: none;
+}
+
+.button[aria-busy='true']::before {
+  content: '';
+  flex: none;
+  inline-size: 0.9rem;
+  block-size: 0.9rem;
+  border: 2px solid currentColor;
+  border-inline-end-color: transparent;
+  border-radius: var(--radius-round);
+  animation: turn var(--turn) linear infinite;
+}
+
+@keyframes turn {
+  to {
+    rotate: 1turn;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .button[aria-busy='true']::before {
+    animation: none;
+  }
+}
+
+.button[data-label='hidden'] {
+  inline-size: var(--target);
+  padding: 0;
+}
+
+.button[data-label='hidden'] .button-label {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+@media (width < 56.25rem) {
+  .button[data-label='wide'] {
+    inline-size: var(--target);
+    padding: 0;
+  }
+
+  .button[data-label='wide'] .icon {
+    font-size: var(--icon-large);
+  }
+
+  .button[data-label='wide'] .button-label {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
 }
 
 .copy {
@@ -189,17 +412,29 @@
   gap: var(--space-2);
 }
 
+/* A value and the button that copies it. */
+.with-copy {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.with-copy .button {
+  min-block-size: 1.75rem;
+  inline-size: 1.75rem;
+  margin-block: -0.25rem;
+}
+
 .field {
   display: grid;
-  gap: var(--space-1);
+  gap: 0.375rem;
   align-content: start;
   min-inline-size: 0;
 }
 
 .field label,
 fieldset legend {
-  font-size: var(--size-dense);
-  font-weight: 600;
+  font-weight: var(--weight-strong);
 }
 
 .field-hint {
@@ -208,48 +443,149 @@ fieldset legend {
 }
 
 .field-error {
-  color: var(--failed);
+  color: var(--failed-text);
   font-size: var(--size-dense);
-  font-weight: 600;
+  font-weight: var(--weight-strong);
 }
 
 .control {
   inline-size: 100%;
   min-inline-size: 0;
   min-block-size: var(--target);
-  padding: 0.3rem 0.6rem;
-  border: 1px solid var(--edge);
+  padding: 0.3rem 0.75rem;
+  border: 1.5px solid var(--line-control);
   border-radius: var(--radius-control);
-  background: var(--paper);
+  background: var(--outside);
   color: var(--ink);
+  font-size: var(--size-field);
+  caret-color: var(--link);
+  transition: border-color var(--quick);
+}
+
+.select {
+  display: grid;
+  align-items: center;
+}
+
+.select > * {
+  grid-area: 1 / 1;
+}
+
+.select > .control {
+  appearance: none;
+  padding-inline-end: 2.125rem;
+  text-overflow: ellipsis;
+}
+
+.select > .icon {
+  justify-self: end;
+  margin-inline-end: 0.6875rem;
+  color: var(--ink-soft);
+  pointer-events: none;
+}
+
+.control:hover {
+  border-color: var(--ink-soft);
+}
+
+.control:focus-visible {
+  outline-offset: 0;
 }
 
 .control::placeholder {
-  color: var(--ink-soft);
+  color: var(--ink-quiet);
   opacity: 1;
 }
 
 .control[aria-invalid='true'] {
-  border: 2px solid var(--failed);
+  border-color: var(--failed);
+  box-shadow: inset 0 0 0 1px var(--failed);
 }
 
 .control:disabled {
-  border-style: dashed;
-  color: var(--ink-soft);
+  border-color: var(--line-strong);
+  background: var(--inside);
+  color: var(--ink-quiet);
+  cursor: not-allowed;
 }
 
+/* One answer of a few. The whole box can be pressed. */
 .choice {
   display: flex;
   align-items: center;
-  gap: var(--space-2);
+  gap: 0.625rem;
   min-block-size: 2rem;
-  font-weight: 400;
 }
 
 .choice input {
-  inline-size: 1.15rem;
-  block-size: 1.15rem;
+  flex: none;
+  inline-size: 1.125rem;
+  block-size: 1.125rem;
+  margin: 0;
   accent-color: var(--action);
+}
+
+.choice input[type='radio'] {
+  appearance: none;
+  border: 1.5px solid var(--line-control);
+  border-radius: var(--radius-round);
+  background: var(--outside);
+}
+
+.choice input[type='radio']:checked {
+  border: 0.3125rem solid var(--link);
+}
+
+@media (forced-colors: active) {
+  .choice input[type='radio'] {
+    appearance: auto;
+  }
+}
+
+.choices .choice,
+.vote-choices .choice {
+  min-block-size: 2.875rem;
+  padding: 0.375rem 0.875rem;
+  border: 1.5px solid var(--line-control);
+  border-radius: var(--radius-control);
+  background: var(--outside);
+  font-weight: var(--weight-strong);
+  cursor: pointer;
+  transition: border-color var(--quick);
+}
+
+.choices .choice:hover,
+.vote-choices .choice:hover {
+  border-color: var(--ink);
+}
+
+.choices .choice:has(:checked),
+.vote-choices .choice:has(:checked) {
+  border-color: var(--link);
+  background: var(--inside-strong);
+  box-shadow: inset 0 0 0 1px var(--link);
+}
+
+.choices .choice:has(:focus-visible),
+.vote-choices .choice:has(:focus-visible) {
+  outline: 2.5px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.choices .choice :focus-visible,
+.vote-choices .choice :focus-visible {
+  outline: none;
+}
+
+.vote-choices:disabled .choice {
+  border-color: var(--line);
+  background: var(--inside);
+  color: var(--ink-quiet);
+  cursor: not-allowed;
+}
+
+[data-invalid] > .choices .choice {
+  border-color: var(--failed);
 }
 
 .stack {
@@ -261,18 +597,32 @@ fieldset legend {
 
 .notice {
   display: grid;
-  gap: var(--space-2);
-  padding: var(--space-3) var(--space-4);
-  border: 1px solid var(--rule);
-  border-inline-start: 6px solid var(--edge);
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--space-1) var(--space-3);
+  padding: var(--space-4) var(--space-5);
+  border: 1.5px solid transparent;
+  border-radius: var(--radius-card);
+  background: var(--inside);
 }
 
 .notice > * {
+  grid-column: 2;
   max-inline-size: var(--measure);
 }
 
+.notice > :is(.icon, .glyph) {
+  grid-column: 1;
+  grid-row: 1 / span 2;
+  inline-size: 1.25rem;
+  block-size: 1.25rem;
+}
+
+.notice > .icon {
+  color: var(--ink-soft);
+}
+
 .notice-title {
-  font-weight: 700;
+  font-weight: var(--weight-title);
 }
 
 .notice-body {
@@ -281,109 +631,336 @@ fieldset legend {
   justify-items: start;
 }
 
+.notice-body > :is(.button, a.button) {
+  margin-block-start: var(--space-1);
+}
+
+.notice-said {
+  display: grid;
+  gap: var(--space-1);
+}
+
 .notice-actions {
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-2);
 }
 
+/* Something is old or odd. Amber stays free for an unknown effect. */
 .notice[data-tone='warn'] {
-  border-inline-start-color: var(--unknown);
+  border-color: var(--ink-soft);
+  background: transparent;
+}
+
+.notice[data-tone='warn'] > .icon {
+  color: var(--ink);
 }
 
 .notice[data-tone='bad'] {
-  border-inline-start-color: var(--failed);
+  background: var(--failed-soft);
 }
 
-.notice[data-tone='good'] {
-  border-inline-start-color: var(--done);
+.notice[data-tone='bad'] :is(.notice-title, .icon) {
+  color: var(--failed-text);
 }
 
-/* The loudest thing in the product. Only an unknown effect may use it. */
-.notice[data-tone='alarm'] {
-  border: 0;
-  background: var(--alarm);
-  color: var(--on-alarm);
-}
-
-.notice[data-tone='alarm'] a {
+.notice[data-tone='bad'] .muted {
   color: inherit;
 }
 
-.notice[data-tone='alarm'] .notice-title {
-  font-size: var(--size-title);
-  line-height: 1.15;
+/* Only an unknown effect may use it. */
+.notice[data-tone='alarm'] {
+  gap: var(--space-1) 0.875rem;
+  border: 2px solid var(--unknown-fill);
+  background: transparent;
+}
+
+.notice[data-tone='alarm'] > .glyph {
+  inline-size: 1.875rem;
+  block-size: 1.875rem;
+}
+
+.notice[data-tone='alarm'] > .notice-title {
+  color: var(--unknown);
+  font-size: var(--size-section);
+  line-height: 1.875rem;
 }
 
 .loading {
+  --bars: repeating-linear-gradient(
+    transparent 0 0.875rem,
+    var(--inside-strong) 0.875rem 1.75rem,
+    transparent 1.75rem var(--row)
+  );
   padding-block: var(--space-5);
   color: var(--ink-soft);
 }
 
-.badge {
-  display: inline-block;
-  padding: 0.05em 0.5em;
-  border: 1px solid var(--edge);
-  font-size: var(--size-dense);
-  font-weight: 600;
+/* Places for the rows to come. They wait, so a quick answer never flashes. */
+.loading::after {
+  content: '';
+  display: block;
+  block-size: 15.75rem;
+  margin-block-start: var(--space-4);
+  border-radius: var(--radius-small);
+  background: var(--bars);
+  animation: appear 1ms 400ms backwards;
 }
 
-.badge[data-tone='good'] {
-  border-color: var(--done);
-  color: var(--done);
+@keyframes appear {
+  from {
+    opacity: 0;
+  }
 }
 
-.badge[data-tone='warn'] {
-  border-color: var(--unknown);
-  color: var(--unknown);
+/* Two places side by side, for a page that starts with boxes. */
+.loading[data-shape='cards']::after {
+  block-size: 11rem;
+  background:
+    linear-gradient(var(--inside), var(--inside)) 0 0 / calc(56% - 0.875rem) 100% no-repeat,
+    linear-gradient(var(--inside), var(--inside)) 100% 0 / 44% 100% no-repeat;
 }
 
-.badge[data-tone='bad'] {
-  border-color: var(--failed);
-  background: var(--failed);
-  color: var(--paper);
-}
+/* The way of one call as a drawing. The wall opens only where something passed. */
 
-.verification {
+.crossing {
+  --mark: 2.375rem;
+  --thick: 3px;
+  --way-color: var(--ink-soft);
+  --ground: var(--outside);
+  --line: linear-gradient(var(--way-color), var(--way-color));
   display: grid;
-  gap: var(--space-1);
+  grid-template-columns:
+    var(--mark) minmax(2rem, 1fr) var(--wall-width) minmax(2rem, var(--reach, 7rem))
+    var(--mark);
+  align-items: center;
+  gap: 0.25rem 0;
 }
 
-.verification-badges {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
+.crossing[data-form='done'] {
+  --way-color: var(--done);
+}
+
+.crossing[data-form='failed'] {
+  --way-color: var(--failed);
+}
+
+.crossing[data-form='unknown'] {
+  --way-color: var(--unknown);
+}
+
+.crossing-mark {
+  display: grid;
+  place-items: center;
+  inline-size: var(--mark);
+  block-size: var(--mark);
+  border-radius: var(--radius-round);
+  background: var(--ink);
+  color: var(--outside);
+}
+
+.crossing-mark .icon {
+  font-size: var(--icon-large);
+}
+
+.crossing-mark[data-side='outside'] {
+  border: 1.5px solid var(--line-control);
+  background: transparent;
+  color: var(--ink-quiet);
+}
+
+.crossing-mark:has(.glyph) {
+  border: 0;
+}
+
+.crossing-mark .glyph {
+  inline-size: 100%;
+  block-size: 100%;
+}
+
+.crossing-way {
+  block-size: 1.5rem;
+  margin-inline: 0.25rem;
+  background: var(--line) 0 50% / 100% var(--thick) no-repeat;
+}
+
+.crossing[data-track='unconfirmed'] .crossing-way[data-side='outside'] {
+  background-image: repeating-linear-gradient(90deg, var(--way-color) 0 8px, transparent 8px 13px);
+}
+
+.crossing-wall {
+  align-self: stretch;
+  min-block-size: 4.25rem;
+  background: var(--wall);
+}
+
+.crossing:is([data-track='reached'], [data-track='unconfirmed']) .crossing-wall {
+  background:
+    var(--line) 0 var(--middle, 50%) / 100% var(--thick) no-repeat,
+    linear-gradient(
+      var(--wall) calc(var(--middle, 50%) - 0.625rem),
+      var(--ground) 0 calc(var(--middle, 50%) + 0.625rem),
+      var(--wall) 0
+    );
+}
+
+.crossing:is([data-track='reached'], [data-track='unconfirmed']) .crossing-way[data-side='inside'] {
+  margin-inline-end: 0;
+}
+
+.crossing:is([data-track='reached'], [data-track='unconfirmed'])
+  .crossing-way[data-side='outside'] {
+  margin-inline-start: 0;
+}
+
+.crossing[data-track='stopped'] .crossing-way[data-side='inside'] {
+  margin-inline-end: 1.5rem;
+  background:
+    linear-gradient(var(--failed), var(--failed)) 100% 50% / var(--thick) 100% no-repeat,
+    var(--line) 0 50% / 100% var(--thick) no-repeat;
+}
+
+.crossing[data-track='held'] .crossing-way[data-side='inside'] {
+  margin-inline-end: 0.75rem;
+  background:
+    linear-gradient(var(--link), var(--link)) 100% 50% / var(--thick) 100% no-repeat,
+    linear-gradient(var(--link), var(--link)) calc(100% - 0.5rem) 50% / var(--thick) 100% no-repeat,
+    var(--line) 0 50% / calc(100% - 1rem) var(--thick) no-repeat;
+}
+
+.crossing[data-old='true'] {
+  --line: repeating-linear-gradient(90deg, var(--line-way) 0 5px, transparent 5px 11px);
+}
+
+.crossing[data-old='true'] .crossing-way[data-side='inside'] {
+  margin-inline-end: 0.25rem;
+  background: var(--line) 0 50% / 100% var(--thick) no-repeat;
+}
+
+/* Calls can pass, and none is meant. */
+.crossing[data-track='open'] {
+  --way-color: var(--ink-quiet);
+  --thick: 1.5px;
+}
+
+.crossing[data-track='open'] .crossing-way {
+  margin-inline: 0.25rem 0;
+}
+
+.crossing[data-track='open'] .crossing-way[data-side='outside'] {
+  position: relative;
+  margin-inline: 0 0.625rem;
+}
+
+.crossing-way .icon {
+  position: absolute;
+  inset-block-start: calc(50% - 0.5em);
+  inset-inline-end: -0.3em;
+  color: var(--way-color);
+  font-size: var(--icon-small);
+}
+
+.crossing[data-track='open'] .crossing-wall {
+  background:
+    var(--line) 0 var(--middle, 50%) / 100% var(--thick) no-repeat,
+    linear-gradient(
+      var(--wall) calc(var(--middle, 50%) - 0.625rem),
+      var(--ground) 0 calc(var(--middle, 50%) + 0.625rem),
+      var(--wall) 0
+    );
+}
+
+/* Nothing was sent, so nothing is drawn on that side. */
+.crossing:is([data-track='stopped'], [data-track='held']) .crossing-way[data-side='outside'] {
+  background: none;
+}
+
+.crossing > p {
+  grid-row: 2;
+  align-self: start;
+  color: var(--ink-quiet);
+  font-size: var(--size-dense);
+  line-height: 1.4;
+}
+
+.crossing > p:first-of-type {
+  grid-column: 1 / 3;
+}
+
+/* It ends at the wall, so that the third one has the outside for itself. */
+.crossing > p:nth-of-type(2) {
+  grid-column: 2 / 4;
+  text-align: end;
+}
+
+.crossing > p:nth-of-type(3) {
+  grid-column: 4 / 6;
+  text-align: end;
+}
+
+.crossing > p:not(.review-status) > span {
+  display: block;
+}
+
+/* Three captions have no room beside each other on a phone. */
+@media (width < 40rem) {
+  .crossing > p:nth-of-type(2) {
+    grid-area: 3 / 1 / auto / -1;
+    text-align: start;
+  }
+
+  .crossing > p:nth-of-type(2):not(.review-status) > span {
+    display: inline;
+  }
+}
+
+.crossing > p,
+.crossing > p > .untrusted {
+  font-weight: var(--weight-text);
+}
+
+.crossing > p > .untrusted {
+  color: var(--ink);
+  font-weight: var(--weight-strong);
 }
 
 /* Facts */
 
 .facts {
   display: grid;
-  border-block-start: 1px solid var(--rule);
+  gap: var(--space-2) var(--space-6);
 }
 
 .fact {
-  display: grid;
-  grid-template-columns: var(--fact-label, 10rem) minmax(0, 1fr);
-  gap: var(--space-1) var(--space-3);
-  padding-block: 0.45rem;
-  border-block-end: 1px solid var(--rule);
+  display: flex;
+  gap: var(--space-3);
+}
+
+.fact dt {
+  flex: none;
+  inline-size: var(--fact-label, 9rem);
+  color: var(--ink-quiet);
+}
+
+.fact dd {
+  flex: 1;
+  min-inline-size: 0;
 }
 
 @media (width < 40rem) {
   .facts {
-    --fact-label: 7.5rem;
+    --fact-label: 7.75rem;
   }
 }
 
-.fact dt {
-  color: var(--ink-soft);
-  font-size: var(--size-dense);
-  line-height: 1.6;
+.facts[data-wide='true'] {
+  --fact-label: 15rem;
 }
 
-.fact dd {
-  min-inline-size: 0;
+/* A tag is higher than a line of text, and its word stands beside the label. */
+.fact dd > .decision,
+.fact dd > .verification > .verification-badges {
+  margin-block: -0.125rem;
 }
 
 .fact-note {
@@ -392,10 +969,64 @@ fieldset legend {
   font-size: var(--size-dense);
 }
 
-/* Tables. Bands count from the oldest row, so new rows do not flip them. */
+/* Leads from a part of a page to the page that has all of it. */
+.more {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  font-weight: var(--weight-strong);
+  text-decoration-color: transparent;
+}
+
+.more:hover {
+  text-decoration-color: currentColor;
+}
+
+/* What is active, each with a way out. */
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.chips .button {
+  min-block-size: 2.125rem;
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  max-inline-size: 100%;
+  min-block-size: 2.125rem;
+  padding: 0.1rem 0.75rem;
+  border: 1.5px solid var(--line-strong);
+  border-radius: var(--radius-control);
+  background: var(--inside);
+  font-weight: var(--weight-label);
+  line-height: 1.3;
+  text-align: start;
+  cursor: pointer;
+}
+
+.chip:hover {
+  border-color: var(--ink-quiet);
+}
+
+.chip:active {
+  background: var(--inside-strong);
+}
+
+.chip .icon {
+  color: var(--ink-soft);
+}
+
+/* Tables */
 
 .grid {
-  font-size: var(--size-dense);
+  font-size: var(--size-body);
 }
 
 .grid caption {
@@ -405,15 +1036,16 @@ fieldset legend {
 }
 
 .grid thead th {
-  padding: 0.4rem 0.75rem;
-  border-block-end: 2px solid var(--ink);
+  padding: 0.5rem 0.75rem;
+  border-block-end: 1.5px solid var(--line-strong);
   color: var(--ink-soft);
+  font-size: var(--size-dense);
   vertical-align: bottom;
 }
 
-.grid tbody td,
-.grid tbody th {
-  padding: 0.5rem 0.75rem;
+.grid tbody :is(td, th) {
+  padding: 0.6rem 0.75rem;
+  border-block-end: 1px solid var(--line);
   vertical-align: top;
 }
 
@@ -421,29 +1053,36 @@ fieldset legend {
   position: relative;
 }
 
-.grid tbody tr:nth-last-child(even) {
-  background: var(--band);
+.grid tbody tr:has(.row-link) {
+  cursor: pointer;
 }
 
 .grid tbody tr:has(.row-link):hover {
-  background: var(--band-strong);
+  background: var(--outside-hover);
 }
 
 .grid .num {
   text-align: end;
 }
 
-.grid tr[data-attention='unknown'] {
-  box-shadow: inset 6px 0 0 var(--unknown);
+/* A table on the plain ground ends where the text around it does. */
+.grid:not(.feed) :is(td, th):first-child {
+  padding-inline-start: 0;
 }
 
-.grid tr[data-attention='review'] {
-  box-shadow: inset 6px 0 0 var(--action);
+.grid:not(.feed) :is(td, th):last-child {
+  padding-inline-end: 0;
 }
 
 /* The link covers its row, so the whole row can be pressed. */
 .row-link {
-  font-weight: 600;
+  color: var(--ink);
+  font-weight: var(--weight-strong);
+  text-decoration-color: transparent;
+}
+
+tr:hover .row-link {
+  text-decoration-color: currentColor;
 }
 
 .row-link::after {
@@ -452,63 +1091,107 @@ fieldset legend {
   inset: 0;
 }
 
+/* A row that opens something says so at its end, where it is one line. */
+@container list (width >= 72rem) {
+  .grid tbody tr:has(.row-link:not(.button)) > td:last-child::after {
+    content: '';
+    position: absolute;
+    inset-block-start: calc(50% - 0.25rem);
+    inset-inline-end: 1.25rem;
+    inline-size: 0.4375rem;
+    block-size: 0.4375rem;
+    border: solid var(--line-control);
+    border-width: 1.75px 1.75px 0 0;
+    rotate: 45deg;
+    pointer-events: none;
+  }
+
+  .grid tbody tr:has(.row-link:not(.button)):hover > td:last-child::after {
+    border-color: var(--ink);
+  }
+}
+
 .row-link:focus-visible {
   outline: none;
 }
 
 .row-link:focus-visible::after {
-  outline: 3px solid var(--focus);
+  outline: 2.5px solid var(--focus);
   outline-offset: -3px;
+  border-radius: var(--radius-control);
 }
 
 .cell-name {
-  font-weight: 600;
+  font-weight: var(--weight-strong);
 }
 
 /* On narrow screens each row becomes a small record with labels kept short. */
-@media (width < 56rem) {
-  .grid:not(.latency),
-  .grid:not(.latency) tbody,
-  .grid:not(.latency) tr {
+@media (width < 56.25rem) {
+  .grid:not(.latency, .feed),
+  .grid:not(.latency, .feed) :is(tbody, tr) {
     display: block;
   }
 
-  .grid:not(.latency) thead {
-    display: none;
+  /* Nobody sees the headers, but a screen reader still names each column. */
+  .grid:not(.latency, .feed) thead {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
   }
 
-  .grid:not(.latency) tbody {
-    border-block-start: 2px solid var(--ink);
+  .grid:not(.latency, .feed) thead :is(tr, th) {
+    display: block;
+    inline-size: auto;
+    padding: 0;
+    border: 0;
   }
 
-  .grid:not(.latency) tbody tr {
+  .grid:not(.latency, .feed) tbody tr {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
     gap: 0.15rem var(--space-3);
-    padding: 0.6rem 0.75rem;
+    padding-block: 0.75rem;
+    border-block-end: 1px solid var(--line);
   }
 
-  .grid:not(.latency) tbody td {
+  .grid:not(.latency, .feed) tbody td {
     display: block;
     padding: 0;
+    border: 0;
   }
 
-  .grid:not(.latency) tbody .num {
+  .grid:not(.latency, .feed) tbody .num {
     text-align: start;
   }
+}
+
+/* What lies above both sides. In the dark it is lighter than they are. */
+.dialog,
+.vote-panel {
+  --outside: var(--raised);
+  --inside: var(--raised-tint);
+  --inside-strong: var(--raised-strong);
 }
 
 /* Dialogs */
 
 .dialog {
-  inline-size: min(36rem, calc(100vi - 2 * var(--space-3)));
+  inline-size: min(35rem, calc(100vi - 2 * var(--space-4)));
   max-block-size: calc(100dvb - 2 * var(--space-3));
   margin: auto;
-  padding: var(--space-5);
+  padding: 1.625rem;
   overflow: auto;
-  border: 2px solid var(--ink);
-  background: var(--paper);
+  border: 0;
+  border-radius: var(--radius-panel);
+  background: var(--outside);
+  box-shadow: var(--shadow-dialog);
   color: var(--ink);
+}
+
+.dialog h2 {
+  font-size: var(--size-large);
 }
 
 .dialog[open] {
@@ -521,16 +1204,31 @@ fieldset legend {
   background: var(--scrim);
 }
 
+.dialog[data-place='top'] {
+  margin-block-start: min(12dvb, 6rem);
+}
+
+.dialog[data-light='true'] > h2 {
+  padding-inline-end: var(--target);
+}
+
+.dialog[data-light='true'] > .button {
+  position: absolute;
+  inset-block-start: 0.875rem;
+  inset-inline-end: 0.875rem;
+}
+
 .dialog-actions {
   display: flex;
   flex-wrap: wrap;
   justify-content: flex-end;
-  gap: var(--space-3);
+  gap: var(--space-2);
+  margin-block-start: var(--space-2);
 }
 
 @media (width < 30rem) {
   .dialog {
-    padding: var(--space-4);
+    padding: var(--space-5);
   }
 
   .dialog-actions .button {
@@ -541,9 +1239,13 @@ fieldset legend {
 .disclosure summary {
   inline-size: fit-content;
   padding-block: var(--space-2);
-  color: var(--action);
-  font-weight: 600;
+  color: var(--link);
+  font-weight: var(--weight-strong);
   cursor: pointer;
+}
+
+.disclosure summary:hover {
+  color: var(--link-hover);
 }
 
 .disclosure[open] > * + * {
@@ -562,4 +1264,33 @@ fieldset legend {
 .problem-list {
   display: grid;
   gap: var(--space-1);
+}
+
+@media (forced-colors: active) {
+  .icon,
+  .mark,
+  .glyph {
+    forced-color-adjust: auto;
+  }
+
+  /* The sign is cut out of the shape, so the two need different colors. */
+  .glyph:has(.glyph-cut) {
+    color: CanvasText;
+    forced-color-adjust: none;
+  }
+
+  .glyph-sign {
+    stroke: CanvasText;
+  }
+
+  .glyph-cut {
+    stroke: Canvas;
+  }
+
+  .button,
+  .chip,
+  .notice,
+  .dialog {
+    border: 1px solid;
+  }
 }

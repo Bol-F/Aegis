@@ -33,6 +33,7 @@ type approvalBody struct {
 	ETag                string              `json:"etag"`
 	State               model.ApprovalState `json:"state"`
 	CallState           model.CallState     `json:"call_state"`
+	CallReason          model.Reason        `json:"call_reason"`
 	CreatedAt           string              `json:"created_at"`
 	ExpiresAt           string              `json:"expires_at"`
 	Agent               string              `json:"agent"`
@@ -81,7 +82,7 @@ func voter(p identity.Principal) review.Voter {
 }
 
 func (s *Server) describeReview(r ports.ReviewRecord, p identity.Principal) approvalBody {
-	out := approvalBody{ID: r.ID, CallID: r.CallID, ETag: strconv.Itoa(r.Version), State: r.State, CallState: r.CallState,
+	out := approvalBody{ID: r.ID, CallID: r.CallID, ETag: strconv.Itoa(r.Version), State: r.State, CallState: r.CallState, CallReason: r.CallReason,
 		CreatedAt: stamp(r.CreatedAt), ExpiresAt: stamp(r.ExpiresAt), Agent: r.Agent, Owner: r.Owner, Tool: r.Tool,
 		IntegrationID: r.Integration.Slug, IntegrationRevision: r.Integration.Revision, TargetLabel: r.TargetLabel, TicketURL: s.ticket(r.Integration, r.Resource),
 		PolicyRevision: model.RevisionLabel(r.Bound.PolicyRevision), Facts: r.Facts, Reviewer: r.Reviewer, VoteReason: r.VoteReason, VotedAt: stampPtr(r.VotedAt)}
@@ -96,7 +97,7 @@ func (s *Server) describeReview(r ports.ReviewRecord, p identity.Principal) appr
 	// Show what counts now. The sweep stores it within a few seconds.
 	if cause := review.Lapse(r.Review); cause != "" && isOpen(r.State) {
 		end := cause.End()
-		out.State, out.CallState = end.Approval, end.Call
+		out.State, out.CallState, out.CallReason = end.Approval, end.Call, end.Reason
 	}
 	reason := closedFor(r.Review)
 	if reason == "" {

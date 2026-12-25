@@ -1,0 +1,858 @@
+/*
+ * One call. It floats beside its list, or fills the page. In both places the
+ * same parts stand in the same order, and only their number of columns changes.
+ */
+.workbench {
+  flex: 1;
+}
+
+.call-view {
+  container: call / inline-size;
+  gap: var(--space-6);
+}
+
+.workbench[data-beside='true'] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) var(--panel);
+  gap: 0;
+}
+
+.workbench[data-beside='true'] > .call-view > * {
+  flex: none;
+}
+
+.workbench[data-beside='true'] > .list-view > .page-head {
+  padding-inline-end: var(--gutter);
+}
+
+.workbench[data-beside='true'] > .call-view {
+  --gutter: 1.5rem;
+  position: sticky;
+  inset-block-start: var(--bar);
+  z-index: 4;
+  gap: var(--space-5);
+  block-size: calc(100dvb - var(--bar));
+  margin-block-start: var(--bar);
+  padding-block-end: var(--space-6);
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scroll-padding-block-start: 3.5rem;
+  border-start-start-radius: var(--radius-panel);
+  background: var(--outside);
+  box-shadow: var(--shadow-panel);
+  animation: enter 160ms ease-out;
+}
+
+@keyframes enter {
+  from {
+    opacity: 0;
+    translate: 1.25rem 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .workbench[data-beside='true'] > .call-view {
+    animation: none;
+  }
+}
+
+@media (width < 80rem) {
+  .workbench[data-beside='true'] {
+    --panel: 23.5rem;
+  }
+}
+
+@media (width >= 106rem) {
+  .workbench[data-beside='true'] {
+    --panel: 35rem;
+  }
+}
+
+.call-view > .call-bar {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  margin-inline: 0;
+  margin-block-end: calc(-1 * var(--space-5));
+  padding: 0.5rem 0.625rem 0.5rem var(--gutter);
+  background: var(--outside);
+  color: var(--ink-quiet);
+  font-size: var(--size-dense);
+}
+
+.call-bar p {
+  flex: 1;
+}
+
+.call-bar .button {
+  --target: 2.25rem;
+}
+
+.call-view > .page-head {
+  min-block-size: 0;
+  margin-block-end: 0;
+  padding-block: 0;
+  background: none;
+}
+
+.workbench[data-beside='false'] > .call-view > .page-head {
+  align-items: start;
+  padding-block-start: var(--space-4);
+}
+
+.call-view .page-back {
+  margin-block-end: var(--space-2);
+}
+
+.workbench[data-beside='true'] > .call-view > .page-head {
+  padding-inline-end: var(--gutter);
+}
+
+.call-view .page-heading {
+  text-wrap: balance;
+}
+
+.call-view > .page-head + .page-lead {
+  margin-block-start: calc(-1 * var(--space-6) + var(--space-2));
+}
+
+.workbench[data-beside='true'] > .call-view > .page-head + .page-lead {
+  margin-block-start: calc(-1 * var(--space-5) + 0.375rem);
+}
+
+.verdict {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.4em;
+  font-size: var(--size-verdict);
+}
+
+.verdict .glyph {
+  inline-size: 1.15em;
+  block-size: 1.15em;
+}
+
+.verdict > .icon {
+  inline-size: 1.15em;
+  block-size: 1.15em;
+}
+
+.verdict:is([data-ruled='deny'], [data-ruled='rejected']) > .icon {
+  color: var(--failed);
+}
+
+.verdict[data-ruled='review'] > .icon {
+  color: var(--link);
+}
+
+.verdict[data-form='unknown'] {
+  color: var(--unknown);
+}
+
+.attempt {
+  display: block;
+  margin-block-start: 0.25rem;
+  color: var(--ink);
+  font-size: var(--size-section);
+  font-weight: var(--weight-strong);
+  letter-spacing: 0;
+  line-height: 1.4;
+}
+
+.workbench[data-beside='true'] .verdict {
+  font-size: var(--size-title);
+}
+
+.answer {
+  font-size: var(--size-answer);
+}
+
+.answer strong {
+  color: var(--ink);
+  font-weight: var(--weight-label);
+}
+
+.next-step .notice[data-tone='plain'] {
+  border-color: var(--line-strong);
+  background: transparent;
+}
+
+/* What someone has to do comes right after the answer. */
+
+.next-step:empty {
+  display: none;
+}
+
+.now {
+  border: 2px solid var(--unknown-fill);
+  border-radius: var(--radius-card);
+}
+
+.now > .section {
+  padding: 1.125rem 1.25rem 1.25rem;
+}
+
+.now > .section > .section-head {
+  min-block-size: 0;
+}
+
+.unanswered {
+  color: var(--unknown);
+  font-weight: var(--weight-strong);
+}
+
+.reconcile-why {
+  max-inline-size: var(--measure);
+}
+
+/* Two steps lead to the form, which is the third one. */
+.reconcile-steps {
+  display: grid;
+  align-content: start;
+  gap: var(--space-3);
+}
+
+.reconcile-steps li {
+  position: relative;
+  display: grid;
+  gap: var(--space-1);
+  max-inline-size: var(--measure);
+  padding-inline-start: 2rem;
+}
+
+.reconcile-steps {
+  counter-reset: step;
+}
+
+.reconcile-steps li::before,
+.reconcile legend::before {
+  content: counter(step);
+  counter-increment: step;
+  position: absolute;
+  inset: 0 auto auto 0;
+  inline-size: 1.375rem;
+  block-size: 1.375rem;
+  border-radius: var(--radius-round);
+  background: var(--inside-strong);
+  color: var(--ink);
+  font-size: var(--size-dense);
+  font-weight: var(--weight-title);
+  line-height: 1.375rem;
+  text-align: center;
+}
+
+.reconcile-steps .muted {
+  font-size: var(--size-dense);
+}
+
+.reconcile-key .code {
+  color: var(--ink);
+  font-weight: var(--weight-label);
+}
+
+.reconcile {
+  display: grid;
+  gap: var(--space-4);
+}
+
+.reconcile {
+  position: relative;
+  counter-reset: step 2;
+}
+
+.reconcile legend {
+  min-block-size: 1.375rem;
+  padding-inline-start: 2rem;
+  margin-block-end: var(--space-2);
+}
+
+/* What the ID is comes after the field, so that the question leads to it. */
+.reconcile .field-hint {
+  order: 1;
+}
+
+.reconcile-next {
+  color: var(--ink-soft);
+  font-size: var(--size-dense);
+}
+
+.choices {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.choices .choice {
+  gap: 0.75rem;
+}
+
+/* What a person must have seen to choose it. */
+.choice-note {
+  color: var(--ink-soft);
+  font-size: var(--size-dense);
+  font-weight: var(--weight-text);
+}
+
+.reconcile-open {
+  max-inline-size: var(--measure);
+}
+
+.reconcile-ticket {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-3);
+}
+
+@container call (width < 44rem) {
+  .choice-note {
+    display: block;
+  }
+}
+
+@container call (width >= 36rem) {
+  .reconcile > .button {
+    justify-self: start;
+  }
+}
+
+@container call (width >= 60rem) {
+  /* How to find the receipt stands beside the form, so the path stays in view. */
+  .now > .section:has(.reconcile) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr);
+    gap: var(--space-2) var(--space-7);
+    padding: 1.125rem 1.5rem 1.375rem;
+  }
+
+  .now > .section > * {
+    grid-column: 1 / -1;
+  }
+
+  .now > .section > .reconcile-steps {
+    grid-column: 1;
+    margin-block-start: var(--space-3);
+  }
+
+  .now > .section > .reconcile {
+    grid-column: 2;
+    margin-block-start: var(--space-3);
+  }
+
+  .reconcile {
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: start;
+  }
+
+  .reconcile > :is(fieldset, .reconcile-next, .reconcile-open) {
+    grid-column: 1 / -1;
+  }
+
+  .reconcile > .reconcile-next {
+    order: 1;
+    margin-block-start: calc(-1 * var(--space-2));
+  }
+
+  /* Field and button stay on one line, also with an error below them. */
+  .reconcile > .button {
+    margin-block-start: calc(var(--size-body) * 1.45 + 0.375rem);
+  }
+}
+
+.reconcile :is(.control, .button) {
+  min-block-size: 2.875rem;
+}
+
+/*
+ * The way of the call, from the request to its outcome. The wall is the edge of
+ * Aegis, and the line goes through it only if something was sent.
+ */
+.passage {
+  --way-color: var(--ink-soft);
+  --line: linear-gradient(var(--way-color), var(--way-color));
+  --mark: 1.75rem;
+  --thick: var(--way-width);
+}
+
+.call-view > .passage {
+  margin-inline: 0;
+}
+
+.passage[data-form='done'] {
+  --way-color: var(--done);
+}
+
+.passage[data-form='failed'] {
+  --way-color: var(--failed);
+}
+
+.passage[data-form='unknown'] {
+  --way-color: var(--unknown);
+}
+
+.passage-side {
+  padding: var(--space-4) var(--gutter);
+}
+
+.passage-side[data-side='inside'] {
+  background: var(--inside);
+}
+
+.passage-side h3,
+.passage-side h4 {
+  color: var(--ink-soft);
+  font-size: var(--size-dense);
+  font-weight: var(--weight-label);
+}
+
+.station {
+  position: relative;
+}
+
+.station-mark {
+  flex: none;
+  display: grid;
+  place-items: center;
+  inline-size: var(--mark);
+  block-size: var(--mark);
+  border-radius: var(--radius-round);
+  background: var(--ink);
+  color: var(--outside);
+  font-size: calc(var(--mark) * 0.54);
+}
+
+.station[data-name='review'][data-reached='false'] .station-mark {
+  background: var(--link);
+}
+
+.station[data-name='dispatch'][data-reached='false'] .station-mark,
+.station-mark:empty {
+  border: 1.5px solid var(--line-control);
+  background: transparent;
+  color: var(--ink-quiet);
+}
+
+.station-mark:has(.glyph) {
+  background: none;
+}
+
+.station-mark .glyph {
+  inline-size: 100%;
+  block-size: 100%;
+}
+
+/* The mark of the last station already shows it, and larger. */
+.passage-side[data-side='outside'] .station-body .glyph {
+  display: none;
+}
+
+.station-body {
+  display: grid;
+  gap: 0.1875rem;
+  align-content: start;
+  justify-items: start;
+  min-inline-size: 0;
+  color: var(--ink-soft);
+}
+
+.station-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 var(--space-3);
+  inline-size: 100%;
+  color: var(--ink);
+  font-weight: var(--weight-strong);
+}
+
+.station-title .time {
+  color: var(--ink-quiet);
+  font-size: var(--size-dense);
+  font-weight: var(--weight-text);
+}
+
+.station-fact {
+  color: var(--ink);
+  font-weight: var(--weight-label);
+}
+
+.passage[data-form='unknown'] [data-side='outside'] .station-fact {
+  color: var(--unknown);
+  font-weight: var(--weight-title);
+}
+
+.station-body .muted {
+  font-size: var(--size-dense);
+}
+
+/* Upright, in a panel and on a phone */
+
+@container call (width < 52rem) {
+  .passage-side ol {
+    display: grid;
+    margin-block-start: var(--space-3);
+  }
+
+  .station {
+    display: grid;
+    grid-template-columns: var(--mark) minmax(0, 1fr);
+    gap: var(--space-3);
+    padding-block-end: 1.125rem;
+  }
+
+  .station-track::after {
+    content: '';
+    position: absolute;
+    inset-block: calc(var(--mark) + 0.1875rem) 0.1875rem;
+    inset-inline-start: calc(var(--mark) / 2 - var(--thick) / 2);
+    inline-size: var(--thick);
+    background: var(--ink-quiet);
+  }
+
+  .station-track[data-onward='none']::after {
+    content: none;
+  }
+
+  .station-track[data-onward='stopped']::after {
+    inset-inline-start: calc(var(--mark) / 2 - 0.5rem);
+    inset-block-end: 0.5rem;
+    inline-size: 1rem;
+    background:
+      linear-gradient(var(--failed), var(--failed)) 50% 100% / 100% var(--thick) no-repeat,
+      linear-gradient(var(--ink-quiet), var(--ink-quiet)) 50% 0 / var(--thick) 100% no-repeat;
+  }
+
+  .station-track[data-onward='held']::after {
+    inset-inline-start: calc(var(--mark) / 2 - 0.5rem);
+    inset-block-end: 0.5rem;
+    inline-size: 1rem;
+    background:
+      linear-gradient(var(--link), var(--link)) 50% 100% / 100% var(--thick) no-repeat,
+      linear-gradient(var(--link), var(--link)) 50% calc(100% - 0.375rem) / 100% var(--thick)
+        no-repeat,
+      linear-gradient(var(--ink-quiet), var(--ink-quiet)) 50% 0 / var(--thick) calc(100% - 0.75rem)
+        no-repeat;
+  }
+
+  .passage-side[data-side='inside'] {
+    padding-block-end: 0;
+  }
+
+  .passage-side[data-side='outside'] {
+    position: relative;
+    padding-block-start: calc(var(--wall-width) + var(--space-3));
+    padding-block-end: 0;
+    background: linear-gradient(var(--wall), var(--wall)) 0 0 / 100% var(--wall-width) no-repeat;
+  }
+
+  /* The last leg leaves the inside, opens the wall and ends at the target. */
+  .passage-side:has([data-name='dispatch'] [data-onward]:not([data-onward='none']))
+    [data-name='dispatch']
+    .station-track::after {
+    inset-block-end: 0;
+    background: var(--line);
+  }
+
+  .passage-side[data-arrival='unconfirmed'] {
+    --line: repeating-linear-gradient(var(--way-color) 0 6px, transparent 6px 10px);
+  }
+
+  .passage-side:is([data-arrival='reached'], [data-arrival='unconfirmed'])::before {
+    content: '';
+    position: absolute;
+    inset-block-start: 0;
+    inset-inline-start: calc(var(--gutter) + var(--mark) / 2 - 0.625rem);
+    inline-size: 1.25rem;
+    /* Down past the words beside it, to the mark of the outcome. */
+    block-size: calc(
+      var(--wall-width) + var(--space-3) + var(--size-dense) * 1.45 + var(--space-2) - 0.1875rem
+    );
+    background:
+      var(--line) 50% 0 / var(--thick) 100% no-repeat,
+      linear-gradient(var(--outside), var(--outside)) 0 0 / 100% var(--wall-width) no-repeat;
+  }
+
+  .passage-side > :is(h3, h4) {
+    padding-inline-start: calc(var(--mark) + var(--space-3));
+  }
+
+  .passage-side[data-side='outside'] ol {
+    margin-block-start: var(--space-2);
+  }
+
+  .passage-side[data-side='outside'] .station {
+    padding-block-end: 0;
+  }
+}
+
+/* Level, across the whole page */
+
+@container call (width >= 52rem) {
+  .passage {
+    --mark: 2.25rem;
+    --thick: 3px;
+    display: grid;
+    /* The same for every call, so that the wall stays where it is. */
+    grid-template-columns: minmax(0, 3fr) minmax(0, 1fr);
+  }
+
+  .passage-side {
+    padding-block: var(--space-4) var(--space-6);
+  }
+
+  .passage-side[data-side='inside'] {
+    padding-inline-end: 0;
+  }
+
+  .passage-side[data-side='outside'] {
+    padding-inline-start: 0;
+    background: linear-gradient(var(--wall), var(--wall)) 0 0 / var(--wall-width) 100% no-repeat;
+  }
+
+  .passage-side[data-side='outside'] > :is(h3, h4) {
+    padding-inline-start: calc(var(--wall-width) + 2.5rem);
+  }
+
+  .passage-side ol {
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, 1fr);
+    margin-block-start: var(--space-3);
+  }
+
+  .station-track {
+    display: flex;
+    align-items: center;
+    block-size: 2.75rem;
+  }
+
+  .station-track::after {
+    content: '';
+    flex: 1;
+    block-size: 1.25rem;
+    margin-inline: 0.25rem;
+  }
+
+  .station-track[data-onward='none']::after {
+    content: none;
+  }
+
+  .station-track[data-onward='reached']::after {
+    background: linear-gradient(var(--ink-quiet), var(--ink-quiet)) 0 50% / 100% var(--thick)
+      no-repeat;
+  }
+
+  .station-track[data-onward='stopped']::after {
+    margin-inline-end: 1.25rem;
+    background:
+      linear-gradient(var(--failed), var(--failed)) 100% 50% / var(--thick) 100% no-repeat,
+      linear-gradient(var(--ink-quiet), var(--ink-quiet)) 0 50% / 100% var(--thick) no-repeat;
+  }
+
+  .station-track[data-onward='held']::after {
+    margin-inline-end: 1.25rem;
+    background:
+      linear-gradient(var(--link), var(--link)) 100% 50% / var(--thick) 100% no-repeat,
+      linear-gradient(var(--link), var(--link)) calc(100% - 0.5rem) 50% / var(--thick) 100%
+        no-repeat,
+      linear-gradient(var(--ink-quiet), var(--ink-quiet)) 0 50% / calc(100% - 1rem) var(--thick)
+        no-repeat;
+  }
+
+  .station[data-name='dispatch'] .station-track:not([data-onward='none'])::after {
+    margin-inline-end: 0;
+    background: var(--line) 0 50% / 100% var(--thick) no-repeat;
+  }
+
+  .passage-side[data-arrival='unconfirmed'] {
+    --line: repeating-linear-gradient(90deg, var(--way-color) 0 8px, transparent 8px 13px);
+  }
+
+  .passage-side[data-side='outside'] .station-track::before {
+    content: '';
+    flex: none;
+    inline-size: calc(var(--wall-width) + 2.25rem);
+    block-size: 1.625rem;
+    margin-inline-end: 0.25rem;
+  }
+
+  .passage-side:is([data-arrival='reached'], [data-arrival='unconfirmed']) .station-track::before {
+    background:
+      var(--line) 0 50% / 100% var(--thick) no-repeat,
+      linear-gradient(var(--outside), var(--outside)) 0 0 / var(--wall-width) 100% no-repeat;
+  }
+
+  .station-body {
+    padding-inline-end: var(--space-5);
+  }
+
+  /* Side by side they fit for some stations only, and then no line meets the next. */
+  @container call (width < 76rem) {
+    .station-title {
+      flex-direction: column;
+    }
+  }
+
+  .passage-side[data-side='outside'] .station-body {
+    padding-inline: calc(var(--wall-width) + 2.5rem) 0;
+  }
+}
+
+.call-columns {
+  display: grid;
+  gap: var(--space-6);
+}
+
+.call-columns .section-head {
+  min-block-size: var(--target);
+}
+
+.call-columns .section-head > .button[data-tone='quiet'] {
+  margin-inline-end: -0.75rem;
+}
+
+@container call (width >= 60rem) {
+  .call-columns {
+    grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
+    gap: var(--space-7);
+  }
+}
+
+/* Evidence, one event for each link of the chain */
+
+.ledger-entry {
+  position: relative;
+  display: grid;
+  grid-template-rows: auto 1fr;
+  grid-template-columns: 2.75rem minmax(0, 1fr) 11.25rem;
+  gap: 0 var(--space-3);
+  padding-block: 0.625rem;
+}
+
+/* The chain goes on from one event to the next. */
+.ledger-entry:not(:last-child)::before {
+  content: '';
+  position: absolute;
+  inset-block: 2.25rem -0.375rem;
+  inset-inline-start: 1.25rem;
+  border-inline-start: 1.5px solid var(--line-strong);
+}
+
+.ledger-entry[data-verified='false']:not(:last-child)::before {
+  border-inline-start-style: dashed;
+}
+
+.ledger-seq {
+  justify-self: start;
+  min-inline-size: 2.5rem;
+  block-size: 1.5rem;
+  border-radius: var(--radius-small);
+  background: var(--inside-strong);
+  font-size: var(--size-dense);
+  font-weight: var(--weight-label);
+  line-height: 1.5rem;
+  text-align: center;
+}
+
+.ledger-body {
+  grid-area: 1 / 2 / span 2;
+  display: grid;
+  gap: 0.125rem;
+  min-inline-size: 0;
+}
+
+.ledger-body .muted {
+  font-size: var(--size-dense);
+}
+
+.ledger-text {
+  font-weight: var(--weight-strong);
+}
+
+.ledger-time {
+  grid-area: 1 / 3;
+  display: grid;
+  grid-template-columns: 1fr auto;
+  justify-items: end;
+  gap: 0 var(--space-2);
+  color: var(--ink-soft);
+  font-size: var(--size-dense);
+  line-height: 1.6;
+}
+
+/* How long after the last one. It stands before the time, so that all times line up. */
+.ledger-time .muted {
+  grid-area: 1 / 1;
+  color: var(--ink-quiet);
+}
+
+.ledger-time .time {
+  grid-column: 2;
+}
+
+.ledger-check {
+  grid-area: 2 / 3;
+  align-self: start;
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.3125rem;
+  color: var(--ink-soft);
+  font-size: var(--size-dense);
+}
+
+.ledger-check .icon {
+  color: var(--link);
+  font-size: var(--icon);
+}
+
+.ledger-entry[data-verified='false'] :is(.ledger-check, .ledger-check .icon) {
+  color: var(--ink-quiet);
+}
+
+@container call (width < 36rem) {
+  /* The time takes a line of its own, so that the text has the whole width. */
+  .ledger-entry {
+    grid-template-rows: auto auto;
+    grid-template-columns: 2.75rem minmax(0, 1fr) auto;
+  }
+
+  .ledger-time {
+    grid-area: 1 / 2;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 var(--space-3);
+    line-height: 1.5rem;
+  }
+
+  .ledger-check {
+    grid-area: 1 / 3;
+    align-self: center;
+  }
+
+  .ledger-body {
+    grid-area: 2 / 2 / auto / span 2;
+  }
+}
+
+.event-fields {
+  display: grid;
+  gap: var(--space-1) var(--space-3);
+  margin-block-start: var(--space-2);
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-control);
+  background: var(--inside);
+  font-size: var(--size-dense);
+}
+
+.event-fields > div {
+  display: grid;
+  grid-template-columns: minmax(6rem, 8rem) minmax(0, 1fr);
+  gap: var(--space-3);
+}
+
+.event-fields dt {
+  color: var(--ink-quiet);
+}

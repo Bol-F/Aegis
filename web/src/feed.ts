@@ -1,4 +1,4 @@
-import type { EventPage, EventRow } from '../../api/types.ts';
+import type { EventPage, EventRow } from './api/types.ts';
 
 // Pure feed logic. Sequences are decimal strings that may exceed what a number
 // can hold, so they are compared as text.
@@ -19,7 +19,10 @@ export type FeedRow =
       callId: string;
       /** The event with the highest sequence known for this call. */
       latest: EventRow;
-      /** The last decision recorded. Later events may not repeat it. */
+      /**
+       * What Aegis decided first. Null if the events that say so are not loaded:
+       * after a vote every later event says `allow`, so those prove nothing.
+       */
       decision: string | null;
     }
   | { kind: 'record'; key: string; latest: EventRow };
@@ -33,9 +36,22 @@ export function mergeEvents(known: EventMap, incoming: readonly EventRow[]): Eve
   return merged;
 }
 
+const REVIEW = 'require_approval';
+
+/** What this event proves about the first decision on its call. */
+function firstDecision(event: EventRow, oldest: EventRow | undefined): string | null {
+  if (event.decision === REVIEW || event.kind.startsWith('approval.')) return REVIEW;
+  if (event.kind === 'call.denied') return event.decision;
+  // The use of an approval is recorded right before the permit. If nothing
+  // older is loaded, a permit does not say whether there was one.
+  if (event.kind === 'call.permitted' && event !== oldest) return event.decision;
+  return null;
+}
+
 /** One row per call and one per administrative event, newest first. */
 export function groupEvents(events: EventMap): FeedRow[] {
   const ordered = [...events.values()].sort((a, b) => compareSeq(b.seq, a.seq));
+  const oldest = ordered.at(-1);
   const calls = new Map<string, Extract<FeedRow, { kind: 'call' }>>();
   const rows: FeedRow[] = [];
   for (const event of ordered) {
@@ -43,9 +59,11 @@ export function groupEvents(events: EventMap): FeedRow[] {
       rows.push({ kind: 'record', key: event.event_id, latest: event });
       continue;
     }
+    const decision = firstDecision(event, oldest);
     const row = calls.get(event.call_id);
     if (row) {
-      row.decision ??= event.decision;
+      if (decision === REVIEW) row.decision = decision;
+      else row.decision ??= decision;
       continue;
     }
     const created: FeedRow = {
@@ -53,7 +71,7 @@ export function groupEvents(events: EventMap): FeedRow[] {
       key: event.call_id,
       callId: event.call_id,
       latest: event,
-      decision: event.decision,
+      decision,
     };
     calls.set(event.call_id, created);
     rows.push(created);
@@ -94,7 +112,8 @@ export const emptyFeed: FeedState = {
 export type FeedAction =
   | { type: 'first-page'; page: EventPage; at: number }
   | { type: 'first-page-failed'; error: unknown }
-  | { type: 'newer-page'; page: EventPage; at: number }
+  /** Events of the calls in `own` are never held back. */
+  | { type: 'newer-page'; page: EventPage; at: number; own?: ReadonlySet<string> }
   | { type: 'poll-failed'; error: unknown }
   | { type: 'older-started' }
   | { type: 'older-page'; page: EventPage }
@@ -166,7 +185,13 @@ export function feedReducer(state: FeedState, action: FeedAction): FeedState {
       };
       const fresh = action.page.items.filter((event) => !state.shown.has(event.event_id));
       if (fresh.length === 0) return next;
-      next.waiting = mergeEvents(state.waiting, fresh);
+      const own = (event: EventRow) =>
+        event.call_id !== null && action.own?.has(event.call_id) === true;
+      next.shown = mergeEvents(state.shown, fresh.filter(own));
+      next.waiting = mergeEvents(
+        state.waiting,
+        fresh.filter((event) => !own(event)),
+      );
       return state.paused || state.scrolled ? next : release(next);
     }
     case 'poll-failed':

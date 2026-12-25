@@ -1,14 +1,17 @@
-import { useSyncExternalStore } from 'react';
+import { useState, useSyncExternalStore } from 'react';
 
 export interface Connection {
   /** Local time of the last usable answer. */
   lastAnswerAt: number | null;
+  /** The last request got no usable answer. */
   lost: boolean;
+  /** Aegis answered the last request, but only to say that it could not serve it. */
+  fault: boolean;
   /** Server clock minus browser clock, in milliseconds. */
   clockOffset: number;
 }
 
-let current: Connection = { lastAnswerAt: null, lost: false, clockOffset: 0 };
+let current: Connection = { lastAnswerAt: null, lost: false, fault: false, clockOffset: 0 };
 const listeners = new Set<() => void>();
 
 function publish(next: Connection): void {
@@ -26,23 +29,28 @@ export const connection = {
     publish({
       lastAnswerAt: now,
       lost: false,
+      fault: false,
       clockOffset: drifted ? measured : current.clockOffset,
     });
   },
   silent(): void {
-    if (!current.lost) publish({ ...current, lost: true });
+    if (!current.lost) publish({ ...current, lost: true, fault: false });
+  },
+  failing(): void {
+    if (!current.fault) publish({ ...current, lost: false, fault: true });
   },
 };
 
 /** Longer than any poll and its timeout, so a page that polls never crosses it. */
-const RECENT_MS = 16_000;
+export const RECENT_MS = 16_000;
 
 /** One answer says nothing about the time after it, so its age decides. */
 export function connectionState(
-  { lastAnswerAt, lost }: Connection,
+  { lastAnswerAt, lost, fault }: Connection,
   now: number,
-): 'lost' | 'connected' | 'quiet' {
+): 'lost' | 'fault' | 'connected' | 'quiet' {
   if (lost) return 'lost';
+  if (fault) return 'fault';
   return lastAnswerAt !== null && now - lastAnswerAt <= RECENT_MS ? 'connected' : 'quiet';
 }
 
@@ -92,4 +100,13 @@ export function useServerNow(): number {
 
 export function serverNow(): number {
   return Date.now() + current.clockOffset;
+}
+
+/** An answer that takes longer than this is missing, and no number looks like none. */
+const PATIENCE_MS = 2000;
+
+/** True while the first answer can still be on its way. */
+export function usePatience(): boolean {
+  const [start] = useState(() => Date.now());
+  return useNow() - start <= PATIENCE_MS;
 }

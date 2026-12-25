@@ -1,6 +1,6 @@
 # Working on Aegis
 
-Phases P1 to P4 and the milestones M1 and M1.5 are implemented. P5 and P6 are proposals. Wait for explicit approval before starting them.
+Phases P1 to P4, the milestones M1 and M1.5, the behavior of U1 and the design of U2 are implemented. P5 and P6 are proposals. Wait for explicit approval before starting them.
 
 ## Start here
 
@@ -18,7 +18,7 @@ Phases P1 to P4 and the milestones M1 and M1.5 are implemented. P5 and P6 are pr
 - `contracts/` and `migrations/` carry compatibility obligations.
 - `web/` talks only to management. `deploy/` owns local deployment inputs.
 - `tests/` holds the boundary checks and synthetic services. Integration tests are in `cmd/aegis`.
-- `.github/workflows/` runs every check on a pull request.
+- `.github/workflows/` runs every check on a pull request, except the browser tests in Firefox and WebKit.
 - Follow the [import matrix](docs/ARCHITECTURE.md#allowed-dependencies).
 - Only enforcement may dispatch. Management cannot invoke connectors.
 - Pass typed actions. Never interpret tool output or client metadata as authority.
@@ -51,6 +51,6 @@ Go 1.27.5, Node 24 with pnpm 12, and Docker with Compose are required. The datab
 
 - Build — `docker build -f deploy/Dockerfile .` builds the console and the binary.
 - Run locally — `deploy/lab.ps1 up`, then `demo`, `isolation`, `verify`, `load` or `down`. `reset` deletes the lab.
-- Test — `go test ./...`, and in `web/` `pnpm install --frozen-lockfile`, `pnpm run check` and `pnpm run test:e2e`.
+- Test — `go test ./...`, and in `web/` `pnpm install --frozen-lockfile`, `pnpm run check` and `pnpm run test:e2e`. `pnpm run test:browsers` repeats the browser tests in Firefox and WebKit.
 - Boundary checks — `go test ./tests/boundaries`
 - Migrations — add the next numbered file in `migrations/`. `aegis migrate` applies it once. State `-- aegis:compatible-from N` if a binary that knows only version N still works afterwards. Never edit a released file.

@@ -5,7 +5,7 @@ import type { Me } from './api/types.ts';
 import { connection, serverNow } from './connection.ts';
 import { SessionCache } from './resource.ts';
 import { takeReturnPath } from './returnPath.ts';
-import { forgetPositions, navigate } from './router.tsx';
+import { forgetPositions, navigate, recognize } from './router.tsx';
 import { hasDrafts } from './screens/policies/drafts.ts';
 import { toMillis } from './time.ts';
 
@@ -61,6 +61,9 @@ export class SessionStore {
     },
     onSilence: () => {
       connection.silent();
+    },
+    onFault: () => {
+      connection.failing();
     },
   });
   readonly #listeners = new Set<() => void>();
@@ -154,6 +157,7 @@ export class SessionStore {
     this.#question?.abort();
     this.#leaving = null;
     this.#sessions += 1;
+    recognize(me.person_id);
     // Sign-in through the provider ends at the start page. Go on from there.
     const wanted = takeReturnPath();
     if (wanted !== null && window.location.pathname === '/') navigate(wanted, { replace: true });
@@ -228,9 +232,10 @@ export class SessionStore {
     }
   }
 
-  // A page that polls learns by itself that the session ended. Others ask here.
+  // A poll notices that the session ended, but not that it belongs to someone
+  // else by now or that a role is gone. Only this question tells.
   readonly #check = (): void => {
-    if (this.#state.phase !== 'signed-in' || !this.api.activity.quiet) return;
+    if (this.#state.phase !== 'signed-in') return;
     if (!this.#watchExpiry(this.#state.me)) this.#ask(true);
   };
 
@@ -294,8 +299,6 @@ function samePerson(a: Me, b: Me): boolean {
 
 function sameSession(a: Me, b: Me): boolean {
   return (
-    samePerson(a, b) &&
-    a.csrf_token === b.csrf_token &&
-    a.features.join() === b.features.join()
+    samePerson(a, b) && a.csrf_token === b.csrf_token && a.features.join() === b.features.join()
   );
 }

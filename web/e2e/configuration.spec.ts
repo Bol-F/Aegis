@@ -1,6 +1,25 @@
-import type { Page, Request, Route } from '@playwright/test';
-import type { Health, PolicyDocument, PolicyPreview } from '../src/api/types.ts';
-import { agent, comeBack, expect, open, test, world } from './support.ts';
+import type { Locator, Page, Request, Route } from '@playwright/test';
+import type {
+  Agent,
+  Health,
+  Integration,
+  Policy,
+  PolicyDocument,
+  PolicyList,
+  PolicyPreview,
+} from '../src/api/types.ts';
+import {
+  agent,
+  call,
+  comeBack,
+  expect,
+  hideServerTime,
+  listen,
+  open,
+  pressAtOnce,
+  test,
+  world,
+} from './support.ts';
 
 test('registers an agent and shows its token once', async ({ page, expected }) => {
   expected.refusals(409);
@@ -23,6 +42,12 @@ test('registers an agent and shows its token once', async ({ page, expected }) =
   await expect(dialog.getByRole('heading', { name: 'Copy this token now' })).toBeVisible();
   const token = await page.getByTestId('agent-token').innerText();
   expect(token).toMatch(/^aegis_agt_/);
+  // The next question is where to send a request. The example never holds the token.
+  await dialog.getByText('How the agent sends a request').click();
+  const example = dialog.getByLabel('Example request');
+  await expect(example).toContainText('http://127.0.0.1:8080/v1/calls');
+  await expect(example).toContainText('"integration_id": "lab-tickets"');
+  await expect(example).not.toContainText(token);
 
   await dialog.getByRole('button', { name: 'I stored it, close' }).click();
   await expect(dialog).toHaveCount(0);
@@ -37,6 +62,7 @@ test('registers an agent and shows its token once', async ({ page, expected }) =
 test('tells assistive technology inside the dialog that the token was copied', async ({
   page,
   context,
+  browserName,
 }) => {
   // The real clipboard belongs to the person at this computer.
   await page.addInitScript(() => {
@@ -49,6 +75,8 @@ test('tells assistive technology inside the dialog that the token was copied', a
   await expect(page.getByRole('dialog').getByRole('status')).toHaveText('Copied');
 
   // A modal hides everything outside it. The browser's own tree shows the rest.
+  // Only Chromium gives a test that tree.
+  if (browserName !== 'chromium') return;
   const session = await context.newCDPSession(page);
   const { nodes } = await session.send('Accessibility.getFullAXTree');
   const exposed = nodes.filter((node) => !node.ignored);
@@ -82,10 +110,27 @@ test('reads the agent again after someone else changed it', async ({ page, expec
 test('shows an integration, its tools and how to connect a client', async ({ page }) => {
   await open(page, 'demo-developer', '/integrations');
   await expect(page.getByRole('heading', { name: 'Lab ticket service' })).toBeVisible();
-  await expect(page.getByText('A person must review')).toBeVisible();
-  await expect(page.getByText('Missing', { exact: true })).toBeVisible();
+  await expect(page.getByText('Only after a review')).toBeVisible();
+  // The archive is switched off, so nothing needs the credential that it lacks.
+  await expect(page.getByText('not used while dispatch is disabled')).toBeVisible();
+  await expect(page.locator('.reference[data-value="missing"]')).toHaveCount(0);
   await page.getByText('Connect an MCP client').click();
   await expect(page.getByText('https://aegis.example.test/mcp')).toBeVisible();
+});
+
+test('shows a credential that an enabled integration lacks as a fault', async ({ page }) => {
+  await page.route('**/api/v1/integrations', async (route) => {
+    const response = await route.fetch();
+    const body = (await response.json()) as { items: Integration[] };
+    const [first] = body.items;
+    if (first) first.write_credential = 'missing';
+    await route.fulfill({ response, json: body });
+  });
+  await open(page, 'demo-operator', '/integrations');
+  const first = page.locator('.reference[data-value="missing"]');
+  await expect(first).toHaveCount(1);
+  await expect(first).toContainText('Missing');
+  await expect(first).not.toContainText('not used');
 });
 
 test('previews a change that gives more access before it can be published', async ({ page }) => {
@@ -146,7 +191,7 @@ test('does not publish over a policy that someone else published', async ({ page
   await world(page, '/policy/publish');
   await page.getByRole('dialog').getByRole('button', { name: 'Publish' }).click();
   await expect(page.getByText('Another policy was published first')).toBeVisible();
-  await expect(page.getByRole('group')).toHaveCount(3);
+  await expect(page.getByRole('group')).toHaveCount(5);
 });
 
 test('compares and publishes against the policy that the preview names', async ({
@@ -401,7 +446,7 @@ test('tells reachable, stale and verified apart', async ({ page, expected }) => 
   await expect(page.getByText('This page reaches Aegis')).toBeVisible();
   await expect(page.getByText('Verified through sequence')).toBeVisible();
   // Only counters above zero count as faults, so a row there always means something.
-  await expect(page.getByText('Call ended with an unknown effect')).toBeVisible();
+  await expect(page.getByText('3 calls got an unknown effect. 1 not settled now.')).toBeVisible();
   await expect(page.getByText('Database not reached')).toBeHidden();
   await world(page, '/verification', { status: 'mismatch' });
   await expect(page.getByText(/mismatch/i).first()).toBeVisible({ timeout: 8000 });
@@ -449,4 +494,714 @@ test('keeps the header when a page cannot be drawn', async ({ page, expected }) 
   await page.unroute('**/api/v1/health');
   await page.getByRole('button', { name: 'Reload the page' }).click();
   await expect(page.getByRole('heading', { level: 1, name: 'Health' })).toBeVisible();
+});
+
+test('explains in words what an agent may do', async ({ page }) => {
+  await open(page, 'demo-developer', agent('triage-bot'));
+  const rows = page.locator('.access tbody tr');
+  await expect(rows.filter({ hasText: 'Denied' }).first()).toContainText(
+    'A rule forbids this agent to close incidents.',
+  );
+  await expect(rows.filter({ hasText: 'no_grant' })).toContainText('No rule allows this');
+  await expect(rows.filter({ hasText: 'triage-read' })).toContainText('says so.');
+});
+
+test('marks a credential that ends soon', async ({ page }) => {
+  await open(page, 'demo-operator', '/agents');
+  const row = page.getByRole('row').filter({ hasText: 'report-bot' });
+  await expect(row).not.toContainText('Ends soon');
+  const at = new Date(Date.now() + 90 * 60_000).toISOString();
+  await world(page, '/agent/expire', { name: 'report-bot', at });
+  await page.reload();
+  await expect(row).toContainText('Ends soon');
+  await row.getByRole('link').click();
+  await expect(page.locator('.credentials')).toContainText('1 h left');
+  await expect(page.locator('.credentials')).toContainText('Ends soon');
+});
+
+test('stops calling a token active when its time runs out on an open page', async ({ page }) => {
+  await page.clock.install();
+  await open(page, 'demo-operator', '/policies');
+  const at = new Date(Date.now() + 5 * 60_000).toISOString();
+  await world(page, '/agent/expire', { name: 'report-bot', at });
+  await page.goto(agent('report-bot'));
+  await expect(page.locator('.credentials')).toContainText('left');
+  // Both pages are read before the time passes, and shown after it.
+  await page.getByRole('link', { name: 'Agents', exact: true }).click();
+  const row = page.getByRole('row').filter({ hasText: 'report-bot' });
+  await expect(row).toContainText('left');
+  await hideServerTime(page);
+  await page.route(/\/api\/v1\/agents/, () => undefined);
+  await page.clock.fastForward('06:00');
+  await expect(row).toContainText('None that works');
+  await row.getByRole('link').click();
+  await expect(page.locator('.credentials')).toContainText('Expired');
+  await expect(page.locator('.credentials')).not.toContainText('Active');
+  await expect(page.locator('.credentials')).not.toContainText('left');
+});
+
+test('keeps a policy with 100 rules readable', async ({ page }) => {
+  await open(page, 'demo-operator', '/policies');
+  await world(page, '/policy/large', { rules: 100 });
+  await page.goto('/policies/p5');
+  await expect(
+    page.getByText('100 rules for 34 agents: 34 allow, 33 need a review, 33 deny.'),
+  ).toBeVisible();
+  const rows = page.locator('.rules tbody tr');
+  await expect(rows).toHaveCount(100);
+  // The names of the columns stay in view on the way down.
+  await rows.last().scrollIntoViewIfNeeded();
+  await expect(page.getByRole('columnheader', { name: 'Decision' })).toBeInViewport();
+
+  const find = page.getByLabel('Find rules');
+  await find.fill('crew-bot-07 deny');
+  await expect(rows).toHaveCount(1);
+  await expect(page.getByText('1 of 100 shown')).toBeVisible();
+  await find.fill('nobody');
+  await expect(page.getByText('No rule matches')).toBeVisible();
+  await find.fill('');
+  await expect(rows).toHaveCount(100);
+
+  // Many differences are counted first and listed on request.
+  await expect(page.getByText(/^106 rules differ. \d+ grant more than before.$/)).toBeVisible();
+  await expect(page.locator('.rule-changes')).toBeHidden();
+  await page.getByText('Show all 106 changes').click();
+  await expect(page.locator('.rule-changes > li')).toHaveCount(106);
+});
+
+test('admits that it could not check a publication after a lost answer', async ({
+  page,
+  expected,
+}) => {
+  expected.lostRequests();
+  await open(page, 'demo-operator', '/policies/p4?mode=edit');
+  await page.getByLabel('Reason code').first().fill('not_this_agent');
+  await page.getByRole('button', { name: 'Preview changes' }).click();
+  // The server compares decisions. The agent still gets another reason.
+  await expect(page.getByText('Every agent gets the same decision as before.')).toBeVisible();
+  await expect(page.getByText(/changed reason code may still change/)).toBeVisible();
+  await page.getByRole('button', { name: 'Publish' }).click();
+  await page.route('**/api/v1/policies/active', (route) => route.abort());
+  await page.route('**/api/v1/policies', async (route) => {
+    await route.fetch();
+    await route.abort();
+  });
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toContainText('No agent gets a different decision than before.');
+  await dialog.getByRole('button', { name: 'Publish' }).click();
+  const notice = page.getByRole('alert').filter({ hasText: 'The answer was lost' });
+  await expect(notice).toContainText('may be active now, and that could not be checked');
+  await expect(notice).not.toContainText('does not show');
+});
+
+test('says what it knows after the answer to a change was lost', async ({ page, expected }) => {
+  expected.lostRequests();
+  await open(page, 'demo-operator', agent('report-bot'));
+  const dialog = page.getByRole('dialog');
+  const loseAnswer = () =>
+    page.route('**/api/v1/agents/*', async (route) => {
+      if (route.request().method() === 'PATCH') await route.fetch();
+      await route.abort();
+    });
+  // The change arrived, and nothing answers after it.
+  await loseAnswer();
+  await page.getByRole('button', { name: 'Disable agent' }).click();
+  await dialog.getByRole('button', { name: 'Disable agent' }).click();
+  await expect(dialog.getByRole('alert')).toContainText('that could not be checked');
+  await expect(dialog).not.toContainText('The page now shows');
+
+  // Aegis answers again. The same press finds that the change was made.
+  await page.unroute('**/api/v1/agents/*');
+  expected.refusals(412);
+  const said = await listen(page);
+  await dialog.getByRole('button', { name: 'Disable agent' }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Enable agent' })).toBeVisible();
+  await expect.poll(async () => (await said()).join(' ')).toContain('Agent disabled.');
+});
+
+test('finds out that a change was made although its answer was lost', async ({
+  page,
+  expected,
+}) => {
+  expected.lostRequests();
+  await open(page, 'demo-operator', agent('report-bot'));
+  await page.route('**/api/v1/agents/*', async (route) => {
+    if (route.request().method() !== 'PATCH') return route.continue();
+    await route.fetch();
+    await route.abort();
+  });
+  await page.getByRole('button', { name: 'Change owner' }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByLabel('Owner').selectOption({ label: 'ticket-team' });
+  await dialog.getByRole('button', { name: 'Change owner' }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.locator('.page-note')).toContainText('owned by ticket-team');
+});
+
+test('asks the same question while the page behind it changes', async ({ page }) => {
+  await open(page, 'demo-operator', agent('report-bot'));
+  await page.getByRole('button', { name: 'Disable agent' }).click();
+  await world(page, '/agent/status', { name: 'report-bot', status: 'disabled' });
+  await expect(page.locator('.page-note')).toContainText('Disabled', { timeout: 15_000 });
+  await expect(page.getByRole('dialog')).toContainText('Disable this agent?');
+});
+
+test('follows what other operators change', async ({ page }) => {
+  await open(page, 'demo-analyst', '/policies/p4');
+  await expect(page.getByText('Active now.')).toBeVisible();
+  const visit = async (path: string) => {
+    const other = await page.context().newPage();
+    await other.goto(path);
+    await expect(other.getByRole('main')).toBeVisible();
+    await expect(other.locator('.loading')).toHaveCount(0);
+    return other;
+  };
+  const [one, policies, agents] = await Promise.all([
+    visit(agent('report-bot')),
+    visit('/policies'),
+    visit('/agents'),
+  ]);
+  await expect(one.locator('.page-note')).toContainText('Active');
+  await world(page, '/policy/publish');
+  await world(page, '/agent/status', { name: 'report-bot', status: 'disabled' });
+  const soon = { timeout: 15_000 };
+  await expect(page.getByRole('main').getByText('Replaced by a later revision.')).toBeVisible(soon);
+  await expect(one.locator('.page-note')).toContainText('Disabled', soon);
+  await expect(policies.getByRole('link', { name: 'p5' })).toBeVisible(soon);
+  const row = agents.locator('tbody tr').filter({ hasText: 'report-bot' });
+  await expect(row).toContainText('Disabled', soon);
+});
+
+test('calls only p1 the first revision', async ({ page }) => {
+  await open(page, 'demo-analyst', '/policies');
+  await expect(page.getByText(/^Every published revision/)).toBeVisible();
+  await world(page, '/policy/publish', { count: 110 });
+  await page.goto('/policies');
+  await expect(page.getByText(/^The newest 100 revisions/)).toBeVisible();
+  await expect(page.getByText(/^Every published revision/)).toHaveCount(0);
+  // Older than the list, and the oldest one in it.
+  for (const [revision, before] of [
+    ['p10', 'p9'],
+    ['p15', 'p14'],
+  ] as const) {
+    await page.goto(`/policies/${revision}`);
+    await expect(page.getByRole('heading', { name: `Changes from ${before}` })).toBeVisible();
+    await expect(page.getByText('This is the first revision')).toHaveCount(0);
+  }
+  await page.goto('/policies/p1');
+  await expect(page.getByText('This is the first revision')).toBeVisible();
+});
+
+test('does not call Aegis unreachable when it answers with an error', async ({
+  page,
+  expected,
+}) => {
+  expected.refusals(503);
+  // Nothing else on this page asks Aegis for something that still works.
+  await open(page, 'demo-quiet', '/health');
+  await page.route('**/api/v1/health', (route) =>
+    route.fulfill({ json: { reason: 'storage_unavailable' }, status: 503 }),
+  );
+  const fact = page.locator('.fact').filter({ hasText: /^Connection/ });
+  await expect(fact).toContainText('Aegis answers, but', { timeout: 10_000 });
+  await expect(fact).not.toContainText('Unreachable');
+  const banner = page.getByRole('banner');
+  await expect(banner).toContainText('Aegis has a fault');
+  await expect(banner).not.toContainText('No connection');
+
+  // An answer that Aegis did not write says nothing about Aegis.
+  await page.route('**/api/v1/health', (route) => route.fulfill({ body: 'gateway', status: 503 }));
+  await expect(fact).toContainText('No usable answer', { timeout: 10_000 });
+  await expect(banner).toContainText('No connection');
+});
+
+test('does not say that a slow page reaches Aegis', async ({ page }) => {
+  await page.clock.install();
+  await open(page, 'demo-p2', '/health');
+  const fact = page.locator('.fact').filter({ hasText: /^Connection/ });
+  await expect(fact).toContainText('This page reaches Aegis');
+  await page.route('**/api/v1/health', () => undefined);
+  await page.clock.runFor(9000);
+  await page.getByRole('link', { name: 'Policies' }).click();
+  await expect(page.getByRole('heading', { level: 1, name: 'Policies' })).toBeVisible();
+  await page.clock.runFor(15_000);
+  await page.goBack();
+  await page.clock.runFor(4000);
+  await expect(fact).toContainText('No answer yet');
+});
+
+test('finishes a question about an agent when the change arrives late', async ({
+  page,
+  expected,
+}) => {
+  expected.lostRequests();
+  await open(page, 'demo-operator', agent('report-bot'));
+  const dialog = page.getByRole('dialog');
+  await page.route('**/api/v1/agents/*', async (route) => {
+    if (route.request().method() === 'PATCH') await route.abort();
+    else await route.continue();
+  });
+  await page.getByRole('button', { name: 'Disable agent' }).click();
+  await dialog.getByRole('button', { name: 'Disable agent' }).click();
+  await expect(dialog.getByRole('alert')).toContainText('It may still arrive.');
+  const said = await listen(page);
+  await world(page, '/agent/status', { name: 'report-bot', status: 'disabled' });
+  await expect(dialog).toHaveCount(0, { timeout: 15_000 });
+  await expect(page.getByRole('button', { name: 'Enable agent' })).toBeVisible();
+  await expect.poll(async () => (await said()).join(' ')).toContain('Agent disabled.');
+});
+
+test('leads to the field that keeps an agent from being registered', async ({ page, expected }) => {
+  expected.refusals(409);
+  await open(page, 'demo-operator', '/agents');
+  await page.getByRole('button', { name: 'Register agent' }).click();
+  const dialog = page.getByRole('dialog');
+  const register = dialog.getByRole('button', { name: 'Register agent' });
+  await register.focus();
+  await expect(register).not.toHaveAttribute('aria-disabled');
+  await page.keyboard.press('Enter');
+  await expect(dialog.getByLabel('Name')).toBeFocused();
+  await dialog.getByLabel('Name').fill('triage-bot');
+  await register.click();
+  await expect(dialog.getByLabel('Owner')).toBeFocused();
+  await dialog.getByLabel('Owner').selectOption({ label: 'ticket-team' });
+  await dialog.getByLabel('Name').press('Enter');
+  await expect(dialog.getByText('That name is in use. Choose another.')).toBeVisible();
+  await expect(dialog.getByLabel('Name')).toBeFocused();
+});
+
+/** What the page says about the wall in this row. */
+const wall = (row: Locator) => row.locator('.way');
+
+test('says what the policy decides for each agent', async ({ page }) => {
+  await open(page, 'demo-operator', '/agents');
+  const row = (name: string) => page.locator('.agents tbody tr', { hasText: name });
+  await expect(row('triage-bot')).toContainText('1 tool allowed');
+  await expect(row('triage-bot')).toContainText('lab-tickets');
+  await expect(wall(row('triage-bot'))).toHaveAttribute('data-track', 'open');
+  await expect(row('resolver-bot')).toContainText('1 tool after review');
+  await expect(wall(row('resolver-bot'))).toHaveAttribute('data-track', 'held');
+  await expect(row('retired-bot')).toContainText('Disabled');
+  await expect(row('retired-bot').locator('.cell-outcome')).toHaveText('None');
+  await expect(wall(row('retired-bot'))).toHaveAttribute('data-track', 'stopped');
+  // Without a credential that works nothing comes as far as a rule.
+  await world(page, '/agent/expire', { name: 'report-bot', at: '2026-01-01T00:00:00Z' });
+  await page.reload();
+  await expect(row('report-bot')).toContainText('None that works');
+  await expect(wall(row('report-bot'))).toHaveAttribute('data-track', 'stopped');
+});
+
+test('names a decision it does not know, and the year of an old call', async ({ page }) => {
+  await open(page, 'demo-operator', '/health');
+  await page.route('**/api/v1/agents', async (route) => {
+    const response = await route.fetch();
+    const { items } = (await response.json()) as { items: Agent[] };
+    const first = items.find((each) => each.name === 'triage-bot');
+    if (first) {
+      first.last_call_at = `${String(new Date().getUTCFullYear() - 1)}-01-02T12:00:02Z`;
+      for (const entry of first.access) entry.verdict.decision = 'allow_with_limits' as 'allow';
+    }
+    await route.fulfill({ response, json: { items } });
+  });
+  await page.goto('/agents');
+  const row = page.locator('.agents tbody tr', { hasText: 'triage-bot' });
+  await expect(row.locator('.cell-gate')).toContainText('with a decision this page does not know');
+  await expect(wall(row)).toHaveAttribute('data-track', 'stopped');
+  await expect(row.locator('.cell-last')).toContainText(
+    `2 Jan ${String(new Date().getUTCFullYear() - 1)}`,
+  );
+});
+
+test('keeps the wall shut for what is switched off', async ({ page }) => {
+  await open(page, 'demo-operator', '/health');
+  await page.route('**/api/v1/integrations', async (route) => {
+    const response = await route.fetch();
+    const { items } = (await response.json()) as { items: Integration[] };
+    const read = items[0]?.tools.find((tool) => tool.name === 'incident.get');
+    if (read) read.dispatch_enabled = false;
+    await route.fulfill({ response, json: { items } });
+  });
+  await page.goto('/integrations');
+  const entry = (name: string) => page.locator('.integration', { hasText: name });
+  const lab = entry('Lab ticket service');
+  await expect(lab).toContainText('ID in requests lab-tickets');
+  await expect(lab).toContainText('Dispatch enabled');
+  const read = lab.locator('tbody tr', { hasText: 'incident.get' });
+  await expect(read).toContainText('Switched off');
+  await expect(wall(read)).toHaveAttribute('data-track', 'stopped');
+  await expect(wall(lab.locator('tbody tr', { hasText: 'incident.close' }))).toHaveAttribute(
+    'data-track',
+    'held',
+  );
+  const archive = entry('archive-tickets');
+  await expect(archive).toContainText('Dispatch disabled on the server. Aegis sends nothing here.');
+  await expect(wall(archive.locator('tbody tr'))).toHaveAttribute('data-track', 'stopped');
+});
+
+test('shows the first rules in force and leads to all of them', async ({ page }) => {
+  await open(page, 'demo-operator', '/policies');
+  const rules = page.locator('.rules tbody tr');
+  await expect(rules).toHaveCount(6);
+  await expect(page.getByRole('link', { name: /^All \d+ rules$/ })).toHaveCount(0);
+  await world(page, '/policy/large', { rules: 100 });
+  // The page follows the revision that is active now.
+  const all = page.getByRole('link', { name: 'All 100 rules' });
+  await expect(all).toBeVisible({ timeout: 15_000 });
+  await expect(rules).toHaveCount(8);
+  await expect(page.locator('.rules-bar')).toContainText('100 rules for');
+  await all.click();
+  await expect(page).toHaveURL('/policies/p5');
+  await expect(rules).toHaveCount(100);
+  await page.getByLabel('Find rules').fill('review required');
+  await expect(rules.first().locator('.decision')).toHaveText('Review required');
+  await expect(rules).not.toHaveCount(100);
+});
+
+test('draws no way for a rule that a stricter one overrules', async ({ page }) => {
+  await open(page, 'demo-operator', '/health');
+  await page.route('**/api/v1/policies/p4', async (route) => {
+    const response = await route.fetch();
+    const policy = (await response.json()) as Policy;
+    const read = policy.document.rules.find((rule) => rule.id === 'triage-read');
+    if (read) policy.document.rules.push({ ...read, id: 'z-freeze', effect: 'deny' });
+    await route.fulfill({ response, json: policy });
+  });
+  await page.goto('/policies');
+  const row = page.locator('.rules tbody tr', { hasText: 'Never decides' });
+  await expect(row).toHaveCount(1);
+  await expect(row).toContainText('triage-read');
+  await expect(row).toContainText('because z-freeze is stricter');
+  await expect(row.locator('.decision')).toHaveText('Allowed');
+  await expect(wall(row)).toHaveAttribute('data-track', 'stopped');
+  await expect(page.getByText('A deny beats a review, and a review beats an allow.')).toBeVisible();
+});
+
+for (const { name, health, track, words } of [
+  { name: 'open', health: {}, track: 'open', words: 'Aegis answers the agents.' },
+  { name: 'not ready', health: { ready: false }, track: 'stopped', words: 'New calls fail.' },
+  ...['frozen', 'awaiting_checkpoint', 'disabled', 'draining'].map((status) => ({
+    name: status,
+    health: { dispatch: { status, since: null, reason: null } },
+    track: 'stopped',
+    words: 'Dispatch:',
+  })),
+]) {
+  test(`draws on the health page whether a call can leave: ${name}`, async ({ page }) => {
+    await open(page, 'demo-operator', '/agents');
+    await world(page, '/health', health);
+    await page.goto('/health');
+    const drawing = page.locator('.health > .crossing');
+    await expect(drawing).toHaveAttribute('data-track', track);
+    await expect(drawing).toContainText(words);
+    // Requests that wait for a person never got as far as a target.
+    await expect(page.locator('.health .beyond')).not.toContainText('Waiting for review');
+    await expect(page.locator('.health-inside')).toContainText('nothing sent yet');
+  });
+}
+
+test('does not draw an open wall from an old answer', async ({ page, expected }) => {
+  expected.lostRequests();
+  await open(page, 'demo-operator', '/health');
+  const drawing = page.locator('.health > .crossing');
+  const line = () =>
+    drawing
+      .locator('.crossing-way[data-side="inside"]')
+      .evaluate((way) => getComputedStyle(way).backgroundImage);
+  await expect(drawing).toHaveAttribute('data-track', 'open');
+  expect(await line()).not.toContain('repeating');
+  await page.route('**/api/v1/**', (route) => route.abort());
+  await expect(drawing).toHaveAttribute('data-track', 'stopped', { timeout: 15_000 });
+  await expect(drawing).toContainText('When last checked: Ready');
+  await expect(drawing).toHaveAttribute('data-old', 'true');
+  expect(await line()).toContain('repeating');
+  await expect(drawing).not.toContainText('Aegis answers the agents.');
+});
+
+test('keeps a long publisher apart from the revision on a phone', async ({ page }) => {
+  await open(page, 'demo-operator', '/health');
+  await page.route('**/api/v1/policies', async (route) => {
+    const response = await route.fetch();
+    const list = (await response.json()) as PolicyList;
+    for (const item of list.items) item.publisher = 'platform-security-on-call-team-of-the-lab';
+    await route.fulfill({ response, json: list });
+  });
+  await page.goto('/policies');
+  const row = page.locator('.policies tbody tr').first();
+  await expect(row).toContainText('platform-security');
+  for (const width of [320, 360, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    const together = await row.evaluate((element) => {
+      const boxes = [...element.querySelectorAll('td')].flatMap((cell, index) => {
+        const range = document.createRange();
+        range.selectNodeContents(cell);
+        return [...range.getClientRects()]
+          .filter((box) => box.width > 1)
+          .map((box) => ({ index, box }));
+      });
+      return boxes.filter((one) =>
+        boxes.some(
+          (other) =>
+            other.index !== one.index &&
+            other.box.left < one.box.right - 1 &&
+            other.box.right > one.box.left + 1 &&
+            other.box.top < one.box.bottom - 2 &&
+            other.box.bottom > one.box.top + 2,
+        ),
+      ).length;
+    });
+    expect(together, `${String(width)} px`).toBe(0);
+  }
+});
+
+test('names the agent whose call has an unknown effect', async ({ page }) => {
+  await open(page, 'demo-operator', '/agents');
+  const row = (name: string) => page.locator('.gates tbody tr', { hasText: name });
+  await expect(row('resolver-bot')).toContainText('1 unknown effect');
+  await expect(page.locator('.unknown-of')).toHaveCount(1);
+  await page.goto(agent('resolver-bot'));
+  await expect(page.locator('.page-head')).toContainText('1 unknown effect');
+  await world(page, '/call/settle', { name: 'unknown' });
+  await expect(page.locator('.unknown-of')).toHaveCount(0, { timeout: 15_000 });
+});
+
+test('confirms nothing with the second press of a double-click', async ({ page, expected }) => {
+  expected.lostRequests();
+  await open(page, 'demo-operator', agent('triage-bot'));
+  const sent: string[] = [];
+  await page.route('**/api/v1/**', async (route) => {
+    if (route.request().method() === 'GET') return route.fallback();
+    sent.push(route.request().url());
+    await route.abort();
+  });
+  await pressAtOnce(page);
+  const dialog = page.getByRole('dialog');
+  /** The dialog is there, its button was pressed, and nothing happened. */
+  const holds = async (name: string) => {
+    const button = dialog.locator('.button[data-tried]');
+    await expect(button, name).toHaveCount(1);
+    await expect(button, name).not.toHaveAttribute('aria-disabled');
+    await expect(dialog, name).toBeVisible();
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+    await expect(dialog, name).toHaveCount(0);
+  };
+  for (const name of ['Disable agent', 'Rotate credential']) {
+    await page.getByRole('button', { name }).first().click();
+    await holds(name);
+  }
+  await page.goto('/agents');
+  await pressAtOnce(page);
+  await page.getByRole('button', { name: 'Register agent' }).click();
+  await holds('Register agent');
+
+  await page.goto(call('unknown'));
+  await pressAtOnce(page);
+  await page.getByRole('radio', { name: 'It happened' }).check();
+  await page.getByLabel('Receipt reference').fill('rcpt-synthetic-1');
+  await page.getByRole('button', { name: 'Continue' }).click();
+  await holds('Record the outcome');
+  expect(sent).toEqual([]);
+
+  await page.unroute('**/api/v1/**');
+  await page.goto('/policies/p2?mode=edit');
+  await pressAtOnce(page);
+  await page.getByRole('button', { name: 'Preview changes' }).click();
+  await page.getByRole('button', { name: 'Publish' }).click();
+  await holds('Publish');
+  await page.goto('/policies');
+  await expect(page.getByRole('link', { name: 'p4' }).first()).toBeVisible();
+  await expect(page.getByRole('link', { name: 'p5' })).toHaveCount(0);
+  await page.goto(agent('triage-bot'));
+  await page.route('**/api/v1/**', async (route) => {
+    if (route.request().method() === 'GET') return route.fallback();
+    sent.push(route.request().url());
+    await route.abort();
+  });
+  // A moment later the same press counts.
+  await page.getByRole('button', { name: 'Disable agent' }).first().click();
+  await dialog.getByRole('button', { name: 'Disable agent' }).click();
+  await expect.poll(() => sent.length).toBe(1);
+});
+
+test('does not close a new token with the second press of a double-click', async ({ page }) => {
+  await open(page, 'demo-operator', agent('triage-bot'));
+  await page.getByRole('button', { name: 'Rotate credential' }).click();
+  const dialog = page.getByRole('dialog');
+  const rotate = dialog.getByRole('button', { name: 'Rotate credential' });
+  await expect(rotate).not.toHaveAttribute('aria-disabled');
+  await pressAtOnce(page);
+  await rotate.click();
+  const close = dialog.getByRole('button', { name: 'I stored it, close' });
+  await expect(close).toHaveAttribute('data-tried', 'true');
+  await expect(close).not.toHaveAttribute('aria-disabled');
+  await expect(page.getByTestId('agent-token')).toBeVisible();
+  await close.click();
+  await expect(dialog).toHaveCount(0);
+});
+
+test('shows at once that a button cannot be pressed yet', async ({ page }) => {
+  await open(page, 'demo-operator', agent('triage-bot'));
+  await page.evaluate(() => {
+    new MutationObserver(() => {
+      if (!document.querySelector('dialog[open] .button[data-soon]')) return;
+      document.documentElement.dataset['looked'] = 'ready';
+    }).observe(document, { childList: true, subtree: true, attributes: true });
+  });
+  // The owner is chosen already, so nothing would change.
+  await page.getByRole('button', { name: 'Change owner' }).click();
+  await expect(
+    page.getByRole('dialog').getByRole('button', { name: 'Change owner' }),
+  ).toBeDisabled();
+  await expect(page.locator('html')).not.toHaveAttribute('data-looked');
+});
+
+test('says a new unknown effect inside an open dialog too', async ({
+  page,
+  context,
+  browserName,
+}) => {
+  let hidden = true;
+  await page.route('**/api/v1/calls?state=unknown*', async (route) => {
+    const response = await route.fetch();
+    const body = (await response.json()) as { items: unknown[] };
+    await route.fulfill({ response, json: hidden ? { ...body, items: [] } : body });
+  });
+  const answered = page.waitForResponse('**/api/v1/calls?state=unknown*');
+  await open(page, 'demo-operator', agent('triage-bot'));
+  // What the first answer brings is not new.
+  await answered;
+  await expect(page.getByRole('link', { name: /^Events/ })).toHaveText('Events');
+  await page.getByRole('button', { name: 'Disable agent' }).click();
+  const spoken = page.getByRole('dialog').locator('[aria-live="polite"]').last();
+  await expect(spoken).toHaveText('');
+  hidden = false;
+  const words = 'A call has an unknown effect. Do not retry it.';
+  await expect(spoken).toHaveText(words, { timeout: 15_000 });
+  // Only Chromium gives a test the tree that a screen reader reads.
+  if (browserName !== 'chromium') return;
+  const session = await context.newCDPSession(page);
+  const { nodes } = await session.send('Accessibility.getFullAXTree');
+  expect(nodes.some((node) => !node.ignored && node.name?.value === words)).toBe(true);
+});
+
+test('has a place for the number of found rules before it says one', async ({ page }) => {
+  await open(page, 'demo-operator', '/policies');
+  await world(page, '/policy/large', { rules: 100 });
+  await page.goto('/policies/p5');
+  // A role finds only what a screen reader finds.
+  const found = page.locator('.rules-bar').getByRole('status');
+  await expect(found).toHaveCount(1);
+  await expect(found).toHaveText('');
+  await page.getByLabel('Find rules').fill('triage');
+  await expect(found).toContainText('shown');
+});
+
+test('says of the revision on the page whether a removed rule still holds', async ({ page }) => {
+  await page.route('**/api/v1/policies/p4', async (route) => {
+    const response = await route.fetch();
+    const policy = (await response.json()) as Policy;
+    const { rules } = policy.document;
+    const deny = (id: string, from: string) => {
+      const rule = rules.find((each) => each.id === from);
+      if (rule) rules.push({ ...rule, id, effect: 'deny', reason: 'on_hold' });
+    };
+    deny('hold-triage', 'triage-read');
+    deny('hold-report', 'report-read');
+    await route.fulfill({ response, json: policy });
+  });
+  await open(page, 'demo-operator', '/policies/p3');
+  await page.getByLabel('Compare with').selectOption('p4');
+  const change = (id: string) => page.locator('.rule-changes > li', { hasText: id });
+  await expect(change('hold-triage')).toContainText('Another rule decides in p3.');
+  await expect(change('hold-report')).toContainText('Still denied in p3.');
+});
+
+test('does not say that nothing is open now when Aegis stopped answering', async ({
+  page,
+  expected,
+}) => {
+  expected.lostRequests();
+  await changeHealth(page, (health) => {
+    health.calls.unknown = 0;
+    health.counters['outcome_unknown'] = 1;
+  });
+  await open(page, 'demo-operator', '/health');
+  const beyond = page.locator('.beyond');
+  await expect(beyond).toContainText('1 call got an unknown effect. None is open now.');
+  await page.unroute('**/api/v1/health');
+  await page.route('**/api/v1/health', (route) => route.abort());
+  await expect(beyond).toContainText('None is open when last checked.', { timeout: 15_000 });
+  await expect(beyond).not.toContainText('open now');
+});
+
+test('says of no unknown effect only what Aegis counted, and when', async ({ page, expected }) => {
+  expected.lostRequests();
+  await changeHealth(page, (health) => {
+    health.calls.unknown = 0;
+    health.counters['outcome_unknown'] = 0;
+  });
+  await open(page, 'demo-operator', '/health');
+  const count = page.locator('.beyond').getByText('Aegis counted no new unknown effect');
+  await expect(count).toHaveText('Aegis counted no new unknown effect.');
+  await page.unroute('**/api/v1/health');
+  await page.route('**/api/v1/health', (route) => route.abort());
+  await expect(count).toHaveText('Aegis counted no new unknown effect when last checked.', {
+    timeout: 15_000,
+  });
+});
+
+test('says how many calls the times come from, and that no target was asked', async ({ page }) => {
+  await changeHealth(page, (health) => {
+    health.latency_ms.samples = 50_000;
+    health.latency_ms.target = { p50: 0, p95: 0, p99: 0 };
+  });
+  await open(page, 'demo-operator', '/health');
+  const times = page.locator('.latency');
+  await expect(times.locator('caption')).toHaveText(
+    'Milliseconds, over 50000 calls since Aegis started. Each line covers its newest 2048 at most',
+  );
+  const target = times.getByRole('row', { name: /^Waiting for the target/ });
+  await expect(target).toContainText('No call yet');
+  await expect(target).not.toContainText('0.0');
+});
+
+test('offers to register an agent only when it knows the agents', async ({ page, expected }) => {
+  expected.lostRequests();
+  await open(page, 'demo-operator', '/policies');
+  await page.route('**/api/v1/agents*', (route) => route.abort());
+  await page.goto('/agents');
+  const again = page.getByRole('button', { name: 'Try again' });
+  await expect(again).toHaveAttribute('data-tone', 'primary');
+  const register = page.getByRole('button', { name: 'Register agent' });
+  await expect(register).toHaveCount(0);
+  await page.unroute('**/api/v1/agents*');
+  await again.click();
+  await expect(register).toBeVisible();
+});
+
+test('starts a revision with what it changed, new rights first', async ({ page }) => {
+  await open(page, 'demo-operator', '/policies/p4');
+  const titles = page.locator('main').getByRole('heading', { level: 2 });
+  await expect(titles.first()).toHaveText('Changes from p3');
+  await expect(titles.nth(1)).toHaveText('Rules');
+  await expect(page.getByText('5 rules differ. 4 grant more than before.')).toBeVisible();
+  const marks = await page
+    .locator('.rule-changes > li')
+    .evaluateAll((all) => all.map((each) => each.textContent.includes('Grants more')));
+  expect(marks).toEqual([true, true, true, true, false]);
+});
+
+test('says on the health page what is unresolved, also when nothing is', async ({ page }) => {
+  await open(page, 'demo-operator', '/health');
+  const beyond = page.locator('.beyond');
+  await expect(beyond.getByRole('heading').first()).toHaveText('1 unknown effect');
+  await expect(beyond).toContainText('Besides, 1 call waits for its answer.');
+  await world(page, '/call/settle', { name: 'dispatching' });
+  await expect(beyond).toContainText('Every other call that Aegis sent has an outcome.', {
+    timeout: 15_000,
+  });
+  await world(page, '/call/settle', { name: 'unknown' });
+  await expect(page.getByText('Nothing unresolved', { exact: true })).toBeVisible({
+    timeout: 15_000,
+  });
 });

@@ -1,17 +1,23 @@
+import { isLost, wasAnswered } from '../../api/errors.ts';
 import type { Health, Percentiles } from '../../api/types.ts';
+import { Crossing } from '../../components/Crossing.tsx';
 import { Fact, Facts } from '../../components/Facts.tsx';
+import type { Gate } from '../../components/Gate.tsx';
+import { Icon } from '../../components/Icon.tsx';
 import { LoadError, Loading, Notice, StaleNotice } from '../../components/Notice.tsx';
-import { Page, Section } from '../../components/Page.tsx';
+import { OutcomeGlyph } from '../../components/Outcome.tsx';
+import { Page, PageState, Section } from '../../components/Page.tsx';
 import { Code, Text } from '../../components/Text.tsx';
 import { DateTime } from '../../components/Time.tsx';
 import { Verification } from '../../components/Verification.tsx';
 import { visible } from '../../components/visible.ts';
-import { useServerNow } from '../../connection.ts';
-import { reasonText, toolSetText } from '../../labels.ts';
-import { useResource } from '../../resource.ts';
+import { useNow, useServerNow } from '../../connection.ts';
+import { dispatchText, reasonText, toolSetText } from '../../labels.ts';
+import { isLate } from '../../late.ts';
+import { useResource, type ResourceState } from '../../resource.ts';
 import { Link } from '../../router.tsx';
 import { paths } from '../../routes.ts';
-import { useApi } from '../../session.tsx';
+import { useApi, useMe } from '../../session.tsx';
 import { age, toMillis } from '../../time.ts';
 
 const POLL_MS = 5000;
@@ -26,75 +32,87 @@ export function HealthScreen() {
   return (
     <Page
       documentTitle="Health"
-      section="Operations / Health"
       heading="Health"
-      lead={
+      note={
         <p>Whether Aegis can serve, whether its evidence is current, and what is unresolved.</p>
       }
     >
       {/* Unreachable, stale and verified are three different facts. */}
-      <StaleNotice error={health.data ? health.error : null} loadedAt={health.loadedAt} />
+      <StaleNotice of={health} />
       {health.data ? (
-        <HealthDetail health={health.data} reachable={!health.error} />
+        <HealthDetail health={health.data} source={health} />
       ) : health.error ? (
-        <LoadError error={health.error} onRetry={() => void health.refresh()} />
+        <PageState>
+          <LoadError error={health.error} onRetry={() => void health.refresh()} />
+        </PageState>
       ) : (
-        <Loading what="health" />
+        <PageState>
+          <Loading what="health" />
+        </PageState>
       )}
     </Page>
   );
 }
 
-const dispatchStates = new Map<string, [title: string, detail: string]>([
-  ['open', ['Open', 'Permitted calls can reach their targets.']],
-  [
-    'awaiting_checkpoint',
-    [
-      'Waiting for the verifier',
-      'No call leaves Aegis until the independent verifier confirms the evidence. Denials still work.',
-    ],
-  ],
-  [
-    'frozen',
-    [
-      'Frozen',
-      'The verifier found a mismatch. No call leaves Aegis until an operator clears this offline.',
-    ],
-  ],
-  ['disabled', ['Disabled', 'No connector is active, so no call leaves Aegis.']],
-]);
-
-/** A newer server may send a status that this page does not know. */
-function dispatchText(status: string): [title: string, detail: string] {
+function Standing({ bad = false, children }: { bad?: boolean; children: string }) {
   return (
-    dispatchStates.get(status) ?? [
-      visible(status),
-      'This page does not know this status. Do not assume that calls reach their targets.',
-    ]
+    <span className="reference" data-value={bad ? 'missing' : 'configured'}>
+      <Icon name={bad ? 'alert' : 'connected'} />
+      {children}
+    </span>
   );
 }
 
-function HealthDetail({ health, reachable }: { health: Health; reachable: boolean }) {
+/** Whether the last request for this page got its answer. */
+function Reach({ of }: { of: ResourceState<unknown> }) {
+  const now = useNow();
+  if (of.error) {
+    if (wasAnswered(of.error)) {
+      return <Standing bad>Aegis answers, but it could not serve this page</Standing>;
+    }
+    return <Standing bad>{isLost(of.error) ? 'Unreachable' : 'No usable answer'}</Standing>;
+  }
+  return isLate(of, now) ? (
+    <Standing bad>No answer yet</Standing>
+  ) : (
+    <Standing>This page reaches Aegis</Standing>
+  );
+}
+
+/** Whether a call that Aegis permits leaves it now. Only a current answer says yes. */
+function gateNow({ ready, dispatch }: Health, current: boolean): Gate {
+  return current && ready && dispatch.status === 'open' ? 'open' : 'stopped';
+}
+
+function HealthDetail({ health, source }: { health: Health; source: ResourceState<unknown> }) {
   const now = useServerNow();
+  const me = useMe();
+  const settles = me.roles.includes('operator') && me.features.includes('reconcile');
+  const late = isLate(source, useNow());
+  const current = !source.error && !late;
   const [dispatchTitle, dispatchDetail] = dispatchText(health.dispatch.status);
   const { last_event_at: lastEvent } = health.evidence;
+  const [openTitle, openDetail] = openOutcomes(health.calls);
   return (
     <>
       {health.calls.unknown > 0 ? (
-        <Notice
-          tone="alarm"
-          title={
-            health.calls.unknown === 1
-              ? '1 call has an unknown effect'
-              : `${String(health.calls.unknown)} calls have an unknown effect`
-          }
-        >
+        <div className="pin">
+          <OutcomeGlyph form="unknown" />
           <p>
-            Do not retry. Find the call in the <Link to={paths.events()}>events</Link>, where its
-            outcome reads “Effect unknown”. An operator must look up its receipt at the target and
-            record the outcome there.
+            <strong>
+              {health.calls.unknown === 1
+                ? '1 call has an unknown effect. Do not retry it.'
+                : `${String(health.calls.unknown)} calls have an unknown effect. Do not retry them.`}
+            </strong>{' '}
+            <span className="pin-note">
+              {settles ? 'Look' : 'An operator must look'} up the receipt at the target and record
+              what it shows.
+            </span>
           </p>
-        </Notice>
+          <Link className="button" to={paths.calls('unknown')}>
+            {health.calls.unknown === 1 ? 'Show this call' : 'Show these calls'}
+          </Link>
+        </div>
       ) : null}
       {health.outdated_integrations.length > 0 ? (
         <Notice tone="warn" title="Some integrations need attention">
@@ -108,74 +126,139 @@ function HealthDetail({ health, reachable }: { health: Health; reachable: boolea
           </ul>
         </Notice>
       ) : null}
-      <div className="health-columns">
-        <Section title="Service">
-          <Facts>
-            <Fact label="Connection">
-              {reachable ? 'This page reaches Aegis' : <strong>Unreachable</strong>}
-            </Fact>
-            <Fact label="Readiness">
-              {health.ready ? 'Ready' : <strong>Not ready. New calls fail.</strong>}
-            </Fact>
-            <Fact label="Dispatch">
-              <strong>{dispatchTitle}</strong>
-              <span className="fact-note">{dispatchDetail}</span>
-              {health.dispatch.since === null ? null : (
-                <span className="fact-note">
-                  Since <DateTime value={health.dispatch.since} />
-                </span>
-              )}
-              {health.dispatch.reason === null ? null : (
-                <span className="fact-note">
-                  Reason <Code>{health.dispatch.reason}</Code>
-                  {reasonText(health.dispatch.reason) === null
-                    ? null
-                    : `. ${reasonText(health.dispatch.reason) ?? ''}`}
-                </span>
-              )}
-            </Fact>
-            <Fact label="Started">
-              <DateTime value={health.started_at} />
-              <span className="fact-note">{age(now - toMillis(health.started_at))} ago</span>
-            </Fact>
-          </Facts>
-        </Section>
-        <Section title="Evidence">
-          <Facts>
-            <Fact label="Last sequence">
-              <span className="time">{health.evidence.last_seq}</span>
-            </Fact>
-            <Fact label="Last event">
-              {lastEvent === null ? (
-                'None yet'
-              ) : (
-                <>
-                  <DateTime value={lastEvent} />
-                  <span className="fact-note">{age(now - toMillis(lastEvent))} ago</span>
-                </>
-              )}
-            </Fact>
-            <Fact label="Independent check">
-              <Verification value={health.evidence.verification} />
-            </Fact>
-          </Facts>
-        </Section>
-        <div>
-          <Section title="Unresolved calls">
+      <div className="two-sides health">
+        <Crossing track={gateNow(health, current)} old={!current}>
+          <p>
+            <strong>
+              <Icon name={health.ready ? 'connected' : 'alert'} />
+              {current ? '' : 'When last checked: '}
+              {health.ready ? 'Ready' : 'Not ready'}
+            </strong>
+            <span>
+              {current
+                ? health.ready
+                  ? 'Aegis answers the agents.'
+                  : 'New calls fail.'
+                : 'Nobody knows what is true now.'}
+            </span>
+          </p>
+          <p>
+            <strong>
+              <Icon name={health.dispatch.status === 'open' ? 'send' : 'deny'} />
+              Dispatch{current ? '' : ' when last checked'}: {visible(dispatchTitle)}
+            </strong>
+            {current ? <span>{dispatchDetail}</span> : null}
+            {health.dispatch.since === null && health.dispatch.reason === null ? null : (
+              <span>
+                {health.dispatch.since === null ? null : (
+                  <>
+                    Since <DateTime value={health.dispatch.since} />.{' '}
+                  </>
+                )}
+                {health.dispatch.reason === null ? null : (
+                  <>
+                    Reason <Code>{health.dispatch.reason}</Code>
+                    {reasonText(health.dispatch.reason) === null
+                      ? null
+                      : `. ${reasonText(health.dispatch.reason) ?? ''}`}
+                  </>
+                )}
+              </span>
+            )}
+          </p>
+          <p>
+            <strong>The targets</strong>
+            <span>What became of the calls that Aegis sent them.</span>
+          </p>
+        </Crossing>
+        <div className="health-inside">
+          <Section title="Service">
             <Facts>
-              <Fact label="Effect unknown">{health.calls.unknown}</Fact>
-              <Fact label="Dispatch reserved, no result yet">{health.calls.dispatching}</Fact>
-              <Fact label="Waiting for review">{health.calls.pending_review}</Fact>
+              <Fact label="Connection">
+                <Reach of={source} />
+              </Fact>
+              <Fact label="Started">
+                <DateTime value={health.started_at} />
+                <span className="fact-note">{age(now - toMillis(health.started_at))} ago</span>
+              </Fact>
+              <Fact label="Waiting for review">
+                {health.calls.pending_review === 0 ? (
+                  'No call'
+                ) : (
+                  <>
+                    {health.calls.pending_review}
+                    <span className="fact-note">nothing sent yet</span>
+                  </>
+                )}
+              </Fact>
             </Facts>
+          </Section>
+          <Section title="Evidence">
+            <Facts>
+              <Fact label="Independent check">
+                <Verification value={health.evidence.verification} />
+              </Fact>
+              <Fact label="Last event">
+                {lastEvent === null ? (
+                  'None yet'
+                ) : (
+                  <>
+                    <DateTime value={lastEvent} />
+                    <span className="fact-note">{age(now - toMillis(lastEvent))} ago</span>
+                  </>
+                )}
+              </Fact>
+              <Fact label="Last sequence">
+                <span className="time">{health.evidence.last_seq}</span>
+              </Fact>
+            </Facts>
+          </Section>
+          <Section title="Time per call">
+            <Latency latency={health.latency_ms} />
           </Section>
           <Counters counters={health.counters} />
         </div>
-        <Section title="Time per call">
-          <Latency latency={health.latency_ms} />
-        </Section>
+        <div className="beyond">
+          <h2>
+            {current ? '' : 'When last checked: '}
+            {openTitle}
+          </h2>
+          {current ? <p>{openDetail}</p> : null}
+          <Section title="Since Aegis started">
+            <p>{unknownSinceStart(health, current)}</p>
+          </Section>
+        </div>
       </div>
     </>
   );
+}
+
+/** What nobody knows yet about calls that Aegis sent. An unknown effect comes first. */
+function openOutcomes({ unknown, dispatching }: Health['calls']): [title: string, detail: string] {
+  const waiting = dispatching === 1 ? '1 call' : `${String(dispatching)} calls`;
+  const waits = dispatching === 1 ? 'waits for its answer' : 'wait for their answers';
+  if (unknown > 0) {
+    return [
+      unknown === 1 ? '1 unknown effect' : `${String(unknown)} unknown effects`,
+      dispatching === 0
+        ? 'Every other call that Aegis sent has an outcome.'
+        : `Besides, ${waiting} ${waits}.`,
+    ];
+  }
+  return dispatching === 0
+    ? ['Nothing unresolved', 'Every call that Aegis sent has an outcome.']
+    : [`${waiting} ${waits}`, 'No call has an unknown effect.'];
+}
+
+/** The counter never goes back, and starts at zero again with Aegis. */
+function unknownSinceStart({ counters, calls }: Health, current: boolean): string {
+  const count = counters['outcome_unknown'] ?? 0;
+  if (count === 0)
+    return `Aegis counted no new unknown effect${current ? '' : ' when last checked'}.`;
+  const affected = count === 1 ? '1 call' : `${String(count)} calls`;
+  // An open one can be older than the start, so nothing is subtracted.
+  const open = calls.unknown === 0 ? 'None is open' : `${String(calls.unknown)} not settled`;
+  return `${affected} got an unknown effect. ${open} ${current ? 'now' : 'when last checked'}.`;
 }
 
 /** Requests turned away at the door. They say nothing is wrong with Aegis. */
@@ -195,7 +278,6 @@ const faults = new Map([
   ['policy_unavailable', 'No usable policy'],
   ['rejection_not_logged', 'Refusal left no evidence'],
   ['completion_unwritten', 'Result not recorded'],
-  ['outcome_unknown', 'Call ended with an unknown effect'],
   ['dispatch_refused', 'Dispatch closed or too late, not sent'],
   ['sweep_failed', 'Cleanup of old calls failed'],
   ['token_unverifiable', 'Provider token could not be checked'],
@@ -207,14 +289,15 @@ function Counters({ counters }: { counters: Health['counters'] }) {
     const count = counters[name];
     return count === undefined ? [] : [{ name, label, count }];
   });
-  // A counter this page does not know is shown under its own name, never hidden.
+  // A counter this page does not know is shown under its own name, never hidden. What
+  // became unknown is not a fault of Aegis, and stands on the side of the target.
   const failed = Object.entries(counters)
-    .filter(([name, count]) => !refusals.has(name) && count > 0)
+    .filter(([name, count]) => !refusals.has(name) && name !== 'outcome_unknown' && count > 0)
     .map(([name, count]) => ({ name, label: faults.get(name) ?? name, count }));
   return (
     <>
       <Section title="Refused before a decision">
-        <Facts>
+        <Facts wide>
           {refused.map(({ name, label, count }) => (
             <Fact key={name} label={label}>
               {count}
@@ -227,13 +310,16 @@ function Counters({ counters }: { counters: Health['counters'] }) {
         {failed.length === 0 ? (
           <p className="muted">None since Aegis started.</p>
         ) : (
-          <Facts>
+          <Facts wide>
             {failed.map(({ name, label, count }) => (
               <Fact key={name} label={label}>
                 <strong>{count}</strong>
               </Fact>
             ))}
           </Facts>
+        )}
+        {failed.length === 0 ? null : (
+          <p className="muted">These counts start again at zero too.</p>
         )}
       </Section>
     </>
@@ -245,6 +331,9 @@ const milliseconds = new Intl.NumberFormat('en', {
   maximumFractionDigits: 1,
 });
 
+/** Aegis works out the percentiles from the newest calls only. */
+const NEWEST = 2048;
+
 function Latency({ latency }: { latency: Health['latency_ms'] }) {
   if (latency.samples === 0)
     return <p className="muted">No call has finished since Aegis started.</p>;
@@ -254,6 +343,9 @@ function Latency({ latency }: { latency: Health['latency_ms'] }) {
         <caption>
           Milliseconds, over {latency.samples} {latency.samples === 1 ? 'call' : 'calls'} since
           Aegis started
+          {latency.samples > NEWEST
+            ? `. Each line covers its newest ${String(NEWEST)} at most`
+            : ''}
         </caption>
         <thead role="rowgroup">
           <tr role="row">
@@ -281,11 +373,25 @@ function Latency({ latency }: { latency: Health['latency_ms'] }) {
 }
 
 function LatencyRow({ label, values }: { label: string; values: Percentiles }) {
+  const name = (
+    <th role="rowheader" scope="row">
+      {label}
+    </th>
+  );
+  // Aegis answers zeros for a part that no call has reached yet.
+  if (values.p99 === 0) {
+    return (
+      <tr role="row">
+        {name}
+        <td role="cell" colSpan={3} aria-colspan={3} className="num">
+          No call yet
+        </td>
+      </tr>
+    );
+  }
   return (
     <tr role="row">
-      <th role="rowheader" scope="row">
-        {label}
-      </th>
+      {name}
       <td role="cell" className="num">
         {milliseconds.format(values.p50)}
       </td>

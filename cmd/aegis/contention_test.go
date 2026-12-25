@@ -146,7 +146,11 @@ func TestOutcomeUnderContention(t *testing.T) {
 	if s := c.status(p.call); s.json["state"] != "succeeded" || c.tickets.Stats().Closes != 1 {
 		t.Errorf("stored: %s, %d closes", s.body, c.tickets.Stats().Closes)
 	}
-	<-released
+	select {
+	case <-released:
+	case <-time.After(10 * time.Second):
+		t.Error("the target was never asked")
+	}
 }
 
 // overlap runs an offline change that waits for held locks, starts a request

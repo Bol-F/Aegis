@@ -1,12 +1,17 @@
 import { useEffect, useState, type SubmitEvent } from 'react';
+import { flushSync } from 'react-dom';
 import { reasonOf } from '../../api/errors.ts';
 import type { SessionInfo } from '../../api/types.ts';
 import { Button } from '../../components/Button.tsx';
 import { InputField } from '../../components/Field.tsx';
+import { focusFirstError } from '../../components/focus.ts';
 import { ActionError, LoadError, Loading, Notice } from '../../components/Notice.tsx';
+import { Code } from '../../components/Text.tsx';
+import { lookup } from '../../lookup.ts';
 import { rememberReturnPath } from '../../returnPath.ts';
 import { useApi, useSession } from '../../session.tsx';
 import type { SignedOutNotice } from '../../sessionStore.ts';
+import { SignInFrame } from './SignInFrame.tsx';
 
 const providerErrors: Record<string, string> = {
   access_denied: 'The identity provider refused the sign-in.',
@@ -26,7 +31,7 @@ function useSignInError(): string | null {
       window.history.replaceState(window.history.state, '', window.location.pathname);
   }, [code]);
   if (code === null) return null;
-  return providerErrors[code] ?? 'The identity provider could not sign you in. Try again.';
+  return lookup(providerErrors, code) ?? 'The identity provider could not sign you in. Try again.';
 }
 
 interface SignedOutProps {
@@ -58,32 +63,29 @@ export function SignInScreen({ notice, draftLost }: SignedOutProps) {
   }, [api, attempt]);
 
   return (
-    <main className="sign-in" id="main">
-      <div className="sign-in-panel">
-        <p className="brand">Aegis</p>
-        <h1 tabIndex={-1}>Sign in</h1>
-        {info?.demo ? <p className="demo-label">Local demo · synthetic data</p> : null}
-        <SignedOut notice={notice} draftLost={draftLost} />
-        {providerError ? (
-          <Notice tone="bad" title="You are not signed in" role="alert">
-            <p>{providerError}</p>
-          </Notice>
-        ) : null}
-        {notice === 'signing-out' ? null : info ? (
-          <Methods info={info} />
-        ) : failure ? (
-          <LoadError
-            error={failure}
-            onRetry={() => {
-              setFailure(null);
-              setAttempt(attempt + 1);
-            }}
-          />
-        ) : (
-          <Loading what="sign-in options" />
-        )}
-      </div>
-    </main>
+    <SignInFrame>
+      <h1 tabIndex={-1}>Sign in to Aegis</h1>
+      <SignedOut notice={notice} draftLost={draftLost} />
+      {providerError ? (
+        <Notice tone="bad" title="You are not signed in" role="alert">
+          <p>{providerError}</p>
+        </Notice>
+      ) : null}
+      {notice === 'signing-out' ? null : info ? (
+        <Methods info={info} />
+      ) : failure ? (
+        <LoadError
+          error={failure}
+          onRetry={() => {
+            setFailure(null);
+            setAttempt(attempt + 1);
+          }}
+        />
+      ) : (
+        <Loading what="sign-in options" />
+      )}
+      {info?.demo ? <p className="sign-in-foot">Local demo, synthetic data</p> : null}
+    </SignInFrame>
   );
 }
 
@@ -165,6 +167,7 @@ function Methods({ info }: { info: SessionInfo }) {
           Sign in with your organization
         </a>
       ) : null}
+      {provider && token ? <p className="or">or</p> : null}
       {token ? <TokenForm primary={!provider} /> : null}
     </div>
   );
@@ -178,18 +181,27 @@ function TokenForm({ primary }: { primary: boolean }) {
   const [failure, setFailure] = useState<unknown>(null);
   const wrong = reasonOf(failure) === 'unauthenticated';
 
-  async function submit(event: SubmitEvent) {
+  async function submit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
+    const form = event.currentTarget;
     const value = token.trim();
-    setMissing(value === '');
-    if (value === '') return;
+    if (value === '') {
+      flushSync(() => {
+        setMissing(true);
+      });
+      focusFirstError(form);
+      return;
+    }
     setBusy(true);
     setFailure(null);
     try {
       await signIn(value);
     } catch (error) {
-      setFailure(error);
-      setBusy(false);
+      flushSync(() => {
+        setFailure(error);
+        setBusy(false);
+      });
+      focusFirstError(form);
     }
   }
 
@@ -197,7 +209,12 @@ function TokenForm({ primary }: { primary: boolean }) {
     <form className="stack" onSubmit={(event) => void submit(event)} noValidate>
       <InputField
         label="Reader token"
-        hint="It is in the reader.token file in the folder that holds the Aegis keys."
+        hint={
+          <>
+            With it you can read everything and change nothing. The person who runs the Aegis server
+            finds it in the file <Code>reader.token</Code>.
+          </>
+        }
         type="password"
         maxLength={256}
         disabled={busy}

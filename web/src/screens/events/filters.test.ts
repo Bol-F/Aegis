@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  activeFilters,
   hasFilters,
   mayHideLaterEvents,
   noFilters,
@@ -23,6 +24,9 @@ describe('filters', () => {
 
   it('ignores values that make no sense', () => {
     expect(readFilters('?call_id=1&decision=maybe&range=year&from=yesterday')).toEqual(noFilters);
+    // Every object has a property of these names.
+    expect(readFilters('?range=toString')).toEqual(noFilters);
+    expect(readFilters('?range=constructor')).toEqual(noFilters);
     expect(readFilters('?range=custom&from=yesterday')).toEqual({ ...noFilters, range: 'custom' });
     expect(hasFilters(readFilters('?unknown=1'))).toBe(false);
   });
@@ -39,5 +43,19 @@ describe('filters', () => {
     expect(mayHideLaterEvents({ ...noFilters, decision: 'allow' })).toBe(true);
     expect(mayHideLaterEvents({ ...noFilters, to: '2026-12-22T12:00:00Z' })).toBe(true);
     expect(mayHideLaterEvents({ ...noFilters, agent: 'triage-bot' })).toBe(false);
+  });
+
+  it('names every active filter and can take each one away alone', () => {
+    const search =
+      '?agent=ops%E2%80%AEtxt&decision=deny&range=custom&from=2026-12-22T10%3A00%3A00Z';
+    const active = activeFilters(readFilters(search));
+    expect(active.map((each) => each.label)).toEqual([
+      'Agent: ops\\u{202E}txt',
+      'Decision: Denied',
+      'From 22 Dec 2026, 10:00:00 UTC',
+    ]);
+    expect(active.map((each) => activeFilters(each.without).length)).toEqual([2, 2, 2]);
+    expect(activeFilters(noFilters)).toEqual([]);
+    expect(activeFilters({ ...noFilters, range: '24h' })[0]?.label).toBe('Last 24 hours');
   });
 });

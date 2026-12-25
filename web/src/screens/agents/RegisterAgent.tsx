@@ -1,9 +1,11 @@
 import { useState, type RefObject, type SubmitEvent } from 'react';
+import { flushSync } from 'react-dom';
 import { isUncertain, reasonOf } from '../../api/errors.ts';
 import type { IssuedCredential } from '../../api/types.ts';
 import { Button } from '../../components/Button.tsx';
-import { Dialog } from '../../components/Dialog.tsx';
+import { ConfirmButton, Dialog } from '../../components/Dialog.tsx';
 import { InputField, SelectField } from '../../components/Field.tsx';
+import { focusFirstError } from '../../components/focus.ts';
 import { ActionError, LoadError, Loading, Notice } from '../../components/Notice.tsx';
 import { visible } from '../../components/visible.ts';
 import { useResource } from '../../resource.ts';
@@ -31,20 +33,28 @@ export function RegisterAgent({ returnFocus, onChanged, onClose }: RegisterAgent
   const ttl = parseHours(hours);
   const nameTaken = reasonOf(failure) === 'name_taken';
 
-  async function submit(event: SubmitEvent) {
+  async function submit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
-    setTried(true);
-    if (!NAME.test(name) || owner === '' || ttl === null) return;
+    const form = event.currentTarget;
+    if (!NAME.test(name) || owner === '' || ttl === null) {
+      flushSync(() => {
+        setTried(true);
+      });
+      focusFirstError(form);
+      return;
+    }
     setBusy(true);
     setFailure(null);
     try {
       setIssued(await api.createAgent(name, owner, ttl));
       onChanged();
     } catch (error) {
-      setFailure(error);
       if (isUncertain(error)) onChanged();
-    } finally {
-      setBusy(false);
+      flushSync(() => {
+        setFailure(error);
+        setBusy(false);
+      });
+      focusFirstError(form);
     }
   }
 
@@ -128,9 +138,9 @@ export function RegisterAgent({ returnFocus, onChanged, onClose }: RegisterAgent
             <Button onClick={onClose} disabled={busy}>
               Cancel
             </Button>
-            <Button type="submit" tone="primary" busy={busy}>
+            <ConfirmButton type="submit" tone="primary" busy={busy}>
               {busy ? 'Registering' : 'Register agent'}
-            </Button>
+            </ConfirmButton>
           </div>
         </form>
       ) : (

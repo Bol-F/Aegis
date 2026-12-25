@@ -88,6 +88,24 @@ func newLab(t *testing.T, change ...func(*Config)) *lab {
 	return l
 }
 
+// neighbour seeds a second tenant in the same database.
+func (l *lab) neighbour() *lab {
+	l.t.Helper()
+	other := &lab{t: l.t, db: l.db, config: l.config, logs: &bytes.Buffer{}}
+	other.config.TenantID, other.config.TenantSlug = uuid.New(), "second"
+	other.config.SecretsDir = filepath.Join(l.t.TempDir(), "other")
+	if _, err := createSecrets(other.config.SecretsDir); err != nil {
+		l.t.Fatal(err)
+	}
+	for _, name := range []string{fileOwnerPassword, fileEnforcePassword, fileManagePassword, fileExportPassword} {
+		write(l.t, filepath.Join(other.config.SecretsDir, name), l.db.Password(name))
+	}
+	if _, err := seed(l.t.Context(), other.config); err != nil {
+		l.t.Fatal(err)
+	}
+	return other
+}
+
 // start builds the process as serve does, without opening ports.
 func (l *lab) start() {
 	l.t.Helper()

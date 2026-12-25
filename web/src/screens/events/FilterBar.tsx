@@ -1,15 +1,19 @@
 import { useState, type SubmitEvent } from 'react';
+import { flushSync } from 'react-dom';
 import { Button } from '../../components/Button.tsx';
 import { InputField, SelectField } from '../../components/Field.tsx';
+import { focusFirstError, useLeavingFocus } from '../../components/focus.ts';
 import { visible } from '../../components/visible.ts';
 import { useResource } from '../../resource.ts';
-import { canOpen } from '../../routes.ts';
+import { Link } from '../../router.tsx';
+import { canOpen, paths } from '../../routes.ts';
 import { useApi, useMe } from '../../session.tsx';
 import { fieldToUtc, utcToField } from '../../time.ts';
-import type { FeedRow } from './feed.ts';
+import type { FeedRow } from '../../feed.ts';
 import { isCallId, ranges, type Filters } from './filters.ts';
 
 interface FilterBarProps {
+  id: string;
   filters: Filters;
   /** Labels seen in the feed complete the lists that a role may not read. */
   rows: FeedRow[];
@@ -21,7 +25,7 @@ function options(...sources: (string | null | undefined)[][]): string[] {
   return [...values].sort((a, b) => a.localeCompare(b));
 }
 
-export function FilterBar({ filters, rows, onChange }: FilterBarProps) {
+export function FilterBar({ id, filters, rows, onChange }: FilterBarProps) {
   const api = useApi();
   const me = useMe();
   const agents = useResource('agents', (read) =>
@@ -43,7 +47,7 @@ export function FilterBar({ filters, rows, onChange }: FilterBarProps) {
   );
 
   return (
-    <div className="filters" role="search" aria-label="Filter events">
+    <div className="filters" id={id} role="search" aria-label="Filter events">
       <CallSearch
         value={filters.callId}
         onSearch={(callId) => {
@@ -86,8 +90,8 @@ export function FilterBar({ filters, rows, onChange }: FilterBarProps) {
         }}
       >
         <option value="">All decisions</option>
-        <option value="deny">Deny</option>
-        <option value="allow">Allow</option>
+        <option value="deny">Denied</option>
+        <option value="allow">Allowed</option>
         <option value="require_approval">Review required</option>
       </SelectField>
       <SelectField
@@ -106,6 +110,32 @@ export function FilterBar({ filters, rows, onChange }: FilterBarProps) {
         <option value="custom">Choose times</option>
       </SelectField>
       {filters.range === 'custom' ? <CustomRange filters={filters} onChange={onChange} /> : null}
+      {agents.error || integrations.error ? (
+        <NotListed
+          what={[agents.error ? 'agent' : null, integrations.error ? 'tool' : null]
+            .filter((each) => each !== null)
+            .join(' and ')}
+          onRetry={() => {
+            if (agents.error) void agents.refresh();
+            if (integrations.error) void integrations.refresh();
+          }}
+        />
+      ) : null}
+      <p className="filters-note muted">
+        Which calls are in one state now? See{' '}
+        <Link to={paths.calls('unknown')}>calls by state</Link>.
+      </p>
+    </div>
+  );
+}
+
+/** Then the choices come from the loaded events, or from a list that was read earlier. */
+function NotListed({ what, onRetry }: { what: string; onRetry: () => void }) {
+  const region = useLeavingFocus<HTMLDivElement>();
+  return (
+    <div className="filters-note filters-failed" ref={region}>
+      <p role="alert">Aegis could not list every {what}, so a choice may be missing.</p>
+      <Button onClick={onRetry}>Try again</Button>
     </div>
   );
 }
@@ -122,11 +152,14 @@ function CallSearch({ value, onSearch }: { value: string; onSearch: (id: string)
     setError(null);
   }
 
-  function submit(event: SubmitEvent) {
+  function submit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
     const id = text.trim().toLowerCase();
     if (id !== '' && !isCallId(id)) {
-      setError('Enter the full call ID. Short IDs are only for display.');
+      flushSync(() => {
+        setError('Enter the full call ID. Short IDs are only for display.');
+      });
+      focusFirstError(event.currentTarget);
       return;
     }
     setError(null);
@@ -151,10 +184,17 @@ function CallSearch({ value, onSearch }: { value: string; onSearch: (id: string)
   );
 }
 
+const INCOMPLETE = 'Enter a complete date and time.';
+
+interface TimeErrors {
+  from?: string;
+  to?: string;
+}
+
 function CustomRange({ filters, onChange }: Pick<FilterBarProps, 'filters' | 'onChange'>) {
   const [from, setFrom] = useState(utcToField(filters.from));
   const [to, setTo] = useState(utcToField(filters.to));
-  const [error, setError] = useState<string | null>(null);
+  const [errors, setErrors] = useState<TimeErrors>({});
 
   const address = `${filters.from}/${filters.to}`;
   const [applied, setApplied] = useState(address);
@@ -162,22 +202,29 @@ function CustomRange({ filters, onChange }: Pick<FilterBarProps, 'filters' | 'on
     setApplied(address);
     setFrom(utcToField(filters.from));
     setTo(utcToField(filters.to));
-    setError(null);
+    setErrors({});
   }
 
-  function submit(event: SubmitEvent) {
+  function submit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
+    // For an incomplete entry the browser gives an empty value and says so here.
+    const [fromBad, toBad] = [...event.currentTarget.querySelectorAll('input')].map(
+      (field) => field.validity.badInput,
+    );
     const start = from === '' ? '' : fieldToUtc(from);
     const end = to === '' ? '' : fieldToUtc(to);
-    if (start === null || end === null) {
-      setError('Enter a complete date and time.');
+    const found: TimeErrors = {};
+    if (fromBad || start === null) found.from = INCOMPLETE;
+    if (toBad || end === null) found.to = INCOMPLETE;
+    else if (start && end && start >= end) found.to = 'The end must be later than the start.';
+    if (start === null || end === null || found.from || found.to) {
+      flushSync(() => {
+        setErrors(found);
+      });
+      focusFirstError(event.currentTarget);
       return;
     }
-    if (start !== '' && end !== '' && start >= end) {
-      setError('The end must be later than the start.');
-      return;
-    }
-    setError(null);
+    setErrors({});
     onChange({ ...filters, from: start, to: end });
   }
 
@@ -187,6 +234,7 @@ function CustomRange({ filters, onChange }: Pick<FilterBarProps, 'filters' | 'on
         label="From, UTC"
         type="datetime-local"
         value={from}
+        error={errors.from}
         onChange={(event) => {
           setFrom(event.target.value);
         }}
@@ -195,7 +243,7 @@ function CustomRange({ filters, onChange }: Pick<FilterBarProps, 'filters' | 'on
         label="To, UTC"
         type="datetime-local"
         value={to}
-        error={error}
+        error={errors.to}
         onChange={(event) => {
           setTo(event.target.value);
         }}

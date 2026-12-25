@@ -62,6 +62,16 @@ const (
 	StateReconciled  CallState = "reconciled"
 )
 
+// Valid reports whether s is a known state.
+func (s CallState) Valid() bool {
+	switch s {
+	case StateDenied, StateDispatching, StateSucceeded, StateFailed, StateAbandoned, StateUnknown,
+		StatePending, StateApproved, StateRejected, StateExpired, StateInvalidated, StateReconciled:
+		return true
+	}
+	return false
+}
+
 // ApprovalState is the lifecycle position of a review.
 type ApprovalState string
 

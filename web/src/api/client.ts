@@ -1,10 +1,12 @@
 import { Activity } from '../activity.ts';
-import { ApiError, type ApiFailure } from './errors.ts';
+import { ApiError, foreignReason, wasAnswered, type ApiFailure } from './errors.ts';
 import type {
   Agent,
   AgentStatus,
   Approval,
   CallDetail,
+  CallPage,
+  CallQuery,
   EventPage,
   EventQuery,
   Health,
@@ -33,6 +35,8 @@ export interface ReadOptions {
   signal?: AbortSignal | undefined;
   /** A timer caused this read, not a person. */
   background?: boolean | undefined;
+  /** A new part of the page needs this. A person may have opened it, or a timer. */
+  opening?: boolean | undefined;
 }
 
 interface RequestOptions extends ReadOptions {
@@ -52,6 +56,8 @@ export interface ClientHooks {
   onAnswer: (serverTime: number | null) => void;
   /** No usable answer arrived. */
   onSilence: () => void;
+  /** Aegis itself said that it cannot serve this. */
+  onFault: () => void;
 }
 
 /**
@@ -108,12 +114,12 @@ export class ManagementClient {
   // Evidence
 
   events(query: EventQuery, read?: ReadOptions): Promise<EventPage> {
-    const params = new URLSearchParams();
-    for (const [name, value] of Object.entries(query) as [string, string | number | undefined][]) {
-      if (value !== undefined && value !== '') params.set(name, String(value));
-    }
-    const suffix = params.size > 0 ? `?${params.toString()}` : '';
-    return this.#read(`/api/v1/events${suffix}`, read);
+    return this.#read(`/api/v1/events${queryOf(query)}`, read);
+  }
+
+  /** The calls that are in one state now. The feed only says what happened. */
+  calls(query: CallQuery, read?: ReadOptions): Promise<CallPage> {
+    return this.#read(`/api/v1/calls${queryOf(query)}`, read);
   }
 
   call(callId: string, read?: ReadOptions): Promise<CallDetail> {
@@ -202,8 +208,8 @@ export class ManagementClient {
 
   // Reviews
 
-  approvals(read?: ReadOptions): Promise<Approval[]> {
-    return this.#items('/api/v1/approvals', read);
+  approvals(state: 'open' | 'decided', read?: ReadOptions): Promise<Approval[]> {
+    return this.#items(`/api/v1/approvals?state=${state}`, read);
   }
 
   approval(approvalId: string, read?: ReadOptions): Promise<Approval> {
@@ -222,6 +228,7 @@ export class ManagementClient {
 
   #read<T>(path: string, read: ReadOptions = {}): Promise<T> {
     if (read.background) this.activity.poll();
+    if (read.opening) return this.#json(path, { ...read, background: !this.activity.recent });
     return this.#json(path, read);
   }
 
@@ -283,17 +290,26 @@ export class ManagementClient {
       return response;
     }
 
-    const failure = await readFailure(response);
-    if (response.status >= 500) this.#hooks.onSilence();
-    else this.#hooks.onAnswer(serverTimeOf(response));
+    const failure = new ApiError(await readFailure(response));
+    if (response.status < 500) this.#hooks.onAnswer(serverTimeOf(response));
+    else if (wasAnswered(failure)) this.#hooks.onFault();
+    else this.#hooks.onSilence();
     // A late refusal of an earlier session says nothing about the current one.
     const current = sentWith === this.#csrfToken;
     if (response.status === 401 && current && !options.ownsUnauthenticated) {
       this.#csrfToken = null;
       this.#hooks.onUnauthenticated();
     }
-    throw new ApiError(failure);
+    throw failure;
   }
+}
+
+function queryOf(query: EventQuery | CallQuery): string {
+  const params = new URLSearchParams();
+  for (const [name, value] of Object.entries(query) as [string, string | number | undefined][]) {
+    if (value !== undefined && value !== '') params.set(name, String(value));
+  }
+  return params.size > 0 ? `?${params.toString()}` : '';
 }
 
 /** The contract sends the etag field bare and wants it in quotes. */
@@ -328,7 +344,7 @@ async function readFailure(response: Response): Promise<ApiFailure> {
   return {
     kind: 'http',
     status: response.status,
-    reason: typeof reason === 'string' ? reason : `http_${String(response.status)}`,
+    reason: typeof reason === 'string' ? reason : foreignReason(response.status),
     requestId: requestIdOf(response),
     problems: Array.isArray(problems) ? problems.filter(isProblem) : [],
   };

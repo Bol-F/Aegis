@@ -1,3 +1,4 @@
+import { lookup } from '../lookup.ts';
 import type { Problem } from './types.ts';
 
 /**
@@ -37,9 +38,20 @@ export function isUncertain(error: unknown): boolean {
   return failure.kind !== 'http' || failure.status >= 500;
 }
 
-/** True when the server cannot be reached or cannot serve. Cached rows go stale. */
-export function isUnavailable(error: unknown): boolean {
-  return isUncertain(error);
+/** Stands for the reason of an answer that Aegis did not write, such as one of a proxy. */
+export function foreignReason(status: number): string {
+  return `http_${String(status)}`;
+}
+
+/** True when Aegis itself answered, although not with what was asked for. */
+export function wasAnswered(error: unknown): boolean {
+  const status = statusOf(error);
+  return status !== null && reasonOf(error) !== foreignReason(status);
+}
+
+/** True when nothing answered at all. */
+export function isLost(error: unknown): boolean {
+  return error instanceof ApiError && error.failure.kind === 'lost';
 }
 
 export function reasonOf(error: unknown): string | null {
@@ -138,7 +150,7 @@ export function describeError(error: unknown): ErrorText {
       requestId: failure.requestId,
     };
   }
-  const known = reasonText[failure.reason] ?? statusText[failure.status];
+  const known = lookup(reasonText, failure.reason) ?? statusText[failure.status];
   if (known) return { title: known[0], detail: known[1], requestId: failure.requestId };
   if (failure.status >= 500) {
     return {

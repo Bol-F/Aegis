@@ -341,7 +341,8 @@ func TestMismatchedRoute(t *testing.T) {
 // P2: a crash after the permit is closed by recovery and never sent again.
 func TestInterruptedRead(t *testing.T) {
 	c := newConnected(t)
-	c.grant(c.as("lab-operator"), allowRead)
+	otto := c.as("lab-operator")
+	c.grant(otto, allowRead)
 	key := header("Idempotency-Key", "7f0f2f0e-31c1-4f7b-9d6c-5f2a3f7d1c11")
 	// The outcome cannot be stored, as after a crash or a database failure.
 	c.exec(`ALTER TABLE aegis.events ADD CONSTRAINT broken CHECK (kind <> 'call.succeeded') NOT VALID`)
@@ -380,6 +381,9 @@ func TestInterruptedRead(t *testing.T) {
 	}
 	if n := c.count(`SELECT count(*) FROM aegis.events WHERE kind = 'call.abandoned' AND payload ->> 'actor_type' = 'system'`); n != 1 {
 		t.Error("recovery is attributed to the agent")
+	}
+	if r := otto.do("GET", "/api/v1/calls/"+id, ""); r.status != 200 || !strings.Contains(r.body, `"call.abandoned"`) {
+		t.Errorf("the console sees %d %s", r.status, r.body)
 	}
 }
 

@@ -1,0 +1,15 @@
+{
+  "call.denied": {"state": "denied", "decision": "deny"},
+  "call.permitted": {"state": "dispatching", "decision": "allow"},
+  "call.succeeded": {"state": "succeeded", "decision": "allow", "reason": "completed"},
+  "call.failed": {"state": "failed", "decision": "allow"},
+  "call.abandoned": {"state": "abandoned", "decision": "allow", "reason": "interrupted"},
+  "call.unknown": {"state": "unknown", "decision": "allow", "reason": "outcome_unknown"},
+  "call.reconciled": {"state": "reconciled", "decision": "allow"},
+  "approval.requested": {"state": "pending", "decision": "require_approval", "reason": "approval_required"},
+  "approval.granted": {"state": "approved", "decision": "require_approval", "reason": "approval_required", "summary": "vote_reason"},
+  "approval.rejected": {"state": "rejected", "decision": "require_approval", "reason": "approval_rejected", "summary": "vote_reason"},
+  "approval.expired": {"state": "expired", "decision": "require_approval", "reason": "approval_expired", "summary": "cause"},
+  "approval.invalidated": {"state": "invalidated", "decision": "require_approval", "reason": "approval_invalidated", "summary": "cause"},
+  "approval.consumed": {"state": "dispatching", "decision": "allow"}
+}

@@ -7,6 +7,7 @@ import tseslint from 'typescript-eslint';
 const screens = readdirSync(new URL('src/screens', import.meta.url));
 
 const browserStores = ['localStorage', 'sessionStorage', 'indexedDB'];
+const requests = ['fetch', 'XMLHttpRequest', 'WebSocket', 'EventSource'];
 
 /** Forbids the network and browser storage, except for the names in `allowed`. */
 function restricted(allowed = []) {
@@ -14,18 +15,23 @@ function restricted(allowed = []) {
   return {
     'no-restricted-globals': [
       'error',
-      { name: 'fetch', message: 'Only src/api talks to the server.' },
+      ...requests.map((name) => ({ name, message: 'Only src/api talks to the server.' })),
       ...stores.map((name) => ({ name, message: 'Evidence must not outlive the session.' })),
     ],
     'no-restricted-properties': [
       'error',
       ...['window', 'globalThis', 'self'].flatMap((object) =>
-        ['fetch', ...stores].map((property) => ({
+        [...requests, ...stores].map((property) => ({
           object,
           property,
           message: 'See no-restricted-globals.',
         })),
       ),
+      {
+        object: 'navigator',
+        property: 'sendBeacon',
+        message: 'Only src/api talks to the server.',
+      },
     ],
   };
 }
