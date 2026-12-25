@@ -174,6 +174,39 @@ func Check(r Record, trusted Trusted) Authenticity {
 	return Authentic
 }
 
+// Find returns one event of an export if its signature is valid. The rest of
+// the export is not checked.
+func Find(r io.Reader, trusted Trusted, tenant uuid.UUID, seq int64) (Record, error) {
+	s, failed := open(r)
+	if failed != nil {
+		return Record{}, errors.New(failed.Detail)
+	}
+	if s.tenant != tenant {
+		return Record{}, errors.New("the export belongs to another tenant")
+	}
+	want := strconv.FormatInt(seq, 10)
+	for s.in.Scan() {
+		canonical, p, tag, err := parseLine(s.in.Bytes())
+		if err != nil || p.Seq != want {
+			continue
+		}
+		key, known := trusted[p.KeyID]
+		if !known || p.TenantID != tenant || !ed25519.Verify(key, message(canonical), tag) {
+			return Record{}, fmt.Errorf("event %d in the export has no valid signature", seq)
+		}
+		return Record{Payload: canonical, Tag: tag}, nil
+	}
+	return Record{}, fmt.Errorf("the export does not hold event %d", seq)
+}
+
+// Follows reports whether the second event names the first as the one before.
+func Follows(first, second Record) bool {
+	var p struct {
+		PrevTag string `json:"prev_tag"`
+	}
+	return json.Unmarshal(second.Payload, &p) == nil && p.PrevTag == hex.EncodeToString(first.Tag)
+}
+
 // maxLine bounds one exported event.
 const maxLine = model.MaxEvent + 1024
 

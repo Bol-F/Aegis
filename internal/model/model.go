@@ -394,6 +394,8 @@ const (
 	KindAuditKeyRotated     = "audit.key_rotated"
 	// KindLedgerRecovered is the first event after a restore from a backup.
 	KindLedgerRecovered = "ledger.recovered"
+	// KindLedgerRepaired names an event whose signed original was put back.
+	KindLedgerRepaired = "ledger.repaired"
 	// KindBindingKeyRotated marks where digests of requests and identities stop
 	// being comparable with later ones.
 	KindBindingKeyRotated = "binding.key_rotated"
