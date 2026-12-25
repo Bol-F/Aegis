@@ -181,7 +181,7 @@ func TestDisabledIntegration(t *testing.T) {
 	if done := c.apply(off); len(done) != 0 {
 		t.Errorf("apply: %v", done)
 	}
-	if set, tools, health := c.toolSet(); set != "none" || tools["incident.get"] || health != "[]" {
+	if set, tools, health := c.toolSet(); set != "none" || fmt.Sprint(tools) != "map[incident.close:false incident.get:false]" || health != "[]" {
 		t.Errorf("tool set %s, tools %v, health %s", set, tools, health)
 	}
 	want(t, c.call(getBody), 503, "dispatch_disabled")

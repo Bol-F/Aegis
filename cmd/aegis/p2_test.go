@@ -648,6 +648,7 @@ func TestAdminApply(t *testing.T) {
 		"half an identity":      `{"people":[{"slug":"half","display_name":"Half","issuer":"https://a.example","subject":"","status":"active","roles":[]}],"integrations":[]}`,
 		"one credential":        `{"people":[],"integrations":` + strings.Replace(ticketsIntegration, `"closer"`, `"reader"`, 1) + `}`,
 		"unknown connector":     `{"people":[],"integrations":` + strings.Replace(ticketsIntegration, `tickets@1`, `shell@1`, 1) + `}`,
+		"no such connector":     `{"people":[],"integrations":` + strings.NewReplacer(`tickets@1`, `ticket@1`, `"target_ref":"lab"`, `"target_ref":"elsewhere"`).Replace(ticketsIntegration) + `}`,
 		"unknown field":         `{"people":[],"integrations":[],"force":true}`,
 		"taken identity":        fmt.Sprintf(`{"people":[{"slug":"twin","display_name":"Twin","issuer":"%s","subject":"lab-operator","status":"active","roles":["analyst"]}],"integrations":[]}`, c.config.OIDC.Issuer),
 	} {
