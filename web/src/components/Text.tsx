@@ -1,3 +1,4 @@
+import { Fragment } from 'react';
 import { shortId } from '../labels.ts';
 import { visible } from './visible.ts';
 
@@ -10,6 +11,21 @@ export function Text({ children }: { children: string }) {
   return (
     <bdi className="untrusted" data-short={text.length <= SHORT || undefined}>
       {text}
+    </bdi>
+  );
+}
+
+/** Words with names in them. A short name stays on one line, also with a hyphen. */
+export function Sentence({ children }: { children: string }) {
+  const words = visible(children).split(' ');
+  return (
+    <bdi className="untrusted">
+      {words.map((word, index) => (
+        <Fragment key={index}>
+          {index === 0 ? null : ' '}
+          {word.length <= SHORT ? <span data-short>{word}</span> : word}
+        </Fragment>
+      ))}
     </bdi>
   );
 }

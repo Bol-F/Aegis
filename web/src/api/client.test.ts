@@ -10,9 +10,8 @@ import {
   statusOf,
   wasAnswered,
 } from './errors.ts';
-import type { PolicyDocument } from './types.ts';
 
-const document: PolicyDocument = { schema: 'policy/v1', id: 'lab-default', rules: [] };
+const document = '{"schema":"policy/v1","id":"lab-default","rules":[]}';
 
 function reply(status: number, body: unknown, headers: Record<string, string> = {}): Response {
   return new Response(status === 204 ? null : JSON.stringify(body), { status, headers });
@@ -72,6 +71,28 @@ describe('ManagementClient', () => {
       null,
       'csrf-1',
     ]);
+  });
+
+  it('sends a policy exactly as it was written', async () => {
+    const { client, sent } = setup(reply(200, {}), reply(200, {}), reply(201, {}));
+    // Reading it and writing it again would drop the first of the two names.
+    const written = '{ "id": "a",\n  "id": "b", "rules": [] }';
+    await client.previewPolicy(written);
+    await client.dryRunPolicy(written);
+    await client.publishPolicy(written, 'p4');
+    expect(sent.map(({ init }) => init.body)).toEqual(Array(3).fill(`{"document":${written}}`));
+    expect(sent.map(({ headers }) => headers.get('Content-Type'))).toEqual(
+      Array(3).fill('application/json'),
+    );
+  });
+
+  it('sends no text that would add a field beside the policy', () => {
+    const { client, sent } = setup();
+    for (const text of ['{}, "publisher": "someone"', '{', '']) {
+      expect(() => client.previewPolicy(text)).toThrow(SyntaxError);
+      expect(() => client.publishPolicy(text, 'p4')).toThrow(SyntaxError);
+    }
+    expect(sent).toEqual([]);
   });
 
   it('sends the etag in quotes where the contract asks for it', async () => {

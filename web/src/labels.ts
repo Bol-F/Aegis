@@ -212,6 +212,7 @@ const shortReasons: Record<string, string> = {
   no_grant: 'No rule allows it',
   agent_inactive: 'The agent is disabled',
   below_minimum_decision: 'The rule checks too little',
+  condition_unclear: 'A condition could not be checked',
   approval_mismatch: 'It came back changed',
   write_unresolved: 'An earlier change is unresolved',
   too_many_pending: 'Too many open reviews',
@@ -338,6 +339,8 @@ const reasons: Record<string, string> = {
   no_grant: 'No rule allows this, so Aegis denies it.',
   agent_inactive: 'The agent is disabled.',
   below_minimum_decision: 'The policy allowed less checking than this tool requires.',
+  condition_unclear:
+    'A stricter rule depends on an argument that the request did not give in a usable form.',
   approval_required: 'A person must review this first.',
   approval_not_granted: 'The review was not approved.',
   approval_rejected: 'A reviewer rejected it.',
@@ -768,6 +771,12 @@ const problems: Record<string, string> = {
   invalid_value: 'This value is not valid.',
   unknown_kind: 'This version of Aegis does not know this kind of rule.',
   reserved_reason: 'Aegis uses this reason code itself. Choose another.',
+  duplicate_agent: 'This group names an agent twice.',
+  unknown_group: 'This document has no group with this name.',
+  unknown_argument: 'This tool has no such argument, or a condition cannot test it.',
+  impossible_value: 'This tool never accepts such a value, so the condition can never hold.',
+  too_many_for_one_tool: 'More than 100 rules are about the same agent and tool.',
+  too_large: 'The document is larger than 64 KiB.',
 };
 
 export function problemText(code: string): string {

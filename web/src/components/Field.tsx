@@ -56,6 +56,27 @@ export function InputField({ label, hint, error, ...input }: InputProps) {
   );
 }
 
+type TextAreaProps = FieldShellProps & Omit<ComponentProps<'textarea'>, 'id'>;
+
+/** For text that a machine reads, such as a document. */
+export function TextAreaField({ label, hint, error, ...area }: TextAreaProps) {
+  const id = useId();
+  return (
+    <FieldFrame id={id} label={label} hint={hint} error={error}>
+      <textarea
+        autoComplete="off"
+        autoCapitalize="off"
+        spellCheck={false}
+        {...area}
+        id={id}
+        className="control"
+        aria-invalid={error ? true : undefined}
+        aria-describedby={describedBy(id, hint, error)}
+      />
+    </FieldFrame>
+  );
+}
+
 type SelectProps = FieldShellProps & Omit<ComponentProps<'select'>, 'id'>;
 
 export function SelectField({ label, hint, error, children, ...select }: SelectProps) {

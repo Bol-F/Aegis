@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { PolicyDocument, PolicyRule } from '../../api/types.ts';
-import { compareRules, fingerprint, localProblems, placeProblem } from './diff.ts';
+import { compareGroups, compareRules, localProblems, placeProblem } from './diff.ts';
 
 const rule: PolicyRule = {
   id: 'triage-read',
@@ -126,16 +126,73 @@ describe('problems', () => {
       rule: 2,
       field: 'effect',
     });
-    expect(placeProblem({ path: 'schema', code: 'x' })).toMatchObject({ rule: null, field: null });
-    expect(placeProblem({ path: 'rules', code: 'x' })).toMatchObject({ rule: null, field: null });
+    const deep = placeProblem({
+      path: 'rules[0].params.arguments.level',
+      code: 'x',
+    });
+    expect(deep).toMatchObject({ rule: 0, field: 'params.arguments.level' });
+    expect(placeProblem({ path: 'groups.triage', code: 'x' }).rule).toBeNull();
+    expect(placeProblem({ path: 'schema', code: 'x' })).toMatchObject({
+      rule: null,
+      field: null,
+    });
+    expect(placeProblem({ path: 'rules', code: 'x' })).toMatchObject({
+      rule: null,
+      field: null,
+    });
   });
 });
 
-describe('fingerprint', () => {
-  it('changes with any field of any rule', () => {
-    const before = fingerprint(policy(rule));
-    expect(fingerprint(policy({ ...rule }))).toBe(before);
-    expect(fingerprint(policy({ ...rule, effect: 'deny' }))).not.toBe(before);
-    expect(fingerprint(policy(rule, rule))).not.toBe(before);
+describe('what a list of rules cannot tell', () => {
+  const limit: PolicyRule = {
+    ...rule,
+    id: 'hourly-reads',
+    kind: 'limit@1',
+    effect: 'deny',
+    params: { calls: 20, per: 'hour' },
+  };
+  const newer = (...rules: PolicyRule[]): PolicyDocument => ({
+    ...policy(...rules),
+    schema: 'policy/v2',
+  });
+
+  it('is who gets more, once a rule depends on the request or names a group', () => {
+    const conditional = {
+      ...rule,
+      kind: 'conditional@1',
+      params: { resource: { equals: 'a' } },
+    };
+    const { agent_id: _agent, ...noAgent } = rule;
+    const group = { ...noAgent, agent_group: 'triage' };
+    for (const other of [limit, conditional, group, { ...rule, kind: 'later@1' }]) {
+      const added = compareRules(policy(), newer(other));
+      expect(added.map((change) => change.grants)).toEqual([null]);
+      expect(compareRules(newer(other), policy()).map((change) => change.grants)).toEqual([null]);
+    }
+  });
+
+  it('is not hidden: every part of a rule counts as a difference', () => {
+    const changed = (params: PolicyRule['params']) =>
+      compareRules(newer(limit), newer({ ...limit, ...(params ? { params } : {}) })).length;
+    expect(changed({ per: 'hour', calls: 20 })).toBe(0);
+    expect(changed({ calls: 21, per: 'hour' })).toBe(1);
+    expect(changed({ calls: 20, per: 'minute' })).toBe(1);
+    expect(compareRules(newer(rule), newer({ ...rule, kind: 'later@1' }))).toHaveLength(1);
+  });
+
+  it('names the agents that joined or left a group', () => {
+    const groups = (value: Record<string, string[]>) => ({
+      ...newer(),
+      groups: value,
+    });
+    expect(compareGroups(groups({ a: ['1', '2'] }), groups({ a: ['2', '1'] }))).toEqual([]);
+    expect(
+      compareGroups(groups({ a: ['1', '2'], b: ['3'] }), groups({ a: ['2', '4'], c: [] })),
+    ).toEqual([
+      { name: 'a', kind: 'changed', joined: ['4'], left: ['1'] },
+      { name: 'b', kind: 'removed', joined: [], left: ['3'] },
+      { name: 'c', kind: 'added', joined: [], left: [] },
+    ]);
+    expect(compareGroups(policy(), groups({ a: ['1'] }))).toHaveLength(1);
   });
 });

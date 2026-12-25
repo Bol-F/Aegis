@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { DraftStore, type SavedDraft } from './drafts.ts';
 
-const draft: SavedDraft = { revision: 'p4', intent: 'edit', rules: [] };
+const draft: SavedDraft = { revision: 'p4', intent: 'edit', content: [] };
 
 describe('DraftStore', () => {
   it('keeps one draft for each revision and purpose', () => {
@@ -9,7 +9,7 @@ describe('DraftStore', () => {
     const rules = [
       {
         id: 'read',
-        kind: 'exact' as const,
+        kind: 'exact',
         agent_id: 'a',
         integration_id: 'i',
         tool: 'incident.get',
@@ -18,10 +18,12 @@ describe('DraftStore', () => {
       },
     ];
     store.save(draft);
-    store.save({ ...draft, rules });
+    store.save({ ...draft, content: rules });
     store.save({ ...draft, intent: 'revert' });
     expect(store.snapshot()).toHaveLength(2);
-    expect(store.find('p4', 'edit')?.rules).toEqual(rules);
+    expect(store.find('p4', 'edit')?.content).toEqual(rules);
+    store.save({ ...draft, content: '{}' });
+    expect(store.find('p4', 'edit')?.content).toBe('{}');
     expect(store.find('p3', 'edit')).toBeUndefined();
   });
 

@@ -129,7 +129,8 @@ export class Contract {
   fields(operation: Operation): Set<string> {
     const names = new Set<string>();
     const visit = (schema: unknown, at: string) => {
-      const { properties, additional, items } = this.#shape(schema, at);
+      const { owner, properties, additional, items, choices } = this.#shape(schema, at);
+      for (const choice of choices) visit(choice, owner);
       for (const [name, field] of Object.entries(properties)) {
         const key = `${field.owner}.${name}`;
         // A schema can contain itself.
@@ -179,6 +180,7 @@ export class Contract {
       required: [...((own['required'] ?? []) as string[])],
       additional: own['additionalProperties'],
       items: own['items'],
+      choices: (own['oneOf'] ?? []) as unknown[],
     };
     for (const member of (own['allOf'] ?? []) as unknown[]) {
       const part = this.#shape(member, owner);
@@ -201,7 +203,8 @@ export class Contract {
     found: string[],
     request = false,
   ): void {
-    const { rules, properties, required, additional, items } = this.#shape(schema, key);
+    const shape = this.#shape(schema, key);
+    const { rules, properties, required, additional, items } = shape;
     const wrong = (text: string) => {
       found.push(`${at}: ${text}`);
     };
@@ -242,9 +245,35 @@ export class Contract {
         case 'maxItems':
           if (Array.isArray(value) && value.length > Number(rule)) wrong('too many items');
           break;
+        case 'minItems':
+          if (Array.isArray(value) && value.length < Number(rule)) wrong('too few items');
+          break;
         case 'minProperties':
           if (isObject(value) && Object.keys(value).length < Number(rule)) wrong('too few fields');
           break;
+        case 'maxProperties':
+          if (isObject(value) && Object.keys(value).length > Number(rule)) wrong('too many fields');
+          break;
+        case 'uniqueItems':
+          if (Array.isArray(value) && new Set(value.map(String)).size < value.length) {
+            wrong('an item twice');
+          }
+          break;
+        case 'propertyNames':
+          for (const name of Object.keys(isObject(value) ? value : {})) {
+            this.#check(rule, name, `${at} name ${name}`, key, found, request);
+          }
+          break;
+        case 'oneOf': {
+          const answers = shape.choices.map((choice) => {
+            const own: string[] = [];
+            this.#check(choice, value, at, shape.owner, own, request);
+            return own;
+          });
+          const fitting = answers.filter((each) => each.length === 0).length;
+          if (fitting !== 1) wrong(`fits ${String(fitting)} choices: ${answers.flat().join(', ')}`);
+          break;
+        }
         // #shape reads these. The code below compares them.
         case 'properties':
         case 'required':
@@ -266,10 +295,12 @@ export class Contract {
     }
     if (!isObject(value)) return;
     const described = Object.keys(properties).length > 0 || additional !== undefined;
-    if (!described) return;
-    // Absent values are null and never missing. A request may leave out a field.
-    const expected = request ? required : Object.keys(properties);
+    // Absent values are null and never missing. A request may leave out a field, and so may
+    // a document that a person wrote, which has no other fields than the known ones.
+    const written = request || !described || additional === false;
+    const expected = written ? required : Object.keys(properties);
     for (const name of expected) if (!(name in value)) wrong(`${name} is missing`);
+    if (!described) return;
     for (const [name, field] of Object.entries(value)) {
       const known = properties[name];
       if (known) {

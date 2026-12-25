@@ -1,23 +1,24 @@
 import { useState } from 'react';
-import type { PolicyLabels, PolicyRule } from '../../api/types.ts';
+import type { PolicyDocument, PolicyLabels } from '../../api/types.ts';
 import { Decision } from '../../components/Decision.tsx';
 import { InputField } from '../../components/Field.tsx';
 import { BeforeGate, BehindGate, gateOf } from '../../components/Gate.tsx';
 import { Notice } from '../../components/Notice.tsx';
-import { Code, Text } from '../../components/Text.tsx';
+import { Code, Sentence, Text } from '../../components/Text.tsx';
 import { findRules, ruleRows, rulesInWords } from './rules.ts';
 
 /** A few rules are read at a glance. More need a way to find one. */
 const FEW = 10;
 
 interface RuleTableProps {
-  rules: PolicyRule[];
+  document: PolicyDocument;
   labels: PolicyLabels;
   /** Shows only this many rules, and no way to find others. */
   limit?: number;
 }
 
-export function RuleTable({ rules, labels, limit }: RuleTableProps) {
+export function RuleTable({ document, labels, limit }: RuleTableProps) {
+  const { rules } = document;
   const [query, setQuery] = useState('');
   if (rules.length === 0) {
     return (
@@ -26,7 +27,7 @@ export function RuleTable({ rules, labels, limit }: RuleTableProps) {
       </Notice>
     );
   }
-  const rows = ruleRows(rules, labels);
+  const rows = ruleRows(document, labels);
   const found = findRules(rows, query);
   return (
     <>
@@ -79,12 +80,14 @@ export function RuleTable({ rules, labels, limit }: RuleTableProps) {
               </tr>
             </thead>
             <tbody role="rowgroup">
-              {found.slice(0, limit).map(({ rule, agent, integration, overruledBy }) => {
+              {found.slice(0, limit).map((row) => {
+                const { rule, agent, members, when, integration, overruledBy } = row;
                 const gate = overruledBy === null ? gateOf(rule.effect) : 'stopped';
                 return (
                   <tr key={rule.id} role="row">
                     <td role="cell" className="cell-first">
                       <Text>{agent}</Text>
+                      {members === null ? null : <Members names={members} />}
                     </td>
                     <td role="cell" className="cell-tool">
                       <Code>{rule.tool}</Code>
@@ -93,6 +96,11 @@ export function RuleTable({ rules, labels, limit }: RuleTableProps) {
                       <span className="rule-names">
                         <Code>{rule.id}</Code> <Code>{rule.reason}</Code>
                       </span>
+                      {when === null ? null : (
+                        <span className="rule-when">
+                          <Sentence>{when}</Sentence>
+                        </span>
+                      )}
                       {overruledBy === null ? null : (
                         <span className="cell-note">
                           Never decides, because <Code>{overruledBy}</Code> is stricter
@@ -121,5 +129,18 @@ export function RuleTable({ rules, labels, limit }: RuleTableProps) {
         matching rule, Aegis denies. It also denies everything to a disabled agent.
       </p>
     </>
+  );
+}
+
+const MEMBERS = 3;
+
+/** The first agents of a group. The search finds the others too. */
+function Members({ names }: { names: string[] }) {
+  const more = names.length - MEMBERS;
+  return (
+    <span className="cell-note">
+      {names.length === 0 ? 'No agent' : <Text>{names.slice(0, MEMBERS).join(', ')}</Text>}
+      {more > 0 ? ` and ${String(more)} more` : null}
+    </span>
   );
 }

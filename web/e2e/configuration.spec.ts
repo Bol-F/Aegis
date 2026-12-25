@@ -1217,3 +1217,223 @@ test('says on the health page what is unresolved, also when nothing is', async (
     timeout: 15_000,
   });
 });
+
+/** Opens the draft of a policy that has conditions, limits and a group. */
+async function openText(page: Page): Promise<{ area: Locator; text: string }> {
+  await open(page, 'demo-operator', '/policies');
+  await world(page, '/policy/conditions');
+  await page.goto('/policies/p5?mode=edit');
+  const area = page.getByLabel('Policy document');
+  await expect(area).toBeVisible();
+  return { area, text: await area.inputValue() };
+}
+
+const previewButton = (page: Page) => page.getByRole('button', { name: 'Preview changes' });
+const publishButton = (page: Page) => page.getByRole('button', { name: 'Publish' });
+
+test('says when a rule applies, and claims nothing that depends on the request', async ({
+  page,
+}) => {
+  await open(page, 'demo-operator', '/policies');
+  await world(page, '/policy/conditions');
+  await page.goto('/policies/p5');
+  await expect(
+    page.getByText('6 rules for 5 agents: 1 allow, 3 need a review, 1 deny, 1 sets a limit.'),
+  ).toBeVisible();
+  const rows = page.locator('.rules tbody tr');
+  const reads = rows.filter({ hasText: 'assigned-incidents' });
+  await expect(reads).toContainText('Group triage');
+  await expect(reads).toContainText('report-bot, triage-bot');
+  await expect(reads).toContainText(
+    'Only if the resource is INC-1042, INC-1043, INC-1044 or 1 more',
+  );
+  await expect(rows.filter({ hasText: 'hourly-reads' })).toContainText(
+    'After 20 calls within one hour',
+  );
+  // The limit denies, but not every request, so it takes nothing from the other rule.
+  await expect(page.getByText('Never decides')).toHaveCount(0);
+
+  const changes = page.locator('.rule-changes');
+  await expect(page.getByText('1 group differs. 4 rules differ.')).toBeVisible();
+  await expect(page.getByText('so this list does not say it')).toBeVisible();
+  await expect(changes).toContainText('Joined');
+  await expect(changes).not.toContainText('Grants more');
+
+  await page.goto('/agents');
+  const triage = page.getByRole('row').filter({ hasText: 'triage-bot' });
+  await expect(triage).toContainText('1 tool sometimes allowed');
+  await page.goto(agent('triage-bot'));
+  await expect(page.getByText('Only for some requests.')).toHaveCount(1);
+});
+
+test('writes the first conditions in the console and publishes them', async ({ page }) => {
+  await open(page, 'demo-operator', '/policies/p4?mode=edit');
+  await page.getByRole('button', { name: 'Add conditions or limits as text' }).click();
+  await expect(page.getByRole('heading', { name: 'Rules' })).toBeFocused();
+  const area = page.getByLabel('Policy document');
+  const document = JSON.parse(await area.inputValue()) as PolicyDocument;
+  expect(document.schema).toBe('policy/v2');
+  expect(document.rules).toHaveLength(6);
+  const [read] = document.rules.filter((each) => each.id === 'triage-read');
+  Object.assign(read ?? {}, { kind: 'conditional@1', params: { resource: { equals: 'INC-1042' } } });
+  await area.fill(JSON.stringify(document));
+
+  await previewButton(page).click();
+  const changes = page.locator('.editor-summary .decision-changes li');
+  await expect(changes).toHaveCount(1);
+  await expect(changes).toContainText('Less access: triage-bot using incident.get');
+  await expect(changes).toContainText('For example with any other incident_id');
+  await publishButton(page).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Publish' }).click();
+  await expect(page).toHaveURL('/policies/p5');
+  await expect(page.locator('.rules')).toContainText('Only if the resource is INC-1042');
+});
+
+test('sends a document as it stands there and publishes only what was previewed', async ({
+  page,
+}) => {
+  const { area, text } = await openText(page);
+  await expect(publishButton(page)).toBeDisabled();
+  // A second name is lost on reading. The server must see it, so it is not read here.
+  const odd = text.replace('"id": "lab-default"', '"id": "lab-default" ,   "id": "lab-default"');
+  await area.fill(odd);
+  const bodies: (string | null)[] = [];
+  page.on('request', (request) => {
+    if (request.method() === 'POST') bodies.push(request.postData());
+  });
+  await previewButton(page).click();
+  await expect(publishButton(page)).toBeEnabled();
+  await area.press('End');
+  await area.pressSequentially(' ');
+  await expect(publishButton(page)).toBeDisabled();
+  // Without that edit it is the text that was previewed.
+  await area.press('Backspace');
+  await publishButton(page).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Publish' }).click();
+  await expect(page).toHaveURL('/policies/p6');
+  expect(bodies).toEqual(Array(2).fill(`{"document":${odd}}`));
+});
+
+test('does not send a document that is no JSON, and says where to look', async ({ page }) => {
+  const { area, text } = await openText(page);
+  const sent: string[] = [];
+  page.on('request', (request) => {
+    if (request.method() === 'POST') sent.push(request.url());
+  });
+  const summary = page.locator('.editor-summary');
+  for (const broken of [text.replace('"INC-1045"', '"INC-1045",'), '[]', `${text}, "more": {}`]) {
+    await area.fill(broken);
+    await previewButton(page).click();
+    await expect(summary.getByRole('alert')).toContainText('This document cannot be read');
+    await expect(summary).toBeFocused();
+    await expect(area).toHaveAttribute('aria-invalid', 'true');
+    await expect(publishButton(page)).toBeDisabled();
+  }
+  expect(sent).toEqual([]);
+  await area.fill(text);
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  await expect(area).not.toHaveAttribute('aria-invalid', 'true');
+});
+
+test('names the rule and the part of it that has a problem', async ({ page, expected }) => {
+  const { area, text } = await openText(page);
+  const document = JSON.parse(text) as PolicyDocument;
+  const rules = document.rules.map((each) =>
+    each.kind === 'conditional@1'
+      ? { ...each, agent_group: 'nobody', params: { arguments: { colour: { equals: 'red' } } } }
+      : each,
+  );
+  await area.fill(JSON.stringify({ ...document, rules }));
+  await previewButton(page).click();
+  const alert = page.getByRole('alert');
+  await expect(alert).toContainText('This policy cannot be published yet');
+  await expect(alert).toContainText(
+    'Rule 5 (assigned-incidents), group: This document has no group with this name.',
+  );
+  await expect(alert).toContainText('params.arguments.colour: This tool has no such argument');
+
+  expected.refusals(400);
+  await area.fill(text.replace('"tool"', '"tools"'));
+  await previewButton(page).click();
+  await expect(alert).toContainText('A name is unknown or occurs twice');
+  await expect(publishButton(page)).toBeDisabled();
+});
+
+test('keeps an unpublished document and discards it on request', async ({ page }) => {
+  const { area, text } = await openText(page);
+  await area.fill('{ "not": "finished"');
+  await page.getByRole('link', { name: 'Policies', exact: true }).click();
+  await page.getByRole('link', { name: 'Continue the draft' }).click();
+  await expect(area).toHaveValue('{ "not": "finished"');
+  await page.getByRole('button', { name: 'Discard the draft' }).click();
+  await expect(area).toHaveValue(text);
+
+  // A draft that began in the form stays text, and goes back to the form without it.
+  await page.goto('/policies/p4?mode=revert');
+  await page.getByRole('button', { name: 'Add conditions or limits as text' }).click();
+  await page.getByRole('link', { name: 'Policies', exact: true }).click();
+  await page.getByRole('link', { name: 'Continue the draft' }).click();
+  await expect(area).toHaveValue(/policy\/v2/);
+  await page.getByRole('button', { name: 'Discard the draft' }).click();
+  await expect(area).toHaveCount(0);
+  await expect(page.getByLabel('Reason code').first()).toBeVisible();
+});
+
+test('tries recent calls under a draft and changes nothing', async ({ page }) => {
+  const { area, text } = await openText(page);
+  await expect(page.getByRole('button', { name: 'Try recent calls' })).toHaveCount(0);
+  const draft = text.replace('"INC-1042"', '"INC-1999"');
+  await area.fill(draft);
+  await previewButton(page).click();
+  const sent = page.waitForRequest('**/api/v1/policies/dry-run');
+  await page.getByRole('button', { name: 'Try recent calls' }).click();
+  expect((await sent).postData()).toBe(`{"document":${draft}}`);
+  const title = page.getByRole('heading', { name: 'How recent calls would be decided' });
+  await expect(title).toBeFocused();
+  const summary = page.locator('.editor-summary');
+  await expect(summary).toContainText(/The newest \d+ calls of 2 agents since/);
+  await expect(summary).toContainText('0 get more, 1 gets less');
+  const entry = page.locator('.decision-changes li').last();
+  await expect(entry).toContainText('triage-bot using incident.get on INC-1042');
+  await expect(entry).toContainText('Then:');
+  await expect(entry).toContainText(/from Allowed\s*to\s*Denied/);
+  await expect(publishButton(page)).toBeEnabled();
+
+  // Any edit makes the result useless, as it does with the preview.
+  await area.fill(text);
+  await expect(title).toHaveCount(0);
+  await page.goto('/policies');
+  await expect(page.getByRole('heading', { name: 'Rules in force: p5' })).toBeVisible();
+});
+
+test('says so when a dry run fails, and lets the person try again', async ({ page, expected }) => {
+  expected.refusals(503);
+  const { area, text } = await openText(page);
+  await area.fill(text.replace('"calls": 20', '"calls": 5'));
+  await previewButton(page).click();
+  const answer = { status: 503, json: { reason: 'storage_unavailable' } };
+  await page.route('**/api/v1/policies/dry-run', (route) => route.fulfill(answer));
+  const again = page.getByRole('button', { name: 'Try recent calls' });
+  await again.click();
+  await expect(page.getByText('Aegis cannot reach its database')).toBeVisible();
+  await page.unroute('**/api/v1/policies/dry-run');
+  await again.click();
+  await expect(page.getByText('How recent calls would be decided')).toBeVisible();
+  await expect(page.getByText('Aegis cannot reach its database')).toHaveCount(0);
+});
+
+test('treats what could not be compared as more access', async ({ page }) => {
+  const { area, text } = await openText(page);
+  await area.fill(text.replace('"calls": 20', '"calls": 5'));
+  await page.route('**/api/v1/policies/preview', async (route) => {
+    const answer = (await (await route.fetch()).json()) as PolicyPreview;
+    const [change] = answer.changes;
+    const unknown = { ...change, example: null, widens: true, after: change?.before };
+    await route.fulfill({ json: { ...answer, changes: [unknown] } });
+  });
+  await previewButton(page).click();
+  await expect(page.locator('.decision-changes')).toContainText('Possibly more access: ');
+  await expect(page.getByText('too many conditions to compare every request')).toBeVisible();
+  await publishButton(page).click();
+  await expect(page.getByRole('dialog')).toContainText('Publish and give more access?');
+});

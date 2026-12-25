@@ -91,7 +91,7 @@ function InForce({ revision }: { revision: string }) {
       >
         {policy.data ? (
           <RuleTable
-            rules={policy.data.document.rules}
+            document={policy.data.document}
             labels={policy.data.labels}
             limit={RULE_LIMIT}
           />

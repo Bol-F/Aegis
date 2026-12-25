@@ -7,6 +7,7 @@ import type {
   CallDetail,
   CallSummary,
   Decision,
+  DryRunCall,
   EventRow,
   Feature,
   Health,
@@ -14,7 +15,9 @@ import type {
   Me,
   Person,
   Policy,
+  PolicyChange,
   PolicyDocument,
+  PolicyDryRun,
   PolicyRule,
   Problem,
   Role,
@@ -22,6 +25,7 @@ import type {
   Verdict,
   Verification,
 } from '../src/api/types.ts';
+import { ARGUMENTS, decide, differences, outlook, RESOURCE, rulesFor } from './rules.ts';
 
 export const HOSTILE = '<img src=x onerror=alert(1)>';
 /** Reverses the text after it in a careless interface. */
@@ -1080,9 +1084,42 @@ export class World {
     this.addPolicy(policyDocument(rules), 'other-operator', now);
   }
 
+  /** The active rules as policy/v2, where reading depends on the incident and has a limit. */
+  addConditions(): void {
+    const { document } = this.active;
+    const read = { ...rule('', '', 'incident.get', 'allow', 'assigned_incidents') };
+    delete read.agent_id;
+    const triage = ['triage-bot', 'report-bot'].map((name) => idOf(`agent:${name}`));
+    const conditional: PolicyRule = {
+      ...read,
+      id: 'assigned-incidents',
+      kind: 'conditional@1',
+      agent_group: 'triage',
+      params: { resource: { in: ['INC-1042', 'INC-1043', 'INC-1044', 'INC-1045'] } },
+    };
+    const limit: PolicyRule = {
+      ...read,
+      id: 'hourly-reads',
+      kind: 'limit@1',
+      agent_group: 'triage',
+      effect: 'deny',
+      reason: 'hourly_reads',
+      params: { calls: 20, per: 'hour' },
+    };
+    const others = document.rules.filter(
+      (each) => !['triage-read', 'report-read'].includes(each.id),
+    );
+    const rules = [...others, conditional, limit];
+    this.addPolicy(
+      { ...document, schema: 'policy/v2', groups: { triage }, rules },
+      'other-operator',
+      Date.now(),
+    );
+  }
+
   addPolicy(document: PolicyDocument, publisher: string, at: number): Policy {
     const revision = `p${String(this.policies.length + 1)}`;
-    const digest = createHash('sha256').update(JSON.stringify(document)).digest('hex');
+    const digest = digestOf(document);
     for (const policy of this.policies) policy.active = false;
     const policy: Policy = {
       revision,
@@ -1095,19 +1132,8 @@ export class World {
       etag: revision,
       document,
       labels: {
-        agents: Object.fromEntries(
-          document.rules.map((each) => [
-            each.agent_id,
-            this.agents.find((agent) => agent.id === each.agent_id)?.name ?? each.agent_id,
-          ]),
-        ),
-        integrations: Object.fromEntries(
-          document.rules.map((each) => [
-            each.integration_id,
-            this.integrations.find((one) => one.uuid === each.integration_id)?.id ??
-              each.integration_id,
-          ]),
-        ),
+        agents: Object.fromEntries(this.agents.map((agent) => [agent.id, agent.name])),
+        integrations: Object.fromEntries(this.integrations.map((one) => [one.uuid, one.id])),
       },
     };
     this.policies.push(policy);
@@ -1125,39 +1151,123 @@ export class World {
     const { document } = this.active;
     for (const agent of this.agents) {
       agent.access = this.integrations.flatMap((integration) =>
-        integration.tools.map((tool) => ({
-          integration: integration.id,
-          tool: tool.name,
-          verdict: this.evaluate(document, agent, integration.uuid, tool.name),
-        })),
+        integration.tools.map((tool) => {
+          const rules = rulesFor(document, agent.id, integration.uuid, tool.name);
+          const { verdict, depends } = outlook(rules);
+          const inactive: Verdict = { decision: 'deny', reason: 'agent_inactive', rule: null };
+          const active = agent.status !== 'disabled';
+          return {
+            integration: integration.id,
+            tool: tool.name,
+            verdict: active ? verdict : inactive,
+            depends_on_request: active && depends,
+          };
+        }),
       );
     }
   }
 
-  evaluate(document: PolicyDocument, agent: Agent, integration: string, tool: string): Verdict {
-    if (agent.status === 'disabled') {
-      return { decision: 'deny', reason: 'agent_inactive', rule: null };
-    }
-    const match = document.rules
-      .filter(
-        (each) =>
-          each.agent_id === agent.id && each.integration_id === integration && each.tool === tool,
+  /** What a draft changes, for every active agent and every tool. */
+  compare(document: PolicyDocument): PolicyChange[] {
+    return this.agents
+      .filter((agent) => agent.status !== 'disabled')
+      .flatMap((agent) =>
+        this.integrations.flatMap((integration) =>
+          integration.tools.flatMap((tool) => {
+            const [before, after] = [this.active.document, document].map((each) =>
+              rulesFor(each, agent.id, integration.uuid, tool.name),
+            );
+            const place = { agent: agent.name, integration: integration.id, tool: tool.name };
+            return differences(before ?? [], after ?? []).map((each) => ({ ...place, ...each }));
+          }),
+        ),
       )
-      .sort((a, b) => reach[a.effect] - reach[b.effect] || a.id.localeCompare(b.id))[0];
-    return match
-      ? { decision: match.effect, reason: match.reason, rule: match.id }
-      : { decision: 'deny', reason: 'no_grant', rule: null };
+      .sort((a, b) => Number(b.widens) - Number(a.widens));
+  }
+
+  /** Decides the calls of every affected agent again. */
+  dryRun(document: PolicyDocument): Omit<PolicyDryRun, keyof ReturnType<World['check']>> {
+    const affected = [...new Set(this.compare(document).map((change) => change.agent))];
+    const calls = [...this.calls.values()]
+      .filter((call) => affected.includes(call.agent))
+      .sort((a, b) => b.created_at.localeCompare(a.created_at));
+    const decided = calls.map((call): DryRunCall & { same: boolean } => {
+      const agent = this.agents.find((each) => each.name === call.agent);
+      const integration = this.integrations.find((each) => each.id === call.integration_id);
+      const at = Date.parse(call.created_at);
+      const since = (windowMs: number) =>
+        calls.filter((each) => {
+          const age = at - Date.parse(each.created_at);
+          const counts = each.decision !== 'deny' && each.state !== 'invalidated';
+          return counts && each !== call && age >= 0 && age < windowMs && each.tool === call.tool;
+        }).length;
+      const request = {
+        values: { [RESOURCE]: call.resource },
+        calls: { minute: since(60_000), hour: since(3_600_000) },
+      };
+      const [before, after] = [this.active.document, document].map((each) =>
+        decide(rulesFor(each, agent?.id ?? '', integration?.uuid ?? '', call.tool), request),
+      ) as [Verdict, Verdict];
+      return {
+        call_id: call.call_id,
+        at: call.created_at,
+        agent: call.agent,
+        integration: call.integration_id,
+        tool: call.tool,
+        resource: call.resource,
+        state: call.state,
+        reason: call.reason,
+        approval_id: call.approval_id,
+        before,
+        after,
+        widens: reach[after.decision] > reach[before.decision],
+        same: before.decision === after.decision,
+      };
+    });
+    const different = decided.filter((call) => !call.same);
+    const wider = different.filter((call) => call.widens);
+    const listed = [...wider, ...different.filter((call) => !call.widens)].slice(0, 100);
+    return {
+      agents: affected.sort().map((agent) => {
+        const own = calls.filter((call) => call.agent === agent);
+        return { agent, examined: own.length, since: own.at(-1)?.created_at ?? null };
+      }),
+      same: decided.length - different.length,
+      stricter: different.length - wider.length,
+      wider: wider.length,
+      calls: listed.map(({ same: _same, ...call }) => call),
+      omitted: different.length - listed.length,
+    };
+  }
+
+  /** What both checks of a draft say first. */
+  check(document: PolicyDocument) {
+    const problems = this.problems(document);
+    const { revision, etag } = this.active;
+    return {
+      valid: problems.length === 0,
+      problems,
+      digest: problems.length === 0 ? digestOf(document) : null,
+      compared_with: { revision, etag },
+    };
   }
 
   problems(document: PolicyDocument): Problem[] {
     const found: Problem[] = [];
     const seen = new Set<string>();
-    const schema: string = document.schema;
-    if (schema !== 'policy/v1') found.push({ path: 'schema', code: 'invalid_value' });
+    const newer = document.schema === 'policy/v2';
+    if (!newer && document.schema !== 'policy/v1') {
+      found.push({ path: 'schema', code: 'invalid_value' });
+    }
     if (!NAME.test(document.id)) found.push({ path: 'id', code: 'invalid_value' });
     // A forgotten list must not become a policy that denies everything.
-    if (!Array.isArray(document.rules) || document.rules.length > 100) {
+    if (!Array.isArray(document.rules) || document.rules.length > (newer ? 200 : 100)) {
       return [...found, { path: 'rules', code: 'invalid_value' }];
+    }
+    for (const [name, members] of Object.entries(document.groups ?? {})) {
+      if (members.some((id) => !this.agents.some((agent) => agent.id === id))) {
+        found.push({ path: `groups.${name}`, code: 'unknown_agent' });
+      }
     }
     document.rules.forEach((each, index) => {
       const add = (field: string, code: string) => {
@@ -1165,8 +1275,15 @@ export class World {
       };
       if (seen.has(each.id)) add('id', 'duplicate_rule_id');
       seen.add(each.id);
-      if (!this.agents.some((agent) => agent.id === each.agent_id))
+      if (!newer && each.kind !== 'exact') add('kind', 'unknown_kind');
+      if (each.agent_group !== undefined) {
+        if (!document.groups?.[each.agent_group]) add('agent_group', 'unknown_group');
+      } else if (!this.agents.some((agent) => agent.id === each.agent_id)) {
         add('agent_id', 'unknown_agent');
+      }
+      for (const name of Object.keys(each.params?.arguments ?? {})) {
+        if (!ARGUMENTS.includes(name)) add(`params.arguments.${name}`, 'unknown_argument');
+      }
       const integration = this.integrations.find((one) => one.uuid === each.integration_id);
       if (!integration) {
         add('integration_id', 'unknown_integration');
@@ -1177,7 +1294,7 @@ export class World {
       else if (reach[each.effect] > reach[tool.minimum_decision]) {
         add('effect', 'below_minimum_decision');
       }
-      if (['no_grant', 'agent_inactive', 'completed'].includes(each.reason)) {
+      if (['no_grant', 'agent_inactive', 'completed', 'condition_unclear'].includes(each.reason)) {
         add('reason', 'reserved_reason');
       }
     });
@@ -1380,4 +1497,21 @@ export function eventRow(event: StoredEvent): EventRow {
     ...row
   } = event;
   return row;
+}
+
+/** The same for every spelling of the same document. */
+function digestOf(document: PolicyDocument): string {
+  const canonical = (value: unknown): unknown =>
+    Array.isArray(value)
+      ? value.map(canonical)
+      : typeof value === 'object' && value !== null
+        ? Object.fromEntries(
+            Object.entries(value)
+              .sort(([a], [b]) => (a < b ? -1 : 1))
+              .map(([name, each]) => [name, canonical(each)]),
+          )
+        : value;
+  return createHash('sha256')
+    .update(JSON.stringify(canonical(document)))
+    .digest('hex');
 }

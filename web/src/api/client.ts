@@ -15,7 +15,7 @@ import type {
   Me,
   Person,
   Policy,
-  PolicyDocument,
+  PolicyDryRun,
   PolicyList,
   PolicyPreview,
   Problem,
@@ -42,6 +42,8 @@ export interface ReadOptions {
 interface RequestOptions extends ReadOptions {
   method?: Method;
   body?: unknown;
+  /** A body that is JSON already. */
+  text?: string;
   ifMatch?: string;
   /** Sign-in and the first session check handle their own 401. */
   ownsUnauthenticated?: boolean;
@@ -194,14 +196,27 @@ export class ManagementClient {
     return this.#read(`/api/v1/policies/${encodeURIComponent(revision)}`, read);
   }
 
-  previewPolicy(document: PolicyDocument): Promise<PolicyPreview> {
-    return this.#json('/api/v1/policies/preview', { method: 'POST', body: { document } });
+  // A policy is sent as the text that the person sees. Reading and writing it
+  // again would drop a name that occurs twice, which the server refuses.
+
+  previewPolicy(document: string): Promise<PolicyPreview> {
+    return this.#json('/api/v1/policies/preview', {
+      method: 'POST',
+      text: enclose(document),
+    });
   }
 
-  publishPolicy(document: PolicyDocument, activeEtag: string): Promise<Policy> {
+  dryRunPolicy(document: string): Promise<PolicyDryRun> {
+    return this.#json('/api/v1/policies/dry-run', {
+      method: 'POST',
+      text: enclose(document),
+    });
+  }
+
+  publishPolicy(document: string, activeEtag: string): Promise<Policy> {
     return this.#json('/api/v1/policies', {
       method: 'POST',
-      body: { document },
+      text: enclose(document),
       ifMatch: activeEtag,
     });
   }
@@ -255,7 +270,8 @@ export class ManagementClient {
   async #send(path: string, options: RequestOptions): Promise<Response> {
     const method = options.method ?? 'GET';
     const headers = new Headers({ Accept: 'application/json' });
-    if (options.body !== undefined) headers.set('Content-Type', 'application/json');
+    const body = options.text ?? (options.body === undefined ? null : JSON.stringify(options.body));
+    if (body !== null) headers.set('Content-Type', 'application/json');
     if (method !== 'GET' && this.#csrfToken) headers.set('X-CSRF-Token', this.#csrfToken);
     if (options.ifMatch !== undefined) headers.set('If-Match', quoteEtag(options.ifMatch));
     // Without this header the server takes the request as a sign of a person.
@@ -272,7 +288,7 @@ export class ManagementClient {
       signal: options.signal ? AbortSignal.any([options.signal, timeout]) : timeout,
     };
     if (options.keepalive) init.keepalive = true;
-    if (options.body !== undefined) init.body = JSON.stringify(options.body);
+    if (body !== null) init.body = body;
 
     const sentWith = this.#csrfToken;
     let response: Response;
@@ -310,6 +326,12 @@ function queryOf(query: EventQuery | CallQuery): string {
     if (value !== undefined && value !== '') params.set(name, String(value));
   }
   return params.size > 0 ? `?${params.toString()}` : '';
+}
+
+/** Only for text that is one JSON value, so that it cannot add a field beside it. */
+function enclose(document: string): string {
+  JSON.parse(document);
+  return `{"document":${document}}`;
 }
 
 /** The contract sends the etag field bare and wants it in quotes. */

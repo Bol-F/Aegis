@@ -1,4 +1,4 @@
-import type { Policy, PolicyLabels, PolicyRule } from '../../api/types.ts';
+import type { Policy, PolicyDocument, PolicyLabels, PolicyRule } from '../../api/types.ts';
 import { CHECK_MS } from '../../check.ts';
 import { useAnnounceChange } from '../../components/Announcer.tsx';
 import { Decision } from '../../components/Decision.tsx';
@@ -7,17 +7,18 @@ import { SelectField } from '../../components/Field.tsx';
 import { Icon } from '../../components/Icon.tsx';
 import { LoadError, Loading, StaleNotice } from '../../components/Notice.tsx';
 import { Page, PageState, Section } from '../../components/Page.tsx';
-import { Code, Text } from '../../components/Text.tsx';
+import { Code, Sentence, Text } from '../../components/Text.tsx';
 import { DateTime } from '../../components/Time.tsx';
 import { visible } from '../../components/visible.ts';
 import { useResource } from '../../resource.ts';
 import { BackLink, Link, navigate, useLocation } from '../../router.tsx';
 import { editorMode, paths } from '../../routes.ts';
 import { useApi, useMe } from '../../session.tsx';
-import { compareRules, type RuleChange } from './diff.ts';
+import { compareGroups, compareRules, type GroupChange, type RuleChange } from './diff.ts';
 import { DraftNotice } from './DraftNotice.tsx';
 import { PolicyEditor } from './PolicyEditor.tsx';
 import { RuleTable } from './RuleTable.tsx';
+import { whenInWords, whoIn } from './rules.ts';
 
 export function PolicyScreen({ revision }: { revision: string }) {
   const api = useApi();
@@ -102,7 +103,7 @@ export function PolicyScreen({ revision }: { revision: string }) {
       <Comparison policy={data} />
       <div className="gate-view">
         <Section title="Rules">
-          <RuleTable key={data.revision} rules={data.document.rules} labels={data.labels} />
+          <RuleTable key={data.revision} document={data.document} labels={data.labels} />
         </Section>
       </div>
       <Section title="Record">
@@ -125,15 +126,6 @@ export function PolicyScreen({ revision }: { revision: string }) {
         </details>
       </Section>
     </Page>
-  );
-}
-
-function RuleTarget({ rule, labels }: { rule: PolicyRule; labels: PolicyLabels }) {
-  return (
-    <>
-      <Text>{labels.agents[rule.agent_id] ?? rule.agent_id}</Text> using <Code>{rule.tool}</Code> on{' '}
-      <Text>{labels.integrations[rule.integration_id] ?? rule.integration_id}</Text>
-    </>
   );
 }
 
@@ -243,41 +235,58 @@ function ComparisonBody({ policy, other }: { policy: Policy; other: string }) {
     agents: { ...before.data.labels.agents, ...policy.labels.agents },
     integrations: { ...before.data.labels.integrations, ...policy.labels.integrations },
   };
-  const changes = compareRules(before.data.document, policy.document);
-  if (changes.length === 0) {
+  const documents = { before: before.data.document, after: policy.document };
+  const changes = compareRules(documents.before, documents.after);
+  const groups = compareGroups(documents.before, documents.after);
+  const count = changes.length + groups.length;
+  if (count === 0) {
     return <p className="muted">Both revisions have the same rules.</p>;
   }
   const list = (
     <ul className="rule-changes">
+      {groups.map((change) => (
+        <GroupChangeEntry key={`group ${change.name}`} change={change} labels={labels} />
+      ))}
       {changes.map((change) => (
         <RuleChangeEntry
           key={change.id}
           change={change}
           revision={policy.revision}
+          documents={documents}
           labels={labels}
         />
       ))}
     </ul>
   );
-  const grants = changes.filter((change) => change.grants).length;
   return (
     <>
-      <p>
-        {changes.length === 1 ? '1 rule differs. ' : `${String(changes.length)} rules differ. `}
-        {grants === 0
-          ? 'None grants more than before.'
-          : `${String(grants)} ${grants === 1 ? 'grants' : 'grant'} more than before.`}
-      </p>
-      {changes.length <= FEW ? (
+      <p>{differencesInWords(changes, groups)}</p>
+      {count <= FEW ? (
         list
       ) : (
         <details className="disclosure">
-          <summary>Show all {changes.length} changes</summary>
+          <summary>Show all {count} changes</summary>
           {list}
         </details>
       )}
     </>
   );
+}
+
+function differencesInWords(changes: RuleChange[], groups: GroupChange[]): string {
+  const differ = (count: number, what: string) =>
+    count === 0 ? [] : [`${String(count)} ${what}${count === 1 ? ' differs' : 's differ'}.`];
+  const grants = changes.filter((change) => change.grants).length;
+  return [
+    ...differ(groups.length, 'group'),
+    ...differ(changes.length, 'rule'),
+    // One of them can only be unknown if all are.
+    groups.length > 0 || changes.some((change) => change.grants === null)
+      ? 'Whether an agent may do more now depends on each request, so this list does not say it.'
+      : grants === 0
+        ? 'None grants more than before.'
+        : `${String(grants)} ${grants === 1 ? 'grants' : 'grant'} more than before.`,
+  ].join(' ');
 }
 
 const changeWords = { added: 'Added', removed: 'Removed', changed: 'Changed' };
@@ -286,15 +295,43 @@ interface RuleChangeEntryProps {
   change: RuleChange;
   /** What the change led to. It need not be the active one. */
   revision: string;
+  documents: { before: PolicyDocument; after: PolicyDocument };
   labels: PolicyLabels;
 }
 
-function RuleChangeEntry({ change, revision, labels }: RuleChangeEntryProps) {
+function GroupChangeEntry({ change, labels }: { change: GroupChange; labels: PolicyLabels }) {
+  const names = (ids: string[]) =>
+    ids
+      .map((id) => labels.agents[id] ?? id)
+      .sort((a, b) => a.localeCompare(b, 'en'))
+      .join(', ');
+  return (
+    <li data-kind={change.kind}>
+      <p className="rule-change">
+        <strong>{changeWords[change.kind]}</strong> group <Code>{change.name}</Code>
+      </p>
+      {change.left.length === 0 ? null : (
+        <p className="rule-before">
+          <span>Left</span>
+          <Text>{names(change.left)}</Text>
+        </p>
+      )}
+      {change.joined.length === 0 ? null : (
+        <p className="rule-after">
+          <span>Joined</span>
+          <Text>{names(change.joined)}</Text>
+        </p>
+      )}
+    </li>
+  );
+}
+
+function RuleChangeEntry({ change, revision, documents, labels }: RuleChangeEntryProps) {
   return (
     <li data-kind={change.kind}>
       <p className="rule-change">
         <strong>{changeWords[change.kind]}</strong> <Code>{change.id}</Code>
-        {change.kind === 'removed' && change.before?.effect === 'deny' ? (
+        {change.grants !== null && change.kind === 'removed' && change.before?.effect === 'deny' ? (
           <span className="cell-note">
             {change.grants ? 'Another rule decides in ' : 'Still denied in '}
             {visible(revision)}.
@@ -304,13 +341,13 @@ function RuleChangeEntry({ change, revision, labels }: RuleChangeEntryProps) {
       {change.before ? (
         <p className="rule-before">
           <span>Before</span>
-          <RuleLine rule={change.before} labels={labels} />
+          <RuleLine rule={change.before} document={documents.before} labels={labels} />
         </p>
       ) : null}
       {change.after ? (
         <p className="rule-after">
           <span>After</span>
-          <RuleLine rule={change.after} labels={labels} />
+          <RuleLine rule={change.after} document={documents.after} labels={labels} />
         </p>
       ) : null}
       {change.grants ? <p className="rule-grants">Grants more</p> : null}
@@ -318,12 +355,26 @@ function RuleChangeEntry({ change, revision, labels }: RuleChangeEntryProps) {
   );
 }
 
-function RuleLine({ rule, labels }: { rule: PolicyRule; labels: PolicyLabels }) {
+interface RuleLineProps {
+  rule: PolicyRule;
+  document: PolicyDocument;
+  labels: PolicyLabels;
+}
+
+function RuleLine({ rule, document, labels }: RuleLineProps) {
+  const when = whenInWords(rule);
   return (
     <>
       <Decision value={rule.effect} />
       <span>
-        <RuleTarget rule={rule} labels={labels} />, <Code>{rule.reason}</Code>
+        <Text>{whoIn(rule, document, labels).agent}</Text> using <Code>{rule.tool}</Code> on{' '}
+        <Text>{labels.integrations[rule.integration_id] ?? rule.integration_id}</Text>,{' '}
+        <Code>{rule.reason}</Code>
+        {when === null ? null : (
+          <span className="cell-note">
+            <Sentence>{when}</Sentence>
+          </span>
+        )}
       </span>
     </>
   );

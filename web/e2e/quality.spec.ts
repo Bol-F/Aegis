@@ -384,6 +384,63 @@ const screens: Screen[] = [
       await page.getByText('An unpublished policy draft was cleared', { exact: true }).waitFor();
     },
   },
+  {
+    name: 'policy with conditions',
+    persona: 'demo-operator',
+    path: '/policies',
+    act: async (page) => {
+      await world(page, '/policy/conditions');
+      await page.goto('/policies/p5');
+      await page.getByText('Show the document').click();
+    },
+  },
+  {
+    name: 'agents with conditions',
+    persona: 'demo-operator',
+    path: '/policies',
+    act: async (page) => {
+      await world(page, '/policy/conditions');
+      await page.goto('/agents');
+      await page.getByText('sometimes allowed').first().waitFor();
+    },
+  },
+  {
+    name: 'agent with conditions',
+    persona: 'demo-operator',
+    path: '/policies',
+    act: async (page) => {
+      await world(page, '/policy/conditions');
+      await page.goto(agent('triage-bot'));
+      await page.getByText('Only for some requests').waitFor();
+    },
+  },
+  {
+    name: 'policy draft as text that cannot be read',
+    persona: 'demo-operator',
+    path: '/policies',
+    act: async (page) => {
+      await world(page, '/policy/conditions');
+      await page.goto('/policies/p5?mode=edit');
+      await page.getByLabel('Policy document').fill('{ "schema": ');
+      await page.getByRole('button', { name: 'Preview changes' }).click();
+      await page.getByRole('alert').waitFor();
+      for (const more of ['an example', 'the IDs']) await page.getByText(`Show ${more}`).click();
+    },
+  },
+  {
+    name: 'dry run',
+    persona: 'demo-operator',
+    path: '/policies',
+    act: async (page) => {
+      await world(page, '/policy/conditions');
+      await page.goto('/policies/p5?mode=edit');
+      const text = page.getByLabel('Policy document');
+      await text.fill((await text.inputValue()).replace('"INC-1042"', '"INC-1999"'));
+      await page.getByRole('button', { name: 'Preview changes' }).click();
+      await page.getByRole('button', { name: 'Try recent calls' }).click();
+      await page.getByText('How recent calls would be decided').waitFor();
+    },
+  },
   { name: 'health', persona: 'demo-operator', path: '/health' },
   { name: 'unavailable page', persona: 'demo-reviewer', path: '/health' },
   { name: 'unknown address', persona: 'demo-operator', path: '/nothing' },

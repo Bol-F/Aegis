@@ -1,19 +1,38 @@
 import type { Decision, PolicyDocument, PolicyRule, Problem } from '../../api/types.ts';
-import { decidingRules, requestsOf } from './rules.ts';
+import { decidingRules, isReadable, requestsOf } from './rules.ts';
 
 export interface RuleChange {
   id: string;
   kind: 'added' | 'removed' | 'changed';
   before: PolicyRule | null;
   after: PolicyRule | null;
-  /** With this change the rules permit more for some request than before. */
-  grants: boolean;
+  /**
+   * With this change the rules permit more for some request than before. `null` if
+   * conditions, limits or groups decide that, which only the server can compare.
+   */
+  grants: boolean | null;
 }
 
-const reach: Record<Decision, number> = { deny: 0, require_approval: 1, allow: 2 };
+export interface GroupChange {
+  name: string;
+  kind: 'added' | 'removed' | 'changed';
+  /** Agent IDs. */
+  joined: string[];
+  left: string[];
+}
 
-function sameRule(a: PolicyRule, b: PolicyRule): boolean {
-  return requestsOf(a) === requestsOf(b) && a.effect === b.effect && a.reason === b.reason;
+const reach: Record<Decision, number> = {
+  deny: 0,
+  require_approval: 1,
+  allow: 2,
+};
+
+/** The same text for the same value, in whatever order its names are. */
+function canonical(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canonical).join(',')}]`;
+  if (typeof value !== 'object' || value === null) return JSON.stringify(value);
+  const entries = Object.entries(value).sort(([a], [b]) => (a < b ? -1 : 1));
+  return `{${entries.map(([name, each]) => `${JSON.stringify(name)}:${canonical(each)}`).join(',')}}`;
 }
 
 /** What one rule permits for these requests, or null if it says nothing about them. */
@@ -44,21 +63,24 @@ function brings(
  */
 export function compareRules(before: PolicyDocument, after: PolicyDocument): RuleChange[] {
   const old = new Map(before.rules.map((rule) => [rule.id, rule]));
+  const readable = isReadable(before) && isReadable(after);
   const [had, has] = [decidingRules(before.rules), decidingRules(after.rules)];
   const permits = (deciding: Map<string, PolicyRule>, requests: string) =>
     reach[deciding.get(requests)?.effect ?? 'deny'];
   const grantsMore = (from: PolicyRule | null, to: PolicyRule | null) =>
-    [from, to].some((rule) => {
-      if (rule === null) return false;
-      const requests = requestsOf(rule);
-      const more = permits(has, requests) > permits(had, requests);
-      return more && brings(from, to, requests, has.get(requests));
-    });
+    readable
+      ? [from, to].some((rule) => {
+          if (rule === null) return false;
+          const requests = requestsOf(rule);
+          const more = permits(has, requests) > permits(had, requests);
+          return more && brings(from, to, requests, has.get(requests));
+        })
+      : null;
   const changes: RuleChange[] = [];
   for (const rule of after.rules) {
     const previous = old.get(rule.id) ?? null;
     old.delete(rule.id);
-    if (previous && sameRule(previous, rule)) continue;
+    if (previous && canonical(previous) === canonical(rule)) continue;
     changes.push({
       id: rule.id,
       kind: previous ? 'changed' : 'added',
@@ -82,6 +104,21 @@ export function compareRules(before: PolicyDocument, after: PolicyDocument): Rul
   return changes.sort((a, b) => weight(b) - weight(a) || a.id.localeCompare(b.id, 'en'));
 }
 
+/** Groups whose members differ. A rule for a group changes with it. */
+export function compareGroups(before: PolicyDocument, after: PolicyDocument): GroupChange[] {
+  const [had, has] = [before.groups ?? {}, after.groups ?? {}];
+  const names = [...new Set([...Object.keys(had), ...Object.keys(has)])].sort();
+  return names.flatMap((name): GroupChange[] => {
+    const [old, now] = [had[name], has[name]];
+    const joined = (now ?? []).filter((id) => !old?.includes(id));
+    const left = (old ?? []).filter((id) => !now?.includes(id));
+    const kind = old === undefined ? 'added' : now === undefined ? 'removed' : 'changed';
+    return kind === 'changed' && joined.length + left.length === 0
+      ? []
+      : [{ name, kind, joined, left }];
+  });
+}
+
 const IDENTIFIER = /^[a-z][a-z0-9-]{1,62}$/;
 const REASON = /^[a-z][a-z0-9_]{2,62}$/;
 
@@ -93,7 +130,7 @@ export function localProblems(document: PolicyDocument): Problem[] {
       problems.push({ path: `rules[${String(index)}].${field}`, code: 'invalid_value' });
     };
     if (!IDENTIFIER.test(rule.id)) add('id');
-    if (rule.agent_id === '') add('agent_id');
+    if (!rule.agent_id) add('agent_id');
     if (rule.integration_id === '') add('integration_id');
     if (rule.tool === '') add('tool');
     if (!REASON.test(rule.reason)) add('reason');
@@ -106,28 +143,12 @@ export interface PlacedProblem extends Problem {
   field: string | null;
 }
 
-/** Turns rules[2].effect into rule 2 and field effect. */
+/** Turns rules[2].effect into rule 2 and field effect. A field can have parts. */
 export function placeProblem(problem: Problem): PlacedProblem {
-  const match = /^rules\[(\d+)\](?:\.([a-z_]+))?$/.exec(problem.path);
+  const match = /^rules\[(\d+)\](?:\.(.+))?$/.exec(problem.path);
   return {
     ...problem,
     rule: match?.[1] === undefined ? null : Number(match[1]),
     field: match?.[2] ?? null,
   };
-}
-
-/** A stable text form, to tell whether a document changed since its preview. */
-export function fingerprint(document: PolicyDocument): string {
-  return JSON.stringify([
-    document.id,
-    document.rules.map((rule) => [
-      rule.id,
-      rule.kind,
-      rule.agent_id,
-      rule.integration_id,
-      rule.tool,
-      rule.effect,
-      rule.reason,
-    ]),
-  ]);
 }

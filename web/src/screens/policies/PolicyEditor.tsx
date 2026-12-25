@@ -12,10 +12,10 @@ import type {
 } from '../../api/types.ts';
 import { useAnnounce } from '../../components/Announcer.tsx';
 import { Button } from '../../components/Button.tsx';
-import { InputField, SelectField } from '../../components/Field.tsx';
+import { InputField, SelectField, TextAreaField } from '../../components/Field.tsx';
 import { ActionError, LoadError, Loading, Notice } from '../../components/Notice.tsx';
 import { Page, Section } from '../../components/Page.tsx';
-import { Code, Text } from '../../components/Text.tsx';
+import { Code, Sentence, Text } from '../../components/Text.tsx';
 import { visible } from '../../components/visible.ts';
 import { problemText } from '../../labels.ts';
 import { lookup } from '../../lookup.ts';
@@ -23,18 +23,24 @@ import { useCache, useResource } from '../../resource.ts';
 import { BackLink, navigate } from '../../router.tsx';
 import { paths } from '../../routes.ts';
 import { useApi } from '../../session.tsx';
-import { fingerprint, localProblems, placeProblem, type PlacedProblem } from './diff.ts';
-import { useDraftStore, type DraftIntent } from './drafts.ts';
+import { localProblems, placeProblem, type PlacedProblem } from './diff.ts';
+import { useDraftStore, type DraftIntent, type SavedDraft } from './drafts.ts';
+import { DryRun } from './DryRun.tsx';
 import { PolicyChanges } from './PolicyChanges.tsx';
 import { PublishDialog } from './PublishDialog.tsx';
+import { asText, ruleIdsIn, syntaxProblem, WITH_CONDITIONS } from './text.ts';
 
 interface Draft extends PolicyRule {
   /** Identifies the row while its ID is edited. Never sent. */
   key: string;
 }
 
+/** The rows of a form, or the whole document as text. A row cannot hold conditions. */
+type Content = { form: 'rows'; drafts: Draft[] } | { form: 'text'; text: string };
+
 interface Preview {
-  fingerprint: string;
+  /** The document as it was sent. */
+  document: string;
   result: PolicyPreview;
 }
 
@@ -55,16 +61,20 @@ function documentOf(id: string, drafts: Draft[]): PolicyDocument {
   return {
     schema: 'policy/v1',
     id,
-    rules: drafts.map(({ id: ruleId, kind, agent_id, integration_id, tool, effect, reason }) => ({
-      id: ruleId,
-      kind,
-      agent_id,
-      integration_id,
-      tool,
-      effect,
-      reason,
-    })),
+    rules: drafts.map(({ key: _key, ...rule }) => rule),
   };
+}
+
+function published(base: Policy): Content {
+  return base.document.schema === 'policy/v1'
+    ? { form: 'rows', drafts: base.document.rules.map(draftOf) }
+    : { form: 'text', text: asText(base.document) };
+}
+
+function restore(saved: SavedDraft): Content {
+  return typeof saved.content === 'string'
+    ? { form: 'text', text: saved.content }
+    : { form: 'rows', drafts: saved.content.map(draftOf) };
 }
 
 export function PolicyEditor({ base, intent }: PolicyEditorProps) {
@@ -131,7 +141,8 @@ function EditorForm({ base, intent, agents, integrations }: EditorFormProps) {
   const store = useDraftStore();
   const [saved] = useState(() => store.find(base.revision, intent));
   const [restored, setRestored] = useState(saved !== undefined);
-  const [drafts, setDrafts] = useState(() => (saved ?? base.document).rules.map(draftOf));
+  const [content, setContent] = useState(() => (saved ? restore(saved) : published(base)));
+  const [malformed, setMalformed] = useState<string | null>(null);
   const [problems, setProblems] = useState<Problems>(null);
   const [preview, setPreview] = useState<Preview | null>(null);
   const [busy, setBusy] = useState<'previewing' | 'publishing' | null>(null);
@@ -145,11 +156,16 @@ function EditorForm({ base, intent, agents, integrations }: EditorFormProps) {
   const summary = useRef<HTMLDivElement>(null);
   const rulesHeading = useRef<HTMLHeadingElement>(null);
 
-  const document = useMemo(() => documentOf(base.document.id, drafts), [base.document.id, drafts]);
-  const current = fingerprint(document);
-  const changed = current !== fingerprint(base.document);
-  const ready = preview?.result.valid === true && preview.fingerprint === current;
+  /** What Aegis receives, to the character. A preview is worth nothing for another one. */
+  const sent = (next: Content) =>
+    next.form === 'text' ? next.text : JSON.stringify(documentOf(base.document.id, next.drafts));
+  const original = useMemo(() => published(base), [base]);
+  const current = sent(content);
+  const changed = current !== sent(original);
+  const ready = preview?.result.valid === true && preview.document === current;
   const placed = problems?.list.map(placeProblem) ?? [];
+  const ids =
+    content.form === 'text' ? ruleIdsIn(content.text) : content.drafts.map((draft) => draft.id);
 
   // Runs after the result is on the page and the dialog is gone. Until then a
   // dialog keeps the rest of the page from taking focus.
@@ -157,19 +173,38 @@ function EditorForm({ base, intent, agents, integrations }: EditorFormProps) {
     if (results > 0) summary.current?.focus();
   }, [results]);
 
-  function edit(next: Draft[]) {
-    setDrafts(next);
+  function edit(next: Content) {
+    setContent(next);
+    setMalformed(null);
     setProblems(null);
     setFailure(null);
     setLost(null);
     // Leaving the page must not lose the draft, so every change is kept.
-    const edited = documentOf(base.document.id, next);
-    if (fingerprint(edited) === fingerprint(base.document)) store.discard(base.revision, intent);
-    else store.save({ revision: base.revision, intent, rules: edited.rules });
+    if (sent(next) === sent(original)) store.discard(base.revision, intent);
+    else {
+      const kept =
+        next.form === 'text' ? next.text : documentOf(base.document.id, next.drafts).rules;
+      store.save({ revision: base.revision, intent, content: kept });
+    }
+  }
+
+  const rows = (drafts: Draft[]) => {
+    edit({ form: 'rows', drafts });
+  };
+
+  /** Conditions, limits and groups need the newer version, and that needs the text. */
+  function writeAsText(drafts: Draft[]) {
+    const document = documentOf(base.document.id, drafts);
+    edit({
+      form: 'text',
+      text: asText({ ...document, schema: WITH_CONDITIONS }),
+    });
+    announce('The rules are text now.');
+    rulesHeading.current?.focus();
   }
 
   function discard() {
-    edit(base.document.rules.map(draftOf));
+    edit(original);
     setPreview(null);
     setOvertaken(false);
     setRestored(false);
@@ -185,7 +220,18 @@ function EditorForm({ base, intent, agents, integrations }: EditorFormProps) {
     setFailure(null);
     setOvertaken(false);
     setLost(null);
-    const local = localProblems(document);
+    if (content.form === 'text') {
+      const problem = syntaxProblem(content.text);
+      setMalformed(problem);
+      if (problem !== null) {
+        setPreview(null);
+        setProblems(null);
+        showSummary();
+        return;
+      }
+    }
+    const local =
+      content.form === 'rows' ? localProblems(documentOf(base.document.id, content.drafts)) : [];
     if (local.length > 0) {
       setPreview(null);
       setProblems({ source: 'form', list: local });
@@ -194,22 +240,27 @@ function EditorForm({ base, intent, agents, integrations }: EditorFormProps) {
     }
     setBusy('previewing');
     try {
-      const result = await api.previewPolicy(document);
-      setPreview({ fingerprint: current, result });
+      const result = await api.previewPolicy(current);
+      setPreview({ document: current, result });
       setProblems(result.valid ? null : { source: 'server', list: result.problems });
       announce(result.valid ? 'Preview ready.' : 'Aegis rejected this policy.');
     } catch (error) {
       setPreview(null);
       const list = problemsOf(error);
       if (list.length > 0) setProblems({ source: 'server', list });
-      else setFailure(error);
+      else if (content.form === 'text' && statusOf(error) === 400) {
+        setProblems(null);
+        setMalformed(
+          'Aegis could not read it. A name is unknown or occurs twice, or a value has another type than Aegis expects.',
+        );
+      } else setFailure(error);
     } finally {
       setBusy(null);
       showSummary();
     }
   }
 
-  function published(policy: Policy) {
+  function leave(policy: Policy) {
     store.discard(base.revision, intent);
     cache.drop('policies');
     cache.drop(`policy:${preview?.result.compared_with.revision ?? ''}`);
@@ -224,7 +275,7 @@ function EditorForm({ base, intent, agents, integrations }: EditorFormProps) {
     try {
       // The tag of the compared policy. If another one became active since, the
       // server refuses, because the preview would no longer be true.
-      published(await api.publishPolicy(document, preview.result.compared_with.etag));
+      leave(await api.publishPolicy(current, preview.result.compared_with.etag));
     } catch (error) {
       setConfirming(false);
       if (isUncertain(error)) await findOut();
@@ -245,9 +296,9 @@ function EditorForm({ base, intent, agents, integrations }: EditorFormProps) {
   async function findOut() {
     try {
       const active = await api.activePolicy();
-      const before = preview?.result.compared_with.etag;
-      if (active.etag !== before && fingerprint(active.document) === current) {
-        published(active);
+      const { compared_with: before, digest } = preview?.result ?? {};
+      if (active.etag !== before?.etag && active.digest === digest) {
+        leave(active);
         return;
       }
       setLost('not active');
@@ -260,7 +311,12 @@ function EditorForm({ base, intent, agents, integrations }: EditorFormProps) {
   return (
     <>
       <div ref={summary} tabIndex={-1} className="editor-summary">
-        {problems ? <ProblemSummary problems={placed} drafts={drafts} /> : null}
+        {malformed === null ? null : (
+          <Notice tone="bad" title="This document cannot be read" role="alert">
+            <p>{malformed}</p>
+          </Notice>
+        )}
+        {problems ? <ProblemSummary problems={placed} ids={ids} /> : null}
         {failure ? <ActionError error={failure} /> : null}
         {overtaken ? (
           <Notice tone="warn" title="Another policy was published first" role="alert">
@@ -281,10 +337,13 @@ function EditorForm({ base, intent, agents, integrations }: EditorFormProps) {
           </Notice>
         ) : null}
         {ready ? (
-          <PolicyChanges
-            preview={preview.result}
-            revision={preview.result.compared_with.revision}
-          />
+          <>
+            <PolicyChanges
+              preview={preview.result}
+              revision={preview.result.compared_with.revision}
+            />
+            <DryRun key={current} document={current} />
+          </>
         ) : null}
       </div>
       {restored && changed ? (
@@ -302,34 +361,59 @@ function EditorForm({ base, intent, agents, integrations }: EditorFormProps) {
         title="Rules"
         headingRef={rulesHeading}
         actions={
-          <Button
-            disabled={busy !== null || drafts.length >= 100}
-            onClick={() => {
-              edit([
-                ...drafts,
-                draftOf({
-                  id: '',
-                  kind: 'exact',
-                  agent_id: '',
-                  integration_id: integrations.length === 1 ? (integrations[0]?.uuid ?? '') : '',
-                  tool: '',
-                  effect: 'deny',
-                  reason: '',
-                }),
-              ]);
-            }}
-          >
-            Add rule
-          </Button>
+          content.form === 'text' ? null : (
+            <>
+              <Button
+                tone="quiet"
+                disabled={busy !== null}
+                onClick={() => {
+                  writeAsText(content.drafts);
+                }}
+              >
+                Add conditions or limits as text
+              </Button>
+              <Button
+                disabled={busy !== null || content.drafts.length >= 100}
+                onClick={() => {
+                  rows([
+                    ...content.drafts,
+                    draftOf({
+                      id: '',
+                      kind: 'exact',
+                      agent_id: '',
+                      integration_id:
+                        integrations.length === 1 ? (integrations[0]?.uuid ?? '') : '',
+                      tool: '',
+                      effect: 'deny',
+                      reason: '',
+                    }),
+                  ]);
+                }}
+              >
+                Add rule
+              </Button>
+            </>
+          )
         }
       >
-        {drafts.length === 0 ? (
+        {content.form === 'text' ? (
+          <DocumentText
+            text={content.text}
+            problem={malformed}
+            disabled={busy !== null}
+            agents={agents}
+            integrations={integrations}
+            onChange={(text) => {
+              edit({ form: 'text', text });
+            }}
+          />
+        ) : content.drafts.length === 0 ? (
           <Notice title="No rules">
             <p>Aegis denies every request when a policy has no rules.</p>
           </Notice>
         ) : (
           <ol className="rule-editor">
-            {drafts.map((draft, index) => (
+            {content.drafts.map((draft, index) => (
               <RuleEditor
                 key={draft.key}
                 draft={draft}
@@ -340,10 +424,10 @@ function EditorForm({ base, intent, agents, integrations }: EditorFormProps) {
                 problems={placed.filter((problem) => problem.rule === index)}
                 disabled={busy !== null}
                 onChange={(next) => {
-                  edit(drafts.map((each) => (each.key === draft.key ? next : each)));
+                  rows(content.drafts.map((each) => (each.key === draft.key ? next : each)));
                 }}
                 onRemove={() => {
-                  edit(drafts.filter((each) => each.key !== draft.key));
+                  rows(content.drafts.filter((each) => each.key !== draft.key));
                   announce('Rule removed from the draft.');
                 }}
               />
@@ -389,9 +473,102 @@ function EditorForm({ base, intent, agents, integrations }: EditorFormProps) {
   );
 }
 
+interface DocumentTextProps {
+  text: string;
+  problem: string | null;
+  disabled: boolean;
+  agents: Agent[];
+  integrations: Integration[];
+  onChange: (text: string) => void;
+}
+
+/** Two rules that the form cannot hold. */
+const EXAMPLE = `"groups": { "triage": ["AGENT_ID"] },
+"rules": [
+  {
+    "id": "assigned-incidents", "kind": "conditional@1", "effect": "allow",
+    "agent_group": "triage", "integration_id": "INTEGRATION_ID", "tool": "incident.get",
+    "params": { "resource": { "in": ["INC-1042", "INC-1043"] } },
+    "reason": "assigned_incidents"
+  },
+  {
+    "id": "hourly-reads", "kind": "limit@1", "effect": "deny",
+    "agent_group": "triage", "integration_id": "INTEGRATION_ID", "tool": "incident.get",
+    "params": { "calls": 20, "per": "hour" },
+    "reason": "hourly_reads"
+  }
+]`;
+
+function DocumentText({
+  text,
+  problem,
+  disabled,
+  agents,
+  integrations,
+  onChange,
+}: DocumentTextProps) {
+  return (
+    <div className="document-editor">
+      <TextAreaField
+        label="Policy document"
+        hint="A rule names one agent or one group. It can have conditions on the resource and on arguments, or a limit for each agent."
+        rows={24}
+        wrap="off"
+        disabled={disabled}
+        value={text}
+        error={problem ?? undefined}
+        onChange={(event) => {
+          onChange(event.target.value);
+        }}
+      />
+      <details className="disclosure">
+        <summary>Show an example of conditions and a limit</summary>
+        <pre className="document" tabIndex={0} aria-label="Example rules">
+          {EXAMPLE}
+        </pre>
+      </details>
+      <details className="disclosure">
+        <summary>Show the IDs of agents and integrations</summary>
+        <dl className="known-ids">
+          {agents.map((agent) => (
+            <div key={agent.id}>
+              <dt>
+                <Text>{agent.name}</Text>
+              </dt>
+              <dd>
+                <Code>{agent.id}</Code>
+              </dd>
+            </div>
+          ))}
+          {integrations.map((integration) => (
+            <div key={integration.uuid}>
+              <dt>
+                <Text>{integration.id}</Text>
+              </dt>
+              <dd>
+                <Code>{integration.uuid}</Code>
+                <span className="cell-note">
+                  {integration.tools.length === 0 ? (
+                    'Offers no tool'
+                  ) : (
+                    <Sentence>{integration.tools.map((tool) => tool.name).join(', ')}</Sentence>
+                  )}
+                </span>
+              </dd>
+            </div>
+          ))}
+        </dl>
+      </details>
+    </div>
+  );
+}
+
 const fieldNames: Record<string, string> = {
   id: 'ID',
   agent_id: 'agent',
+  agent_group: 'group',
+  kind: 'kind',
+  params: 'params',
   integration_id: 'integration',
   tool: 'tool',
   effect: 'decision',
@@ -403,14 +580,16 @@ const documentParts: Record<string, string> = {
   schema: 'Schema',
   id: 'Policy ID',
   rules: 'List of rules',
+  groups: 'Groups',
+  document: 'Document',
 };
 
-function ProblemSummary({ problems, drafts }: { problems: PlacedProblem[]; drafts: Draft[] }) {
+function ProblemSummary({ problems, ids }: { problems: PlacedProblem[]; ids: string[] }) {
   return (
     <Notice tone="bad" title="This policy cannot be published yet" role="alert">
       <ul className="problem-list">
         {problems.map((problem) => {
-          const rule = problem.rule === null ? undefined : drafts[problem.rule];
+          const id = problem.rule === null ? undefined : ids[problem.rule];
           return (
             <li key={`${problem.path}/${problem.code}`}>
               {problem.rule === null ? (
@@ -418,10 +597,10 @@ function ProblemSummary({ problems, drafts }: { problems: PlacedProblem[]; draft
               ) : (
                 <>
                   Rule {problem.rule + 1}
-                  {rule?.id ? (
+                  {id ? (
                     <>
                       {' '}
-                      (<Code>{rule.id}</Code>)
+                      (<Code>{id}</Code>)
                     </>
                   ) : null}
                   {problem.field === null
@@ -463,7 +642,8 @@ function RuleEditor({
 }: RuleEditorProps) {
   const integration = integrations.find((each) => each.uuid === draft.integration_id);
   const tool = integration?.tools.find((each) => each.name === draft.tool);
-  const knownAgent = agents.some((agent) => agent.id === draft.agent_id);
+  const agentId = draft.agent_id ?? '';
+  const knownAgent = agents.some((agent) => agent.id === agentId);
   const name = `Rule ${String(index + 1)}`;
 
   function problem(field: string): string | null {
@@ -489,17 +669,15 @@ function RuleEditor({
         />
         <SelectField
           label="Agent"
-          value={draft.agent_id}
+          value={agentId}
           error={problem('agent_id')}
           onChange={(event) => {
             onChange({ ...draft, agent_id: event.target.value });
           }}
         >
           <option value="">Choose an agent</option>
-          {knownAgent || draft.agent_id === '' ? null : (
-            <option value={draft.agent_id}>
-              {visible(base.labels.agents[draft.agent_id] ?? draft.agent_id)}
-            </option>
+          {knownAgent || agentId === '' ? null : (
+            <option value={agentId}>{visible(base.labels.agents[agentId] ?? agentId)}</option>
           )}
           {agents.map((agent) => (
             <option key={agent.id} value={agent.id}>

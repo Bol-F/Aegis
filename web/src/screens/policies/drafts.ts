@@ -8,7 +8,8 @@ export interface SavedDraft {
   /** The revision the draft started from. */
   revision: string;
   intent: DraftIntent;
-  rules: PolicyRule[];
+  /** The rules of the form, or the whole document as text. */
+  content: PolicyRule[] | string;
 }
 
 /** Unpublished drafts. They live in the session cache, so they end with it. */

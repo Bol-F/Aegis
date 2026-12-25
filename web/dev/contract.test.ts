@@ -11,6 +11,8 @@ import type {
   Health,
   Me,
   Policy,
+  PolicyDryRun,
+  PolicyPreview,
   Role,
   TimelineEvent,
 } from '../src/api/types.ts';
@@ -136,7 +138,7 @@ describe('the mock follows the contract', () => {
     expect(entry.status).toBe(401);
   });
 
-  it.each(Object.keys(personas))('answers every read of %s', async (persona) => {
+  it.concurrent.each(Object.keys(personas))('answers every read of %s', async (persona) => {
     const { send, read, me } = await signIn(persona);
     for (const path of reads) {
       const { status } = await send('GET', path);
@@ -197,10 +199,46 @@ describe('the mock follows the contract', () => {
     const { document, etag: active } = await read<Policy>('/policies/active');
     const smaller = { ...document, rules: document.rules.slice(0, -1) };
     expect((await send('POST', '/policies/preview', { document: smaller })).status).toBe(200);
+    const none = { document: { ...document, rules: [] } };
+    const tried = (await send('POST', '/policies/dry-run', none)).body as PolicyDryRun;
+    expect(tried.calls.length).toBe(tried.stricter);
+    expect(tried.stricter).toBeGreaterThan(5);
     const twice = { ...document, rules: [...document.rules, ...document.rules] };
     expect((await send('POST', '/policies/preview', { document: twice })).status).toBe(200);
     expect((await send('POST', '/policies', { document: twice }, active)).status).toBe(422);
     expect((await send('POST', '/policies', { document: smaller }, active)).status).toBe(201);
+
+    await control('/policy/conditions', {});
+    const newer = await read<Policy>('/policies/active');
+    expect(newer.document.schema).toBe('policy/v2');
+    expect(await read<Agent>(path)).toMatchObject({ status: 'disabled' });
+    for (const [index, change] of [
+      {
+        params: {
+          resource: { equals: 'INC-1042' },
+          arguments: { expected_version: { at_most: 5 } },
+        },
+      },
+      { params: { arguments: { reason: { in: ['duplicate', 'resolved'] } } }, effect: 'deny' },
+      { params: { arguments: { expected_version: { at_least: 2 } } } },
+    ].entries()) {
+      const rules = newer.document.rules.map((each) =>
+        each.kind === 'conditional@1' ? { ...each, id: `draft-${String(index)}`, ...change } : each,
+      );
+      const draft = { document: { ...newer.document, rules } };
+      const preview = await send('POST', '/policies/preview', draft);
+      expect(preview.body).toMatchObject({ valid: true });
+      const again = await send('POST', '/policies/dry-run', draft);
+      expect(again.body).toMatchObject({
+        valid: true,
+        digest: (preview.body as PolicyPreview).digest,
+      });
+      const { etag: current } = await read<Policy>('/policies/active');
+      expect((await send('POST', '/policies', draft, current)).status).toBe(201);
+    }
+    expect((await send('POST', '/policies/dry-run', { document: twice })).status).toBe(200);
+    const mine = { ...newer.document, rules: [{ ...document.rules[0], colour: 'red' }] };
+    expect((await send('POST', '/policies/dry-run', { document: mine })).status).toBe(400);
 
     const settle = `/calls/${idOf('call:unknown')}/reconcile`;
     expect((await send('POST', settle, { effect: 'maybe', receipt_ref: 'rcpt-1' })).status).toBe(
@@ -353,6 +391,27 @@ describe('the comparison itself', () => {
     ['inside allOf', { allOf: [short, { maxLength: 3 }] }],
   ])('refuses a keyword that it does not know %s', (_name, schema) => {
     expect(() => answering(schema).problems(answer)).toThrow('maxLength');
+  });
+
+  it.each([
+    [{ oneOf: [{ const: 'long' }, { const: 'short' }] }, true],
+    [{ oneOf: [{ const: 'x' }, { const: 'short' }] }, false],
+    [{ oneOf: [{ const: 'long' }, { type: 'string' }] }, false],
+  ])('wants exactly one choice of %o', (schema, fits) => {
+    expect(answering(schema).problems(answer).length === 0).toBe(fits);
+  });
+
+  it.each([
+    [{ maxProperties: 1 }, { a: 1 }, { a: 1, b: 2 }],
+    [{ minItems: 1 }, ['a'], []],
+    [{ uniqueItems: true }, ['a', 'b'], ['a', 'a']],
+    [{ propertyNames: { enum: ['a'] } }, { a: 1 }, { b: 1 }],
+    [{ oneOf: [{ required: ['a'] }, { required: ['b'] }] }, { a: 1 }, { a: 1, b: 2 }],
+    [{ oneOf: [{ required: ['a'] }, { required: ['b'] }] }, { b: 1 }, {}],
+  ])('applies %o', (schema, good, bad) => {
+    const problems = (a: unknown) => answering(schema).problems({ ...answer, body: { a } });
+    expect(problems(good)).toEqual([]);
+    expect(problems(bad)).not.toEqual([]);
   });
 
   it('applies every rule of allOf', () => {

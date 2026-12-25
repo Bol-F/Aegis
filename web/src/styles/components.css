@@ -6,7 +6,8 @@
 }
 
 /* Longer names wrap, so a hostile one cannot widen a page. */
-.untrusted[data-short] {
+.untrusted[data-short],
+.untrusted > [data-short] {
   white-space: nowrap;
 }
 

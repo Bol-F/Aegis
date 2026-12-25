@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import type { Decision, PolicyRule } from '../../api/types.ts';
-import { findRules, ruleRows, rulesInWords } from './rules.ts';
+import type { Decision, PolicyDocument, PolicyRule } from '../../api/types.ts';
+import { findRules, ruleRows, rulesInWords, whenInWords } from './rules.ts';
 
 const rule = (id: string, agent: string, tool: string, effect: Decision): PolicyRule => ({
   id,
@@ -12,17 +12,24 @@ const rule = (id: string, agent: string, tool: string, effect: Decision): Policy
   reason: `${id}_reason`,
 });
 
+const policy = (rules: PolicyRule[], groups?: Record<string, string[]>): PolicyDocument => ({
+  schema: groups ? 'policy/v2' : 'policy/v1',
+  id: 'lab-default',
+  ...(groups ? { groups } : {}),
+  rules,
+});
+
 const labels = {
   agents: { a1: 'triage-bot', a2: 'Intake-Bot' },
   integrations: { i1: 'lab-tickets' },
 };
 const rows = ruleRows(
-  [
+  policy([
     rule('r1', 'a1', 'incident.get', 'allow'),
     rule('r2', 'a1', 'incident.close', 'deny'),
     rule('r3', 'a2', 'incident.close', 'require_approval'),
     rule('r4', 'gone', 'incident.get', 'allow'),
-  ],
+  ]),
   labels,
 );
 
@@ -61,7 +68,7 @@ describe('rules of a policy', () => {
       { ...rule('elsewhere', 'a1', 'incident.get', 'allow'), integration_id: 'i2' },
       rule('other-agent', 'a2', 'incident.get', 'allow'),
     ];
-    const found = ruleRows(same, labels).map((row) => [row.rule.id, row.overruledBy]);
+    const found = ruleRows(policy(same), labels).map((row) => [row.rule.id, row.overruledBy]);
     expect(Object.fromEntries(found)).toEqual({
       'a-read': 'b-freeze',
       'm-read': 'b-freeze',
@@ -78,5 +85,114 @@ describe('rules of a policy', () => {
     expect(rulesInWords(rows.slice(0, 1))).toBe(
       '1 rule for 1 agent: 1 allow, 0 need a review, 0 deny.',
     );
+  });
+});
+
+describe('rules with conditions, limits and groups', () => {
+  const conditional = (id: string, params: PolicyRule['params'], effect: Decision = 'allow') => ({
+    ...rule(id, 'a1', 'incident.get', effect),
+    kind: 'conditional@1',
+    ...(params ? { params } : {}),
+  });
+  const limit = { calls: 20, per: 'hour' };
+
+  it.each([
+    [{ resource: { equals: 'INC-1' } }, 'Only if the resource is INC-1'],
+    [{ arguments: { urgent: { equals: false } } }, 'Only if urgent is false'],
+    [{ arguments: { level: { in: [1, 2, 3] } } }, 'Only if level is 1, 2 or 3'],
+    [{ arguments: { level: { in: [1, 2, 3, 4, 5] } } }, 'Only if level is 1, 2, 3 or 2 more'],
+    [
+      { arguments: { level: { at_least: 0, at_most: 5 } } },
+      'Only if level is at least 0 and at most 5',
+    ],
+    [
+      { resource: { in: ['a', 'b'] }, arguments: { level: { at_most: 5 } } },
+      'Only if the resource is a or b, and level is at most 5',
+    ],
+  ])('say when they apply: %o', (params, words) => {
+    expect(whenInWords(conditional('c', params))).toBe(words);
+  });
+
+  it('do not guess what this page does not know', () => {
+    const unknown = 'In cases that this page cannot explain. The document shows them.';
+    const odd: unknown[] = [
+      undefined,
+      {},
+      { resource: { starts_with: 'INC' } },
+      { resource: { equals: 'a', not: 'b' } },
+      { resource: { equals: 'a' }, weekdays: ['mon'] },
+    ];
+    for (const params of odd) {
+      expect(whenInWords(conditional('c', params as PolicyRule['params']))).toBe(unknown);
+    }
+    expect(
+      whenInWords({
+        ...rule('l', 'a1', 't', 'deny'),
+        kind: 'limit@2',
+        params: limit,
+      }),
+    ).toBe(unknown);
+    expect(whenInWords({ ...rule('l', 'a1', 't', 'deny'), kind: 'limit@1' })).toBe(unknown);
+    expect(whenInWords(rule('r', 'a1', 't', 'deny'))).toBeNull();
+  });
+
+  it('never overrule a rule that still applies to other requests', () => {
+    const document = policy(
+      [
+        rule('all', 'a1', 'incident.get', 'allow'),
+        conditional('some', { resource: { equals: 'a' } }, 'deny'),
+        {
+          ...rule('hourly', 'a1', 'incident.get', 'deny'),
+          kind: 'limit@1',
+          params: limit,
+        },
+        { ...rule('later', 'a1', 'incident.get', 'deny'), kind: 'later@1' },
+      ],
+      {},
+    );
+    expect(ruleRows(document, labels).map((row) => row.overruledBy)).toEqual([
+      null,
+      null,
+      null,
+      null,
+    ]);
+    // A plain rule does overrule a conditional one, whatever the request is.
+    const frozen = policy([...document.rules, rule('freeze', 'a1', 'incident.get', 'deny')], {});
+    const overruled = ruleRows(frozen, labels).filter((row) => row.overruledBy === 'freeze');
+    expect(overruled.map((row) => row.rule.id)).toEqual(['all']);
+  });
+
+  it('name a group with its agents, and count them', () => {
+    const { agent_id: _agent, ...noAgent } = rule('team', '', 'incident.get', 'allow');
+    const document = policy(
+      [
+        { ...noAgent, agent_group: 'triage' },
+        {
+          ...noAgent,
+          id: 'hourly',
+          agent_group: 'triage',
+          kind: 'limit@1',
+          effect: 'deny',
+          params: limit,
+        },
+        rule('own', 'a1', 'incident.close', 'deny'),
+      ],
+      { triage: ['a1', 'a2'] },
+    );
+    const found = ruleRows(document, labels);
+    const team = found.find((row) => row.rule.id === 'team');
+    expect(team).toMatchObject({
+      agent: 'Group triage',
+      members: ['Intake-Bot', 'triage-bot'],
+    });
+    expect(rulesInWords(found)).toBe(
+      '3 rules for 2 agents: 1 allow, 0 need a review, 1 deny, 1 sets a limit.',
+    );
+    expect(
+      findRules(found, 'intake')
+        .map((row) => row.rule.id)
+        .sort(),
+    ).toEqual(['hourly', 'team']);
+    expect(findRules(found, 'within one hour').map((row) => row.rule.id)).toEqual(['hourly']);
   });
 });

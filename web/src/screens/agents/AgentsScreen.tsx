@@ -204,19 +204,15 @@ function AgentRow({ agent, today }: { agent: Agent; today: string }) {
 }
 
 const rulings = [
-  { decision: 'allow', icon: 'allow', one: 'tool allowed', more: 'tools allowed' },
-  {
-    decision: 'require_approval',
-    icon: 'review',
-    one: 'tool after review',
-    more: 'tools after review',
-  },
-  { decision: 'deny', icon: 'deny', one: 'tool denied', more: 'tools denied' },
+  { decision: 'allow', icon: 'allow', words: 'allowed' },
+  { decision: 'require_approval', icon: 'review', words: 'after review' },
+  { decision: 'deny', icon: 'deny', words: 'denied' },
 ] as const;
 
 /**
- * How many tools the active policy allows, sends to a person or denies. No call is
- * meant, so nothing here is red.
+ * How many tools the active policy allows, sends to a person or denies. With a
+ * condition or a limit it does so only sometimes. No call is meant, so nothing here
+ * is red.
  */
 function AccessCounts({ agent }: { agent: Agent }) {
   if (agent.access.length === 0) return <span className="note">No tool is offered yet</span>;
@@ -225,15 +221,20 @@ function AccessCounts({ agent }: { agent: Agent }) {
   ).length;
   return (
     <ul className="access-counts">
-      {rulings.map(({ decision, icon, one, more }) => {
-        const count = agent.access.filter((entry) => entry.verdict.decision === decision).length;
-        return count === 0 ? null : (
-          <li key={decision} data-form={decision}>
-            <Icon name={icon} />
-            {count} {count === 1 ? one : more}
-          </li>
-        );
-      })}
+      {rulings.flatMap(({ decision, icon, words }) =>
+        [false, true].map((depends) => {
+          const count = agent.access.filter(
+            (entry) => entry.verdict.decision === decision && entry.depends_on_request === depends,
+          ).length;
+          return count === 0 ? null : (
+            <li key={`${decision} ${String(depends)}`} data-form={decision}>
+              <Icon name={icon} />
+              {count} {count === 1 ? 'tool' : 'tools'} {depends ? 'sometimes ' : null}
+              {words}
+            </li>
+          );
+        }),
+      )}
       {others === 0 ? null : (
         <li>
           <Icon name="other" />

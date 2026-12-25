@@ -266,20 +266,15 @@ async function serve(
       return [200, policy];
     }
     case 'POST policies/:id': {
-      if (id !== 'preview') throw new Refusal(404, 'not_found');
+      if (id !== 'preview' && id !== 'dry-run') throw new Refusal(404, 'not_found');
       need('operator');
       const document = await readDocument(req);
-      const problems = world.problems(document);
-      const { revision, etag } = world.active;
-      return [
-        200,
-        {
-          valid: problems.length === 0,
-          compared_with: { revision, etag },
-          problems,
-          changes: problems.length > 0 ? [] : compare(world, document),
-        },
-      ];
+      const checked = world.check(document);
+      if (id === 'preview') {
+        return [200, { ...checked, changes: checked.valid ? world.compare(document) : [] }];
+      }
+      const nothing = { agents: [], same: 0, stricter: 0, wider: 0, calls: [], omitted: 0 };
+      return [200, { ...checked, ...(checked.valid ? world.dryRun(document) : nothing) }];
     }
     case 'POST policies': {
       need('operator');
@@ -405,6 +400,9 @@ function control(world: World, path: string, body: Json, endSession: () => void)
       for (let left = Number(body['count'] ?? 1); left > 0; left -= 1) {
         world.addPolicy(world.active.document, 'other-operator', Date.now());
       }
+      return [204];
+    case '/policy/conditions':
+      world.addConditions();
       return [204];
     case '/policy/large':
       world.addManyRules(Number(body['rules']));
@@ -578,29 +576,6 @@ function listEvents(world: World, query: URLSearchParams, everyone: boolean) {
   return { ...page, next_before_seq: null, has_more: false };
 }
 
-function compare(world: World, document: PolicyDocument) {
-  const rank = { deny: 0, require_approval: 1, allow: 2 };
-  return world.agents
-    .flatMap((agent) =>
-      world.integrations.flatMap((integration) =>
-        integration.tools.map((tool) => {
-          const before = world.evaluate(world.active.document, agent, integration.uuid, tool.name);
-          const after = world.evaluate(document, agent, integration.uuid, tool.name);
-          return {
-            agent: agent.name,
-            integration: integration.id,
-            tool: tool.name,
-            before,
-            after,
-            widens: rank[after.decision] > rank[before.decision],
-          };
-        }),
-      ),
-    )
-    .filter((change) => change.before.decision !== change.after.decision)
-    .sort((a, b) => Number(b.widens) - Number(a.widens));
-}
-
 function issue(world: World, agentId: string, hours: number) {
   const agent = findAgent(world, agentId, true);
   for (const credential of agent.credentials) {
@@ -677,10 +652,11 @@ async function readDocument(req: IncomingMessage): Promise<PolicyDocument> {
   const known = (value: object, fields: string[]) =>
     Object.keys(value).every((key) => fields.includes(key));
   const rules = (document as Json)['rules'] ?? [];
-  if (!known(document, ['schema', 'id', 'rules']) || !Array.isArray(rules)) {
+  if (!known(document, ['schema', 'id', 'groups', 'rules']) || !Array.isArray(rules)) {
     throw new Refusal(400, 'invalid_request');
   }
   const fields = ['id', 'kind', 'agent_id', 'integration_id', 'tool', 'effect', 'reason'];
+  fields.push('agent_group', 'params');
   if (rules.some((rule: object) => !known(rule, fields))) {
     throw new Refusal(400, 'invalid_request');
   }

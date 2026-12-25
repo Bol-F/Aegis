@@ -244,6 +244,11 @@ function AccessTable({ agent }: { agent: Agent }) {
               </td>
               <td role="cell" className="cell-why">
                 <Verdict verdict={entry.verdict} />
+                {entry.depends_on_request ? (
+                  <span className="cell-note">
+                    Only for some requests. A condition or a limit gives others less.
+                  </span>
+                ) : null}
               </td>
               <td role="cell" className="cell-gate">
                 <BeforeGate gate={gate}>

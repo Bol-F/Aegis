@@ -179,7 +179,10 @@ export interface Credential {
 export interface AgentAccess {
   integration: string;
   tool: string;
+  /** The most that some request gets. */
   verdict: Verdict;
+  /** Other requests get less, because of a condition or a limit. */
+  depends_on_request: boolean;
 }
 
 export type AgentStatus = 'active' | 'disabled';
@@ -243,19 +246,40 @@ export interface Integration {
   mcp: McpProfile | null;
 }
 
+/** What a rule asks of the resource or of one argument. All parts must hold. */
+export interface RuleCondition {
+  equals?: string | number | boolean;
+  in?: (string | number)[];
+  at_least?: number;
+  at_most?: number;
+}
+
+export interface RuleParams {
+  resource?: RuleCondition;
+  arguments?: Record<string, RuleCondition>;
+  calls?: number;
+  per?: string;
+}
+
 export interface PolicyRule {
   id: string;
-  kind: 'exact';
-  agent_id: string;
+  /** exact, conditional@1, limit@1, or a kind added later. */
+  kind: string;
+  /** A rule names one agent or one group of the same document. */
+  agent_id?: string;
+  agent_group?: string;
   integration_id: string;
   tool: string;
   effect: Decision;
   reason: string;
+  params?: RuleParams;
 }
 
 export interface PolicyDocument {
-  schema: 'policy/v1';
+  /** policy/v1, policy/v2, or a version added later. */
+  schema: string;
   id: string;
+  groups?: Record<string, string[]>;
   rules: PolicyRule[];
 }
 
@@ -296,14 +320,58 @@ export interface PolicyChange {
   before: Verdict;
   after: Verdict;
   widens: boolean;
+  /** One request that is decided differently. `null` if they could not all be compared. */
+  example: RequestExample | null;
 }
 
-export interface PolicyPreview {
+/** What it leaves out does not matter for the difference. */
+export interface RequestExample {
+  arguments: Record<string, string | number | boolean>;
+  /** Arguments with any value that no rule names. */
+  other: string[];
+  absent: string[];
+  /** Calls that the agent already made in the minute or hour before. */
+  calls: Record<string, number>;
+}
+
+/** What both checks of a draft say first. */
+interface CheckedDraft {
   valid: boolean;
   problems: Problem[];
-  changes: PolicyChange[];
+  /** Identifies the content, whatever its spelling. `null` if it is not valid. */
+  digest: string | null;
   /** The active policy that the comparison used. Publish with this etag. */
   compared_with: { revision: string; etag: string };
+}
+
+export interface PolicyPreview extends CheckedDraft {
+  changes: PolicyChange[];
+}
+
+export interface DryRunCall {
+  call_id: string;
+  at: string;
+  agent: string;
+  integration: string;
+  tool: string;
+  resource: string;
+  state: string;
+  reason: string;
+  approval_id: string | null;
+  before: Verdict;
+  after: Verdict;
+  widens: boolean;
+}
+
+/** How recent calls would be decided under a draft. */
+export interface PolicyDryRun extends CheckedDraft {
+  agents: { agent: string; examined: number; since: string | null }[];
+  same: number;
+  stricter: number;
+  wider: number;
+  calls: DryRunCall[];
+  /** Differing calls that are counted but not listed. */
+  omitted: number;
 }
 
 export type Vote = 'approve' | 'reject';
@@ -363,7 +431,11 @@ export interface Health {
     since: string | null;
     reason: string | null;
   };
-  outdated_integrations: { id: string; target_label: string; tool_set: string }[];
+  outdated_integrations: {
+    id: string;
+    target_label: string;
+    tool_set: string;
+  }[];
   evidence: {
     last_seq: string;
     last_event_at: string | null;
