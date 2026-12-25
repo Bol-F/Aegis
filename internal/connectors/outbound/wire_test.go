@@ -11,6 +11,7 @@ import (
 	"net/http/httptrace"
 	"net/netip"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -86,6 +87,44 @@ func TestBrokenAnswerBeforeTheBody(t *testing.T) {
 	close(released)
 	if acted.Load() != 1 || failure == nil || failure.Status != ports.OutcomeUnknown {
 		t.Errorf("the target acted %d times, the outcome is %+v", acted.Load(), failure)
+	}
+}
+
+// A target can also answer before it has read anything. The transport may then
+// still be about to write the request, so nobody can say that nothing left.
+func TestAnswerBeforeTheRequest(t *testing.T) {
+	s := httptest.NewUnstartedServer(nil)
+	s.StartTLS()
+	listener, err := tls.Listen("tcp", "127.0.0.1:0", &tls.Config{Certificates: s.TLS.Certificates})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = listener.Close() }()
+	a := address(s)
+	a.Origin = "https://" + listener.Addr().String()
+	s.Close()
+	writing, released := make(chan struct{}), make(chan struct{})
+	go func() {
+		c, err := listener.Accept()
+		if err != nil || c.(*tls.Conn).Handshake() != nil {
+			return
+		}
+		<-writing
+		_, _ = io.WriteString(c, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 100\r\n\r\n{")
+		_ = c.Close()
+	}()
+	c, err := New(a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var first sync.Once
+	ctx := httptrace.WithClientTrace(t.Context(), &httptrace.ClientTrace{WroteHeaderField: func(string, []string) {
+		first.Do(func() { close(writing); <-released })
+	}})
+	_, failure := c.Send(ctx, model.Write, "credential", write)
+	close(released)
+	if failure == nil || failure.Status != ports.OutcomeUnknown {
+		t.Errorf("the outcome is %+v", failure)
 	}
 }
 

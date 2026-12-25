@@ -421,7 +421,7 @@ A connector is one value of `spec.Connector`: a kind with its contract major suc
 |---|---|
 | Where does the request go, and may it leave? | `outbound`. One HTTPS origin, checked against the approved networks on every dial, with the configured trust roots. No redirect, no proxy, one connection and one request per call, 64 KiB, five seconds |
 | Which credential does it carry? | The registry, by the effect of the tool. A read never gets the one for writes |
-| What does a missing answer mean? | `outbound`. A read has failed. A write is unknown once its headers were written, because a target can act on them alone |
+| What does a missing answer mean? | `outbound`. A read has failed. A write is unknown once a connection stood, because nobody can prove afterwards that nothing left |
 | What does an answer mean? | The connector, within limits that the registry sets. Only a success status with a result confirms a call, the result has exactly the fields of the output schema, and a finished write needs a receipt. Only a client error rules out the effect of a write. Everything else is unknown |
 
 `outbound` refuses a write without a body, a header that belongs to the connection such as `Expect`, and a path that a server could resolve to another object. Text that a target sends before it is asked does not reach the log. If a connector panics while it describes the request, the call has failed and nothing was sent. If it panics over an answer, the answer proves nothing. The names of the result fields are checked, their values are not, so a connector must not copy free text of a target.

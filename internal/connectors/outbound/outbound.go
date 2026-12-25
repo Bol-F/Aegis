@@ -125,8 +125,9 @@ type once struct{ io.Reader }
 func (once) Close() error { return nil }
 
 // Send sends one request at most once. If no answer arrived, it returns what
-// that proves: a read failed, and a write is unknown once its headers were
-// written, because a target can act on them alone.
+// that proves: a read failed, and a write is unknown once a connection stood.
+// The transport writes in a goroutine of its own, so nobody can say later that
+// nothing has left or will still leave.
 func (c *Client) Send(ctx context.Context, effect model.Effect, credential string, r spec.Request) (reply spec.Reply, failure *ports.Outcome) {
 	fail := func(o ports.Outcome) (spec.Reply, *ports.Outcome) { return spec.Reply{}, &o }
 	if credential == "" || !valid(effect, r) {
@@ -134,16 +135,16 @@ func (c *Client) Send(ctx context.Context, effect model.Effect, credential strin
 	}
 	ctx, cancel := context.WithTimeout(ctx, Timeout)
 	defer cancel()
-	var sent atomic.Bool // The transport writes in a goroutine of its own.
-	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{WroteHeaders: func() { sent.Store(true) }})
+	var connected atomic.Bool
+	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{GotConn: func(httptrace.GotConnInfo) { connected.Store(true) }})
 	reply, err := c.exchange(ctx, credential, r)
 	switch {
 	case err == nil:
 		return reply, nil
 	case effect == model.Read && ctx.Err() != nil:
 		return fail(spec.Failed(model.ReasonTargetTimeout))
-	case effect == model.Read || !sent.Load():
-		return fail(spec.Failed(model.ReasonTargetUnavailable)) // A read, or nothing left this process.
+	case effect == model.Read || !connected.Load():
+		return fail(spec.Failed(model.ReasonTargetUnavailable)) // A read, or nothing can have left this process.
 	default:
 		return fail(spec.Unknown())
 	}
