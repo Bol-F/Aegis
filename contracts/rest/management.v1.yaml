@@ -623,7 +623,9 @@ components:
           type: array
           description: >
             The most that the active policy may grant for each registered tool.
-            depends_on_request means that other requests get less, because of a
+            This is an upper bound. Conditions that exclude each other are not
+            noticed, so it can be more than any request gets, and never less.
+            depends_on_request means that some requests get less, because of a
             condition or a limit.
           items: { type: object, properties: { integration: { type: string }, tool: { type: string }, verdict: { $ref: "#/components/schemas/Verdict" }, depends_on_request: { type: boolean } } }
     IssuedCredential:
