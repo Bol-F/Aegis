@@ -280,8 +280,7 @@ func publishAgain(ctx context.Context, c Config, in publication) ([]string, erro
 		return append(lines, "every open review and every unused approval ends as well",
 			fmt.Sprintf("nothing was changed, publish with --replaces %s --publisher <operator>", active)), nil
 	}
-	now, err := store.Republish(ctx, postgres.Republication{Revision: n, Replaces: replaces, Publisher: in.publisher,
-		Check: func(r postgres.Revisions) error { _, _, err := usable(r, tools); return err }}, writer.Append)
+	now, err := store.Republish(ctx, postgres.Republication{Revision: n, Replaces: replaces, Publisher: in.publisher}, writer.Append)
 	if e, ok := errors.AsType[*postgres.NotActiveError](err); ok {
 		return nil, overtaken(e)
 	}

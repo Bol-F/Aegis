@@ -341,9 +341,6 @@ type Republication struct {
 	// Publisher is the slug of the operator who answers for the policy. That
 	// person cannot vote on its reviews.
 	Publisher string
-	// Check refuses a document that this release cannot use now. It runs while no
-	// call can be decided, so it must be quick.
-	Check func(Revisions) error
 }
 
 // ErrUnchanged means that the active policy already has the content that was to
@@ -358,7 +355,8 @@ func (e *NotActiveError) Error() string {
 }
 
 // Republish copies a stored revision to a new one and makes it active. It returns
-// the active revision, also with ErrUnchanged.
+// the active revision, also with ErrUnchanged. The caller has checked the stored
+// document. It cannot change, and no agent or integration is ever deleted.
 func (s OwnerStore) Republish(ctx context.Context, in Republication, record Append) (now int, err error) {
 	err = s.tx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		if err := lockConfiguration(ctx, tx, s.known); err != nil {
@@ -382,9 +380,6 @@ func (s OwnerStore) Republish(ctx context.Context, in Republication, record Appe
 			return fmt.Errorf("person %s is not an active operator", in.Publisher)
 		}
 		if err != nil {
-			return err
-		}
-		if err := in.Check(found); err != nil {
 			return err
 		}
 		if err := tx.QueryRow(ctx, `INSERT INTO aegis.policies (tenant_id, revision, policy_id, schema, content, digest, rule_count, publisher_id)

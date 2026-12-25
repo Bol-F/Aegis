@@ -938,6 +938,10 @@ func TestStoredRevisionAgain(t *testing.T) {
 	if out, err := c.again(now, c.active(), "otto"); err == nil || !strings.Contains(err.Error(), "not an active operator") {
 		t.Errorf("a former operator published: %q %v", out, err)
 	}
+	c.apply(`{"people":[{"slug":"otto","display_name":"Otto Operator","issuer":"","subject":"","status":"disabled","roles":["operator"]}],"integrations":[]}`)
+	if out, err := c.again(now, c.active(), "otto"); err == nil || !strings.Contains(err.Error(), "not an active operator") {
+		t.Errorf("a person who left published: %q %v", out, err)
+	}
 	c.checkLedger()
 }
 
