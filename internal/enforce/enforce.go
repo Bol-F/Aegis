@@ -48,11 +48,15 @@ type Service struct {
 	log        *slog.Logger
 	bindID     string
 	slots      *slots
+	door       door
 
 	mu sync.Mutex
 	// unsent waits for the next recovery pass. A restart leaves these
 	// reservations to the sweep.
 	unsent []unsent
+	// doubtful are writes that perhaps became unknown. The commit was not
+	// confirmed, so the log says nothing about them yet.
+	doubtful []model.Call
 }
 
 // New returns a Service.

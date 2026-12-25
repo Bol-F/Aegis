@@ -157,7 +157,6 @@ func (s *Server) freeze(ctx context.Context, tx ports.ReviewTx, report ports.Che
 	if _, err := tx.InsertCheckpoint(ctx, report); err != nil || !changed {
 		return err
 	}
-	s.log.Error("dispatch is frozen", "reason", ledgerMismatch)
 	request := wire.RequestID(ctx)
 	return s.ledger.Append(ctx, tx, model.Event{RequestID: &request, ActorType: model.ActorVerifier, ActorID: &report.Verifier, Kind: model.KindDispatchFrozen,
 		SafeSummary: map[string]any{"cause": ledgerMismatch, "confirmed_seq": strconv.FormatInt(report.Seq, 10)}})

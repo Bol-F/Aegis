@@ -43,13 +43,44 @@ type permit struct {
 // dispatchable refuses a request that could not be sent at the moment. It runs
 // before anything is stored, also before a review that could not be used.
 func (s *Service) dispatchable(cfg model.Config, integration ports.Integration, tool ports.Tool) error {
-	if reason := s.cfg.Gate.Closed(cfg.Assurance); reason != "" {
+	if reason := s.closed(cfg.Assurance); reason != "" {
 		return &closedError{reason}
 	}
 	if !s.connectors.Enabled(integration, tool.Name) {
 		return errPermit
 	}
 	return nil
+}
+
+// closed returns why nothing may be dispatched, or an empty reason. The log gets
+// one line whenever that changes, and one after each start.
+func (s *Service) closed(a model.Assurance) model.Reason {
+	reason := s.cfg.Gate.Closed(a)
+	if !s.door.turned(a, reason) {
+		return reason
+	}
+	switch reason {
+	case "":
+		s.log.Info("dispatch is open")
+	case model.ReasonDispatchFrozen:
+		s.log.Error("dispatch is closed", "reason", reason)
+	default:
+		s.log.Warn("dispatch is closed", "reason", reason)
+	}
+	return reason
+}
+
+// look notices that dispatch opened or closed while nobody asked for anything.
+func (s *Service) look(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, completionTimeout)
+	defer cancel()
+	return s.store.InTx(ctx, func(ctx context.Context, tx ports.EnforceTx) error {
+		cfg, err := tx.LockConfig(ctx)
+		if err == nil {
+			s.closed(cfg.Assurance)
+		}
+		return err
+	})
 }
 
 // prepare finds the connector and takes a dispatch slot before anything is
@@ -115,11 +146,14 @@ func (s *Service) complete(ctx context.Context, call model.Call, outcome ports.O
 	if outcome.ReceiptRef != "" && state == model.StateSucceeded {
 		next.ReceiptRef = &outcome.ReceiptRef
 	}
+	// ours is whether the call may have got this outcome from here.
+	ours := false
 	for attempt := range completionAttempts {
 		if attempt > 0 {
 			time.Sleep(completionPause)
 		}
 		moved, err := s.move(ctx, call.State, next, kind)
+		ours = ours || moved || errors.Is(err, ports.ErrCommitUncertain)
 		if err == nil && !moved {
 			// Either an earlier attempt did commit, or recovery closed the call.
 			var stored model.Call
@@ -131,8 +165,8 @@ func (s *Service) complete(ctx context.Context, call model.Call, outcome ports.O
 			}
 		}
 		if moved {
-			if state == model.StateUnknown {
-				s.metrics.Count(telemetry.OutcomeUnknown)
+			if state == model.StateUnknown && ours {
+				s.unknown(next)
 			}
 			out := Result{Call: &next}
 			if state == model.StateSucceeded {
@@ -145,6 +179,9 @@ func (s *Service) complete(ctx context.Context, call model.Call, outcome ports.O
 	// sweep closes the call.
 	s.metrics.Count(telemetry.CompletionUnwritten)
 	s.log.Error("an outcome could not be recorded", "call_id", call.ID)
+	if state == model.StateUnknown && ours {
+		s.doubt(next)
+	}
 	call.Reason = model.ReasonStorageUnavailable
 	if call.Effect == model.Write {
 		call.Reason = model.ReasonOutcomeUnknown
@@ -257,7 +294,7 @@ func (s *Service) Run(ctx context.Context) {
 	tick := time.NewTicker(SweepInterval)
 	defer tick.Stop()
 	for {
-		if err := errors.Join(s.Sweep(ctx, staleAfter), s.SweepReviews(ctx)); err != nil && ctx.Err() == nil {
+		if err := errors.Join(s.look(ctx), s.Sweep(ctx, staleAfter), s.SweepReviews(ctx)); err != nil && ctx.Err() == nil {
 			s.metrics.Count(telemetry.SweepFailed)
 			s.log.Warn("recovery pass failed")
 		}
@@ -273,7 +310,7 @@ func (s *Service) Run(ctx context.Context) {
 // never sends anything. One that waits for its withdrawal is left to the next
 // pass, because its outcome is known.
 func (s *Service) Sweep(ctx context.Context, age time.Duration) error {
-	failed := s.sweepUnsent(ctx)
+	failed := errors.Join(s.sweepDoubtful(ctx), s.sweepUnsent(ctx))
 	listCtx, cancel := context.WithTimeout(ctx, completionTimeout)
 	defer cancel()
 	stale, err := s.store.StaleDispatches(listCtx, age, sweepBatch)
@@ -291,12 +328,52 @@ func (s *Service) Sweep(ctx context.Context, age time.Duration) error {
 			next.State, next.Reason, kind = model.StateUnknown, model.ReasonOutcomeUnknown, model.KindCallUnknown
 		}
 		moved, err := s.move(ctx, call.State, next, kind)
-		if moved && next.State == model.StateUnknown {
-			s.metrics.Count(telemetry.OutcomeUnknown)
+		switch {
+		case next.State != model.StateUnknown:
+		case moved:
+			s.unknown(next)
+		case errors.Is(err, ports.ErrCommitUncertain):
+			s.doubt(next)
 		}
 		failed = errors.Join(failed, err)
 	}
 	return failed
+}
+
+// unknown tells the operator that a person has to find out what a write did.
+func (s *Service) unknown(call model.Call) {
+	s.metrics.Count(telemetry.OutcomeUnknown)
+	s.log.Warn("the outcome of a write is unknown", "call_id", call.ID, "integration", call.IntegrationSlug, "tool", call.Tool)
+}
+
+func (s *Service) doubt(calls ...model.Call) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.doubtful = append(s.doubtful, calls...)
+}
+
+// sweepDoubtful looks up what the commits did that nobody confirmed.
+func (s *Service) sweepDoubtful(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, completionTimeout)
+	defer cancel()
+	s.mu.Lock()
+	open := s.doubtful
+	s.doubtful = nil
+	s.mu.Unlock()
+	for i, call := range open {
+		stored, err := s.store.CallForAgent(ctx, call.AgentID, call.ID)
+		if err != nil {
+			s.doubt(open[i:]...)
+			return err
+		}
+		// A reservation that is still open belongs to this pass. An operator may
+		// have settled the write already, and it was unknown before.
+		if stored.State != call.State && stored.State != model.StateReconciled {
+			continue
+		}
+		s.unknown(call)
+	}
+	return nil
 }
 
 // Status returns one call to the agent that made it.
