@@ -10,8 +10,10 @@ import (
 	"io/fs"
 	"log/slog"
 	"net/http"
+	"slices"
 	"time"
 
+	"github.com/Bol-F/Aegis/internal/connectors"
 	"github.com/Bol-F/Aegis/internal/enforce"
 	"github.com/Bol-F/Aegis/internal/evidence"
 	"github.com/Bol-F/Aegis/internal/gateway"
@@ -20,6 +22,7 @@ import (
 	"github.com/Bol-F/Aegis/internal/manage"
 	"github.com/Bol-F/Aegis/internal/policy"
 	"github.com/Bol-F/Aegis/internal/policy/rules"
+	"github.com/Bol-F/Aegis/internal/ports"
 	"github.com/Bol-F/Aegis/internal/postgres"
 	"github.com/Bol-F/Aegis/internal/telemetry"
 	"github.com/Bol-F/Aegis/internal/wire"
@@ -108,7 +111,7 @@ func build(ctx context.Context, c Config, log *slog.Logger) (*app, error) {
 	if err != nil {
 		return nil, err
 	}
-	targets, err := c.registry(catalog)
+	targets, err := c.registry(catalog, log)
 	if err != nil {
 		return nil, err
 	}
@@ -148,7 +151,16 @@ func build(ctx context.Context, c Config, log *slog.Logger) (*app, error) {
 	for _, i := range found {
 		if set := status(i.Integration).ToolSet; set.Outdated() {
 			log.Warn("integration has another tool set than this release, run aegis admin apply", "integration", i.Slug, "tool_set", set)
+		} else if i.Connector != connectors.DisabledKind && !targets.Reaches(i.Integration) {
+			log.Warn("integration has no target that speaks its connector, so nothing is sent", "integration", i.Slug, "connector", i.Connector, "target", i.TargetRef)
 		}
+	}
+	if c.MCP != nil && !slices.ContainsFunc(found, func(i ports.IntegrationRecord) bool {
+		return i.Slug == c.MCP.Integration && slices.ContainsFunc(status(i.Integration).Tools, func(t ports.ToolStatus) bool {
+			return t.DispatchEnabled && mcp.Exposed(t.Tool)
+		})
+	}) {
+		log.Warn("the MCP endpoint serves exactly one integration, and this one offers it no tool", "integration", c.MCP.Integration)
 	}
 
 	metrics := telemetry.New()

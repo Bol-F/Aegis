@@ -118,6 +118,18 @@ test('shows an integration, its tools and how to connect a client', async ({ pag
   await expect(page.getByText('https://aegis.example.test/mcp')).toBeVisible();
 });
 
+test('says that the MCP endpoint offers nothing', async ({ page }) => {
+  await page.route('**/api/v1/integrations', async (route) => {
+    const response = await route.fetch();
+    const body = (await response.json()) as { items: Integration[] };
+    for (const item of body.items) if (item.mcp) item.mcp.tools = [];
+    await route.fulfill({ response, json: body });
+  });
+  await open(page, 'demo-developer', '/integrations');
+  await page.getByText('Connect an MCP client').click();
+  await expect(page.getByText('None. The endpoint offers no read of this integration now.')).toBeVisible();
+});
+
 test('shows a credential that an enabled integration lacks as a fault', async ({ page }) => {
   await page.route('**/api/v1/integrations', async (route) => {
     const response = await route.fetch();

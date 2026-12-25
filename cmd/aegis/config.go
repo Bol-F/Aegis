@@ -14,6 +14,7 @@ import (
 	"uuid"
 
 	"github.com/Bol-F/Aegis/internal/connectors"
+	"github.com/Bol-F/Aegis/internal/connectors/spec"
 	"github.com/Bol-F/Aegis/internal/postgres"
 	"github.com/Bol-F/Aegis/internal/strict"
 	"github.com/Bol-F/Aegis/migrations"
@@ -45,8 +46,8 @@ type Config struct {
 	// verifier has confirmed the ledger.
 	CheckpointsRequired bool `json:"checkpoints_required"`
 
-	// families replaces the built-in connectors. Only tests set it.
-	families []connectors.Family
+	// connectors replaces the built-in ones. Only tests set it.
+	connectors []spec.Connector
 }
 
 // VerifierConfig describes the evidence listener. It always uses mutual TLS.
@@ -290,8 +291,8 @@ func (c *Config) open(ctx context.Context, role, passwordFile string, conns int3
 }
 
 func (c *Config) catalog() (*connectors.Catalog, error) {
-	if c.families != nil {
-		return connectors.NewCatalog(c.families)
+	if c.connectors != nil {
+		return connectors.NewCatalog(c.connectors)
 	}
 	return connectors.NewCatalog(connectors.BuiltIn())
 }

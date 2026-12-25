@@ -10,7 +10,6 @@ import (
 	"uuid"
 
 	"github.com/Bol-F/Aegis/internal/connectors"
-	"github.com/Bol-F/Aegis/internal/connectors/tickets"
 	"github.com/Bol-F/Aegis/internal/evidence"
 	"github.com/Bol-F/Aegis/internal/identity"
 	"github.com/Bol-F/Aegis/internal/manage"
@@ -138,7 +137,7 @@ func seed(ctx context.Context, c Config) (bool, error) {
 // labPolicy is revision 1: one deny rule and no grant.
 func labPolicy(agent, integration uuid.UUID) (content []byte, digest, id, schema string, count int, err error) {
 	doc := policy.Document{Schema: policy.Schema, ID: "lab-policy", Rules: []rules.Rule{{
-		ID: "block-close", Kind: "exact", AgentID: agent, IntegrationID: integration, Tool: tickets.CloseTool,
+		ID: "block-close", Kind: "exact", AgentID: agent, IntegrationID: integration, Tool: "incident.close",
 		Effect: string(model.Deny), Reason: "close_forbidden",
 	}}}
 	content, digest, err = policy.Encode(doc)

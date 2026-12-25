@@ -16,21 +16,26 @@ import (
 	"testing"
 	"time"
 	"uuid"
+
+	"github.com/Bol-F/Aegis/tests/connectors/notes"
 )
 
-// previousRelease is the last commit before M1. Its real binary creates the
-// installation that is upgraded here, and serves it again afterwards.
-const previousRelease = "dafdd881d2fcb8d151f83e7c3144e5b54aaf3815"
+// The last commits before M1 and before M2. Their real binaries create the
+// installations that are upgraded here, and serve them again afterwards.
+const (
+	beforeM1 = "dafdd881d2fcb8d151f83e7c3144e5b54aaf3815"
+	beforeM2 = "73776697fa342290d966138dd86794f4b95c2687"
+)
 
-// buildPrevious compiles the previous release from Git history. A missing
-// commit fails, because a skipped rollback test looks like a passed one.
-func buildPrevious(t *testing.T) string {
+// buildPrevious compiles a previous release from Git history. A missing commit
+// fails, because a skipped rollback test looks like a passed one.
+func buildPrevious(t *testing.T, commit string) string {
 	t.Helper()
-	archive := exec.Command("git", "archive", "--format=tar", previousRelease)
+	archive := exec.Command("git", "archive", "--format=tar", commit)
 	archive.Dir = "../.."
 	data, err := archive.Output()
 	if err != nil {
-		t.Fatalf("%v: run git fetch --depth 1 origin %s", err, previousRelease)
+		t.Fatalf("%v: run git fetch --depth 1 origin %s", err, commit)
 	}
 	dir := t.TempDir()
 	root, err := os.OpenRoot(dir)
@@ -166,10 +171,15 @@ func (p *previous) call(body string, change ...func(*http.Request)) reply {
 		header("Authorization", "Bearer "+p.token), header("Idempotency-Key", uuid.New().String())}, change...)...)
 }
 
-// M1: from the schema and data of the previous release to this one, one version
-// back, and forward again. A review that is open meanwhile survives each step.
-func TestPreviousRelease(t *testing.T) {
-	binary := buildPrevious(t)
+// M1: from the schema and data of a previous release to this one, back to it,
+// and forward again. A review that is open meanwhile survives each step.
+func TestPreviousRelease(t *testing.T) { upgradeAndBack(t, beforeM1) }
+
+// M2: the same from the last commit before the connectors.
+func TestReleaseBeforeConnectors(t *testing.T) { upgradeAndBack(t, beforeM2) }
+
+func upgradeAndBack(t *testing.T, commit string) {
+	binary := buildPrevious(t, commit)
 	var old *previous
 	c := newReviewed(t, func(config *Config) {
 		old = newPrevious(t, binary, *config)
@@ -208,4 +218,44 @@ func TestPreviousRelease(t *testing.T) {
 	want(t, c.resume(q, closing("INC-1043", 3)), 200, "completed")
 	want(t, c.call(getBody), 200, "completed")
 	c.checkLedger()
+}
+
+// M2: the installation got a second connector, with a finished call, an open
+// review and rules, and then goes back to the release before the connectors.
+// That one refuses the tools it does not know and serves the tickets.
+func TestRollbackWithSecondConnector(t *testing.T) {
+	binary := buildPrevious(t, beforeM2)
+	var old *previous
+	s := newShelved(t, func(config *Config) { old = newPrevious(t, binary, *config) })
+	body := noteBody(notes.WriteTool, "blue/7")
+	want(t, s.call(noteBody(notes.ReadTool, "blue/7")), 200, "completed")
+	p, q := s.ask(body), s.ask(closeBody)
+	s.approve(p)
+	s.approve(q)
+
+	s.app.close()
+	stop := old.serve()
+	want(t, old.call(getBody), 200, "completed")
+	want(t, old.call(closeBody, q.key, header("Aegis-Approval-ID", q.approval)), 200, "completed")
+	want(t, old.call(noteBody(notes.ReadTool, "blue/7")), 400, "invalid_request")
+	want(t, old.call(body, p.key, header("Aegis-Approval-ID", p.approval)), 400, "invalid_request")
+	stop()
+	s.sent(2, "GET /shelves/blue/notes/7 read")
+
+	s.start()
+	want(t, s.resume(p, body), 200, "completed")
+	s.sent(2, "GET /shelves/blue/notes/7 read", "PUT /shelves/blue/notes/7/read write")
+	s.checkLedger()
+}
+
+// A release before M2 refuses a configuration that names a connector, instead
+// of using the target for tickets.
+func TestOlderReleaseRefusesConnectorKey(t *testing.T) {
+	binary := buildPrevious(t, beforeM2)
+	s := newShelved(t)
+	old := newPrevious(t, binary, s.config)
+	out, err := exec.CommandContext(t.Context(), binary, "serve", "--config", old.config).CombinedOutput()
+	if err == nil || !strings.Contains(string(out), "unknown_field") {
+		t.Errorf("%v: %s", err, out)
+	}
 }

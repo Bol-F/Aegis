@@ -3,7 +3,9 @@
 package model
 
 import (
+	"errors"
 	"strconv"
+	"strings"
 	"time"
 	"uuid"
 )
@@ -156,14 +158,57 @@ func ReservedReasons() map[Reason]bool {
 	return out
 }
 
+// Fields that an event of a review adds to the summary of its call. No argument
+// may have one of these names, and there is room for one of them.
+const (
+	SummaryCause      = "cause"
+	SummaryVoteReason = "vote_reason"
+	MaxArguments      = 15
+)
+
 // Arguments are validated, typed tool arguments. Implementations live with
-// their connector.
+// their connector. Both functions return the same, on every call: each argument
+// of the request as it was sent, and what the connector adds of the input
+// schema, for example a default. Aegis refuses any other request before a
+// decision, and one with a value that CheckValues refuses. It cannot see whether
+// the connector then sends the same.
 type Arguments interface {
-	// Fields returns the complete normalized arguments. They are hashed,
-	// bound to approvals and sent to the target.
+	// Fields returns what is hashed and bound to approvals.
 	Fields() map[string]any
-	// Summary returns the fields that may enter evidence and the UI.
+	// Summary returns what evidence and the reviewer get to see.
 	Summary() map[string]any
+}
+
+// CheckValues allows only flat, bounded values. An event can hold them, because a
+// text has no NUL, which the database refuses. A digest of them is exact,
+// because JSON numbers are exact up to 2^53.
+func CheckValues(m map[string]any) error {
+	if len(m) > MaxArguments+1 {
+		return errors.New("too many fields")
+	}
+	for name, v := range m {
+		var n int64
+		switch x := v.(type) {
+		case string:
+			if len(x) > 256 {
+				return errors.New("field " + name + " is too long")
+			}
+			if strings.ContainsRune(x, 0) {
+				return errors.New("field " + name + " has a NUL character")
+			}
+		case int:
+			n = int64(x)
+		case int64:
+			n = x
+		case bool, int32:
+		default:
+			return errors.New("field " + name + " has a type that is not allowed")
+		}
+		if n > 1<<53 || n < -(1<<53) {
+			return errors.New("field " + name + " is out of range")
+		}
+	}
+	return nil
 }
 
 // Action is one authorized-or-refused operation. Every value comes from

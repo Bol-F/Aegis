@@ -160,16 +160,17 @@ func (c *connected) grant(b *browser, rules ...string) reply {
 	return b.do("POST", "/api/v1/policies", c.document(rules...), header("If-Match", `"`+active.json["etag"].(string)+`"`))
 }
 
-// document builds a candidate from "agent tool effect" triples.
+// document builds a candidate from rules like "agent tool effect". A fourth word
+// names another integration than lab-tickets.
 func (c *connected) document(rules ...string) string {
 	c.t.Helper()
-	var integration string
-	if err := c.db.Admin(c.t).QueryRow(context.Background(), `SELECT id::text FROM aegis.integrations`).Scan(&integration); err != nil {
-		c.t.Fatal(err)
-	}
 	var out []string
 	for i, rule := range rules {
-		part := strings.Fields(rule)
+		part := append(strings.Fields(rule), "lab-tickets")
+		var integration string
+		if err := c.db.Admin(c.t).QueryRow(context.Background(), `SELECT id::text FROM aegis.integrations WHERE slug = $1`, part[3]).Scan(&integration); err != nil {
+			c.t.Fatal(err)
+		}
 		out = append(out, fmt.Sprintf(`{"id":"rule-%d","kind":"exact","agent_id":"%s","integration_id":"%s","tool":"%s","effect":"%s","reason":"test_rule_%d"}`,
 			i, c.agentID(part[0]), integration, part[1], part[2], i))
 	}
@@ -647,6 +648,7 @@ func TestAdminApply(t *testing.T) {
 		"half an identity":      `{"people":[{"slug":"half","display_name":"Half","issuer":"https://a.example","subject":"","status":"active","roles":[]}],"integrations":[]}`,
 		"one credential":        `{"people":[],"integrations":` + strings.Replace(ticketsIntegration, `"closer"`, `"reader"`, 1) + `}`,
 		"unknown connector":     `{"people":[],"integrations":` + strings.Replace(ticketsIntegration, `tickets@1`, `shell@1`, 1) + `}`,
+		"no such connector":     `{"people":[],"integrations":` + strings.NewReplacer(`tickets@1`, `ticket@1`, `"target_ref":"lab"`, `"target_ref":"elsewhere"`).Replace(ticketsIntegration) + `}`,
 		"unknown field":         `{"people":[],"integrations":[],"force":true}`,
 		"taken identity":        fmt.Sprintf(`{"people":[{"slug":"twin","display_name":"Twin","issuer":"%s","subject":"lab-operator","status":"active","roles":["analyst"]}],"integrations":[]}`, c.config.OIDC.Issuer),
 	} {

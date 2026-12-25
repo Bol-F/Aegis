@@ -113,7 +113,7 @@ func New(cfg Config, auth Authenticator, enforcer Enforcer, limits Limiter, cata
 	}
 	s := &Server{cfg: cfg, auth: auth, enforce: enforcer, limits: limits, metrics: metrics, checks: make(chan struct{}, cfg.Checks)}
 	for _, t := range catalog.Tools() {
-		if t.Effect == model.Read && t.MinimumDecision == model.Allow {
+		if Exposed(t) {
 			s.tools = append(s.tools, t)
 		}
 	}
@@ -127,6 +127,9 @@ func New(cfg Config, auth Authenticator, enforcer Enforcer, limits Limiter, cata
 	s.challenge = fmt.Sprintf(`Bearer resource_metadata=%q, scope=%q`, u.Scheme+"://"+u.Host+MetadataPath, Scope)
 	return s, err
 }
+
+// Exposed reports whether the endpoint can offer a tool.
+func Exposed(t ports.Tool) bool { return t.Effect == model.Read && t.MinimumDecision == model.Allow }
 
 // ToolNames lists the exposed tools.
 func (s *Server) ToolNames() []string {

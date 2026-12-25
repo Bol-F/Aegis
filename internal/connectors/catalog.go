@@ -3,27 +3,24 @@
 package connectors
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json/jsontext"
 	json "encoding/json/v2"
 	"fmt"
+	"maps"
+	"regexp"
 	"slices"
 	"strings"
 
-	"github.com/Bol-F/Aegis/internal/connectors/tickets"
+	"github.com/Bol-F/Aegis/internal/connectors/spec"
 	"github.com/Bol-F/Aegis/internal/model"
 	"github.com/Bol-F/Aegis/internal/ports"
 	"github.com/Bol-F/Aegis/internal/strict"
 )
 
-// Family is one connector kind with the tools it offers.
-type Family struct {
-	Kind  string
-	Tools []ports.Tool
-}
-
-// toolSet is one released state of a family. An integration revision stores
+// toolSet is one released state of a connector. An integration revision stores
 // the digest of the set that an operator applied.
 type toolSet struct {
 	digest string
@@ -32,29 +29,41 @@ type toolSet struct {
 
 // Catalog is the immutable set of registered tools.
 type Catalog struct {
-	tools []ports.Tool
-	sets  map[string][]toolSet // by kind, oldest first
+	tools  []ports.Tool
+	sets   map[string][]toolSet // by kind, oldest first
+	builds map[string]func([]byte) (spec.Exchange, error)
+	output map[string]fields // by tool
 }
 
 var _ ports.Catalog = (*Catalog)(nil)
 
-// BuiltIn lists the connectors of this release.
-func BuiltIn() []Family { return []Family{{DisabledKind, nil}, {tickets.Kind, tickets.Tools()}} }
+var (
+	kindPattern = regexp.MustCompile(`^[a-z][a-z0-9-]{1,40}@[1-9][0-9]{0,2}$`)
+	// toolPattern is what the filter of the events accepts.
+	toolPattern = regexp.MustCompile(`^[a-z][a-z0-9._-]{1,62}$`)
+)
 
-// NewCatalog registers families.
-func NewCatalog(families []Family) (*Catalog, error) {
-	c := &Catalog{sets: map[string][]toolSet{}}
-	for _, f := range families {
-		if _, taken := c.sets[f.Kind]; taken || f.Kind == "" {
-			return nil, fmt.Errorf("connector %q is unnamed or registered twice", f.Kind)
+// NewCatalog registers the connector that refuses everything and the given
+// ones.
+func NewCatalog(list []spec.Connector) (*Catalog, error) {
+	c := &Catalog{sets: map[string][]toolSet{}, builds: map[string]func([]byte) (spec.Exchange, error){}, output: map[string]fields{}}
+	for _, f := range append([]spec.Connector{{Kind: DisabledKind}}, list...) {
+		if _, taken := c.sets[f.Kind]; taken || !kindPattern.MatchString(f.Kind) {
+			return nil, fmt.Errorf("connector %q has no valid kind or is registered twice", f.Kind)
 		}
+		if (f.Build == nil || len(f.Tools) == 0) && f.Kind != DisabledKind {
+			return nil, fmt.Errorf("connector %s has no tools or cannot be built", f.Kind)
+		}
+		c.builds[f.Kind] = f.Build
 		tools := slices.Clone(f.Tools)
 		slices.SortFunc(tools, byName)
 		newest := 1
 		for _, t := range tools {
-			if _, taken := c.Tool(t.Name); taken || t.Name == "" || t.Decode == nil || !t.MinimumDecision.Valid() || t.Since < 1 || !identifies(t) {
+			output, described := outputOf(t)
+			if _, taken := c.Tool(t.Name); taken || !described || !complete(t) || !identifies(t) {
 				return nil, fmt.Errorf("tool %q is incomplete or registered twice", t.Name)
 			}
+			c.output[t.Name] = output
 			newest = max(newest, t.Since)
 			c.tools = append(c.tools, named(t))
 		}
@@ -73,7 +82,60 @@ func NewCatalog(families []Family) (*Catalog, error) {
 	return c, nil
 }
 
-// identifies reports whether every accepted request names its resource.
+// complete reports whether a call of the tool can be decided and stored. The
+// ledger takes only reads and writes, and a write never starts without a
+// review.
+func complete(t ports.Tool) bool {
+	effect := t.Effect == model.Read || (t.Effect == model.Write && t.MinimumDecision != model.Allow)
+	return effect && t.MinimumDecision.Valid() && toolPattern.MatchString(t.Name) && t.Title != "" && t.Description != "" && t.Decode != nil && t.Since > 0
+}
+
+// fields are the names in the output schema of a tool.
+type fields struct{ known, required []string }
+
+func outputOf(t ports.Tool) (fields, bool) {
+	var schema struct {
+		Required   []string                  `json:"required"`
+		Properties map[string]jsontext.Value `json:"properties"`
+	}
+	if json.Unmarshal(t.OutputSchema, &schema) != nil || len(schema.Properties) == 0 {
+		return fields{}, false
+	}
+	out := fields{slices.Collect(maps.Keys(schema.Properties)), schema.Required}
+	return out, !slices.ContainsFunc(out.required, func(name string) bool { return !slices.Contains(out.known, name) })
+}
+
+// copy returns a result as the JSON that the agent gets, so nothing can change
+// it any more. It returns nothing if a required field is missing, if a field is
+// unknown and so could be any text of the target, or if a value has no JSON. It
+// does not judge the values.
+func (f fields) copy(result map[string]any) map[string]any {
+	if result == nil {
+		return nil
+	}
+	data, err := json.Marshal(result, json.Deterministic(true))
+	if err != nil {
+		return nil
+	}
+	var values map[string]jsontext.Value // Not any, which rounds a large number.
+	if json.Unmarshal(data, &values) != nil {
+		return nil
+	}
+	out := map[string]any{}
+	for name, value := range values {
+		if !slices.Contains(f.known, name) {
+			return nil
+		}
+		out[name] = value
+	}
+	if slices.ContainsFunc(f.required, func(name string) bool { _, ok := out[name]; return !ok }) {
+		return nil
+	}
+	return out
+}
+
+// identifies reports whether every accepted request names its resource, and
+// whether a decision can be bound to each argument.
 func identifies(t ports.Tool) bool {
 	var schema struct {
 		Required   []string `json:"required"`
@@ -81,25 +143,76 @@ func identifies(t ports.Tool) bool {
 			Type string `json:"type"`
 		} `json:"properties"`
 	}
-	return json.Unmarshal(t.InputSchema, &schema) == nil && slices.Contains(schema.Required, t.ResourceField) && schema.Properties[t.ResourceField].Type == "string"
+	if json.Unmarshal(t.InputSchema, &schema) != nil || !slices.Contains(schema.Required, t.ResourceField) || schema.Properties[t.ResourceField].Type != "string" {
+		return false
+	}
+	for name, p := range schema.Properties {
+		if slices.Contains(reserved, name) || (p.Type != "string" && p.Type != "integer" && p.Type != "boolean") {
+			return false
+		}
+	}
+	return len(schema.Properties) <= model.MaxArguments
 }
 
-// named refuses a request whose resource is empty before anything is decided.
+// reserved are the names that a review would write over in its events.
+var reserved = []string{model.SummaryCause, model.SummaryVoteReason}
+
+// named refuses a request before anything is decided if its resource is empty
+// or if a decision would not cover all of it.
 func named(t ports.Tool) ports.Tool {
+	var schema struct {
+		Properties map[string]jsontext.Value `json:"properties"`
+	}
+	listed := json.Unmarshal(t.InputSchema, &schema) == nil
 	decode := t.Decode
 	t.Decode = func(raw []byte) (model.Arguments, error) {
 		args, err := decode(raw)
-		if err == nil && t.Resource(args.Summary()) == "" {
+		if err != nil {
+			return nil, err
+		}
+		if !listed || args == nil || t.Resource(args.Summary()) == "" || !covered(raw, schema.Properties, args) {
 			return nil, strict.Fail(strict.InvalidValue)
 		}
-		return args, err
+		return args, nil
 	}
 	return t
 }
 
+// covered reports whether an approval would bind the request as it is and a
+// reviewer would see it as it is, and whether an event can hold it. The
+// connector may add a value of the input schema, for example a default.
+func covered(raw []byte, listed map[string]jsontext.Value, args model.Arguments) bool {
+	var given map[string]jsontext.Value
+	if json.Unmarshal(raw, &given) != nil {
+		return false
+	}
+	whole := map[string]any{}
+	maps.Copy(whole, args.Fields())
+	for name, value := range given {
+		// The canonical form rounds, so a number must be exact before.
+		var n int64
+		if value.Kind() == '0' && (json.Unmarshal(value, &n) != nil || model.CheckValues(map[string]any{name: n}) != nil) {
+			return false
+		}
+		whole[name] = value
+	}
+	for name := range whole {
+		if _, ok := listed[name]; !ok {
+			return false
+		}
+	}
+	want, err := strict.Canonical(whole)
+	for _, values := range []map[string]any{args.Fields(), args.Summary()} {
+		if got, failed := strict.Canonical(values); err != nil || failed != nil || model.CheckValues(values) != nil || !bytes.Equal(got, want) {
+			return false
+		}
+	}
+	return true
+}
+
 func byName(a, b ports.Tool) int { return strings.Compare(a.Name, b.Name) }
 
-// setOf digests the tools that a family had in one set. Installations store
+// setOf digests the tools that a connector had in one set. Installations store
 // these digests and approvals are bound to them, so the encoding never changes.
 func setOf(tools []ports.Tool, version int) (toolSet, error) {
 	type entry struct {
@@ -137,6 +250,9 @@ func (c *Catalog) Tool(name string) (ports.Tool, bool) {
 
 // Tools lists all tools by name.
 func (c *Catalog) Tools() []ports.Tool { return slices.Clone(c.tools) }
+
+// Knows reports whether an integration may name this kind.
+func (c *Catalog) Knows(kind string) bool { return len(c.sets[kind]) > 0 }
 
 // Digest identifies the newest tool set of a connector kind. It is empty for a
 // kind that is not registered.

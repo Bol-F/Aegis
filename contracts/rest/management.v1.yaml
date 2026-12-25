@@ -573,9 +573,18 @@ components:
           enum: [current, older, unknown, none]
         tools:
           type: array
-          description: The tools of the connector. A connector without tools lists every registered tool.
+          description: >
+            The tools of the connector. disabled@1 lists every registered tool, and
+            a connector that this release does not know lists none.
           items: { type: object, properties: { name: { type: string }, effect: { enum: [read, write] }, minimum_decision: { enum: [allow, require_approval] }, dispatch_enabled: { type: boolean } } }
         mcp:
+          description: >
+            How an MCP client connects. The MCP endpoint serves exactly one
+            integration, so every other one has null here. tools holds the reads that
+            the endpoint can offer. It leaves out a tool that always needs a review
+            and one that the integration cannot use, for example without a
+            credential. It looks neither at the policy, which decides what an agent
+            sees of them, nor at frozen dispatch.
           type: [object, "null"]
           properties: { url: { type: string }, issuer: { type: string }, scope: { type: string }, protocol_version: { type: string }, tools: { type: array, items: { type: string } } }
     Verdict: { type: object, properties: { decision: { enum: [deny, allow, require_approval] }, reason: { type: string }, rule: { type: [string, "null"] } } }

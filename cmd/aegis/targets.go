@@ -2,8 +2,10 @@ package main
 
 import (
 	"crypto/x509"
+	"encoding/json/jsontext"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"net/netip"
 	"net/url"
@@ -21,7 +23,12 @@ import (
 // TargetConfig is one approved destination. Integration revisions in the
 // database refer to it and to its credentials by name only.
 type TargetConfig struct {
-	Origin string `json:"origin"`
+	// Connector is the kind that the target speaks. Without it the target is a
+	// ticket service, as every target was before there was a second kind.
+	Connector string `json:"connector"`
+	// Settings belong to the connector, which checks them.
+	Settings jsontext.Value `json:"settings"`
+	Origin   string         `json:"origin"`
 	// RootCA is a PEM file with the only trusted issuers.
 	RootCA string `json:"root_ca"`
 	// Networks are the only address ranges that may be dialed.
@@ -124,7 +131,9 @@ type MCPConfig struct {
 	// Resource is the exact URL that clients use. It is also the audience of
 	// their tokens.
 	Resource string `json:"resource"`
-	// Integration is the slug of the integration behind the tools.
+	// Integration is the slug of the one integration that the endpoint serves.
+	// Another integration needs another process, because a token names only the
+	// resource and a tool name says nothing about the integration.
 	Integration string   `json:"integration"`
 	Issuer      string   `json:"issuer"`
 	Algorithms  []string `json:"algorithms"`
@@ -198,7 +207,7 @@ func plainName(name string) bool {
 	return name != "" && !strings.ContainsAny(name, `/\:`) && !strings.HasPrefix(name, ".")
 }
 
-func (c *Config) registry(catalog *connectors.Catalog) (*connectors.Registry, error) {
+func (c *Config) registry(catalog *connectors.Catalog, log *slog.Logger) (*connectors.Registry, error) {
 	targets := map[string]connectors.Target{}
 	for name, t := range c.Targets {
 		networks, err := c.networks(name, t)
@@ -218,9 +227,9 @@ func (c *Config) registry(catalog *connectors.Catalog) (*connectors.Registry, er
 				return nil, err
 			}
 		}
-		targets[name] = connectors.Target{Origin: t.Origin, RootCAs: roots, Networks: networks, Credentials: credentials}
+		targets[name] = connectors.Target{Connector: t.Connector, Settings: t.Settings, Origin: t.Origin, RootCAs: roots, Networks: networks, Credentials: credentials}
 	}
-	return connectors.NewRegistry(catalog, targets)
+	return connectors.NewRegistry(catalog, targets, log)
 }
 
 func (c *Config) provider() (*identity.Provider, error) {
@@ -249,9 +258,9 @@ func connectorStatus(catalog *connectors.Catalog, registry *connectors.Registry)
 		_, out.ToolSet = catalog.Applied(in)
 		offers := catalog.Offers(in.Connector)
 		for _, t := range catalog.Tools() {
-			// A connector without tools of its own shows all of them, because rules
+			// The connector that refuses everything shows all of them, because rules
 			// may already name them for the time after it is switched on.
-			if len(offers) > 0 && !slices.Contains(offers, t.Name) {
+			if in.Connector != connectors.DisabledKind && !slices.Contains(offers, t.Name) {
 				continue
 			}
 			enabled := registry.Enabled(in, t.Name)

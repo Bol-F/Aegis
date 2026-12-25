@@ -13,7 +13,6 @@ import (
 	"slices"
 
 	"github.com/Bol-F/Aegis/internal/connectors"
-	"github.com/Bol-F/Aegis/internal/connectors/tickets"
 	"github.com/Bol-F/Aegis/internal/evidence"
 	"github.com/Bol-F/Aegis/internal/postgres"
 	"github.com/Bol-F/Aegis/internal/strict"
@@ -91,8 +90,13 @@ func (f changesFile) check(c Config, catalog *connectors.Catalog) (postgres.Chan
 		out.People = append(out.People, postgres.PersonState{Slug: p.Slug, DisplayName: p.DisplayName, Issuer: p.Issuer, Subject: p.Subject, Active: p.Status == "active", Roles: p.Roles})
 	}
 	for _, i := range f.Integrations {
-		if !slugFormat.MatchString(i.Slug) || i.TargetRef == "" || i.TargetLabel == "" || (i.Connector != tickets.Kind && i.Connector != connectors.DisabledKind) {
+		if !slugFormat.MatchString(i.Slug) || i.TargetRef == "" || i.TargetLabel == "" || !catalog.Knows(i.Connector) {
 			return out, fmt.Errorf("integration %q needs a slug, a target, a label and a known connector", i.Slug)
+		}
+		if t, configured := c.Targets[i.TargetRef]; configured && i.Connector != connectors.DisabledKind {
+			if err := catalog.Fits(i.Connector, t.Connector, t.Settings); err != nil {
+				return out, fmt.Errorf("integration %s cannot use target %s: %w", i.Slug, i.TargetRef, err)
+			}
 		}
 		if i.ReadCredential != "" && i.ReadCredential == i.WriteCredential {
 			return out, fmt.Errorf("integration %s must use different read and write credentials", i.Slug)
