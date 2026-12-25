@@ -73,4 +73,14 @@ describe('an example of a change', () => {
       'For example with constructor INC-1 or 4 other values that the rules name, level 3',
     );
   });
+
+  it('counts all other numbers, and shows both truth values', () => {
+    const several = { ...example, arguments: { version: 6, urgent: false } };
+    expect(exampleInWords({ ...several, alike: { version: 2_147_483_641 } })).toBe(
+      'For example with version 6 or 2,147,483,641 other numbers, urgent false',
+    );
+    expect(exampleInWords({ ...several, alike: { version: 1, urgent: 1 } })).toBe(
+      'For example with version 6 or 1 other number, urgent true or false',
+    );
+  });
 });

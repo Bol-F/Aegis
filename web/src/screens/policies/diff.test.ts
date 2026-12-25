@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import type { PolicyDocument, PolicyRule } from '../../api/types.ts';
-import { compareGroups, compareRules, compareValues, localProblems, placeProblem } from './diff.ts';
+import {
+  compareGroups,
+  compareRules,
+  compareValues,
+  idProblems,
+  localProblems,
+  placeProblem,
+} from './diff.ts';
 
 const rule: PolicyRule = {
   id: 'triage-read',
@@ -239,5 +246,31 @@ describe('a group named like a member of every object', () => {
     expect(compareGroups(document, more)).toHaveLength(1);
     expect(compareGroups(more, document)).toHaveLength(1);
     expect(compareGroups(more, more)).toEqual([]);
+  });
+});
+
+describe('idProblems', () => {
+  const id = '0190A5B2-0000-7000-8000-000000000001';
+
+  it('finds a name in the place of an ID', () => {
+    const text = JSON.stringify({
+      groups: { crew: [id, 'triage-bot'], night: [id] },
+      rules: [
+        { agent_id: id, integration_id: 'INTEGRATION_ID' },
+        { agent_group: 'crew', integration_id: id },
+        { agent_id: 'triage-bot', integration_id: id },
+      ],
+    });
+    expect(idProblems(text)).toEqual([
+      { path: 'groups.crew', code: 'not_an_id' },
+      { path: 'rules[0].integration_id', code: 'not_an_id' },
+      { path: 'rules[2].agent_id', code: 'not_an_id' },
+    ]);
+  });
+
+  it('leaves everything else that is wrong to the server', () => {
+    const odd = ['{}', '{"rules": 5, "groups": 5}', '{"rules": [null, 5, {"agent_id": 5}]}'];
+    for (const text of odd) expect(idProblems(text)).toEqual([]);
+    expect(idProblems('{"groups": {"crew": "triage-bot"}}')).toEqual([]);
   });
 });

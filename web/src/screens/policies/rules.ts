@@ -126,7 +126,9 @@ export function whoIn(
     const id = rule.agent_id ?? '';
     return { agent: labels.agents[id] ?? id, members: null };
   }
-  const members = lookup(document.groups ?? {}, rule.agent_group) ?? [];
+  // A later version may describe a group in another way.
+  const group: unknown = lookup(document.groups ?? {}, rule.agent_group);
+  const members = Array.isArray(group) ? group.map(String) : [];
   return {
     agent: `Group ${rule.agent_group}`,
     members: members.map((id) => labels.agents[id] ?? id).sort((a, b) => a.localeCompare(b, 'en')),

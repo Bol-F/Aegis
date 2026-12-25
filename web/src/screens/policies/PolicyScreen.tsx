@@ -25,8 +25,8 @@ import {
 } from './diff.ts';
 import { DraftNotice } from './DraftNotice.tsx';
 import { PolicyEditor } from './PolicyEditor.tsx';
-import { RuleTable } from './RuleTable.tsx';
-import { whenInWords, whoIn } from './rules.ts';
+import { RuleTable, UnknownVersion } from './RuleTable.tsx';
+import { isKnown, whenInWords, whoIn } from './rules.ts';
 
 export function PolicyScreen({ revision }: { revision: string }) {
   const api = useApi();
@@ -244,12 +244,21 @@ function ComparisonBody({ policy, other }: { policy: Policy; other: string }) {
     integrations: { ...before.data.labels.integrations, ...policy.labels.integrations },
   };
   const documents = { before: before.data.document, after: policy.document };
+  const same = <p className="muted">Both revisions have the same rules.</p>;
+  if (!isKnown(documents.before) || !isKnown(documents.after)) {
+    return before.data.digest === policy.digest ? (
+      same
+    ) : (
+      <UnknownVersion>
+        One of the two documents can say more than this page can compare. Read both, or use the
+        console of the release that wrote it.
+      </UnknownVersion>
+    );
+  }
   const changes = compareRules(documents.before, documents.after);
   const groups = compareGroups(documents.before, documents.after);
   const count = changes.length + groups.length;
-  if (count === 0) {
-    return <p className="muted">Both revisions have the same rules.</p>;
-  }
+  if (count === 0) return same;
   const list = (
     <ul className="rule-changes">
       {groups.map((change) => (

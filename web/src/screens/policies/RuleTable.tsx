@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import type { PolicyDocument, PolicyLabels } from '../../api/types.ts';
 import { Decision } from '../../components/Decision.tsx';
 import { InputField } from '../../components/Field.tsx';
@@ -21,10 +21,15 @@ export function RuleTable({ document, labels, limit }: RuleTableProps) {
   const { rules } = document;
   const [query, setQuery] = useState('');
   if (rules.length === 0) {
-    return (
+    return isKnown(document) ? (
       <Notice title="This policy has no rules">
         <p>Aegis denies every request while it is active.</p>
       </Notice>
+    ) : (
+      <UnknownVersion>
+        It lists no rules, but it can say more than this page shows. Read the document, or use the
+        console of the release that wrote it.
+      </UnknownVersion>
     );
   }
   const rows = ruleRows(document, labels);
@@ -32,12 +37,10 @@ export function RuleTable({ document, labels, limit }: RuleTableProps) {
   return (
     <>
       {isKnown(document) ? null : (
-        <Notice title="This console does not know this version of the policy">
-          <p>
-            The rules can say more than this table shows. Read the document, or use the console of
-            the release that wrote it.
-          </p>
-        </Notice>
+        <UnknownVersion>
+          The rules can say more than this table shows. Read the document, or use the console of the
+          release that wrote it.
+        </UnknownVersion>
       )}
       <div className="rules-bar">
         <p>{rulesInWords(rows)}</p>
@@ -136,6 +139,15 @@ export function RuleTable({ document, labels, limit }: RuleTableProps) {
   );
 }
 
+/** Says that this page cannot tell what a policy permits. */
+export function UnknownVersion({ children }: { children: ReactNode }) {
+  return (
+    <Notice title="This console does not know this version of the policy">
+      <p>{children}</p>
+    </Notice>
+  );
+}
+
 /** When a rule applies. A list that was cut opens in its place. */
 function When({ row: { when, whenInFull } }: { row: RuleRow }) {
   if (when === null) return null;
@@ -147,28 +159,48 @@ function When({ row: { when, whenInFull } }: { row: RuleRow }) {
     );
   }
   return (
-    <details className="rule-when">
-      <summary>
-        <span className="when-cut">
-          <Sentence>{when}</Sentence>
-        </span>
-        <span className="when-full">
-          <Sentence>{whenInFull}</Sentence>
-        </span>
-      </summary>
-    </details>
+    <Cut
+      className="rule-when"
+      short={<Sentence>{when}</Sentence>}
+      full={<Sentence>{whenInFull}</Sentence>}
+    />
   );
 }
 
 const MEMBERS = 3;
 
-/** The first agents of a group. The search finds the others too. */
+/** The agents of a group. After the first ones the others open in their place. */
 function Members({ names }: { names: string[] }) {
+  const first = <Text>{names.slice(0, MEMBERS).join(', ')}</Text>;
   const more = names.length - MEMBERS;
+  if (more <= 0) {
+    return <span className="cell-note">{names.length === 0 ? 'No agent' : first}</span>;
+  }
   return (
-    <span className="cell-note">
-      {names.length === 0 ? 'No agent' : <Text>{names.slice(0, MEMBERS).join(', ')}</Text>}
-      {more > 0 ? ` and ${String(more)} more` : null}
-    </span>
+    <Cut
+      className="cell-note"
+      short={
+        <>
+          {first} and {more} more
+        </>
+      }
+      full={<Text>{names.join(', ')}</Text>}
+    />
+  );
+}
+
+/** A list that is too long for a table, until someone asks for all of it. */
+function Cut({
+  className,
+  short,
+  full,
+}: Record<'short' | 'full', ReactNode> & { className: string }) {
+  return (
+    <details className={`cut ${className}`}>
+      <summary>
+        <span className="cut-short">{short}</span>
+        <span className="cut-full">{full}</span>
+      </summary>
+    </details>
   );
 }

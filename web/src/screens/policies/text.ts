@@ -51,14 +51,21 @@ export function ruleIdsIn(text: string): string[] {
   }
 }
 
+/** What an argument of an example can be, with how many values are like the one it shows. */
+function valueInWords(value: string | number | boolean, more: number): string {
+  if (more === 0) return String(value);
+  if (typeof value === 'boolean') return 'true or false';
+  const others = `${String(value)} or ${more.toLocaleString('en')} other`;
+  if (typeof value === 'number') return `${others} ${more === 1 ? 'number' : 'numbers'}`;
+  return `${others} ${more === 1 ? 'value' : 'values'} that the rules name`;
+}
+
 /** The requests of a change, or null if every request changes in this way. */
 export function exampleInWords(example: RequestExample): string | null {
   const parts = [
-    ...Object.entries(example.arguments).map(([name, value]) => {
-      const more = lookup(example.alike, name) ?? 0;
-      const others = `${String(more)} other ${more === 1 ? 'value' : 'values'} that the rules name`;
-      return `${name} ${String(value)}${more === 0 ? '' : ` or ${others}`}`;
-    }),
+    ...Object.entries(example.arguments).map(
+      ([name, value]) => `${name} ${valueInWords(value, lookup(example.alike, name) ?? 0)}`,
+    ),
     ...example.other.map((name) => `any other ${name}`),
     ...example.absent.map((name) => `no ${name}`),
   ];

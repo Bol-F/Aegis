@@ -170,6 +170,16 @@ describe('rules with conditions, limits and groups', () => {
     });
   });
 
+  it('are still listed if a later version describes a group in another way', () => {
+    const { agent_id: _agent, ...noAgent } = rule('r', '', 't', 'deny');
+    const later = {
+      ...policy([{ ...noAgent, agent_group: 'crew' }]),
+      schema: 'policy/v3',
+      groups: { crew: { owner: 'a1' } },
+    } as unknown as PolicyDocument;
+    expect(ruleRows(later, labels)[0]).toMatchObject({ agent: 'Group crew', members: [] });
+  });
+
   it('do not guess what this page does not know', () => {
     const unknown = 'In cases that this page cannot explain. The document shows them.';
     const odd: unknown[] = [

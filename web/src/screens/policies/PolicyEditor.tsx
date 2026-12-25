@@ -23,7 +23,7 @@ import { useCache, useResource } from '../../resource.ts';
 import { BackLink, navigate } from '../../router.tsx';
 import { paths } from '../../routes.ts';
 import { useApi } from '../../session.tsx';
-import { localProblems, placeProblem, type PlacedProblem } from './diff.ts';
+import { idProblems, localProblems, placeProblem, type PlacedProblem } from './diff.ts';
 import { useDraftStore, type DraftIntent, type SavedDraft } from './drafts.ts';
 import { DryRun } from './DryRun.tsx';
 import { PolicyChanges } from './PolicyChanges.tsx';
@@ -249,9 +249,12 @@ function EditorForm({ base, intent, agents, integrations }: EditorFormProps) {
       const list = problemsOf(error);
       if (list.length > 0) setProblems({ source: 'server', list });
       else if (content.form === 'text' && statusOf(error) === 400) {
-        setProblems(null);
+        const ids = idProblems(content.text);
+        setProblems(ids.length > 0 ? { source: 'form', list: ids } : null);
         setMalformed(
-          'Aegis could not read it. A name is unknown or occurs twice, or a value has another type than Aegis expects.',
+          ids.length > 0
+            ? null
+            : 'Aegis could not read it. A name is unknown or occurs twice, or a value has another type than Aegis expects.',
         );
       } else setFailure(error);
     } finally {

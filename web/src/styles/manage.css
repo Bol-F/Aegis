@@ -255,12 +255,12 @@
   max-inline-size: 26rem;
 }
 
-details.rule-when > summary {
+.cut > summary {
   cursor: pointer;
 }
 
-details.rule-when:not([open]) .when-full,
-details.rule-when[open] .when-cut {
+.cut:not([open]) .cut-full,
+.cut[open] .cut-short {
   display: none;
 }
 

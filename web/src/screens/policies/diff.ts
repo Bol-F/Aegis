@@ -177,6 +177,30 @@ export function localProblems(document: PolicyDocument): Problem[] {
   });
 }
 
+const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+
+/**
+ * Finds names where a document needs IDs. The server cannot read such a document, and
+ * its answer does not say where that is.
+ */
+export function idProblems(text: string): Problem[] {
+  const { groups, rules } = JSON.parse(text) as Partial<Record<string, unknown>>;
+  const isObject = (value: unknown): value is Record<string, unknown> =>
+    typeof value === 'object' && value !== null;
+  const isName = (value: unknown) => typeof value === 'string' && !UUID.test(value);
+  const problem = (path: string): Problem => ({ path, code: 'not_an_id' });
+  return [
+    ...Object.entries(isObject(groups) ? groups : {})
+      .filter(([, members]) => Array.isArray(members) && members.some(isName))
+      .map(([name]) => problem(`groups.${name}`)),
+    ...(Array.isArray(rules) ? rules : []).flatMap((rule: unknown, index) =>
+      ['agent_id', 'integration_id']
+        .filter((name) => isObject(rule) && isName(rule[name]))
+        .map((name) => problem(`rules[${String(index)}].${name}`)),
+    ),
+  ];
+}
+
 export interface PlacedProblem extends Problem {
   rule: number | null;
   field: string | null;

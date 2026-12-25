@@ -767,6 +767,7 @@ const problems: Record<string, string> = {
   unknown_agent: 'This agent does not exist.',
   unknown_integration: 'This integration does not exist.',
   unknown_tool: 'This integration does not offer this tool.',
+  not_an_id: 'This is a name, not an ID. The IDs of agents and integrations are listed below.',
   duplicate_rule_id: 'Another rule has the same ID.',
   invalid_value: 'This value is not valid.',
   unknown_kind: 'This version of Aegis does not know this kind of rule.',
