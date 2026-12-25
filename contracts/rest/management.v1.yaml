@@ -581,8 +581,9 @@ components:
           description: >
             How an MCP client connects. The MCP endpoint serves exactly one
             integration, so every other one has null here. tools holds the reads that
-            the endpoint can offer, so none that needs a review and none that the
-            integration cannot send now.
+            the endpoint can offer. It leaves out a tool that always needs a review
+            and one that the integration cannot send now. Of the others an agent sees
+            those that the policy allows it.
           type: [object, "null"]
           properties: { url: { type: string }, issuer: { type: string }, scope: { type: string }, protocol_version: { type: string }, tools: { type: array, items: { type: string } } }
     Verdict: { type: object, properties: { decision: { enum: [deny, allow, require_approval] }, reason: { type: string }, rule: { type: [string, "null"] } } }
