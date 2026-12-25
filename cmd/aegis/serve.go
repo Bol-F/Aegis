@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"net"
 	"net/http"
 	"slices"
 	"time"
@@ -322,22 +323,40 @@ func (a *app) evidenceServer() (ListenerConfig, *http.Server, error) {
 
 // runHealthcheck lets an image without a shell query its own probe.
 func runHealthcheck(ctx context.Context, args []string) error {
-	var url, host string
+	var url, host, ca string
 	if err := flags("healthcheck", args, func(fs *flag.FlagSet) {
 		fs.StringVar(&url, "url", "http://127.0.0.1:8081/readyz", "readiness address")
-		fs.StringVar(&host, "host", "127.0.0.1:8081", "Host header")
+		fs.StringVar(&host, "host", "127.0.0.1:8081", "accepted host of the listener, and the name in its certificate")
+		fs.StringVar(&ca, "ca", "", "certificate authority of the listener")
 	}); err != nil {
 		return err
 	}
+	// The answer must be that of the listener, so no proxy and no redirect.
+	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	roots, err := pool(ca)
+	if err != nil {
+		return &exitError{2, err}
+	}
+	name := host
+	if n, _, err := net.SplitHostPort(host); err == nil {
+		name = n
+	}
+	client.Transport = &http.Transport{TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: roots, ServerName: name}}
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return err
 	}
+	if ca != "" && req.URL.Scheme != "https" {
+		return &exitError{2, errors.New("--ca needs an https address")}
+	}
 	req.Host = host
-	res, err := http.DefaultClient.Do(req)
+	res, err := client.Do(req)
 	if err != nil {
+		if _, untrusted := errors.AsType[*tls.CertificateVerificationError](err); untrusted {
+			return fmt.Errorf("%w: the certificate of the listener is not valid for %s and this authority", errNotReady, name)
+		}
 		return errNotReady
 	}
 	defer func() { _ = res.Body.Close() }()
