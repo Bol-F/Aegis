@@ -99,6 +99,13 @@ func TestDocumentVersionTwoIsChecked(t *testing.T) {
 		}
 		return out
 	}
+	groups := func(n int) map[string][]uuid.UUID {
+		out := map[string][]uuid.UUID{}
+		for i := range n {
+			out[fmt.Sprintf("group-%02d", i)] = []uuid.UUID{agent}
+		}
+		return out
+	}
 	one := func(r rules.Rule) Document { return v2(nil, r) }
 	cases := []struct {
 		name string
@@ -131,6 +138,7 @@ func TestDocumentVersionTwoIsChecked(t *testing.T) {
 		{"empty list", one(with(cond, allow, get, `{"resource":{"in":[]}}`)), "rules[0].params.resource invalid_value"},
 		{"repeated value", one(with(cond, allow, get, `{"resource":{"in":["INC-1","INC-1"]}}`)), "rules[0].params.resource invalid_value"},
 		{"mixed types", one(with(cond, allow, get, `{"resource":{"in":["INC-1",1]}}`)), "rules[0].params.resource invalid_value"},
+		{"mixed types, the last one fits", one(with(cond, allow, get, `{"resource":{"in":[1,"INC-1"]}}`)), "rules[0].params.resource invalid_value"},
 		{"50 values", one(with(cond, allow, get, list(50))), ""},
 		{"51 values", one(with(cond, allow, get, list(51))), "rules[0].params.resource invalid_value"},
 		{"number for a resource", one(with(cond, allow, get, `{"resource":{"equals":1}}`)), "rules[0].params.resource invalid_value"},
@@ -168,6 +176,8 @@ func TestDocumentVersionTwoIsChecked(t *testing.T) {
 		{"unknown agent in a group", v2(map[string][]uuid.UUID{"triage": {agent, third}}), "groups.triage unknown_agent"},
 		{"agent twice in a group", v2(map[string][]uuid.UUID{"triage": {agent, agent}}), "groups.triage duplicate_agent"},
 		{"group name", v2(map[string][]uuid.UUID{"Triage": {agent}}), "groups.Triage invalid_value"},
+		{"20 groups", v2(groups(20)), ""},
+		{"21 groups", v2(groups(21)), "groups invalid_value"},
 		{"201 members", v2(map[string][]uuid.UUID{"triage": members(201)}), "groups.triage invalid_value, groups.triage unknown_agent"},
 		{"201 rules", v2(nil, many(201, func(int) rules.Rule { return rule("", deny, get) })...), "rules invalid_value"},
 		{"101 rules for one agent and tool", v2(map[string][]uuid.UUID{"triage": {agent}}, many(101, func(i int) rules.Rule {

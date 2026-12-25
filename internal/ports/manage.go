@@ -162,8 +162,7 @@ type Investigation interface {
 	Call(ctx context.Context, id uuid.UUID) (CallRecord, error)
 	// Calls returns up to Limit calls.
 	Calls(ctx context.Context, f CallFilter) (CallPage, error)
-	// RecentCalls returns the newest calls of each agent, newest first. most
-	// holds the highest limit of each window.
-	RecentCalls(ctx context.Context, agents []uuid.UUID, each int, most map[model.Window]int) ([]RecentCall, error)
+	// RecentCalls returns the newest calls of each agent, newest first.
+	RecentCalls(ctx context.Context, agents []uuid.UUID, each int) ([]RecentCall, error)
 	TenantLabel(ctx context.Context) (string, error)
 }

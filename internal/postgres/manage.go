@@ -148,8 +148,9 @@ func (s ManageStore) Call(ctx context.Context, id uuid.UUID) (ports.CallRecord, 
 }
 
 // RecentCalls returns the newest calls of each agent, and for each one how many
-// calls a limit would have counted before it, up to the given numbers.
-func (s ManageStore) RecentCalls(ctx context.Context, agents []uuid.UUID, each int, most map[model.Window]int) ([]ports.RecentCall, error) {
+// calls a limit would have counted before it. One pass over the calls of an agent
+// counts for all of them, so an hour with many denials does not make it slow.
+func (s ManageStore) RecentCalls(ctx context.Context, agents []uuid.UUID, each int) ([]ports.RecentCall, error) {
 	ids := make([]string, len(agents))
 	for i, id := range agents {
 		ids[i] = id.String()
@@ -158,16 +159,21 @@ func (s ManageStore) RecentCalls(ctx context.Context, agents []uuid.UUID, each i
 		ports.CallRecord
 		minute, hour int
 	}
-	before := func(window, limit string) string {
-		return `(SELECT count(*) FROM (SELECT 1 FROM aegis.calls WHERE agent_id = c.agent_id AND integration_id = c.integration_id AND tool = c.tool AND ` + taken + `
-			AND created_at > c.created_at - ` + window + `::interval AND created_at < c.created_at LIMIT ` + limit + `) p)`
+	// A limit counts what is younger than its window and older than the call. The
+	// database keeps microseconds, so one of them stands for "more than".
+	before := func(window string) string {
+		return `count(*) FILTER (WHERE ` + taken + `) OVER (made RANGE BETWEEN ` + window + `::interval PRECEDING AND interval '1 microsecond' PRECEDING)`
 	}
 	found, err := list(ctx, s.DB, func(c *row) []any { return append(callRecordFields(&c.CallRecord), &c.minute, &c.hour) },
-		`SELECT `+callRecordColumns+`, `+before("$2", "$3")+`, `+before("$4", "$5")+callRecordFrom+`WHERE c.id IN (
-			SELECT n.id FROM unnest($1::text[]::uuid[]) AS agent(id) CROSS JOIN LATERAL (
-				SELECT id FROM aegis.calls WHERE agent_id = agent.id ORDER BY created_at DESC LIMIT `+strconv.Itoa(each)+`) n)
-			ORDER BY c.created_at DESC, c.id DESC`,
-		ids, model.WindowMinute.Length(), most[model.WindowMinute], model.WindowHour.Length(), most[model.WindowHour])
+		`SELECT `+callRecordColumns+`, n.minute, n.hour`+callRecordFrom+`JOIN (
+			SELECT m.* FROM unnest($1::text[]::uuid[]) AS agent(id) CROSS JOIN LATERAL (
+				SELECT id, `+before("$2")+` AS minute, `+before("$3")+` AS hour FROM aegis.calls
+				WHERE agent_id = agent.id AND created_at > (SELECT min(created_at) FROM (
+					SELECT created_at FROM aegis.calls WHERE agent_id = agent.id ORDER BY created_at DESC LIMIT $4) newest) - $3::interval
+				WINDOW made AS (PARTITION BY integration_id, tool ORDER BY created_at)
+				ORDER BY created_at DESC LIMIT $4) m) n ON n.id = c.id
+		ORDER BY c.created_at DESC, c.id DESC`,
+		ids, model.WindowMinute.Length()-time.Microsecond, model.WindowHour.Length()-time.Microsecond, each)
 	out := make([]ports.RecentCall, len(found))
 	for i, c := range found {
 		c.SafeSummary = wholeNumbers(c.SafeSummary)

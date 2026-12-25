@@ -286,23 +286,12 @@ func orNone(names []string) []string {
 	return names
 }
 
-// Bounds of a dry run. The last one bounds the calls that are counted for the
-// limits, which take most of the time.
+// Bounds of a dry run.
 const (
-	dryRunEach    = 200
-	dryRunTotal   = 10_000
-	dryRunCounted = 1_000_000
-	dryRunListed  = 100
+	dryRunEach   = 200 // calls of one agent
+	dryRunTotal  = 10_000
+	dryRunListed = 100
 )
-
-// examined returns how many calls of each agent a dry run reads.
-func examined(agents int, most map[model.Window]int) int {
-	counted := 1
-	for _, n := range most {
-		counted += n
-	}
-	return max(1, min(dryRunEach, dryRunTotal/agents, dryRunCounted/(agents*counted)))
-}
 
 type dryRunAgent struct {
 	Agent    string  `json:"agent"`
@@ -355,11 +344,7 @@ func (s *Server) dryRun(w http.ResponseWriter, r *http.Request, _ identity.Princ
 		wire.JSON(w, http.StatusOK, out)
 		return
 	}
-	most := found.active.Windows()
-	for window, n := range found.next.Windows() {
-		most[window] = max(most[window], n)
-	}
-	calls, err := s.store.RecentCalls(r.Context(), agents, examined(len(agents), most), most)
+	calls, err := s.store.RecentCalls(r.Context(), agents, max(1, min(dryRunEach, dryRunTotal/len(agents))))
 	if err != nil {
 		s.fail(w, r, err)
 		return
