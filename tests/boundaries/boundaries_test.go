@@ -24,25 +24,27 @@ var shared = []string{"internal/model", "internal/ports", "internal/strict"}
 // allowed lists the project imports of each production package. A package that
 // is missing here fails.
 var allowed = map[string][]string{
-	"internal/model":              {},
-	"internal/strict":             {},
-	"internal/ports":              {"internal/model"},
-	"internal/telemetry":          {},
-	"internal/wire":               {"internal/model", "internal/telemetry"},
-	"internal/policy/rules":       {},
-	"internal/policy":             {"internal/model", "internal/strict", "internal/policy/rules"},
-	"internal/review":             shared,
-	"internal/evidence":           shared,
-	"internal/identity":           shared,
-	"internal/postgres":           {"internal/model", "internal/ports"},
-	"internal/connectors":         append([]string{"internal/connectors/tickets"}, shared...),
-	"internal/connectors/tickets": shared,
-	"internal/enforce":            append([]string{"internal/identity", "internal/policy", "internal/policy/rules", "internal/review", "internal/evidence", "internal/telemetry"}, shared...),
-	"internal/gateway":            append([]string{"internal/identity", "internal/enforce", "internal/telemetry", "internal/wire"}, shared...),
-	"internal/gateway/mcp":        append([]string{"internal/identity", "internal/enforce", "internal/gateway", "internal/telemetry", "internal/wire"}, shared...),
-	"internal/manage":             append([]string{"internal/identity", "internal/policy", "internal/policy/rules", "internal/review", "internal/evidence", "internal/telemetry", "internal/wire"}, shared...),
-	"cmd/demoagent":               {},
-	"migrations":                  {},
+	"internal/model":               {},
+	"internal/strict":              {},
+	"internal/ports":               {"internal/model"},
+	"internal/telemetry":           {},
+	"internal/wire":                {"internal/model", "internal/telemetry"},
+	"internal/policy/rules":        {},
+	"internal/policy":              {"internal/model", "internal/strict", "internal/policy/rules"},
+	"internal/review":              shared,
+	"internal/evidence":            shared,
+	"internal/identity":            shared,
+	"internal/postgres":            {"internal/model", "internal/ports"},
+	"internal/connectors":          append([]string{"internal/connectors/tickets"}, shared...),
+	"internal/connectors/spec":     {"internal/model", "internal/ports"},
+	"internal/connectors/outbound": append([]string{"internal/connectors/spec"}, shared...),
+	"internal/connectors/tickets":  shared,
+	"internal/enforce":             append([]string{"internal/identity", "internal/policy", "internal/policy/rules", "internal/review", "internal/evidence", "internal/telemetry"}, shared...),
+	"internal/gateway":             append([]string{"internal/identity", "internal/enforce", "internal/telemetry", "internal/wire"}, shared...),
+	"internal/gateway/mcp":         append([]string{"internal/identity", "internal/enforce", "internal/gateway", "internal/telemetry", "internal/wire"}, shared...),
+	"internal/manage":              append([]string{"internal/identity", "internal/policy", "internal/policy/rules", "internal/review", "internal/evidence", "internal/telemetry", "internal/wire"}, shared...),
+	"cmd/demoagent":                {},
+	"migrations":                   {},
 }
 
 // composition roots may import any production package.
@@ -58,7 +60,7 @@ var pure = map[string][]string{
 }
 
 // network lists the packages that may open outbound connections.
-var network = []string{"internal/connectors/tickets", "internal/identity", "internal/postgres", "cmd/aegis", "cmd/demoagent"}
+var network = []string{"internal/connectors/outbound", "internal/connectors/tickets", "internal/identity", "internal/postgres", "cmd/aegis", "cmd/demoagent"}
 
 type source struct {
 	pkg     string

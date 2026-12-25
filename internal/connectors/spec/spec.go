@@ -1,0 +1,71 @@
+// Package spec is the contract between Aegis and a connector. The connector
+// says what to send and what an answer means. Aegis chooses the address and
+// the credential, sends the request once and judges every failed exchange.
+package spec
+
+import (
+	"regexp"
+
+	"github.com/Bol-F/Aegis/internal/model"
+	"github.com/Bol-F/Aegis/internal/ports"
+)
+
+// Connector is everything that Aegis knows about one kind of target.
+type Connector struct {
+	// Kind is the name and the contract major, for example tickets@1.
+	// Integrations store it.
+	Kind string
+	// Tools are the reviewed operations. The effect of a tool decides which
+	// credential it needs: a read never gets the one for writes.
+	Tools []ports.Tool
+	// Build checks the settings of one target. Without settings it gets nil. It
+	// runs at the start and in admin apply, so an error names the setting and
+	// never its value. A setting can only narrow what the tools reach. The
+	// resource of a request names its object completely, because a setting is in
+	// no event and no approval.
+	Build func(settings []byte) (Exchange, error)
+}
+
+// Exchange is the connector's part of a call to one target. It sees neither an
+// address nor a credential, and it must be safe for concurrent use.
+type Exchange interface {
+	// Request describes the single request of a call and has no other effect.
+	// An error means that this target does not take the object.
+	Request(in ports.Invocation) (Request, error)
+	// Outcome says what an answer proves. It is asked only when an answer
+	// arrived. A result must name the requested object, and a finished write
+	// needs a receipt. The zero outcome means that the effect is unknown.
+	Outcome(in ports.Invocation, reply Reply) ports.Outcome
+}
+
+// Request is one HTTP request without its address and credential. A read is a
+// GET without a body. A write is a POST, PUT, PATCH or DELETE and always has a
+// body, because the start of the body shows that something was sent.
+type Request struct {
+	Method string
+	Path   string
+	Header map[string]string
+	Body   []byte
+}
+
+// Reply is the answer of a target.
+type Reply struct {
+	Status int
+	// Body is nil unless the status is 200 and the body is JSON within the limit.
+	Body []byte
+}
+
+// Failed says that nothing was changed.
+func Failed(reason model.Reason) ports.Outcome {
+	return ports.Outcome{Status: ports.OutcomeFailed, Reason: reason}
+}
+
+// Unknown says that something may have been changed.
+func Unknown() ports.Outcome {
+	return ports.Outcome{Status: ports.OutcomeUnknown, Reason: model.ReasonOutcomeUnknown}
+}
+
+var receipt = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{2,127}$`)
+
+// ValidReceipt reports whether the ledger accepts the receipt of a target.
+func ValidReceipt(s string) bool { return receipt.MatchString(s) }
