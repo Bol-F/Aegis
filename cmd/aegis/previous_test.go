@@ -301,6 +301,13 @@ func TestRollbackWithConditions(t *testing.T) {
 	if n := c.tickets.Stats().Requests; n != sent {
 		t.Errorf("the old release sent %d calls", n-sent)
 	}
+	// It says that it is not ready. The probe repeats an answer for one second.
+	for deadline := time.Now().Add(5 * time.Second); old.send("GET", old.page, "/readyz", managementHost, "").status != 503; time.Sleep(50 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Error("the old release is still ready")
+			break
+		}
+	}
 	// Its console still lists events and policies. It cannot say what an agent may
 	// do.
 	for path, status := range map[string]int{"/api/v1/policies": 200, "/api/v1/events": 200, "/api/v1/agents/" + c.agentID("triage-bot"): 503} {
@@ -318,7 +325,7 @@ func TestRollbackWithConditions(t *testing.T) {
 	}
 
 	// Offline, because neither release has to run for it.
-	if out, err := c.again(known, "otto"); err != nil {
+	if out, err := c.again(known, c.active(), "otto"); err != nil {
 		t.Fatalf("%q %v", out, err)
 	}
 	stop = old.serve()
@@ -329,7 +336,10 @@ func TestRollbackWithConditions(t *testing.T) {
 
 	// Forward again. The stored policy with conditions can become active again.
 	c.start()
-	if out, err := c.again("p4", "otto"); err != nil || strings.Contains(out, "wider") {
+	if out, err := c.again("p4", "", ""); err != nil || strings.Contains(out, "wider") || !strings.Contains(out, "stricter") {
+		t.Fatalf("%q %v", out, err)
+	}
+	if out, err := c.again("p4", c.active(), "otto"); err != nil {
 		t.Fatalf("%q %v", out, err)
 	}
 	want(t, c.call(getting("INC-1044")), 403, "no_grant")

@@ -22,16 +22,17 @@ import (
 	"github.com/Bol-F/Aegis/internal/model"
 	"github.com/Bol-F/Aegis/internal/policy"
 	"github.com/Bol-F/Aegis/internal/policy/rules"
+	"github.com/Bol-F/Aegis/internal/ports"
 	"github.com/Bol-F/Aegis/internal/postgres"
 	"github.com/Bol-F/Aegis/internal/strict"
 )
 
 const adminUsage = `usage: aegis admin apply --file <changes.json> [--config <aegis.json>]
-       aegis admin publish --revision <p7> --publisher <person> [--config <aegis.json>]
+       aegis admin publish --revision <p7> [--replaces <p9> --publisher <person>] [--config <aegis.json>]
        aegis admin unfreeze [--config <aegis.json>]
 
   apply     bring people, roles, integrations and OAuth clients to the state in the file
-  publish   make a stored policy revision active again, as a new revision
+  publish   show what a stored policy revision would change, and with --replaces make it active again
   unfreeze  reopen dispatch after the verifier has confirmed the ledger again
 
 These changes need the database owner and the signing key, and apply also needs
@@ -187,11 +188,13 @@ func apply(ctx context.Context, c Config, path string) ([]string, error) {
 // runPublish is the way back to an earlier policy if the console cannot be used,
 // for example because the release before cannot evaluate the active policy.
 func runPublish(ctx context.Context, args []string) error {
-	var revision, publisher, config string
+	var in publication
+	var config string
 	if err := flags("admin publish", args, func(fs *flag.FlagSet) {
 		fs.StringVar(&config, "config", "/etc/aegis/aegis.json", "configuration file")
-		fs.StringVar(&revision, "revision", "", "stored policy revision, for example p7")
-		fs.StringVar(&publisher, "publisher", "", "operator who answers for the policy and cannot vote on its reviews")
+		fs.StringVar(&in.revision, "revision", "", "stored policy revision, for example p7")
+		fs.StringVar(&in.replaces, "replaces", "", "active revision that it replaces, for example p9; without it nothing changes and the differences are shown")
+		fs.StringVar(&in.publisher, "publisher", "", "operator who answers for the policy and cannot vote on its reviews")
 	}); err != nil {
 		return err
 	}
@@ -199,23 +202,42 @@ func runPublish(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	lines, err := publishAgain(ctx, c, revision, publisher)
-	if err != nil {
-		return err
-	}
+	lines, err := publishAgain(ctx, c, in)
 	for _, line := range lines {
 		fmt.Println(line)
 	}
-	return nil
+	return err
 }
 
-func publishAgain(ctx context.Context, c Config, revision, publisher string) ([]string, error) {
-	n, err := strconv.Atoi(strings.TrimPrefix(revision, "p"))
-	if err != nil || n < 1 || model.RevisionLabel(n) != revision {
-		return nil, &exitError{2, errors.New("--revision needs a stored revision, for example p7")}
+// publication names a stored policy revision, the active one that it replaces
+// and the operator who answers for it.
+type publication struct{ revision, replaces, publisher string }
+
+// revisionNumber reads a label in its only spelling.
+func revisionNumber(flag, label string) (int, error) {
+	n, err := strconv.Atoi(strings.TrimPrefix(label, "p"))
+	if err != nil || n < 1 || model.RevisionLabel(n) != label {
+		return 0, &exitError{2, fmt.Errorf("--%s needs a policy revision, for example p7", flag)}
 	}
-	if publisher == "" {
-		return nil, &exitError{2, errors.New("--publisher needs the operator who answers for the policy")}
+	return n, nil
+}
+
+// publishAgain compares a stored revision with the active one. It publishes only
+// if the caller names the revision that it was compared with, so the operator
+// has seen the difference and nobody published in between.
+func publishAgain(ctx context.Context, c Config, in publication) ([]string, error) {
+	n, err := revisionNumber("revision", in.revision)
+	if err != nil {
+		return nil, err
+	}
+	replaces := 0
+	if in.replaces != "" {
+		if replaces, err = revisionNumber("replaces", in.replaces); err != nil {
+			return nil, err
+		}
+		if in.publisher == "" {
+			return nil, &exitError{2, errors.New("--publisher needs the operator who answers for the policy")}
+		}
 	}
 	catalog, err := c.catalog()
 	if err != nil {
@@ -232,58 +254,76 @@ func publishAgain(ctx context.Context, c Config, revision, publisher string) ([]
 	defer closeDB()
 	ctx, cancel := context.WithTimeout(ctx, maintenanceTimeout)
 	defer cancel()
-	var differences []string
-	before, now, err := store.Republish(ctx, postgres.Republication{Revision: n, Publisher: publisher,
-		Check: func(stored, active model.PolicyRevision, agents, integrations map[uuid.UUID]string) (err error) {
-			differences, err = compareRevisions(stored, active, agents, integrations, tools)
-			return err
-		}}, writer.Append)
+	found, err := store.Revisions(ctx, n)
+	if err != nil {
+		return nil, err
+	}
+	active := model.RevisionLabel(found.Active.Revision)
+	next, err := usable(found, tools)
 	switch {
 	case err != nil:
 		return nil, err
-	case before == now:
-		return []string{fmt.Sprintf("%s is active and has the same content, nothing was changed", model.RevisionLabel(now))}, nil
+	case found.Same():
+		return []string{active + " is active and has the same content, nothing was changed"}, nil
+	case replaces == 0:
+		lines := append([]string{fmt.Sprintf("%s is active. With the content of %s these decisions change:", active, in.revision)}, differences(found, next, tools)...)
+		return append(lines, fmt.Sprintf("nothing was changed, publish with --replaces %s --publisher <operator>", active)), nil
 	}
-	return append([]string{fmt.Sprintf("%s is active with the content of %s and replaces %s", model.RevisionLabel(now), revision, model.RevisionLabel(before))}, differences...), nil
+	now, err := store.Republish(ctx, postgres.Republication{Revision: n, Replaces: replaces, Publisher: in.publisher,
+		Check: func(r postgres.Revisions) error { _, err := usable(r, tools); return err }}, writer.Append)
+	switch {
+	case errors.Is(err, ports.ErrCommitUncertain):
+		return nil, fmt.Errorf("%w, run the command again: it changes nothing if %s was published", err, in.revision)
+	case err != nil:
+		return nil, err
+	}
+	return []string{fmt.Sprintf("%s is active with the content of %s and replaces %s", model.RevisionLabel(now), in.revision, in.replaces)}, nil
 }
 
-// compareRevisions refuses a document that management would refuse as well, and
-// says what else is decided differently from now on.
-func compareRevisions(stored, active model.PolicyRevision, agents, integrations map[uuid.UUID]string, tools map[string]policy.Tool) ([]string, error) {
-	registry := rules.BuiltIn()
-	next, err := policy.Compile(stored.Content, stored.Digest, registry)
+// usable refuses a stored document that management would refuse as well.
+func usable(found postgres.Revisions, tools map[string]policy.Tool) (*policy.Compiled, error) {
+	registry, label := rules.BuiltIn(), model.RevisionLabel(found.Stored.Revision)
+	compiled, err := policy.Compile(found.Stored.Content, found.Stored.Digest, registry)
 	if err != nil {
-		return nil, fmt.Errorf("this release cannot use %s: %w", model.RevisionLabel(stored.Revision), err)
+		return nil, fmt.Errorf("this release cannot use %s: %w", label, err)
 	}
-	doc, err := policy.Parse(stored.Content)
+	doc, err := policy.Parse(found.Stored.Content)
 	if err != nil {
 		return nil, err
 	}
 	refs := policy.References{Agents: map[uuid.UUID]bool{}, Integrations: map[uuid.UUID]bool{}, Tools: tools}
-	for id := range agents {
+	for id := range found.Agents {
 		refs.Agents[id] = true
 	}
-	for id := range integrations {
+	for id := range found.Integrations {
 		refs.Integrations[id] = true
 	}
-	if found := policy.Check(doc, registry, refs); len(found) > 0 {
-		return nil, fmt.Errorf("%s is not valid any more: %s at %s", model.RevisionLabel(stored.Revision), found[0].Code, found[0].Path)
+	if bad := policy.Check(doc, registry, refs); len(bad) > 0 {
+		return nil, fmt.Errorf("%s is not valid any more: %s at %s", label, bad[0].Code, bad[0].Path)
 	}
-	current, err := policy.Compile(active.Content, active.Digest, registry)
+	return compiled, nil
+}
+
+// differences says what the stored policy decides in another way than the active
+// one, with what becomes wider first.
+func differences(found postgres.Revisions, next *policy.Compiled, tools map[string]policy.Tool) []string {
+	current, err := policy.Compile(found.Active.Content, found.Active.Digest, rules.BuiltIn())
 	if err != nil {
-		return []string{fmt.Sprintf("this release cannot evaluate %s, so it cannot say what becomes wider", model.RevisionLabel(active.Revision))}, nil
+		return []string{fmt.Sprintf("this release cannot evaluate %s, so it cannot say what becomes wider", model.RevisionLabel(found.Active.Revision))}
+	}
+	bySlug := func(slugs map[uuid.UUID]string) []uuid.UUID {
+		return slices.SortedFunc(maps.Keys(slugs), func(a, b uuid.UUID) int { return strings.Compare(slugs[a], slugs[b]) })
 	}
 	var wider, stricter []string
-	for _, change := range policy.Compare(current, next, slices.Collect(maps.Keys(agents)), slices.Collect(maps.Keys(integrations)), tools) {
+	for _, change := range policy.Compare(current, next, bySlug(found.Agents), bySlug(found.Integrations), tools) {
 		names := make([]string, len(change.Agents))
 		for i, id := range change.Agents {
-			names[i] = agents[id]
+			names[i] = found.Agents[id]
 		}
-		slices.Sort(names)
 		if more := len(names) - 5; more > 0 {
 			names = append(names[:5], fmt.Sprintf("%d more", more))
 		}
-		line := fmt.Sprintf("%s %s: %s to %s for %s", integrations[change.Integration], change.Tool, change.Before.Decision, change.After.Decision, strings.Join(names, ", "))
+		line := fmt.Sprintf("%s %s: %s to %s for %s%s", found.Integrations[change.Integration], change.Tool, change.Before.Decision, change.After.Decision, strings.Join(names, ", "), inWords(change))
 		switch {
 		case change.Example == nil:
 			wider = append(wider, "possibly wider, too many conditions to compare: "+line)
@@ -293,9 +333,54 @@ func compareRevisions(stored, active model.PolicyRevision, agents, integrations 
 			stricter = append(stricter, "stricter: "+line)
 		}
 	}
-	slices.Sort(wider)
-	slices.Sort(stricter)
-	return append(slices.Compact(wider), slices.Compact(stricter)...), nil
+	if len(wider)+len(stricter) == 0 {
+		return []string{"no decision"}
+	}
+	return append(wider, stricter...)
+}
+
+// inWords describes the requests that a change is about, or nothing if every
+// request changes.
+func inWords(change policy.Change) string {
+	e := change.Example
+	if e == nil {
+		return ""
+	}
+	var parts []string
+	for _, name := range e.Other {
+		parts = append(parts, "with any other "+name)
+	}
+	for _, name := range slices.Sorted(maps.Keys(e.Arguments)) {
+		v := e.Arguments[name]
+		if text, ok := v.(string); ok {
+			v = strconv.QuoteToASCII(text)
+		}
+		part := fmt.Sprintf("with %s %v", name, v)
+		if n := e.Alike[name]; n > 0 {
+			part += fmt.Sprintf(" and %d more like it", n)
+		}
+		parts = append(parts, part)
+	}
+	for _, name := range e.Absent {
+		parts = append(parts, "without "+name)
+	}
+	for _, w := range []model.Window{model.WindowMinute, model.WindowHour} {
+		switch n, matters := e.Calls[w]; {
+		case !matters:
+		case n == 0:
+			parts = append(parts, fmt.Sprintf("until the limit for one %s is used up", w))
+		default:
+			parts = append(parts, fmt.Sprintf("from %d calls in one %s on", n, w))
+		}
+	}
+	out := ""
+	if len(parts) > 0 {
+		out = ", for example " + strings.Join(parts, " and ")
+	}
+	if change.More {
+		out += ", and for more requests"
+	}
+	return out
 }
 
 // identityDigest is keyed, because an exported ledger would otherwise let

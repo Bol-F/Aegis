@@ -821,10 +821,15 @@ func TestDryRunIsBounded(t *testing.T) {
 	}
 }
 
-// again publishes a stored revision offline.
-func (c *reviewed) again(revision, publisher string) (string, error) {
-	lines, err := publishAgain(c.t.Context(), c.config, revision, publisher)
+// again shows what a stored revision would change, or publishes it offline.
+func (c *reviewed) again(revision, replaces, publisher string) (string, error) {
+	lines, err := publishAgain(c.t.Context(), c.config, publication{revision, replaces, publisher})
 	return strings.Join(lines, "\n"), err
+}
+
+// active returns the label of the active policy.
+func (l *lab) active() string {
+	return model.RevisionLabel(l.count(`SELECT active_policy_revision FROM aegis.tenants WHERE id = $1`, l.config.TenantID))
 }
 
 // M2.5: a stored revision becomes active again without the console. The same
@@ -835,24 +840,27 @@ func TestStoredRevisionAgain(t *testing.T) {
 	stored := c.otto.do("GET", "/api/v1/policies/active", "")
 	good := stored.json["revision"].(string)
 	c.publishes(c.promised(20))
+	now := c.active()
 	want(t, c.call(getting("INC-1044")), 403, "no_grant")
 	p := c.ask(closeBody)
 	c.approve(p)
 
 	state := func() string {
-		return fmt.Sprint(c.count(`SELECT generation FROM aegis.tenants`), c.count(`SELECT active_policy_revision FROM aegis.tenants`), c.count(`SELECT count(*) FROM aegis.policies`), c.count(`SELECT count(*) FROM aegis.events`))
+		return fmt.Sprint(c.count(`SELECT generation FROM aegis.tenants`), c.active(), c.count(`SELECT count(*) FROM aegis.policies`), c.count(`SELECT count(*) FROM aegis.events`))
 	}
 	before := state()
-	for _, x := range []struct{ name, revision, publisher, want string }{
-		{"no such revision", "p99", "otto", "does not exist"},
-		{"not a label", strings.TrimPrefix(good, "p"), "otto", "--revision"},
-		{"another spelling", "p0" + strings.TrimPrefix(good, "p"), "otto", "--revision"},
-		{"no revision", "", "otto", "--revision"},
-		{"nobody", good, "", "--publisher"},
-		{"stranger", good, "mallory", "not an active operator"},
-		{"reviewer", good, "rita", "not an active operator"},
+	for _, x := range []struct{ name, revision, replaces, publisher, want string }{
+		{"no such revision", "p99", now, "otto", "does not exist"},
+		{"not a label", strings.TrimPrefix(good, "p"), now, "otto", "--revision"},
+		{"another spelling", "p0" + strings.TrimPrefix(good, "p"), now, "otto", "--revision"},
+		{"no revision", "", now, "otto", "--revision"},
+		{"not a label to replace", good, "9", "otto", "--replaces"},
+		{"nobody", good, now, "", "--publisher"},
+		{"stranger", good, now, "mallory", "not an active operator"},
+		{"reviewer", good, now, "rita", "not an active operator"},
+		{"another active revision", good, good, "otto", now + " is active and not " + good},
 	} {
-		if out, err := c.again(x.revision, x.publisher); err == nil || !strings.Contains(err.Error(), x.want) {
+		if out, err := c.again(x.revision, x.replaces, x.publisher); err == nil || !strings.Contains(err.Error(), x.want) {
 			t.Errorf("%s: %q %v", x.name, out, err)
 		}
 	}
@@ -864,17 +872,41 @@ func TestStoredRevisionAgain(t *testing.T) {
 		}
 	}
 	c.config.connectors = []spec.Connector{ticketsWith(stricter)}
-	if out, err := c.again(good, "otto"); err == nil || !strings.Contains(err.Error(), "is not valid any more") {
+	if out, err := c.again(good, now, "otto"); err == nil || !strings.Contains(err.Error(), "is not valid any more") {
 		t.Errorf("a grant below the minimum: %q %v", out, err)
 	}
 	c.config.connectors = nil
+	// Without the revision that it replaces, it only shows what would change.
+	out, err := c.again(good, "", "")
+	for _, line := range []string{
+		now + " is active. With the content of " + good + " these decisions change:",
+		"wider: lab-tickets incident.get: deny to allow for triage-bot, for example with any other incident_id",
+		"nothing was changed, publish with --replaces " + now + " --publisher <operator>",
+	} {
+		if err != nil || !strings.Contains(out, line) || strings.Contains(out, "incident.close") {
+			t.Errorf("without %q: %q %v", line, out, err)
+		}
+	}
 	if after := state(); after != before {
 		t.Fatalf("a refused publication changed something: %s, then %s", before, after)
 	}
 
-	out, err := c.again(good, "otto")
-	if err != nil || !strings.Contains(out, "with the content of "+good) || !strings.Contains(out, "wider: lab-tickets incident.get: deny to allow for triage-bot") || strings.Contains(out, "incident.close") {
+	// It waits for the calls that are being decided.
+	release := c.hold(`SELECT pg_advisory_xact_lock_shared(hashtextextended('aegis.configuration:` + c.config.TenantID.String() + `', 0))`)
+	done := make(chan struct{})
+	go func() { defer close(done); out, err = c.again(good, now, "otto") }()
+	c.waiting(1)
+	if after := state(); after != before {
+		t.Errorf("published beside a call: %s, then %s", before, after)
+	}
+	generation := c.count(`SELECT generation FROM aegis.tenants`)
+	release()
+	<-done
+	if err != nil || out != c.active()+" is active with the content of "+good+" and replaces "+now {
 		t.Fatalf("%q %v", out, err)
+	}
+	if n := c.count(`SELECT generation FROM aegis.tenants`); n != generation+1 {
+		t.Errorf("generation %d, then %d", generation, n)
 	}
 	// The running gateway follows at once.
 	want(t, c.call(getting("INC-1044")), 200, "completed")
@@ -887,17 +919,59 @@ func TestStoredRevisionAgain(t *testing.T) {
 		AND payload -> 'safe_summary' ->> 'publisher_id' = $1 AND 'p' || (payload -> 'safe_summary' ->> 'copy_of_revision') = $2`, c.personID("otto"), good); n != 1 {
 		t.Errorf("%d events", n)
 	}
-	// Once more changes nothing.
+	// The same command once more changes nothing.
 	before = state()
-	if out, err := c.again(good, "otto"); err != nil || !strings.Contains(out, "nothing was changed") || state() != before {
-		t.Errorf("%q %v: %s, then %s", out, err, before, state())
+	for _, replaces := range []string{now, c.active(), ""} {
+		if out, err := c.again(good, replaces, "otto"); err != nil || !strings.Contains(out, "nothing was changed") || state() != before {
+			t.Errorf("%q %v: %s, then %s", out, err, before, state())
+		}
 	}
 	// Whoever answers for the policy cannot approve under it.
 	q := c.ask(closeBody)
 	c.apply(`{"people":[{"slug":"otto","display_name":"Otto Operator","issuer":"` + c.config.OIDC.Issuer + `","subject":"lab-operator","status":"active","roles":["reviewer"]}],"integrations":[]}`)
 	want(t, c.as("lab-operator").vote(q.approval, "1", "approve", "matches_ticket"), 403, "publisher_cannot_review")
-	if out, err := c.again("p3", "otto"); err == nil {
-		t.Errorf("a former operator published: %q", out)
+	if out, err := c.again(now, c.active(), "otto"); err == nil || !strings.Contains(err.Error(), "not an active operator") {
+		t.Errorf("a former operator published: %q %v", out, err)
+	}
+	c.checkLedger()
+}
+
+// M2.5: somebody publishes between the look at the difference and the
+// publication, or both at the same time. The newer policy stays.
+func TestStoredRevisionIsNotForced(t *testing.T) {
+	c := newReviewed(t, roomy)
+	good := c.active()
+	c.publishes(c.promised(20))
+	seen := c.active()
+	c.publishes(c.promised(5))
+	newer := c.active()
+	if out, err := c.again(good, seen, "otto"); err == nil || !strings.Contains(err.Error(), newer+" is active and not "+seen) || c.active() != newer {
+		t.Errorf("%q %v, active %s", out, err, c.active())
+	}
+	// Two of them at the same time: only one publishes.
+	out, errs := make([]string, 2), make([]error, 2)
+	release := c.hold(`SELECT pg_advisory_xact_lock_shared(hashtextextended('aegis.configuration:` + c.config.TenantID.String() + `', 0))`)
+	var both sync.WaitGroup
+	for i, revision := range []string{good, seen} {
+		both.Go(func() { out[i], errs[i] = c.again(revision, newer, "otto") })
+	}
+	c.waiting(2)
+	release()
+	both.Wait()
+	if (errs[0] == nil) == (errs[1] == nil) {
+		t.Errorf("%q %v", out, errs)
+	}
+	if n := c.count(`SELECT count(*) FROM aegis.events WHERE payload -> 'safe_summary' ->> 'copy_of_revision' IS NOT NULL`); n != 1 {
+		t.Errorf("%d publications", n)
+	}
+	// A difference that it cannot find counts as wider.
+	many := []string{c.rule("reads", "exact", "incident.get", "allow")}
+	for i := range 70 {
+		many = append(many, c.rule(fmt.Sprintf("close-%d", i), "conditional@1", "incident.close", "require_approval", fmt.Sprintf(`{"resource":{"equals":"INC-%d"},"arguments":{"expected_version":{"equals":%d}}}`, i+1, 10*i+10)))
+	}
+	c.publishes(c.triage("triage-bot", many...))
+	if out, err := c.again(good, "", ""); err != nil || !strings.Contains(out, "possibly wider, too many conditions to compare: lab-tickets incident.close: require_approval to require_approval for triage-bot") {
+		t.Errorf("%q %v", out, err)
 	}
 	c.checkLedger()
 }
@@ -913,8 +987,10 @@ func TestWayBackFromUnknownPolicy(t *testing.T) {
 		WHERE revision = (SELECT max(revision) FROM aegis.policies) AND $1`, true)
 	sent := c.tickets.Stats().Requests
 	want(t, c.call(getBody), 503, "policy_unavailable")
-	out, err := c.again(good, "otto")
-	if err != nil || !strings.Contains(out, "cannot say what becomes wider") {
+	if out, err := c.again(good, "", ""); err != nil || !strings.Contains(out, "cannot say what becomes wider") {
+		t.Fatalf("%q %v", out, err)
+	}
+	if out, err := c.again(good, c.active(), "otto"); err != nil {
 		t.Fatalf("%q %v", out, err)
 	}
 	want(t, c.call(getBody), 200, "completed")

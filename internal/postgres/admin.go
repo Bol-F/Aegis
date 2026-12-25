@@ -275,46 +275,88 @@ func (a *applier) workload(ctx context.Context, w WorkloadState) error {
 	return a.record(model.Event{Kind: model.KindWorkloadBound, AgentID: &agent, SafeSummary: map[string]any{"binding_id": id.String(), "client_id": w.ClientID, "status": status}})
 }
 
+// Revisions is what the check and the comparison of a stored policy revision
+// need. It holds the slugs of all agents and integrations.
+type Revisions struct {
+	Stored, Active       model.PolicyRevision
+	Agents, Integrations map[uuid.UUID]string
+	rules                int
+}
+
+// Same reports whether the active policy already has the stored content.
+func (r Revisions) Same() bool { return r.Stored.Digest == r.Active.Digest }
+
+// Revisions reads a stored revision and the active one. It takes no lock, so a
+// comparison of the two holds up nothing.
+func (s OwnerStore) Revisions(ctx context.Context, revision int) (out Revisions, err error) {
+	err = s.tx(ctx, func(ctx context.Context, tx pgx.Tx) (err error) {
+		out, err = revisions(ctx, tx, revision)
+		return err
+	})
+	return out, err
+}
+
+func revisions(ctx context.Context, tx pgx.Tx, revision int) (out Revisions, err error) {
+	read := func(revision int) (p model.PolicyRevision, rules int, err error) {
+		var content string
+		err = tx.QueryRow(ctx, `SELECT revision, digest, content, rule_count FROM aegis.policies WHERE revision = $1`, revision).Scan(&p.Revision, &p.Digest, &content, &rules)
+		if errors.Is(err, pgx.ErrNoRows) {
+			err = fmt.Errorf("policy revision %s does not exist", model.RevisionLabel(revision))
+		}
+		p.Content = []byte(content)
+		return p, rules, err
+	}
+	var active int
+	if err := tx.QueryRow(ctx, `SELECT active_policy_revision FROM aegis.tenants`).Scan(&active); err != nil {
+		return out, err
+	}
+	if out.Active, _, err = read(active); err != nil {
+		return out, err
+	}
+	if out.Stored, out.rules, err = read(revision); err != nil {
+		return out, err
+	}
+	if out.Agents, err = slugs(ctx, tx, `SELECT id, slug FROM aegis.agents`); err != nil {
+		return out, err
+	}
+	out.Integrations, err = slugs(ctx, tx, `SELECT id, slug FROM aegis.integrations`)
+	return out, err
+}
+
 // Republication publishes a stored policy revision again.
 type Republication struct {
 	Revision int
+	// Replaces is the revision that must be active. Another one may have become
+	// active since the operator looked at the difference.
+	Replaces int
 	// Publisher is the slug of the operator who answers for the policy. That
 	// person cannot vote on its reviews.
 	Publisher string
-	// Check refuses a document that this release cannot use now. It gets the
-	// slugs of all agents and integrations.
-	Check func(stored, active model.PolicyRevision, agents, integrations map[uuid.UUID]string) error
+	// Check refuses a document that this release cannot use now. It runs while no
+	// call can be decided, so it must be quick.
+	Check func(Revisions) error
 }
 
 var errUnchanged = errors.New("unchanged")
 
 // Republish copies a stored revision to a new one and makes it active. It returns
-// the revision that was active before. If that one already has the same content,
-// it changes nothing and returns it twice.
-func (s OwnerStore) Republish(ctx context.Context, in Republication, record Append) (before, now int, err error) {
+// the new revision. If the active one already has the same content, it changes
+// nothing and returns that.
+func (s OwnerStore) Republish(ctx context.Context, in Republication, record Append) (now int, err error) {
 	err = s.tx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		if err := lockConfiguration(ctx, tx, s.known); err != nil {
 			return err
 		}
-		if err := tx.QueryRow(ctx, `SELECT active_policy_revision FROM aegis.tenants`).Scan(&before); err != nil {
-			return err
-		}
-		read := func(revision int) (p model.PolicyRevision, rules int, err error) {
-			var content string
-			err = tx.QueryRow(ctx, `SELECT revision, digest, content, rule_count FROM aegis.policies WHERE revision = $1`, revision).Scan(&p.Revision, &p.Digest, &content, &rules)
-			if errors.Is(err, pgx.ErrNoRows) {
-				err = fmt.Errorf("policy revision %s does not exist", model.RevisionLabel(revision))
-			}
-			p.Content = []byte(content)
-			return p, rules, err
-		}
-		active, _, err := read(before)
+		found, err := revisions(ctx, tx, in.Revision)
 		if err != nil {
 			return err
 		}
-		stored, rules, err := read(in.Revision)
-		if err != nil {
-			return err
+		now = found.Active.Revision
+		if found.Same() {
+			return errUnchanged
+		}
+		if now != in.Replaces {
+			return fmt.Errorf("%s is active and not %s, so nothing was changed", model.RevisionLabel(now), model.RevisionLabel(in.Replaces))
 		}
 		var publisher uuid.UUID
 		err = tx.QueryRow(ctx, `SELECT p.id FROM aegis.people p JOIN aegis.memberships m ON m.tenant_id = p.tenant_id AND m.person_id = p.id
@@ -325,36 +367,24 @@ func (s OwnerStore) Republish(ctx context.Context, in Republication, record Appe
 		if err != nil {
 			return err
 		}
-		if stored.Digest == active.Digest {
-			now = before
-			return errUnchanged
-		}
-		agents, err := slugs(ctx, tx, `SELECT id, slug FROM aegis.agents`)
-		if err != nil {
-			return err
-		}
-		integrations, err := slugs(ctx, tx, `SELECT id, slug FROM aegis.integrations`)
-		if err != nil {
-			return err
-		}
-		if err := in.Check(stored, active, agents, integrations); err != nil {
+		if err := in.Check(found); err != nil {
 			return err
 		}
 		if err := tx.QueryRow(ctx, `INSERT INTO aegis.policies (tenant_id, revision, policy_id, schema, content, digest, rule_count, publisher_id)
 			SELECT tenant_id, $2, policy_id, schema, content, digest, rule_count, $3 FROM aegis.policies WHERE revision = $1 RETURNING revision`,
-			in.Revision, before+1, publisher).Scan(&now); err != nil {
+			in.Revision, now+1, publisher).Scan(&now); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(ctx, `SELECT aegis.activate_policy($1)`, now); err != nil {
 			return err
 		}
-		return record(ctx, ledger{tx}, model.Event{ActorType: model.ActorOffline, Kind: model.KindPolicyPublished, PolicyRevision: &now, PolicyDigest: &stored.Digest,
-			SafeSummary: map[string]any{"rule_count": rules, "copy_of_revision": in.Revision, "publisher_id": publisher.String()}})
+		return record(ctx, ledger{tx}, model.Event{ActorType: model.ActorOffline, Kind: model.KindPolicyPublished, PolicyRevision: &now, PolicyDigest: &found.Stored.Digest,
+			SafeSummary: map[string]any{"rule_count": found.rules, "copy_of_revision": in.Revision, "publisher_id": publisher.String()}})
 	})
 	if errors.Is(err, errUnchanged) {
 		err = nil
 	}
-	return before, now, err
+	return now, err
 }
 
 func slugs(ctx context.Context, tx pgx.Tx, sql string) (map[uuid.UUID]string, error) {
