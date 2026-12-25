@@ -14,7 +14,15 @@ import { useResource } from '../../resource.ts';
 import { BackLink, Link, navigate, useLocation } from '../../router.tsx';
 import { editorMode, paths } from '../../routes.ts';
 import { useApi, useMe } from '../../session.tsx';
-import { compareGroups, compareRules, type GroupChange, type RuleChange } from './diff.ts';
+import {
+  compareGroups,
+  compareRules,
+  compareValues,
+  type GroupChange,
+  type RuleChange,
+  THE_RESOURCE,
+  type ValueChange,
+} from './diff.ts';
 import { DraftNotice } from './DraftNotice.tsx';
 import { PolicyEditor } from './PolicyEditor.tsx';
 import { RuleTable } from './RuleTable.tsx';
@@ -350,8 +358,26 @@ function RuleChangeEntry({ change, revision, documents, labels }: RuleChangeEntr
           <RuleLine rule={change.after} document={documents.after} labels={labels} />
         </p>
       ) : null}
+      {compareValues(change.before, change.after).map((values) => (
+        <ValueChangeEntry key={values.name} change={values} />
+      ))}
       {change.grants ? <p className="rule-grants">Grants more</p> : null}
     </li>
+  );
+}
+
+function ValueChangeEntry({ change: { name, added, removed } }: { change: ValueChange }) {
+  const of = name === THE_RESOURCE ? '' : `${name}: `;
+  return [
+    ['rule-before', 'Removed', removed] as const,
+    ['rule-after', 'Added', added] as const,
+  ].map(([place, label, values]) =>
+    values.length === 0 ? null : (
+      <p key={label} className={`${place} rule-values`}>
+        <span>{label}</span>
+        <Sentence>{of + values.join(', ')}</Sentence>
+      </p>
+    ),
   );
 }
 
@@ -362,7 +388,7 @@ interface RuleLineProps {
 }
 
 function RuleLine({ rule, document, labels }: RuleLineProps) {
-  const when = whenInWords(rule);
+  const when = whenInWords(rule, document);
   return (
     <>
       <Decision value={rule.effect} />

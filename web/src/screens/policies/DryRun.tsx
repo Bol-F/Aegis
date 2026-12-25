@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
-import type { DryRunCall, PolicyDryRun } from '../../api/types.ts';
+import type { DryRunCall, ExaminedCalls, PolicyDryRun } from '../../api/types.ts';
 import { useAnnounce } from '../../components/Announcer.tsx';
 import { Button } from '../../components/Button.tsx';
-import { ActionError } from '../../components/Notice.tsx';
+import { ActionError, Notice } from '../../components/Notice.tsx';
 import { Outcome } from '../../components/Outcome.tsx';
 import { Section } from '../../components/Page.tsx';
 import { Text } from '../../components/Text.tsx';
@@ -65,41 +65,47 @@ export function DryRun({ document }: { document: string }) {
   );
 }
 
+const inCalls = (count: number) => `${String(count)} ${count === 1 ? 'call' : 'calls'}`;
+
 function Result({ result }: { result: PolicyDryRun }) {
-  const examined = result.agents.reduce((sum, each) => sum + each.examined, 0);
-  if (result.agents.length === 0) {
+  const { examined } = result;
+  if (!result.valid) {
+    return (
+      <Notice title="This draft cannot be tried any more">
+        <p>Something that it names has changed. Preview the changes again to see what.</p>
+      </Notice>
+    );
+  }
+  if (examined.length === 0) {
     return <p>No agent is affected, so there is nothing to try.</p>;
   }
-  if (examined === 0) {
-    return <p>The agents that this draft affects have made no calls yet.</p>;
-  }
-  const since = result.agents
-    .map((each) => each.since)
-    .filter((each) => each !== null)
-    .sort()[0];
-  const calls = (count: number) => `${String(count)} ${count === 1 ? 'call' : 'calls'}`;
-  const affected = result.agents.length;
+  const tried = examined.reduce((sum, each) => sum + each.calls, 0);
+  const cut = examined.some((each) => each.older);
   const get = (count: number) => `${String(count)} ${count === 1 ? 'gets' : 'get'}`;
   return (
     <>
-      <p>
-        The newest {calls(examined)} of {affected === 1 ? '1 agent' : `${String(affected)} agents`}
-        {since === undefined ? null : (
-          <>
-            {' '}
-            since <DateTime value={since} />
-          </>
-        )}
-        , under {visible(result.compared_with.revision)} and under this draft:{' '}
-        <strong>
-          {result.wider + result.stricter === 0
-            ? 'no decision differs.'
-            : `${get(result.wider)} more, ${get(result.stricter)} less, ${get(result.same)} the same.`}
-        </strong>
-      </p>
+      {tried === 0 ? (
+        <p>
+          {cut
+            ? 'Aegis found no call among the newest ones that this draft affects.'
+            : 'Agents have not made any call yet that this draft affects.'}
+        </p>
+      ) : (
+        <p>
+          {inCalls(tried)} under {visible(result.compared_with.revision)} and under this draft:{' '}
+          <strong>
+            {result.wider + result.stricter === 0
+              ? 'no decision differs.'
+              : `${get(result.wider)} more, ${get(result.stricter)} less, ${get(result.same)} the same.`}
+          </strong>
+        </p>
+      )}
+      <Examined examined={examined} />
       <p className="muted">
-        A limit counts the calls that were really made. Calls that no agent has made yet are not
-        covered.
+        A limit counts the calls that were really made.{' '}
+        {cut
+          ? 'Older calls, and those that no agent has made yet, are not covered.'
+          : 'Calls that no agent has made yet are not covered.'}
       </p>
       {result.calls.length === 0 ? null : (
         <ul className="decision-changes">
@@ -109,9 +115,45 @@ function Result({ result }: { result: PolicyDryRun }) {
         </ul>
       )}
       {result.omitted === 0 ? null : (
-        <p className="muted">{calls(result.omitted)} more would be decided differently.</p>
+        <p className="muted">{inCalls(result.omitted)} more would be decided differently.</p>
       )}
     </>
+  );
+}
+
+/** A few lines are read at a glance. */
+const FEW = 4;
+
+/** Each agent and tool has its own period, because a busy one makes more calls. */
+function Examined({ examined }: { examined: ExaminedCalls[] }) {
+  const list = (
+    <ul className="dry-run-examined">
+      {examined.map((each) => (
+        <li key={`${each.agent}/${each.integration}/${each.tool}`}>
+          <Text>{each.agent}</Text> using <Text>{each.tool}</Text> on{' '}
+          <Text>{each.integration}</Text>:{' '}
+          {each.since === null ? (
+            each.older ? (
+              'none of its newest calls, older ones were not tried'
+            ) : (
+              'no call yet'
+            )
+          ) : (
+            <>
+              {each.older ? 'the newest ' : each.calls === 1 ? 'only ' : 'all '}
+              {inCalls(each.calls)}, since <DateTime value={each.since} />
+            </>
+          )}
+        </li>
+      ))}
+    </ul>
+  );
+  if (examined.length <= FEW) return list;
+  return (
+    <details className="disclosure">
+      <summary>Which calls were tried</summary>
+      {list}
+    </details>
   );
 }
 

@@ -1,5 +1,12 @@
-import type { Decision, PolicyDocument, PolicyRule, Problem } from '../../api/types.ts';
-import { decidingRules, isReadable, requestsOf } from './rules.ts';
+import type {
+  Decision,
+  PolicyDocument,
+  PolicyRule,
+  Problem,
+  RuleCondition,
+} from '../../api/types.ts';
+import { lookup } from '../../lookup.ts';
+import { decidingRules, isReadable, LISTED, requestsOf } from './rules.ts';
 
 export interface RuleChange {
   id: string;
@@ -19,6 +26,15 @@ export interface GroupChange {
   /** Agent IDs. */
   joined: string[];
   left: string[];
+}
+
+export const THE_RESOURCE = 'the resource';
+
+export interface ValueChange {
+  /** An argument, or the resource. */
+  name: string;
+  added: string[];
+  removed: string[];
 }
 
 const reach: Record<Decision, number> = {
@@ -64,7 +80,7 @@ function brings(
 export function compareRules(before: PolicyDocument, after: PolicyDocument): RuleChange[] {
   const old = new Map(before.rules.map((rule) => [rule.id, rule]));
   const readable = isReadable(before) && isReadable(after);
-  const [had, has] = [decidingRules(before.rules), decidingRules(after.rules)];
+  const [had, has] = [decidingRules(before), decidingRules(after)];
   const permits = (deciding: Map<string, PolicyRule>, requests: string) =>
     reach[deciding.get(requests)?.effect ?? 'deny'];
   const grantsMore = (from: PolicyRule | null, to: PolicyRule | null) =>
@@ -109,13 +125,36 @@ export function compareGroups(before: PolicyDocument, after: PolicyDocument): Gr
   const [had, has] = [before.groups ?? {}, after.groups ?? {}];
   const names = [...new Set([...Object.keys(had), ...Object.keys(has)])].sort();
   return names.flatMap((name): GroupChange[] => {
-    const [old, now] = [had[name], has[name]];
+    const [old, now] = [lookup(had, name), lookup(has, name)];
     const joined = (now ?? []).filter((id) => !old?.includes(id));
     const left = (old ?? []).filter((id) => !now?.includes(id));
     const kind = old === undefined ? 'added' : now === undefined ? 'removed' : 'changed';
     return kind === 'changed' && joined.length + left.length === 0
       ? []
       : [{ name, kind, joined, left }];
+  });
+}
+
+/**
+ * What came to a list of values and what left it, for a list that is too long to
+ * see that. The whole lists stand beside it.
+ */
+export function compareValues(before: PolicyRule | null, after: PolicyRule | null): ValueChange[] {
+  const lists = (rule: PolicyRule | null) => {
+    const { resource, arguments: named = {} } = rule?.params ?? {};
+    const all: [string, RuleCondition | undefined][] = [
+      [THE_RESOURCE, resource],
+      ...Object.entries(named),
+    ];
+    return new Map(all.flatMap(([name, of]) => (of?.in ? [[name, of.in.map(String)]] : [])));
+  };
+  const [had, has] = [lists(before), lists(after)];
+  return [...had].flatMap(([name, old]): ValueChange[] => {
+    const now = has.get(name);
+    if (!now || Math.max(old.length, now.length) <= LISTED) return [];
+    const added = now.filter((value) => !old.includes(value));
+    const removed = old.filter((value) => !now.includes(value));
+    return added.length + removed.length === 0 ? [] : [{ name, added, removed }];
   });
 }
 

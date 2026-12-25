@@ -74,10 +74,19 @@ function Example({ change }: { change: PolicyChange }) {
     );
   }
   const words = exampleInWords(change.example);
-  return words === null ? null : (
-    <p className="cell-note">
-      <Sentence>{words}</Sentence>
-    </p>
+  return (
+    <>
+      {words === null ? null : (
+        <p className="cell-note">
+          <Sentence>{words}</Sentence>
+        </p>
+      )}
+      {change.more ? (
+        <p className="cell-note">
+          <strong>More requests change like this.</strong> There are too many kinds of them to list.
+        </p>
+      ) : null}
+    </>
   );
 }
 

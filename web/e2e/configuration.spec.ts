@@ -1248,8 +1248,13 @@ test('says when a rule applies, and claims nothing that depends on the request',
     'Only if the resource is INC-1042, INC-1043, INC-1044 or 1 more',
   );
   await expect(rows.filter({ hasText: 'hourly-reads' })).toContainText(
-    'After 20 calls within one hour',
+    'After 20 calls of one agent within one hour',
   );
+  // The list is cut in the table, and one click shows it.
+  await expect(reads.getByText('or INC-1045')).toBeHidden();
+  await reads.getByText('or 1 more').click();
+  await expect(reads.getByText('INC-1044 or INC-1045')).toBeVisible();
+  await expect(reads.getByText('or 1 more')).toBeHidden();
   // The limit denies, but not every request, so it takes nothing from the other rule.
   await expect(page.getByText('Never decides')).toHaveCount(0);
 
@@ -1261,9 +1266,9 @@ test('says when a rule applies, and claims nothing that depends on the request',
 
   await page.goto('/agents');
   const triage = page.getByRole('row').filter({ hasText: 'triage-bot' });
-  await expect(triage).toContainText('1 tool sometimes allowed');
+  await expect(triage).toContainText('1 tool possibly allowed');
   await page.goto(agent('triage-bot'));
-  await expect(page.getByText('Only for some requests.')).toHaveCount(1);
+  await expect(page.getByText('At most this.')).toHaveCount(1);
 });
 
 test('writes the first conditions in the console and publishes them', async ({ page }) => {
@@ -1275,7 +1280,10 @@ test('writes the first conditions in the console and publishes them', async ({ p
   expect(document.schema).toBe('policy/v2');
   expect(document.rules).toHaveLength(6);
   const [read] = document.rules.filter((each) => each.id === 'triage-read');
-  Object.assign(read ?? {}, { kind: 'conditional@1', params: { resource: { equals: 'INC-1042' } } });
+  Object.assign(read ?? {}, {
+    kind: 'conditional@1',
+    params: { resource: { equals: 'INC-1042' } },
+  });
   await area.fill(JSON.stringify(document));
 
   await previewButton(page).click();
@@ -1294,8 +1302,9 @@ test('sends a document as it stands there and publishes only what was previewed'
 }) => {
   const { area, text } = await openText(page);
   await expect(publishButton(page)).toBeDisabled();
-  // A second name is lost on reading. The server must see it, so it is not read here.
-  const odd = text.replace('"id": "lab-default"', '"id": "lab-default" ,   "id": "lab-default"');
+  // Such a spelling is lost on reading. The server must get the text that a person saw.
+  const odd = text.replace('"id": "lab-default"', '"id" :   "lab\\u002ddefault"');
+  expect(odd).not.toBe(text);
   await area.fill(odd);
   const bodies: (string | null)[] = [];
   page.on('request', (request) => {
@@ -1356,6 +1365,10 @@ test('names the rule and the part of it that has a problem', async ({ page, expe
   await area.fill(text.replace('"tool"', '"tools"'));
   await previewButton(page).click();
   await expect(alert).toContainText('A name is unknown or occurs twice');
+  await area.fill(text.replace('"id": "lab-default"', '"id": "lab-default", "id": "lab-default"'));
+  await expect(alert).toHaveCount(0);
+  await previewButton(page).click();
+  await expect(alert).toContainText('A name is unknown or occurs twice');
   await expect(publishButton(page)).toBeDisabled();
 });
 
@@ -1391,7 +1404,10 @@ test('tries recent calls under a draft and changes nothing', async ({ page }) =>
   const title = page.getByRole('heading', { name: 'How recent calls would be decided' });
   await expect(title).toBeFocused();
   const summary = page.locator('.editor-summary');
-  await expect(summary).toContainText(/The newest \d+ calls of 2 agents since/);
+  await expect(summary).toContainText(
+    /triage-bot using incident\.get on lab-tickets: all \d+ calls/,
+  );
+  await expect(summary).toContainText(/report-bot using incident\.get on lab-tickets: /);
   await expect(summary).toContainText('0 get more, 1 gets less');
   const entry = page.locator('.decision-changes li').last();
   await expect(entry).toContainText('triage-bot using incident.get on INC-1042');
@@ -1404,6 +1420,87 @@ test('tries recent calls under a draft and changes nothing', async ({ page }) =>
   await expect(title).toHaveCount(0);
   await page.goto('/policies');
   await expect(page.getByRole('heading', { name: 'Rules in force: p5' })).toBeVisible();
+});
+
+test('says for each agent which calls it tried, and that older ones were not', async ({ page }) => {
+  const { area, text } = await openText(page);
+  await area.fill(text.replace('"INC-1042"', '"INC-1999"'));
+  await previewButton(page).click();
+  const place = { integration: 'lab-tickets', tool: 'incident.get' };
+  const examined = [
+    { agent: 'triage-bot', ...place, calls: 200, since: '2026-12-25T11:50:00Z', older: true },
+    { agent: 'report-bot', ...place, calls: 3, since: '2026-12-01T00:00:00Z', older: false },
+    { agent: 'intake-bot', ...place, calls: 0, since: null, older: true },
+    { agent: 'resolver-bot', ...place, calls: 0, since: null, older: false },
+  ];
+  const answer = { same: 203, stricter: 0, wider: 0, calls: [], omitted: 0, examined };
+  await page.route('**/api/v1/policies/dry-run', async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({ json: { ...((await response.json()) as object), ...answer } });
+  });
+  await page.getByRole('button', { name: 'Try recent calls' }).click();
+  const lines = page.locator('.dry-run-examined li');
+  await expect(lines).toHaveText([
+    /^triage-bot .*: the newest 200 calls, since 25 Dec 2026, 11:50/,
+    /^report-bot .*: all 3 calls, since 1 Dec 2026/,
+    /^intake-bot .*: none of its newest calls, older ones were not tried$/,
+    /^resolver-bot .*: no call yet$/,
+  ]);
+  const summary = page.locator('.editor-summary');
+  await expect(summary).toContainText(
+    '203 calls under p5 and under this draft: no decision differs.',
+  );
+  await expect(summary).toContainText('Older calls, and those that no agent has made yet, are not');
+
+  // A draft can become invalid between the preview and the trial.
+  await page.unroute('**/api/v1/policies/dry-run');
+  await page.route('**/api/v1/policies/dry-run', async (route) => {
+    const response = await route.fetch();
+    const none = { ...answer, valid: false, same: 0, examined: [] };
+    await route.fulfill({ json: { ...((await response.json()) as object), ...none } });
+  });
+  await area.fill(text.replace('"INC-1042"', '"INC-1998"'));
+  await previewButton(page).click();
+  await page.getByRole('button', { name: 'Try recent calls' }).click();
+  await expect(summary).toContainText('This draft cannot be tried any more');
+});
+
+test('shows which value of a long list changed, and finds each value', async ({ page }) => {
+  const { area, text } = await openText(page);
+  await area.fill(text.replace('"INC-1045"', '"INC-9999"').replaceAll('triage"', 'constructor"'));
+  await previewButton(page).click();
+  await publishButton(page).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Publish' }).click();
+  await expect(page).toHaveURL('/policies/p6');
+  const changes = page.locator('.rule-changes');
+  await expect(changes).toContainText('INC-1044 or INC-1045');
+  await expect(changes).toContainText('INC-1044 or INC-9999');
+  await expect(changes).toContainText(/Removed\s*INC-1045\s*Added\s*INC-9999/);
+  await expect(changes).toContainText('Group constructor');
+});
+
+test('says that a new permission ends at its limit', async ({ page }) => {
+  await open(page, 'demo-operator', '/policies/p4?mode=edit');
+  await page.getByRole('button', { name: 'Add conditions or limits as text' }).click();
+  const area = page.getByLabel('Policy document');
+  const document = JSON.parse(await area.inputValue()) as PolicyDocument;
+  const [read] = document.rules.filter((each) => each.id === 'triage-read');
+  const rules = document.rules.filter((each) => each !== read);
+  await area.fill(JSON.stringify({ ...document, rules }));
+  await previewButton(page).click();
+  await publishButton(page).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Publish' }).click();
+  await expect(page).toHaveURL('/policies/p5');
+
+  await page.goto('/policies/p5?mode=edit');
+  const limit = { ...read, id: 'hourly', kind: 'limit@1', effect: 'deny' };
+  const limited = [...rules, read, { ...limit, params: { calls: 20, per: 'hour' } }];
+  await area.fill(JSON.stringify({ ...document, rules: limited }));
+  await previewButton(page).click();
+  const change = page.locator('.editor-summary .decision-changes li');
+  await expect(change).toHaveCount(1);
+  await expect(change).toContainText('More access: triage-bot using incident.get');
+  await expect(change).toContainText('Until the limit for one hour is reached');
 });
 
 test('says so when a dry run fails, and lets the person try again', async ({ page, expected }) => {

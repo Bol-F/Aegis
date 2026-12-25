@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Decision, PolicyDocument, PolicyRule } from '../../api/types.ts';
-import { findRules, ruleRows, rulesInWords, whenInWords } from './rules.ts';
+import { findRules, isKnown, ruleRows, rulesInWords, whenInWords } from './rules.ts';
 
 const rule = (id: string, agent: string, tool: string, effect: Decision): PolicyRule => ({
   id,
@@ -95,12 +95,13 @@ describe('rules with conditions, limits and groups', () => {
     ...(params ? { params } : {}),
   });
   const limit = { calls: 20, per: 'hour' };
+  const newer = policy([], {});
 
   it.each([
     [{ resource: { equals: 'INC-1' } }, 'Only if the resource is INC-1'],
     [{ arguments: { urgent: { equals: false } } }, 'Only if urgent is false'],
     [{ arguments: { level: { in: [1, 2, 3] } } }, 'Only if level is 1, 2 or 3'],
-    [{ arguments: { level: { in: [1, 2, 3, 4, 5] } } }, 'Only if level is 1, 2, 3 or 2 more'],
+    [{ arguments: { level: { in: [1, 2, 3, 4, 5] } } }, 'Only if level is 1, 2, 3, 4 or 5'],
     [
       { arguments: { level: { at_least: 0, at_most: 5 } } },
       'Only if level is at least 0 and at most 5',
@@ -110,7 +111,63 @@ describe('rules with conditions, limits and groups', () => {
       'Only if the resource is a or b, and level is at most 5',
     ],
   ])('say when they apply: %o', (params, words) => {
-    expect(whenInWords(conditional('c', params))).toBe(words);
+    expect(whenInWords(conditional('c', params), newer)).toBe(words);
+  });
+
+  it('are cut in the table and found by every value', () => {
+    const params = { resource: { in: ['INC-1', 'INC-2', 'INC-3', 'INC-1045'] } };
+    const later = { ...conditional('d', undefined), kind: 'later@1', params: { on: ['monday'] } };
+    const found = ruleRows(
+      policy([conditional('c', params), later as unknown as PolicyRule], {}),
+      labels,
+    );
+    expect(found[0]).toMatchObject({
+      when: 'Only if the resource is INC-1, INC-2, INC-3 or 1 more',
+      whenInFull: 'Only if the resource is INC-1, INC-2, INC-3 or INC-1045',
+    });
+    expect(findRules(found, 'INC-1045').map((row) => row.rule.id)).toEqual(['c']);
+    expect(findRules(found, '1 more').map((row) => row.rule.id)).toEqual([]);
+    expect(findRules(found, 'monday').map((row) => row.rule.id)).toEqual(['d']);
+  });
+
+  it('say that every agent of a group has its own count', () => {
+    const { agent_id: _agent, ...noAgent } = rule('l', '', 't', 'deny');
+    const counted = { ...noAgent, kind: 'limit@1', params: limit };
+    expect(whenInWords({ ...counted, agent_id: 'a1' }, newer)).toBe(
+      'After 20 calls within one hour',
+    );
+    expect(whenInWords({ ...counted, agent_group: 'triage' }, newer)).toBe(
+      'After 20 calls of one agent within one hour',
+    );
+  });
+
+  it('are not explained if the version or a part of the rule is unknown', () => {
+    const later = { ...policy([], {}), schema: 'policy/v3' };
+    const plain = [rule('a', 'a1', 't', 'deny'), rule('b', 'a1', 't', 'allow')];
+    const until = { ...plain[0], only_until: '2027-01-01' } as unknown as PolicyRule;
+    const cases = [
+      { document: { ...later, rules: plain }, explained: [false, false] },
+      { document: policy([until, ...plain.slice(1)]), explained: [false, true] },
+      { document: policy(plain), explained: [true, true] },
+    ];
+    for (const { document, explained } of cases) {
+      const found = ruleRows(document, labels);
+      expect(found.map((row) => row.when === null)).toEqual(explained);
+      // What is not understood overrules nothing.
+      expect(found[1]?.overruledBy).toBe(explained[0] === true ? 'a' : null);
+    }
+    expect(isKnown(later)).toBe(false);
+    expect(isKnown({ ...newer, until: 'x' } as unknown as PolicyDocument)).toBe(false);
+    expect(isKnown(newer)).toBe(true);
+  });
+
+  it('name nobody for a group that the document does not have', () => {
+    const { agent_id: _agent, ...noAgent } = rule('r', '', 't', 'deny');
+    const document = policy([{ ...noAgent, agent_group: 'constructor' }], {});
+    expect(ruleRows(document, labels)[0]).toMatchObject({
+      agent: 'Group constructor',
+      members: [],
+    });
   });
 
   it('do not guess what this page does not know', () => {
@@ -123,17 +180,13 @@ describe('rules with conditions, limits and groups', () => {
       { resource: { equals: 'a' }, weekdays: ['mon'] },
     ];
     for (const params of odd) {
-      expect(whenInWords(conditional('c', params as PolicyRule['params']))).toBe(unknown);
+      expect(whenInWords(conditional('c', params as PolicyRule['params']), newer)).toBe(unknown);
     }
     expect(
-      whenInWords({
-        ...rule('l', 'a1', 't', 'deny'),
-        kind: 'limit@2',
-        params: limit,
-      }),
+      whenInWords({ ...rule('l', 'a1', 't', 'deny'), kind: 'limit@2', params: limit }, newer),
     ).toBe(unknown);
-    expect(whenInWords({ ...rule('l', 'a1', 't', 'deny'), kind: 'limit@1' })).toBe(unknown);
-    expect(whenInWords(rule('r', 'a1', 't', 'deny'))).toBeNull();
+    expect(whenInWords({ ...rule('l', 'a1', 't', 'deny'), kind: 'limit@1' }, newer)).toBe(unknown);
+    expect(whenInWords(rule('r', 'a1', 't', 'deny'), newer)).toBeNull();
   });
 
   it('never overrule a rule that still applies to other requests', () => {

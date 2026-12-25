@@ -320,17 +320,21 @@ export interface PolicyChange {
   before: Verdict;
   after: Verdict;
   widens: boolean;
-  /** One request that is decided differently. `null` if they could not all be compared. */
+  /** Requests that are decided differently. `null` if they could not all be compared. */
   example: RequestExample | null;
+  /** Further requests change like this, and no example stands for them. */
+  more: boolean;
 }
 
 /** What it leaves out does not matter for the difference. */
 export interface RequestExample {
   arguments: Record<string, string | number | boolean>;
+  /** For how many further texts that the rules name the same holds. */
+  alike: Record<string, number>;
   /** Arguments with any value that no rule names. */
   other: string[];
   absent: string[];
-  /** Calls that the agent already made in the minute or hour before. */
+  /** After how many calls in the last minute or hour the difference begins. */
   calls: Record<string, number>;
 }
 
@@ -363,9 +367,20 @@ export interface DryRunCall {
   widens: boolean;
 }
 
+/** Which calls of one agent and tool were decided again. */
+export interface ExaminedCalls {
+  agent: string;
+  integration: string;
+  tool: string;
+  calls: number;
+  since: string | null;
+  /** Older calls may exist that were not decided again. */
+  older: boolean;
+}
+
 /** How recent calls would be decided under a draft. */
 export interface PolicyDryRun extends CheckedDraft {
-  agents: { agent: string; examined: number; since: string | null }[];
+  examined: ExaminedCalls[];
   same: number;
   stricter: number;
   wider: number;

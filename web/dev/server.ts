@@ -3,11 +3,11 @@
 import { randomUUID } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { AgentStatus, EventRow, Health, PolicyDocument, Vote } from '../src/api/types.ts';
+import { NAME, repeatsName } from './check.ts';
 import {
   eventRow,
   idOf,
   iso,
-  NAME,
   personas,
   World,
   type StoredApproval,
@@ -271,9 +271,11 @@ async function serve(
       const document = await readDocument(req);
       const checked = world.check(document);
       if (id === 'preview') {
-        return [200, { ...checked, changes: checked.valid ? world.compare(document) : [] }];
+        const changes = checked.valid ? world.compare(document) : [];
+        changes.sort((a, b) => Number(b.widens) - Number(a.widens));
+        return [200, { ...checked, changes }];
       }
-      const nothing = { agents: [], same: 0, stricter: 0, wider: 0, calls: [], omitted: 0 };
+      const nothing = { examined: [], same: 0, stricter: 0, wider: 0, calls: [], omitted: 0 };
       return [200, { ...checked, ...(checked.valid ? world.dryRun(document) : nothing) }];
     }
     case 'POST policies': {
@@ -638,7 +640,9 @@ async function readBody(req: IncomingMessage, allowed?: string[]): Promise<Json>
   } catch {
     throw new Refusal(400, 'invalid_request');
   }
-  if (typeof value !== 'object' || value === null) throw new Refusal(400, 'invalid_request');
+  if (typeof value !== 'object' || value === null || repeatsName(text)) {
+    throw new Refusal(400, 'invalid_request');
+  }
   if (allowed && Object.keys(value).some((key) => !allowed.includes(key))) {
     throw new Refusal(400, 'invalid_request');
   }
@@ -647,20 +651,27 @@ async function readBody(req: IncomingMessage, allowed?: string[]): Promise<Json>
 
 async function readDocument(req: IncomingMessage): Promise<PolicyDocument> {
   const { document } = await readBody(req, ['document']);
-  if (typeof document !== 'object' || document === null) throw new Refusal(400, 'invalid_request');
   // An unknown field is refused here. A missing one is a problem of the policy.
-  const known = (value: object, fields: string[]) =>
-    Object.keys(value).every((key) => fields.includes(key));
-  const rules = (document as Json)['rules'] ?? [];
-  if (!known(document, ['schema', 'id', 'groups', 'rules']) || !Array.isArray(rules)) {
+  const fits = (value: unknown, texts: string[], others: string[]): value is Json =>
+    typeof value === 'object' &&
+    value !== null &&
+    Object.entries(value).every(
+      ([name, each]) => others.includes(name) || (texts.includes(name) && typeof each === 'string'),
+    );
+  if (!fits(document, ['schema', 'id'], ['groups', 'rules'])) {
     throw new Refusal(400, 'invalid_request');
   }
-  const fields = ['id', 'kind', 'agent_id', 'integration_id', 'tool', 'effect', 'reason'];
-  fields.push('agent_group', 'params');
-  if (rules.some((rule: object) => !known(rule, fields))) {
+  const { rules = [], groups = {} } = document;
+  const texts = ['id', 'kind', 'agent_id', 'agent_group', 'integration_id', 'tool', 'effect'];
+  if (
+    !Array.isArray(rules) ||
+    !rules.every((rule) => fits(rule, [...texts, 'reason'], ['params'])) ||
+    typeof groups !== 'object' ||
+    !Object.values(groups ?? {}).every(Array.isArray)
+  ) {
     throw new Refusal(400, 'invalid_request');
   }
-  return document as PolicyDocument;
+  return document as unknown as PolicyDocument;
 }
 
 function sendJson(res: ServerResponse, body: unknown): void {

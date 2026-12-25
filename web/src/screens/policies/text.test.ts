@@ -33,17 +33,17 @@ describe('a policy as text', () => {
 });
 
 describe('an example of a change', () => {
-  const example = { arguments: {}, other: [], absent: [], calls: {} };
+  const example = { arguments: {}, alike: {}, other: [], absent: [], calls: {} };
 
   it('names only what makes the difference', () => {
     expect(exampleInWords(example)).toBeNull();
-    expect(exampleInWords({ ...example, calls: { hour: 0 } })).toBeNull();
     expect(exampleInWords({ ...example, arguments: { incident_id: 'INC-1' } })).toBe(
       'For example with incident_id INC-1',
     );
     expect(
       exampleInWords({
         arguments: { level: 3, urgent: false },
+        alike: {},
         other: ['incident_id'],
         absent: ['note'],
         calls: { hour: 20, minute: 1 },
@@ -51,6 +51,26 @@ describe('an example of a change', () => {
     ).toBe(
       'For example with level 3, urgent false, any other incident_id, no note, ' +
         'after 20 calls within one hour and 1 call within one minute',
+    );
+  });
+
+  it('says that a difference ends when a limit is reached', () => {
+    expect(exampleInWords({ ...example, calls: { hour: 0 } })).toBe(
+      'Until the limit for one hour is reached',
+    );
+    expect(exampleInWords({ ...example, calls: { hour: 20, minute: 0 } })).toBe(
+      'After 20 calls within one hour, until the limit for one minute is reached',
+    );
+  });
+
+  it('counts the other values that the rules name', () => {
+    const several = { ...example, arguments: { constructor: 'INC-1', level: 3 } };
+    expect(exampleInWords(several)).toBe('For example with constructor INC-1, level 3');
+    expect(exampleInWords({ ...several, alike: { constructor: 1 } })).toBe(
+      'For example with constructor INC-1 or 1 other value that the rules name, level 3',
+    );
+    expect(exampleInWords({ ...several, alike: { constructor: 4 } })).toBe(
+      'For example with constructor INC-1 or 4 other values that the rules name, level 3',
     );
   });
 });

@@ -212,6 +212,7 @@ describe('the mock follows the contract', () => {
     const newer = await read<Policy>('/policies/active');
     expect(newer.document.schema).toBe('policy/v2');
     expect(await read<Agent>(path)).toMatchObject({ status: 'disabled' });
+    const close = { tool: 'incident.close', effect: 'require_approval' };
     for (const [index, change] of [
       {
         params: {
@@ -219,11 +220,13 @@ describe('the mock follows the contract', () => {
           arguments: { expected_version: { at_most: 5 } },
         },
       },
-      { params: { arguments: { reason: { in: ['duplicate', 'resolved'] } } }, effect: 'deny' },
+      { params: { arguments: { resolution: { in: ['duplicate', 'resolved'] } } }, effect: 'deny' },
       { params: { arguments: { expected_version: { at_least: 2 } } } },
     ].entries()) {
       const rules = newer.document.rules.map((each) =>
-        each.kind === 'conditional@1' ? { ...each, id: `draft-${String(index)}`, ...change } : each,
+        each.kind === 'conditional@1'
+          ? { ...each, ...close, id: `draft-${String(index)}`, ...change }
+          : each,
       );
       const draft = { document: { ...newer.document, rules } };
       const preview = await send('POST', '/policies/preview', draft);

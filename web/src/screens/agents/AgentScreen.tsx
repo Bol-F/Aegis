@@ -246,7 +246,7 @@ function AccessTable({ agent }: { agent: Agent }) {
                 <Verdict verdict={entry.verdict} />
                 {entry.depends_on_request ? (
                   <span className="cell-note">
-                    Only for some requests. A condition or a limit gives others less.
+                    At most this. A condition or a limit gives some requests less.
                   </span>
                 ) : null}
               </td>

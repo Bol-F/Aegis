@@ -5,7 +5,7 @@ import { InputField } from '../../components/Field.tsx';
 import { BeforeGate, BehindGate, gateOf } from '../../components/Gate.tsx';
 import { Notice } from '../../components/Notice.tsx';
 import { Code, Sentence, Text } from '../../components/Text.tsx';
-import { findRules, ruleRows, rulesInWords } from './rules.ts';
+import { findRules, isKnown, ruleRows, rulesInWords, type RuleRow } from './rules.ts';
 
 /** A few rules are read at a glance. More need a way to find one. */
 const FEW = 10;
@@ -31,6 +31,14 @@ export function RuleTable({ document, labels, limit }: RuleTableProps) {
   const found = findRules(rows, query);
   return (
     <>
+      {isKnown(document) ? null : (
+        <Notice title="This console does not know this version of the policy">
+          <p>
+            The rules can say more than this table shows. Read the document, or use the console of
+            the release that wrote it.
+          </p>
+        </Notice>
+      )}
       <div className="rules-bar">
         <p>{rulesInWords(rows)}</p>
         {limit === undefined && rules.length > FEW ? (
@@ -81,7 +89,7 @@ export function RuleTable({ document, labels, limit }: RuleTableProps) {
             </thead>
             <tbody role="rowgroup">
               {found.slice(0, limit).map((row) => {
-                const { rule, agent, members, when, integration, overruledBy } = row;
+                const { rule, agent, members, integration, overruledBy } = row;
                 const gate = overruledBy === null ? gateOf(rule.effect) : 'stopped';
                 return (
                   <tr key={rule.id} role="row">
@@ -96,11 +104,7 @@ export function RuleTable({ document, labels, limit }: RuleTableProps) {
                       <span className="rule-names">
                         <Code>{rule.id}</Code> <Code>{rule.reason}</Code>
                       </span>
-                      {when === null ? null : (
-                        <span className="rule-when">
-                          <Sentence>{when}</Sentence>
-                        </span>
-                      )}
+                      <When row={row} />
                       {overruledBy === null ? null : (
                         <span className="cell-note">
                           Never decides, because <Code>{overruledBy}</Code> is stricter
@@ -129,6 +133,30 @@ export function RuleTable({ document, labels, limit }: RuleTableProps) {
         matching rule, Aegis denies. It also denies everything to a disabled agent.
       </p>
     </>
+  );
+}
+
+/** When a rule applies. A list that was cut opens in its place. */
+function When({ row: { when, whenInFull } }: { row: RuleRow }) {
+  if (when === null) return null;
+  if (when === whenInFull || whenInFull === null) {
+    return (
+      <span className="rule-when">
+        <Sentence>{when}</Sentence>
+      </span>
+    );
+  }
+  return (
+    <details className="rule-when">
+      <summary>
+        <span className="when-cut">
+          <Sentence>{when}</Sentence>
+        </span>
+        <span className="when-full">
+          <Sentence>{whenInFull}</Sentence>
+        </span>
+      </summary>
+    </details>
   );
 }
 

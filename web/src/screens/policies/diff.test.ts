@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { PolicyDocument, PolicyRule } from '../../api/types.ts';
-import { compareGroups, compareRules, localProblems, placeProblem } from './diff.ts';
+import { compareGroups, compareRules, compareValues, localProblems, placeProblem } from './diff.ts';
 
 const rule: PolicyRule = {
   id: 'triage-read',
@@ -194,5 +194,50 @@ describe('what a list of rules cannot tell', () => {
       { name: 'c', kind: 'added', joined: [], left: [] },
     ]);
     expect(compareGroups(policy(), groups({ a: ['1'] }))).toHaveLength(1);
+  });
+});
+
+describe('compareValues', () => {
+  const reads = (values: string[], more: PolicyRule['params'] = {}): PolicyRule => ({
+    ...rule,
+    kind: 'conditional@1',
+    params: { resource: { in: values }, ...more },
+  });
+
+  it('says which values came and went in a list that is long', () => {
+    const [four, other] = [reads(['a', 'b', 'c', 'd']), reads(['a', 'b', 'c', 'x', 'y'])];
+    expect(compareValues(four, other)).toEqual([
+      { name: 'the resource', added: ['x', 'y'], removed: ['d'] },
+    ]);
+    expect(compareValues(other, four)).toEqual([
+      { name: 'the resource', added: ['d'], removed: ['x', 'y'] },
+    ]);
+  });
+
+  it('says nothing where both sentences show it, or where nothing changed', () => {
+    const four = reads(['a', 'b', 'c', 'd']);
+    expect(compareValues(four, reads(['d', 'c', 'b', 'a']))).toEqual([]);
+    expect(compareValues(reads(['a']), reads(['b']))).toEqual([]);
+    expect(compareValues(four, rule)).toEqual([]);
+    expect(compareValues(null, four)).toEqual([]);
+    expect(compareValues(four, null)).toEqual([]);
+  });
+
+  it('keeps an argument apart from the resource', () => {
+    const levels = (last: number) =>
+      reads(['a'], { arguments: { level: { in: [1, 2, 3, last] } } });
+    expect(compareValues(levels(4), levels(5))).toEqual([
+      { name: 'level', added: ['5'], removed: ['4'] },
+    ]);
+  });
+});
+
+describe('a group named like a member of every object', () => {
+  it('is compared like any other', () => {
+    const document = policy(rule);
+    const more = { ...document, groups: { constructor: ['a1'] } };
+    expect(compareGroups(document, more)).toHaveLength(1);
+    expect(compareGroups(more, document)).toHaveLength(1);
+    expect(compareGroups(more, more)).toEqual([]);
   });
 });

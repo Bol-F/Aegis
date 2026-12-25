@@ -9,6 +9,7 @@ import type {
   Decision,
   DryRunCall,
   EventRow,
+  ExaminedCalls,
   Feature,
   Health,
   Integration,
@@ -25,7 +26,8 @@ import type {
   Verdict,
   Verification,
 } from '../src/api/types.ts';
-import { ARGUMENTS, decide, differences, outlook, RESOURCE, rulesFor } from './rules.ts';
+import { problemsOf } from './check.ts';
+import { decide, differences, outlook, RESOURCE, rulesFor, type Value } from './rules.ts';
 
 export const HOSTILE = '<img src=x onerror=alert(1)>';
 /** Reverses the text after it in a careless interface. */
@@ -38,11 +40,12 @@ const ARCHIVE = 'Ticket archive';
 const OTHER_TICKET = 'INC-2071';
 const OTHER_LINK = `https://tickets.example.test/incidents/${OTHER_TICKET}`;
 
-/** What the server accepts as a new name. */
-export const NAME = /^[a-z][a-z0-9-]{1,62}$/;
-
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
+
+/** Bounds of a dry run: calls of one agent and tool, and calls that it lists. */
+const EACH = 200;
+const LISTED = 100;
 
 /** The same name always gives the same ID, so tests can name a record. */
 export function idOf(name: string): string {
@@ -1153,7 +1156,7 @@ export class World {
       agent.access = this.integrations.flatMap((integration) =>
         integration.tools.map((tool) => {
           const rules = rulesFor(document, agent.id, integration.uuid, tool.name);
-          const { verdict, depends } = outlook(rules);
+          const { verdict, depends } = outlook(rules, tool.name);
           const inactive: Verdict = { decision: 'deny', reason: 'agent_inactive', rule: null };
           const active = agent.status !== 'disabled';
           return {
@@ -1167,76 +1170,92 @@ export class World {
     }
   }
 
-  /** What a draft changes, for every active agent and every tool. */
+  /** What a draft changes, for every agent and every tool. */
   compare(document: PolicyDocument): PolicyChange[] {
-    return this.agents
-      .filter((agent) => agent.status !== 'disabled')
-      .flatMap((agent) =>
-        this.integrations.flatMap((integration) =>
-          integration.tools.flatMap((tool) => {
-            const [before, after] = [this.active.document, document].map((each) =>
-              rulesFor(each, agent.id, integration.uuid, tool.name),
-            );
-            const place = { agent: agent.name, integration: integration.id, tool: tool.name };
-            return differences(before ?? [], after ?? []).map((each) => ({ ...place, ...each }));
-          }),
-        ),
-      )
-      .sort((a, b) => Number(b.widens) - Number(a.widens));
+    return this.agents.flatMap((agent) =>
+      this.integrations.flatMap((integration) =>
+        integration.tools.flatMap((tool) => {
+          const [before, after] = [this.active.document, document].map((each) =>
+            rulesFor(each, agent.id, integration.uuid, tool.name),
+          );
+          const place = { agent: agent.name, integration: integration.id, tool: tool.name };
+          return differences(before ?? [], after ?? [], tool.name).map((each) => ({
+            ...place,
+            ...each,
+          }));
+        }),
+      ),
+    );
   }
 
-  /** Decides the calls of every affected agent again. */
+  /** Decides the newest calls that a draft can affect again. */
   dryRun(document: PolicyDocument): Omit<PolicyDryRun, keyof ReturnType<World['check']>> {
-    const affected = [...new Set(this.compare(document).map((change) => change.agent))];
-    const calls = [...this.calls.values()]
-      .filter((call) => affected.includes(call.agent))
-      .sort((a, b) => b.created_at.localeCompare(a.created_at));
-    const decided = calls.map((call): DryRunCall & { same: boolean } => {
-      const agent = this.agents.find((each) => each.name === call.agent);
-      const integration = this.integrations.find((each) => each.id === call.integration_id);
-      const at = Date.parse(call.created_at);
-      const since = (windowMs: number) =>
-        calls.filter((each) => {
-          const age = at - Date.parse(each.created_at);
-          const counts = each.decision !== 'deny' && each.state !== 'invalidated';
-          return counts && each !== call && age >= 0 && age < windowMs && each.tool === call.tool;
-        }).length;
-      const request = {
-        values: { [RESOURCE]: call.resource },
-        calls: { minute: since(60_000), hour: since(3_600_000) },
-      };
-      const [before, after] = [this.active.document, document].map((each) =>
-        decide(rulesFor(each, agent?.id ?? '', integration?.uuid ?? '', call.tool), request),
-      ) as [Verdict, Verdict];
-      return {
-        call_id: call.call_id,
-        at: call.created_at,
-        agent: call.agent,
-        integration: call.integration_id,
-        tool: call.tool,
-        resource: call.resource,
-        state: call.state,
-        reason: call.reason,
-        approval_id: call.approval_id,
-        before,
-        after,
-        widens: reach[after.decision] > reach[before.decision],
-        same: before.decision === after.decision,
-      };
-    });
-    const different = decided.filter((call) => !call.same);
-    const wider = different.filter((call) => call.widens);
-    const listed = [...wider, ...different.filter((call) => !call.widens)].slice(0, 100);
+    const placeOf = ({ agent, integration, tool }: Omit<ExaminedCalls, 'calls'>) =>
+      [agent, integration, tool].join(' ');
+    const examined: (ExaminedCalls & { recent: StoredCall[] })[] = [];
+    for (const { agent, integration, tool } of this.compare(document)) {
+      const own = [...this.calls.values()]
+        .filter((call) => call.agent === agent && call.tool === tool)
+        .filter((call) => call.integration_id === integration)
+        .sort((a, b) => b.created_at.localeCompare(a.created_at));
+      const recent = own.slice(0, EACH);
+      const [calls, older] = [recent.length, own.length > recent.length];
+      const since = recent.at(-1)?.created_at ?? null;
+      const next = { agent, integration, tool, calls, since, older, recent };
+      if (!examined.some((each) => placeOf(each) === placeOf(next))) examined.push(next);
+    }
+    const decided = examined.flatMap(({ recent }) =>
+      recent.map((call) => this.#again(call, document)),
+    );
+    const different = decided
+      .filter(({ before, after }) => before.decision !== after.decision)
+      .sort((a, b) => Number(b.widens) - Number(a.widens) || b.at.localeCompare(a.at));
+    const wider = different.filter((call) => call.widens).length;
+    const listed = different.slice(0, LISTED);
     return {
-      agents: affected.sort().map((agent) => {
-        const own = calls.filter((call) => call.agent === agent);
-        return { agent, examined: own.length, since: own.at(-1)?.created_at ?? null };
-      }),
+      examined: examined.map(({ recent: _recent, ...each }) => each),
       same: decided.length - different.length,
-      stricter: different.length - wider.length,
-      wider: wider.length,
-      calls: listed.map(({ same: _same, ...call }) => call),
+      stricter: different.length - wider,
+      wider,
+      calls: listed,
       omitted: different.length - listed.length,
+    };
+  }
+
+  /** One call under the active policy and under a draft. A limit sees the calls before it. */
+  #again(call: StoredCall, document: PolicyDocument): DryRunCall {
+    const at = Date.parse(call.created_at);
+    const before = [...this.calls.values()].filter(
+      (each) =>
+        each !== call &&
+        each.agent === call.agent &&
+        each.integration_id === call.integration_id &&
+        each.tool === call.tool &&
+        each.decision !== 'deny' &&
+        each.state !== 'invalidated' &&
+        Date.parse(each.created_at) <= at,
+    );
+    const since = (length: number) =>
+      before.filter((each) => at - Date.parse(each.created_at) < length).length;
+    const values = { ...call.safe_summary, [RESOURCE]: call.resource } as Record<string, Value>;
+    const request = { values, calls: { minute: since(MINUTE), hour: since(HOUR) } };
+    const integration = this.integrations.find((each) => each.id === call.integration_id);
+    const [old, next] = [this.active.document, document].map((each) =>
+      decide(rulesFor(each, call.agent_id, integration?.uuid ?? '', call.tool), request),
+    ) as [Verdict, Verdict];
+    return {
+      call_id: call.call_id,
+      at: call.created_at,
+      agent: call.agent,
+      integration: call.integration_id,
+      tool: call.tool,
+      resource: call.resource,
+      state: call.state,
+      reason: call.reason,
+      approval_id: call.approval_id,
+      before: old,
+      after: next,
+      widens: reach[next.decision] > reach[old.decision],
     };
   }
 
@@ -1253,52 +1272,15 @@ export class World {
   }
 
   problems(document: PolicyDocument): Problem[] {
-    const found: Problem[] = [];
-    const seen = new Set<string>();
-    const newer = document.schema === 'policy/v2';
-    if (!newer && document.schema !== 'policy/v1') {
-      found.push({ path: 'schema', code: 'invalid_value' });
-    }
-    if (!NAME.test(document.id)) found.push({ path: 'id', code: 'invalid_value' });
-    // A forgotten list must not become a policy that denies everything.
-    if (!Array.isArray(document.rules) || document.rules.length > (newer ? 200 : 100)) {
-      return [...found, { path: 'rules', code: 'invalid_value' }];
-    }
-    for (const [name, members] of Object.entries(document.groups ?? {})) {
-      if (members.some((id) => !this.agents.some((agent) => agent.id === id))) {
-        found.push({ path: `groups.${name}`, code: 'unknown_agent' });
-      }
-    }
-    document.rules.forEach((each, index) => {
-      const add = (field: string, code: string) => {
-        found.push({ path: `rules[${String(index)}].${field}`, code });
-      };
-      if (seen.has(each.id)) add('id', 'duplicate_rule_id');
-      seen.add(each.id);
-      if (!newer && each.kind !== 'exact') add('kind', 'unknown_kind');
-      if (each.agent_group !== undefined) {
-        if (!document.groups?.[each.agent_group]) add('agent_group', 'unknown_group');
-      } else if (!this.agents.some((agent) => agent.id === each.agent_id)) {
-        add('agent_id', 'unknown_agent');
-      }
-      for (const name of Object.keys(each.params?.arguments ?? {})) {
-        if (!ARGUMENTS.includes(name)) add(`params.arguments.${name}`, 'unknown_argument');
-      }
-      const integration = this.integrations.find((one) => one.uuid === each.integration_id);
-      if (!integration) {
-        add('integration_id', 'unknown_integration');
-        return;
-      }
-      const tool = integration.tools.find((one) => one.name === each.tool);
-      if (!tool) add('tool', 'unknown_tool');
-      else if (reach[each.effect] > reach[tool.minimum_decision]) {
-        add('effect', 'below_minimum_decision');
-      }
-      if (['no_grant', 'agent_inactive', 'completed', 'condition_unclear'].includes(each.reason)) {
-        add('reason', 'reserved_reason');
-      }
+    return problemsOf(document, {
+      agents: this.agents.map((agent) => agent.id),
+      integrations: Object.fromEntries(
+        this.integrations.map(({ uuid, tools }) => [
+          uuid,
+          Object.fromEntries(tools.map((tool) => [tool.name, tool.minimum_decision])),
+        ]),
+      ),
     });
-    return found;
   }
 
   // Reading

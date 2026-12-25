@@ -211,8 +211,8 @@ const rulings = [
 
 /**
  * How many tools the active policy allows, sends to a person or denies. With a
- * condition or a limit it does so only sometimes. No call is meant, so nothing here
- * is red.
+ * condition or a limit this is the most that a request can get. No call is meant,
+ * so nothing here is red.
  */
 function AccessCounts({ agent }: { agent: Agent }) {
   if (agent.access.length === 0) return <span className="note">No tool is offered yet</span>;
@@ -229,7 +229,7 @@ function AccessCounts({ agent }: { agent: Agent }) {
           return count === 0 ? null : (
             <li key={`${decision} ${String(depends)}`} data-form={decision}>
               <Icon name={icon} />
-              {count} {count === 1 ? 'tool' : 'tools'} {depends ? 'sometimes ' : null}
+              {count} {count === 1 ? 'tool' : 'tools'} {depends ? 'possibly ' : null}
               {words}
             </li>
           );

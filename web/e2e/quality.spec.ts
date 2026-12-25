@@ -401,7 +401,7 @@ const screens: Screen[] = [
     act: async (page) => {
       await world(page, '/policy/conditions');
       await page.goto('/agents');
-      await page.getByText('sometimes allowed').first().waitFor();
+      await page.getByText('possibly allowed').first().waitFor();
     },
   },
   {
@@ -411,7 +411,7 @@ const screens: Screen[] = [
     act: async (page) => {
       await world(page, '/policy/conditions');
       await page.goto(agent('triage-bot'));
-      await page.getByText('Only for some requests').waitFor();
+      await page.getByText('At most this').waitFor();
     },
   },
   {

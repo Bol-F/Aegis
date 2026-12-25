@@ -255,6 +255,21 @@
   max-inline-size: 26rem;
 }
 
+details.rule-when > summary {
+  cursor: pointer;
+}
+
+details.rule-when:not([open]) .when-full,
+details.rule-when[open] .when-cut {
+  display: none;
+}
+
+/* A list of names, so it reads as one line for each. */
+.dry-run-examined {
+  display: grid;
+  gap: var(--space-1);
+}
+
 .dry-run-past,
 .dry-run-past > span {
   display: flex;
@@ -433,6 +448,11 @@
 
 .rule-before {
   color: var(--ink-soft);
+}
+
+/* The values stand below the sentence of the rule that they belong to. */
+.rule-values > :last-child {
+  grid-column: 3;
 }
 
 .rule-grants {
@@ -646,7 +666,7 @@
     justify-self: start;
   }
 
-  :is(.rule-before, .rule-after) > :last-child {
+  :is(.rule-before, .rule-after, .rule-values) > :last-child {
     grid-column: 2;
   }
 
