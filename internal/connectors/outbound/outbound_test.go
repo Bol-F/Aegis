@@ -86,6 +86,9 @@ func TestRequestRules(t *testing.T) {
 		"empty part":           {model.Read, spec.Request{Method: "GET", Path: "/a//b"}},
 		"parent and semicolon": {model.Read, spec.Request{Method: "GET", Path: "/a/..;/b"}},
 		"backslash":            {model.Read, spec.Request{Method: "GET", Path: `/a/..\b`}},
+		"query":                {model.Read, spec.Request{Method: "GET", Path: "/a?state=open"}},
+		"fragment":             {model.Read, spec.Request{Method: "GET", Path: "/a#b"}},
+		"escaped already":      {model.Read, spec.Request{Method: "GET", Path: "/a/b%2Fc"}},
 		"control character":    {model.Read, spec.Request{Method: "GET", Path: "/a/..\x00/b"}},
 		"CONNECT":              {model.Write, spec.Request{Method: "CONNECT", Path: "/a", Body: []byte("x")}},
 		"TRACE":                {model.Write, spec.Request{Method: "TRACE", Path: "/a", Body: []byte("x")}},
@@ -143,6 +146,13 @@ func TestDestination(t *testing.T) {
 			t.Errorf("origin %q is accepted", origin)
 		}
 	}
+	for name, change := range map[string]func(*Address){"no trusted issuer": func(a *Address) { a.RootCAs = nil }, "no network": func(a *Address) { a.Networks = nil }} {
+		x := address(s)
+		change(&x)
+		if _, err := New(x); err == nil {
+			t.Errorf("a target with %s is accepted", name)
+		}
+	}
 	// The standard proxy settings are read once and never apply to loopback, so
 	// a request cannot show this.
 	c, err := New(address(s))
@@ -178,5 +188,26 @@ func TestBrokenConnectionIsNotRetried(t *testing.T) {
 	}
 	if _, failure := c.Send(context.Background(), model.Write, "credential", write); failure == nil || failure.Status != ports.OutcomeUnknown || seen.Load() != 3 {
 		t.Errorf("write: %+v after %d requests", failure, seen.Load())
+	}
+}
+
+// The transport repeats a request over HTTP/2 if the target refuses the stream.
+// So a target cannot choose HTTP/2.
+func TestTargetWithHTTP2(t *testing.T) {
+	var requests atomic.Int32
+	s := httptest.NewUnstartedServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		if r.ProtoMajor != 1 {
+			t.Errorf("a request came over %s", r.Proto)
+		}
+	}))
+	s.EnableHTTP2 = true
+	s.StartTLS()
+	defer s.Close()
+	for effect, r := range map[model.Effect]spec.Request{model.Read: read, model.Write: write} {
+		requests.Store(0)
+		if _, failure := send(t, address(s), effect, r); failure != nil || requests.Load() != 1 {
+			t.Errorf("%s: %d requests, %+v", effect, requests.Load(), failure)
+		}
 	}
 }

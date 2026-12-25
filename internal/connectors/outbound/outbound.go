@@ -178,7 +178,7 @@ func valid(effect model.Effect, r spec.Request) bool {
 			return false
 		}
 	}
-	if strings.ContainsFunc(r.Path, func(c rune) bool { return c < ' ' || c == 0x7f || c == ';' || c == '\\' }) {
+	if strings.ContainsFunc(r.Path, func(c rune) bool { return c < ' ' || c == 0x7f || strings.ContainsRune(`;\?#%`, c) }) {
 		return false
 	}
 	path, ok := strings.CutPrefix(r.Path, "/")

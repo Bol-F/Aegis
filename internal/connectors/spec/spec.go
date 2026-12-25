@@ -17,6 +17,8 @@ type Connector struct {
 	Kind string
 	// Tools are the reviewed operations. The effect of a tool decides which
 	// credential it needs: a read never gets the one for writes.
+	// Decode of a tool runs for several requests at a time and returns new
+	// arguments for each, which nothing changes afterwards.
 	Tools []ports.Tool
 	// Build checks the settings of one target. Without settings it gets nil. It
 	// runs at the start and in admin apply, so an error names the setting and
@@ -27,19 +29,19 @@ type Connector struct {
 }
 
 // Exchange is the connector's part of a call to one target. It sees neither an
-// address nor a credential. Aegis runs one function of a connector at a time and
-// copies what it returns, so the connector may use its storage again.
+// address nor a credential. Aegis runs one of these functions at a time for each
+// connector and copies what it returns, so they may use their storage again.
 type Exchange interface {
 	// Request describes the single request of a call and has no other effect.
 	// An error means that this target does not take the object.
 	Request(in ports.Invocation) (Request, error)
 	// Outcome says what an answer proves. It is asked only when an answer
 	// arrived. An answer about another object than the requested one proves
-	// nothing. A result has exactly the fields of the output schema, and a
-	// finished write needs a receipt. Aegis checks the names of the fields and
-	// that the values have a JSON form. It does not judge the values, so never
-	// copy free text of the target. The zero outcome means that the effect is
-	// unknown.
+	// nothing. A result has only fields of the output schema and every required
+	// one, and a finished write needs a receipt. Aegis checks the names of the
+	// fields and that the values have a JSON form. It does not judge the values,
+	// so never copy free text of the target. The zero outcome means that the
+	// effect is unknown.
 	Outcome(in ports.Invocation, reply Reply) ports.Outcome
 }
 
@@ -48,6 +50,8 @@ type Exchange interface {
 // body, which can be read only once and so never be sent twice.
 type Request struct {
 	Method string
+	// Path is plain text, and the sender escapes it. A query, a fragment and a
+	// path that is escaped already are refused before sending.
 	Path   string
 	Header map[string]string
 	Body   []byte
@@ -56,7 +60,8 @@ type Request struct {
 // Reply is the answer of a target.
 type Reply struct {
 	Status int
-	// Body is nil unless the status is 200 and the body is JSON within the limit.
+	// Body is nil unless the status is 200 and the target calls the body JSON.
+	// It is at most 64 KiB and can be anything, so expect an error.
 	Body []byte
 }
 
