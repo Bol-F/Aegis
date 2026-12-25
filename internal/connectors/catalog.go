@@ -133,7 +133,8 @@ func (f fields) copy(result map[string]any) map[string]any {
 	return out
 }
 
-// identifies reports whether every accepted request names its resource.
+// identifies reports whether every accepted request names its resource, and
+// whether a decision can be bound to each argument.
 func identifies(t ports.Tool) bool {
 	var schema struct {
 		Required   []string `json:"required"`
@@ -141,20 +142,56 @@ func identifies(t ports.Tool) bool {
 			Type string `json:"type"`
 		} `json:"properties"`
 	}
-	return json.Unmarshal(t.InputSchema, &schema) == nil && slices.Contains(schema.Required, t.ResourceField) && schema.Properties[t.ResourceField].Type == "string"
+	if json.Unmarshal(t.InputSchema, &schema) != nil || !slices.Contains(schema.Required, t.ResourceField) || schema.Properties[t.ResourceField].Type != "string" {
+		return false
+	}
+	for name, p := range schema.Properties {
+		if slices.Contains(reserved, name) || (p.Type != "string" && p.Type != "integer" && p.Type != "boolean") {
+			return false
+		}
+	}
+	return len(schema.Properties) <= model.MaxArguments
 }
 
-// named refuses a request whose resource is empty before anything is decided.
+// reserved are the names that a review would write over in its events.
+var reserved = []string{model.SummaryCause, model.SummaryVoteReason}
+
+// named refuses a request before anything is decided if its resource is empty
+// or if a decision would not cover all of it.
 func named(t ports.Tool) ports.Tool {
 	decode := t.Decode
 	t.Decode = func(raw []byte) (model.Arguments, error) {
 		args, err := decode(raw)
-		if err == nil && t.Resource(args.Summary()) == "" {
+		if err != nil {
+			return nil, err
+		}
+		if t.Resource(args.Summary()) == "" || !covered(raw, args.Fields()) || !covered(raw, args.Summary()) {
 			return nil, strict.Fail(strict.InvalidValue)
 		}
-		return args, err
+		return args, nil
 	}
 	return t
+}
+
+// covered reports whether values holds every argument of a request in a form
+// that an approval and an event can hold. A connector that forgets one would let
+// it change after the approval, or hide it from the reviewer.
+func covered(raw []byte, values map[string]any) bool {
+	var given map[string]jsontext.Value
+	if json.Unmarshal(raw, &given) != nil || len(values) > model.MaxArguments || model.CheckValues(values) != nil {
+		return false
+	}
+	for _, name := range reserved {
+		if _, ok := values[name]; ok {
+			return false
+		}
+	}
+	for name := range given {
+		if _, ok := values[name]; !ok {
+			return false
+		}
+	}
+	return true
 }
 
 func byName(a, b ports.Tool) int { return strings.Compare(a.Name, b.Name) }

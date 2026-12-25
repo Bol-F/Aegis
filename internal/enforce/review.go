@@ -185,7 +185,7 @@ func (s *Service) lapse(ctx context.Context, tx ports.EnforceTx, call model.Call
 	e := call.Event(end.Kind)
 	e.ActorType = model.ActorSystem
 	e.SafeSummary = maps.Clone(call.Summary)
-	e.SafeSummary["cause"] = string(cause)
+	e.SafeSummary[model.SummaryCause] = string(cause)
 	return call, s.ledger.Append(ctx, tx, e)
 }
 

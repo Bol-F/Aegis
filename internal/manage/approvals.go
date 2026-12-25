@@ -216,7 +216,7 @@ func (s *Server) vote(w http.ResponseWriter, r *http.Request, p identity.Princip
 		}
 		e := call.Event(kind)
 		e.SafeSummary = maps.Clone(call.Summary)
-		e.SafeSummary["vote_reason"] = in.Reason
+		e.SafeSummary[model.SummaryVoteReason] = in.Reason
 		return s.record(ctx, tx, p, e)
 	})
 	if err != nil {

@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -12,8 +13,14 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"uuid"
 
 	"github.com/Bol-F/Aegis/internal/connectors"
+	"github.com/Bol-F/Aegis/internal/connectors/spec"
+	"github.com/Bol-F/Aegis/internal/connectors/tickets"
+	"github.com/Bol-F/Aegis/internal/model"
+	"github.com/Bol-F/Aegis/internal/ports"
+	"github.com/Bol-F/Aegis/internal/strict"
 	test "github.com/Bol-F/Aegis/tests/connectors"
 	"github.com/Bol-F/Aegis/tests/connectors/notes"
 	"github.com/Bol-F/Aegis/tests/connectors/notes/service"
@@ -394,4 +401,111 @@ func TestConnectorChangedDuringReview(t *testing.T) {
 		want(t, s.resume(p, body), 200, "completed")
 		s.checkLedger()
 	})
+}
+
+// move is the request of a synthetic write. Its author chooses what a decision
+// covers. As an exchange it notes what it is asked to send and refuses it.
+type move struct {
+	ID              *string `json:"case_id"`
+	Team            *string `json:"team"`
+	fields, summary map[string]any
+}
+
+func (m move) Fields() map[string]any  { return m.fields }
+func (m move) Summary() map[string]any { return m.summary }
+
+type mover struct{ asked *[]string }
+
+func (m mover) Request(in ports.Invocation) (spec.Request, error) {
+	args := in.Action.Args.(move)
+	*m.asked = append(*m.asked, *args.ID+" to "+*args.Team)
+	return spec.Request{}, errors.New("nothing is sent")
+}
+
+func (m mover) Outcome(ports.Invocation, spec.Reply) ports.Outcome { return spec.Unknown() }
+
+// moves adds the write to the ticket connector and applies the new set.
+func (c *reviewed) moves(choose func(id, team string) (fields, summary map[string]any)) *[]string {
+	c.t.Helper()
+	asked := new([]string)
+	release := ticketsWith(append(tickets.Tools(), ports.Tool{
+		Name: "case.move", Title: "Move case", Description: "Synthetic.", Effect: model.Write, MinimumDecision: model.RequireApproval, Since: 2, ResourceField: "case_id",
+		InputSchema:  []byte(`{"type":"object","additionalProperties":false,"required":["case_id","team"],"properties":{"case_id":{"type":"string"},"team":{"type":"string"}}}`),
+		OutputSchema: []byte(`{"type":"object","properties":{"case_id":{"type":"string"}}}`),
+		Decode: func(raw []byte) (model.Arguments, error) {
+			var in move
+			if err := strict.Decode(raw, &in); err != nil {
+				return nil, err
+			}
+			if in.ID == nil || in.Team == nil {
+				return nil, strict.Fail(strict.InvalidValue)
+			}
+			in.fields, in.summary = choose(*in.ID, *in.Team)
+			return in, nil
+		},
+	}))
+	release.Build = func([]byte) (spec.Exchange, error) { return mover{asked}, nil }
+	c.release(release)
+	c.apply(`{"people":[],"integrations":` + ticketsIntegration + `}`)
+	return asked
+}
+
+func moveBody(team string) string {
+	return `{"integration_id":"lab-tickets","tool":"case.move","arguments":{"case_id":"CASE-7","team":"` + team + `"}}`
+}
+
+func wholeMove(id, team string) (_, _ map[string]any) {
+	m := map[string]any{"case_id": id, "team": team}
+	return m, m
+}
+
+// M2: a request that no event could hold is refused with an event, also if the
+// policy has no rule for it.
+func TestRequestThatNoEventHolds(t *testing.T) {
+	c := newReviewed(t)
+	c.moves(wholeMove)
+	want(t, c.call(moveBody("network")), 403, "no_grant")
+	events := c.count(`SELECT count(*) FROM aegis.events`)
+	want(t, c.call(moveBody(strings.Repeat("a", 257))), 400, "invalid_request")
+	if n := c.count(`SELECT count(*) FROM aegis.events`); n != events+1 {
+		t.Errorf("a refused request left %d events", n-events)
+	}
+}
+
+// M2: an approval covers the whole request, also if the author of a connector
+// forgot an argument.
+func TestDecisionCoversTheRequest(t *testing.T) {
+	c := newReviewed(t)
+	asked := c.moves(wholeMove)
+	if r := c.grant(c.otto, "triage-bot case.move require_approval"); r.status != 201 {
+		t.Fatalf("publish: %d %s", r.status, r.body)
+	}
+	p := c.ask(moveBody("network"))
+	c.approve(p)
+	if r := c.resume(p, moveBody("access")); r.status == 200 || len(*asked) != 0 {
+		t.Errorf("changed after the approval: %d %s, asked for %q", r.status, r.body, *asked)
+	}
+	c.resume(p, moveBody("network"))
+	if !slices.Equal(*asked, []string{"CASE-7 to network"}) {
+		t.Errorf("asked for %q", *asked)
+	}
+
+	for name, forget := range map[string]func(id, team string) (_, _ map[string]any){
+		"not bound": func(id, _ string) (_, _ map[string]any) { m := map[string]any{"case_id": id}; return m, m },
+		"not shown": func(id, team string) (_, _ map[string]any) {
+			return map[string]any{"case_id": id, "team": team}, map[string]any{"case_id": id}
+		},
+	} {
+		asked := c.moves(forget)
+		key := header("Idempotency-Key", uuid.New().String())
+		r := c.call(moveBody("network"), key)
+		if r.status == 202 {
+			p := pending{key: key, call: r.json["call_id"].(string), approval: r.json["approval_id"].(string)}
+			c.approve(p)
+			c.resume(p, moveBody("access"))
+			t.Errorf("%s: approved for network, asked for %q", name, *asked)
+			continue
+		}
+		want(t, r, 400, "invalid_request")
+	}
 }

@@ -112,8 +112,9 @@ func text[T ~string](v *T) *string {
 }
 
 func build(tenant uuid.UUID, head model.Head, keyID string, e model.Event) ([]byte, error) {
-	if err := checkSummary(e.SafeSummary); err != nil {
-		return nil, err
+	// The last guard against raw input entering the ledger.
+	if err := model.CheckValues(e.SafeSummary); err != nil {
+		return nil, fmt.Errorf("event summary: %w", err)
 	}
 	p := payload{
 		Schema: model.EventSchema, Seq: strconv.FormatInt(head.Seq+1, 10), EventID: e.EventID,
@@ -127,30 +128,6 @@ func build(tenant uuid.UUID, head model.Head, keyID string, e model.Event) ([]by
 		TargetReceiptRef: e.ReceiptRef, KeyID: keyID, PrevTag: hex.EncodeToString(head.Tag),
 	}
 	return strict.Canonical(p)
-}
-
-// checkSummary allows only flat, bounded values. It is the last guard against
-// raw input entering the ledger.
-func checkSummary(m map[string]any) error {
-	if len(m) > 16 {
-		return errors.New("event summary has too many fields")
-	}
-	for name, v := range m {
-		switch x := v.(type) {
-		case string:
-			if len(x) > 256 {
-				return fmt.Errorf("event summary field %s is too long", name)
-			}
-		case bool, int, int32:
-		case int64:
-			if x > 1<<53 || x < -(1<<53) {
-				return fmt.Errorf("event summary field %s is out of range", name)
-			}
-		default:
-			return fmt.Errorf("event summary field %s has type %T", name, v)
-		}
-	}
-	return nil
 }
 
 // Writer appends signed events for one tenant.

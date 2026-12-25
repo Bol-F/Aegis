@@ -2,8 +2,10 @@ package connectors
 
 import (
 	"fmt"
+	"maps"
 	"math/rand/v2"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -130,6 +132,15 @@ func TestCatalogRefusals(t *testing.T) {
 		change(&tool)
 		return []spec.Connector{connector("aa@1", []ports.Tool{tool})}
 	}
+	input := func(properties string) []spec.Connector {
+		return changed(func(t *ports.Tool) {
+			t.InputSchema = []byte(`{"required":["id"],"properties":{"id":{"type":"string"},` + properties + `}}`)
+		})
+	}
+	var many []string
+	for i := range 15 {
+		many = append(many, fmt.Sprintf(`"a%d":{"type":"integer"}`, i))
+	}
 	output := func(schema string) []spec.Connector {
 		return changed(func(t *ports.Tool) { t.OutputSchema = []byte(schema) })
 	}
@@ -167,6 +178,11 @@ func TestCatalogRefusals(t *testing.T) {
 		"unknown effect":         changed(func(t *ports.Tool) { t.Effect = "delete" }),
 		"no minimum decision":    changed(func(t *ports.Tool) { t.MinimumDecision = "" }),
 		"write without a review": changed(func(t *ports.Tool) { t.Effect = model.Write }),
+		"list as an argument":    input(`"b":{"type":"array"}`),
+		"argument of any type":   input(`"b":{}`),
+		"16 arguments":           input(strings.Join(many, ",")),
+		"name of a vote":         input(`"vote_reason":{"type":"string"}`),
+		"name of a lapse":        input(`"cause":{"type":"string"}`),
 		"no output":              output(``),
 		"output list":            output(`[]`),
 		"output without fields":  output(`{"type":"object"}`),
@@ -174,6 +190,60 @@ func TestCatalogRefusals(t *testing.T) {
 	} {
 		if _, err := NewCatalog(list); err == nil {
 			t.Errorf("%s was accepted", name)
+		}
+	}
+}
+
+// loose are the arguments of a tool whose author chose freely what to return.
+type loose struct{ fields, summary map[string]any }
+
+func (l loose) Fields() map[string]any  { return l.fields }
+func (l loose) Summary() map[string]any { return l.summary }
+
+// An argument that Fields leaves out could change after the approval. One that
+// Summary leaves out would be approved unseen, and one that no event can hold
+// would leave even a denial without a record. All are refused before a
+// decision.
+func TestForgottenArgument(t *testing.T) {
+	const raw = `{"id":"a","team":"network"}`
+	all := map[string]any{"id": "a", "team": "network"}
+	with := func(name string, v any) map[string]any {
+		out := maps.Clone(all)
+		out[name] = v
+		return out
+	}
+	most := maps.Clone(all)
+	for i := range 13 {
+		most[strconv.Itoa(i)] = i
+	}
+	many := maps.Clone(most)
+	many["13"] = 13
+	for name, c := range map[string]struct {
+		args loose
+		fits bool
+	}{
+		"complete":        {loose{all, all}, true},
+		"not bound":       {loose{map[string]any{"id": "a"}, all}, false},
+		"not shown":       {loose{all, map[string]any{"id": "a"}}, false},
+		"longest text":    {loose{all, with("team", strings.Repeat("a", 256))}, true},
+		"too long a text": {loose{all, with("team", strings.Repeat("a", 257))}, false},
+		"list":            {loose{all, with("team", []string{"network"})}, false},
+		"large number":    {loose{all, with("team", 1<<53+1)}, false},
+		"rounded number":  {loose{with("team", int64(1<<53+1)), with("team", "9007199254740993")}, false},
+		"most":            {loose{all, most}, true},
+		"too many":        {loose{all, many}, false},
+		"name of a vote":  {loose{all, with("vote_reason", "a")}, false},
+		"name of a lapse": {loose{all, with("cause", "a")}, false},
+	} {
+		tool := synthetic("a.b", 1)
+		tool.Decode = func([]byte) (model.Arguments, error) { return c.args, nil }
+		catalog, err := NewCatalog([]spec.Connector{connector("aa@1", []ports.Tool{tool})})
+		if err != nil {
+			t.Fatal(err)
+		}
+		used, _ := catalog.Tool("a.b")
+		if args, err := used.Decode([]byte(raw)); (err == nil) != c.fits || (args != nil) != c.fits {
+			t.Errorf("%s: %v, error %v", name, args, err)
 		}
 	}
 }
