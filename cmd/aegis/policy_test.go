@@ -208,6 +208,95 @@ func TestLimitOnReviewedCalls(t *testing.T) {
 	c.checkLedger()
 }
 
+// M2.5: a limit counts one tool of one integration within one window, and a
+// review that nobody decided keeps its place.
+func TestWhatALimitCounts(t *testing.T) {
+	c := newReviewed(t, roomy)
+	second := strings.NewReplacer(`"lab-tickets"`, `"more-tickets"`, "Lab ticket service", "More tickets").Replace(ticketsIntegration)
+	c.apply(`{"people":[],"integrations":` + second + `}`)
+	elsewhere := func(rule string) string {
+		return strings.Replace(rule, c.integrationID("lab-tickets"), c.integrationID("more-tickets"), 1)
+	}
+	limit := func(tool, per string, n int) string {
+		return c.rule(strings.ReplaceAll(tool, ".", "-")+"-"+per, "limit@1", tool, "deny", fmt.Sprintf(`{"calls":%d,"per":"%s"}`, n, per))
+	}
+	document := c.triage("triage-bot",
+		c.rule("reads", "exact", "incident.get", "allow"), limit("incident.get", "minute", 2), limit("incident.get", "hour", 3),
+		c.rule("closes", "exact", "incident.close", "require_approval"), limit("incident.close", "minute", 1), limit("incident.close", "hour", 2),
+		elsewhere(c.rule("other-reads", "exact", "incident.get", "allow")), elsewhere(c.rule("other-limit", "limit@1", "incident.get", "deny", `{"calls":1,"per":"hour"}`)))
+	c.publishes(document)
+	stored := map[string]string{}
+	keep := func(r reply, status int, reason string) {
+		t.Helper()
+		want(t, r, status, reason)
+		stored[r.json["call_id"].(string)] = map[int]string{200: "allow", 202: "require_approval", 403: "deny " + reason}[status]
+	}
+	later := func() { // One minute has gone by for everything that is stored.
+		c.rewrite(`UPDATE aegis.calls SET created_at = created_at - $1 * interval '61 seconds'`, 1)
+		c.rewrite(`UPDATE aegis.approvals SET created_at = created_at - $1 * interval '61 seconds', expires_at = expires_at - interval '61 seconds', closed_at = closed_at - interval '61 seconds'`, 1)
+	}
+	other := strings.Replace(getBody, "lab-tickets", "more-tickets", 1)
+
+	keep(c.call(getBody), 200, "completed")
+	keep(c.call(getBody), 200, "completed")
+	keep(c.call(getBody), 403, "incident_get_minute")
+	keep(c.call(other), 200, "completed")
+	keep(c.call(other), 403, "other_limit")
+	keep(c.call(closeBody), 202, "approval_required") // Nobody decides this one.
+	keep(c.call(closing("INC-1043", 3)), 403, "incident_close_minute")
+	later()
+	keep(c.call(getBody), 200, "completed")
+	keep(c.call(getBody), 403, "incident_get_hour")
+	c.rewrite(`UPDATE aegis.approvals SET created_at = created_at - $1 * interval '6 minutes', expires_at = expires_at - interval '6 minutes'`, 1)
+	if err := c.app.core.SweepReviews(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if n := c.count(`SELECT count(*) FROM aegis.calls WHERE state = 'expired'`); n != 1 {
+		t.Fatalf("%d expired reviews", n)
+	}
+	keep(c.call(closing("INC-1043", 3)), 202, "approval_required")
+	later()
+	keep(c.call(closing("INC-1042", 3)), 403, "incident_close_hour")
+	// The next publication ends the open review, which gives its place back. For
+	// the calls before it nothing changes.
+	c.publishes(strings.Replace(document, `"lab-policy"`, `"next-policy"`, 1))
+	if err := c.app.core.SweepReviews(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	keep(c.call(closing("INC-1043", 3)), 202, "approval_required")
+	keep(c.call(closing("INC-1042", 3)), 403, "incident_close_hour")
+
+	r := c.try("dry-run", c.triage("triage-bot"))
+	if got, want := examined(r), "triage-bot lab-tickets incident.close 6 all, triage-bot lab-tickets incident.get 5 all, triage-bot more-tickets incident.get 2 all"; got != want {
+		t.Errorf("examined %s, want %s", got, want)
+	}
+	differ := map[string]string{}
+	for _, v := range r.json["calls"].([]any) {
+		x := reply{json: v.(map[string]any)}
+		differ[x.json["call_id"].(string)] = fmt.Sprint(at(x, "before", "decision"))
+	}
+	for id, decided := range stored {
+		if got := differ[id]; (strings.HasPrefix(decided, "deny") && got != "") || (!strings.HasPrefix(decided, "deny") && got != decided) {
+			t.Errorf("%s was decided %q, the dry run says %q", id, decided, got)
+		}
+	}
+	// Under a draft that grants everything without a limit, each denial by one of
+	// them shows its reason.
+	r = c.try("dry-run", c.triage("triage-bot", c.rule("reads", "exact", "incident.get", "allow"), c.rule("closes", "exact", "incident.close", "require_approval"), elsewhere(c.rule("other-reads", "exact", "incident.get", "allow"))))
+	wider := 0
+	for _, v := range r.json["calls"].([]any) {
+		x := reply{json: v.(map[string]any)}
+		wider++
+		if got := fmt.Sprint(at(x, "before", "decision"), " ", at(x, "before", "reason")); got != stored[x.json["call_id"].(string)] {
+			t.Errorf("%s was decided %q, the dry run says %q", x.json["call_id"], stored[x.json["call_id"].(string)], got)
+		}
+	}
+	if wider != 6 {
+		t.Errorf("%d denials by a limit, want 6: %s", wider, r.body)
+	}
+	c.checkLedger()
+}
+
 // M2.5: each agent and each tenant has its own count.
 func TestLimitsAreSeparate(t *testing.T) {
 	c := newReviewed(t, roomy)
@@ -307,6 +396,7 @@ func TestUnclearConditionsDeny(t *testing.T) {
 		{"review without the value", ``, "condition_unclear low all", []string{all, c.rule("low", "conditional@1", "case.get", "require_approval", low)}},
 		{"certain denial", ``, "none none all", []string{all, c.rule("none", "exact", "case.get", "deny"), c.rule("low", "conditional@1", "case.get", "deny", low)}},
 		{"one of two values", `,"urgent":true`, "condition_unclear low all", []string{all, c.rule("low", "conditional@1", "case.get", "deny", `{"arguments":{"level":{"at_most":3},"urgent":{"equals":true}}}`)}},
+		{"a limit beside it", ``, "condition_unclear low all", []string{all, c.rule("low", "conditional@1", "case.get", "deny", low), c.rule("a-limit", "limit@1", "case.get", "deny", `{"calls":1,"per":"hour"}`)}},
 		{"other condition fails", `,"urgent":false`, "allow", []string{all, c.rule("low", "conditional@1", "case.get", "deny", `{"arguments":{"level":{"at_most":3},"urgent":{"equals":true}}}`)}},
 	} {
 		c.publishes(c.triage("triage-bot", x.rules...))
@@ -509,14 +599,20 @@ func (c *reviewed) try(what, document string) reply {
 	return r
 }
 
-// differences are the changes of a preview in short.
-func differences(r reply) []string {
+// inShort are the changes of a preview, each in one line.
+func inShort(r reply) []string {
 	out := []string{}
 	for _, v := range r.json["changes"].([]any) {
 		c := v.(map[string]any)
 		example := "not compared"
 		if e, ok := c["example"].(map[string]any); ok {
 			example = fmt.Sprint(e["arguments"], e["other"], e["absent"], e["calls"])
+			if alike, _ := e["alike"].(map[string]any); len(alike) > 0 {
+				example += fmt.Sprint(e["alike"])
+			}
+		}
+		if c["more"] == true {
+			example += " and more"
 		}
 		out = append(out, fmt.Sprint(c["agent"], " ", c["tool"], " ", at(reply{json: c}, "before", "decision"), " to ", at(reply{json: c}, "after", "decision"), " ", example, " ", c["widens"]))
 	}
@@ -544,13 +640,13 @@ func TestPreviewOfConditions(t *testing.T) {
 			[]string{"triage-bot incident.get deny to allow map[incident_id:INC-1044] [] [] map[hour:0] true"}},
 		{"another incident", c.triage("triage-bot", list(`"INC-1042","INC-1044"`), limit(20), closes),
 			[]string{"triage-bot incident.get deny to allow map[incident_id:INC-1044] [] [] map[hour:0] true", "triage-bot incident.get allow to deny map[incident_id:INC-1043] [] [] map[hour:0] false"}},
-		{"higher limit", c.promised(21), []string{"triage-bot incident.get deny to allow map[incident_id:INC-1042] [] [] map[hour:20] true"}},
+		{"higher limit", c.promised(21), []string{"triage-bot incident.get deny to allow map[incident_id:INC-1042] [] [] map[hour:20]map[incident_id:1] true"}},
 		{"no conditions", c.triage("triage-bot", c.rule("reads", "exact", "incident.get", "allow"), limit(20), closes),
 			[]string{"triage-bot incident.get deny to allow map[] [incident_id] [] map[hour:0] true"}},
 		{"close without a review", c.triage("triage-bot", list(`"INC-1042","INC-1043"`), limit(20)),
 			[]string{"triage-bot incident.close require_approval to deny map[] [] [] map[] false"}},
 	} {
-		if got := differences(c.try("preview", x.document)); !slices.Equal(got, x.want) {
+		if got := inShort(c.try("preview", x.document)); !slices.Equal(got, x.want) {
 			t.Errorf("%s: %q, want %q", x.name, got, x.want)
 		}
 	}
@@ -571,6 +667,22 @@ func TestPreviewOfConditions(t *testing.T) {
 			t.Errorf("%s: %s, want %s", a["tool"], got, want)
 		}
 	}
+}
+
+// examined says which calls a dry run decided again, and whether older ones are
+// left.
+func examined(r reply) string {
+	var out []string
+	for _, v := range r.json["examined"].([]any) {
+		a := v.(map[string]any)
+		line := fmt.Sprint(a["agent"], " ", a["integration"], " ", a["tool"], " ", a["calls"], map[any]string{true: " older left", false: " all"}[a["older"]])
+		if (a["calls"] == 0.0) != (a["since"] == nil) {
+			line += fmt.Sprint(" since ", a["since"])
+		}
+		out = append(out, line)
+	}
+	slices.Sort(out)
+	return strings.Join(out, ", ")
 }
 
 // M2.5: a dry run repeats what the policy decided about stored calls, names what
@@ -635,8 +747,8 @@ func TestDryRun(t *testing.T) {
 			t.Errorf("%s: %s, want %s", id, got, want)
 		}
 	}
-	if a := r.json["agents"].([]any); len(a) != 1 || a[0].(map[string]any)["agent"] != "triage-bot" || a[0].(map[string]any)["examined"] != 6.0 || a[0].(map[string]any)["since"] == nil {
-		t.Errorf("agents %v", a)
+	if got, want := examined(r), "triage-bot lab-tickets incident.close 2 all, triage-bot lab-tickets incident.get 4 all"; got != want {
+		t.Errorf("examined %s, want %s", got, want)
 	}
 	// So does a draft with the same rules, although the active policy grants
 	// nothing any more.
@@ -657,7 +769,7 @@ func TestDryRun(t *testing.T) {
 		}
 	}
 	// A draft that changes nothing examines nothing, and a bad one says why.
-	if r, _ = run(c.triage("")); len(r.json["agents"].([]any)) != 0 || r.json["valid"] != true {
+	if r, _ = run(c.triage("")); examined(r) != "" || r.json["valid"] != true {
 		t.Errorf("no change: %s", r.body)
 	}
 	if r, _ = run(strings.Replace(document, `"INC-1043"`, `"INC1043"`, 1)); r.json["valid"] != false || !strings.Contains(r.body, `"rules[0].params.resource"`) {
@@ -670,24 +782,42 @@ func TestDryRun(t *testing.T) {
 // of another tenant.
 func TestDryRunIsBounded(t *testing.T) {
 	c := newReviewed(t, roomy)
+	c.ask(closeBody)
 	want(t, c.call(getBody), 200, "completed")
 	theirs := c.neighbour()
-	copies := func(tenant uuid.UUID, from, to int) {
-		c.rewrite(`INSERT INTO aegis.calls SELECT r.* FROM aegis.calls c CROSS JOIN generate_series($3::int, $4::int) n CROSS JOIN LATERAL jsonb_populate_record(c, jsonb_build_object(
-			'tenant_id', $1::text, 'id', gen_random_uuid(), 'retry_digest', '\x' || encode(sha256(n::text::bytea), 'hex'), 'created_at', c.created_at - n * interval '1 second')) r
-			WHERE c.id = (SELECT id FROM aegis.calls WHERE tenant_id = $2 ORDER BY created_at DESC LIMIT 1)`,
-			tenant.String(), c.config.TenantID, from, to)
+	reads := 0
+	// The reads fill the time between the close and the newest read.
+	copies := func(tenant uuid.UUID, n int) {
+		c.rewrite(`INSERT INTO aegis.calls SELECT r.* FROM aegis.calls c
+			CROSS JOIN generate_series($3::int + 1, $3::int + $4::int) n CROSS JOIN LATERAL jsonb_populate_record(c, jsonb_build_object(
+			'tenant_id', $1::text, 'id', gen_random_uuid(), 'retry_digest', '\x' || encode(sha256(n::text::bytea), 'hex'), 'created_at', c.created_at - n * interval '0.01 second')) r
+			WHERE c.id = (SELECT id FROM aegis.calls WHERE tenant_id = $2 AND tool = 'incident.get' ORDER BY created_at DESC LIMIT 1)`,
+			tenant.String(), c.config.TenantID, reads, n)
+		reads += n
 	}
-	copies(theirs.config.TenantID, 1, 50)
-	copies(c.config.TenantID, 1, 149)
-	r := c.try("dry-run", c.triage("triage-bot", c.rule("closing-reviewed", "exact", "incident.close", "require_approval")))
-	if got := fmt.Sprint(r.json["same"], r.json["stricter"], r.json["wider"], r.json["omitted"], len(r.json["calls"].([]any))); got != "0 150 0 50 100" {
-		t.Errorf("%s: %.600s", got, r.body)
-	}
-	copies(c.config.TenantID, 150, 300)
-	r = c.try("dry-run", c.triage("triage-bot"))
-	if a := r.json["agents"].([]any); len(a) != 1 || a[0].(map[string]any)["examined"] != 200.0 {
-		t.Errorf("agents %v", a)
+	c.rewrite(`UPDATE aegis.calls SET created_at = created_at - interval '1 day' WHERE tool = 'incident.close' AND $1`, true)
+	copies(theirs.config.TenantID, 50)
+	reads = 0
+	copies(c.config.TenantID, 149)
+	onlyReviews, nothing := c.triage("triage-bot", c.rule("closing-reviewed", "exact", "incident.close", "require_approval")), c.triage("triage-bot")
+	for _, x := range []struct {
+		name, document  string
+		more            int
+		counted, looked string
+	}{
+		{"fewer than the bound", onlyReviews, 0, "0 150 0 50 100", "triage-bot lab-tickets incident.get 150 all"},
+		{"more reads than the bound, and an older close", nothing, 150, "0 201 0 101 100", "triage-bot lab-tickets incident.close 1 all, triage-bot lab-tickets incident.get 200 older left"},
+		{"as far as it looks", nothing, 19_699, "0 201 0 101 100", "triage-bot lab-tickets incident.close 1 all, triage-bot lab-tickets incident.get 200 older left"},
+		{"farther than it looks", nothing, 1, "0 200 0 100 100", "triage-bot lab-tickets incident.close 0 older left, triage-bot lab-tickets incident.get 200 older left"},
+	} {
+		copies(c.config.TenantID, x.more)
+		r := c.try("dry-run", x.document)
+		if got := fmt.Sprint(r.json["same"], r.json["stricter"], r.json["wider"], r.json["omitted"], len(r.json["calls"].([]any))); got != x.counted {
+			t.Errorf("%s: %s, want %s", x.name, got, x.counted)
+		}
+		if got := examined(r); got != x.looked {
+			t.Errorf("%s: %s, want %s", x.name, got, x.looked)
+		}
 	}
 }
 

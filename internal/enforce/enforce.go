@@ -300,7 +300,7 @@ func (s *Service) active(ctx context.Context, tx ports.EnforceTx, cfg model.Conf
 type counter func(ctx context.Context, agent, integration uuid.UUID, tool string, most map[model.Window]int) (map[model.Window]int, error)
 
 // evaluate applies the active policy to one request. The calls are counted here
-// and not in a matcher, and only if a count can change the answer.
+// and not in a matcher.
 func (s *Service) evaluate(ctx context.Context, tx ports.EnforceTx, in admitted, used counter) (model.PolicyRevision, policy.Verdict, error) {
 	revision, compiled, err := s.active(ctx, tx, in.cfg)
 	if err != nil || !in.agent.Active {
@@ -308,12 +308,10 @@ func (s *Service) evaluate(ctx context.Context, tx ports.EnforceTx, in admitted,
 	}
 	tool, summary := in.req.Tool, in.req.Args.Summary()
 	view := rules.Input{AgentID: in.agent.ID, IntegrationID: in.integration.ID, Tool: tool.Name, Resource: tool.Resource(summary), Arguments: in.req.Args.Fields()}
-	if limits := compiled.Limits(view, tool.MinimumDecision); limits != nil {
-		if view.Used, err = used(ctx, view.AgentID, view.IntegrationID, view.Tool, limits); err != nil {
-			return revision, policy.Verdict{Decision: model.Deny, Reason: model.ReasonAgentInactive}, err
-		}
-	}
-	return revision, compiled.Evaluate(view, tool.MinimumDecision), nil
+	verdict, err := compiled.Decide(view, tool.MinimumDecision, func(most map[model.Window]int) (map[model.Window]int, error) {
+		return used(ctx, view.AgentID, view.IntegrationID, view.Tool, most)
+	})
+	return revision, verdict, err
 }
 
 // counted answers for a call that waited for its review. It took its place in

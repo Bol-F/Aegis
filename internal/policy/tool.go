@@ -22,7 +22,8 @@ type Tool struct {
 }
 
 // Argument is what the input schema says about one argument. A keyword that is
-// not read here refuses nothing.
+// not read here, or that has a value which this release cannot use, refuses
+// nothing.
 type Argument struct {
 	Type        string
 	Required    bool
@@ -37,13 +38,13 @@ func DescribeTool(minimum model.Decision, resource string, inputSchema []byte) (
 	var schema struct {
 		Required   []string `json:"required"`
 		Properties map[string]struct {
-			Type      string           `json:"type"`
-			Enum      []jsontext.Value `json:"enum"`
-			Minimum   *int64           `json:"minimum"`
-			Maximum   *int64           `json:"maximum"`
-			MinLength *int64           `json:"minLength"`
-			MaxLength *int64           `json:"maxLength"`
-			Pattern   string           `json:"pattern"`
+			Type      string         `json:"type"`
+			Enum      jsontext.Value `json:"enum"`
+			Minimum   jsontext.Value `json:"minimum"`
+			Maximum   jsontext.Value `json:"maximum"`
+			MinLength jsontext.Value `json:"minLength"`
+			MaxLength jsontext.Value `json:"maxLength"`
+			Pattern   jsontext.Value `json:"pattern"`
 		} `json:"properties"`
 	}
 	if err := json.Unmarshal(inputSchema, &schema); err != nil {
@@ -51,17 +52,39 @@ func DescribeTool(minimum model.Decision, resource string, inputSchema []byte) (
 	}
 	out := Tool{Minimum: minimum, Resource: resource, Arguments: map[string]Argument{}}
 	for name, p := range schema.Properties {
-		a := Argument{Type: p.Type, Required: slices.Contains(schema.Required, name), Least: p.Minimum, Most: p.Maximum, Short: p.MinLength, Long: p.MaxLength}
-		for _, raw := range p.Enum {
+		a := Argument{Type: p.Type, Required: slices.Contains(schema.Required, name), Least: whole(p.Minimum), Most: whole(p.Maximum), Short: whole(p.MinLength), Long: whole(p.MaxLength)}
+		for _, raw := range read[[]jsontext.Value](p.Enum) {
 			v, _ := rules.Scalar(raw)
 			a.Enum = append(a.Enum, v)
 		}
-		if p.Pattern != "" {
-			a.Pattern, _ = regexp.Compile(p.Pattern) // Another dialect refuses nothing here.
+		if pattern := read[string](p.Pattern); pattern != "" {
+			a.Pattern, _ = regexp.Compile(pattern) // Another dialect refuses nothing here.
 		}
 		out.Arguments[name] = a
 	}
 	return out, nil
+}
+
+// read returns nothing for a keyword that is missing or has another form.
+func read[T any](raw jsontext.Value) (out T) {
+	if raw == nil || json.Unmarshal(raw, &out) != nil {
+		return *new(T)
+	}
+	return out
+}
+
+// whole reads a whole number in any spelling, for example 1.0 or 1e6. A schema
+// may also hold a fraction or a number that a request cannot have.
+func whole(raw jsontext.Value) *int64 {
+	f := read[*float64](raw)
+	if f == nil || *f < -1<<53 || *f > 1<<53 {
+		return nil
+	}
+	n := int64(*f)
+	if float64(n) != *f {
+		return nil
+	}
+	return &n
 }
 
 // accepts reports whether a request can have this value.
@@ -97,10 +120,17 @@ func (t Tool) check(c rules.Clause, report func(member, code string)) {
 			}
 		case (condition.Most != nil && a.Least != nil && *condition.Most < *a.Least) || (condition.Least != nil && a.Most != nil && *condition.Least > *a.Most):
 			report(member, ImpossibleValue)
+		case a.Enum != nil && !slices.ContainsFunc(a.Enum, func(v any) bool { return a.accepts(v) && condition.Match(v) == rules.Yes }):
+			report(member, ImpossibleValue)
 		}
 	}
 	if c.Resource != nil {
 		test("resource", t.Resource, *c.Resource)
+		// Both would test the same value, so one of them is empty or contradicts
+		// the other.
+		if _, twice := c.Arguments[t.Resource]; twice {
+			report("arguments."+t.Resource, InvalidValue)
+		}
 	}
 	for _, name := range slices.Sorted(maps.Keys(c.Arguments)) {
 		test("arguments."+name, name, c.Arguments[name])

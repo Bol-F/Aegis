@@ -232,12 +232,14 @@ type changeBody struct {
 	After       verdictBody  `json:"after"`
 	Widens      bool         `json:"widens"`
 	Example     *exampleBody `json:"example"`
+	More        bool         `json:"more"`
 }
 
-// exampleBody is one request that is decided differently. What it leaves out does
-// not matter.
+// exampleBody describes requests that are decided differently. What it leaves out
+// does not matter.
 type exampleBody struct {
 	Arguments map[string]any       `json:"arguments"`
+	Alike     map[string]int       `json:"alike"`
 	Other     []string             `json:"other"`
 	Absent    []string             `json:"absent"`
 	Calls     map[model.Window]int `json:"calls"`
@@ -253,11 +255,11 @@ func (s *Server) preview(w http.ResponseWriter, r *http.Request, _ identity.Prin
 	for _, c := range found.changes {
 		var example *exampleBody
 		if e := c.Example; e != nil {
-			example = &exampleBody{e.Arguments, orNone(e.Other), orNone(e.Absent), e.Calls}
+			example = &exampleBody{e.Arguments, e.Alike, orNone(e.Other), orNone(e.Absent), e.Calls}
 		}
 		for _, agent := range c.Agents {
 			changes = append(changes, changeBody{Agent: found.names[agent], Integration: found.names[c.Integration], Tool: c.Tool,
-				Before: verdict(c.Before), After: verdict(c.After), Widens: c.Widens(), Example: example})
+				Before: verdict(c.Before), After: verdict(c.After), Widens: c.Widens(), Example: example, More: c.More})
 		}
 	}
 	slices.SortStableFunc(changes, func(a, b changeBody) int {
@@ -288,15 +290,25 @@ func orNone(names []string) []string {
 
 // Bounds of a dry run.
 const (
-	dryRunEach   = 200 // calls of one agent
+	dryRunEach   = 200 // calls of one agent, integration and tool
 	dryRunTotal  = 10_000
 	dryRunListed = 100
+	// dryRunWithin bounds the calls of one agent among which they are looked for,
+	// and dryRunRead those of all agents.
+	dryRunWithin = 20_000
+	dryRunRead   = 500_000
 )
 
-type dryRunAgent struct {
-	Agent    string  `json:"agent"`
-	Examined int     `json:"examined"`
-	Since    *string `json:"since"`
+// dryRunAccess says which calls were decided again.
+type dryRunAccess struct {
+	Agent       string `json:"agent"`
+	Integration string `json:"integration"`
+	Tool        string `json:"tool"`
+	Calls       int    `json:"calls"`
+	// Since is the time of the oldest of them.
+	Since *string `json:"since"`
+	// Older means that older calls may exist, which were not decided again.
+	Older bool `json:"older"`
 }
 
 type dryRunCall struct {
@@ -314,9 +326,9 @@ type dryRunCall struct {
 	Widens      bool        `json:"widens"`
 }
 
-// dryRun decides the newest calls of every agent that the candidate affects
-// again, with the active policy and with the candidate. Limits see the calls that
-// were really made, so nothing is simulated. It changes and sends nothing.
+// dryRun decides the newest calls that the candidate can affect again, with the
+// active policy and with the candidate. Limits see the calls that were really
+// made, so nothing is simulated. It changes and sends nothing.
 func (s *Server) dryRun(w http.ResponseWriter, r *http.Request, _ identity.Principal) {
 	found, ok := s.compare(w, r)
 	if !ok {
@@ -324,41 +336,46 @@ func (s *Server) dryRun(w http.ResponseWriter, r *http.Request, _ identity.Princ
 	}
 	out := struct {
 		candidateBody
-		Agents   []dryRunAgent `json:"agents"`
-		Same     int           `json:"same"`
-		Stricter int           `json:"stricter"`
-		Wider    int           `json:"wider"`
-		Calls    []dryRunCall  `json:"calls"`
-		Omitted  int           `json:"omitted"`
-	}{candidateBody: found.body, Agents: []dryRunAgent{}, Calls: []dryRunCall{}}
-	var agents []uuid.UUID
-	at := map[uuid.UUID]*dryRunAgent{}
+		Examined []dryRunAccess `json:"examined"`
+		Same     int            `json:"same"`
+		Stricter int            `json:"stricter"`
+		Wider    int            `json:"wider"`
+		Calls    []dryRunCall   `json:"calls"`
+		Omitted  int            `json:"omitted"`
+	}{candidateBody: found.body, Examined: []dryRunAccess{}, Calls: []dryRunCall{}}
+	var of []ports.Access
+	at := map[ports.Access]int{}
 	for _, c := range found.changes {
 		for _, id := range c.Agents {
-			if at[id] == nil {
-				agents, at[id] = append(agents, id), &dryRunAgent{Agent: found.names[id]}
+			a := ports.Access{Agent: id, Integration: c.Integration, Tool: c.Tool}
+			if _, known := at[a]; !known {
+				at[a] = len(of)
+				of = append(of, a)
+				out.Examined = append(out.Examined, dryRunAccess{Agent: found.names[id], Integration: found.names[c.Integration], Tool: c.Tool})
 			}
 		}
 	}
-	if len(agents) == 0 {
+	if len(of) == 0 {
 		wire.JSON(w, http.StatusOK, out)
 		return
 	}
-	calls, err := s.store.RecentCalls(r.Context(), agents, max(1, min(dryRunEach, dryRunTotal/len(agents))))
+	calls, older, err := s.store.RecentCalls(r.Context(), of, max(1, min(dryRunEach, dryRunTotal/len(of))), max(1, min(dryRunWithin, dryRunRead/len(of))))
 	if err != nil {
 		s.fail(w, r, err)
 		return
 	}
+	for i := range older {
+		out.Examined[i].Older = older[i]
+	}
 	for _, c := range calls { // Newest first.
-		tool, known := s.tools[c.Tool]
-		if !known {
-			continue // This release cannot make such a call any more.
-		}
-		of := at[c.AgentID]
-		of.Examined++
-		of.Since = model.Ptr(stamp(c.CreatedAt))
-		in := rules.Input{AgentID: c.AgentID, IntegrationID: c.IntegrationID, Tool: c.Tool, Resource: c.Resource, Arguments: c.SafeSummary, Used: c.Used}
-		before, after := found.active.Evaluate(in, tool.Minimum), found.next.Evaluate(in, tool.Minimum)
+		tool := s.tools[c.Tool]
+		access := &out.Examined[at[ports.Access{Agent: c.AgentID, Integration: c.IntegrationID, Tool: c.Tool}]]
+		access.Calls++
+		access.Since = model.Ptr(stamp(c.CreatedAt))
+		in := rules.Input{AgentID: c.AgentID, IntegrationID: c.IntegrationID, Tool: c.Tool, Resource: c.Resource, Arguments: c.SafeSummary}
+		used := func(map[model.Window]int) (map[model.Window]int, error) { return c.Used, nil }
+		before, _ := found.active.Decide(in, tool.Minimum, used)
+		after, _ := found.next.Decide(in, tool.Minimum, used)
 		wider := after.Decision.Strictness() < before.Decision.Strictness()
 		switch {
 		case before.Decision == after.Decision:
@@ -372,9 +389,6 @@ func (s *Server) dryRun(w http.ResponseWriter, r *http.Request, _ identity.Princ
 		state, reason := c.Current()
 		out.Calls = append(out.Calls, dryRunCall{CallID: c.ID, At: stamp(c.CreatedAt), Agent: c.Agent, Integration: c.Integration, Tool: c.Tool, Resource: c.Resource,
 			State: state, Reason: reason, ApprovalID: c.ApprovalID, Before: verdict(before), After: verdict(after), Widens: wider})
-	}
-	for _, id := range agents {
-		out.Agents = append(out.Agents, *at[id])
 	}
 	slices.SortStableFunc(out.Calls, func(a, b dryRunCall) int { return widerFirst(a.Widens, b.Widens) })
 	if len(out.Calls) > dryRunListed {

@@ -327,12 +327,36 @@ func (c *Compiled) applying(in rules.Input) []*ready {
 	return out
 }
 
-// Evaluate applies deny, then review, then permission. A permission that cannot
+// Count returns how many calls the agent of a request made in each window. It
+// may stop at the given number.
+type Count func(most map[model.Window]int) (map[model.Window]int, error)
+
+// Decide applies deny, then review, then permission. A permission that cannot
 // be evaluated grants nothing. If a stricter rule cannot be evaluated and could
 // change the answer, the request is denied. The floor is checked again here
 // even though publication already refuses weaker rules.
-func (c *Compiled) Evaluate(in rules.Input, floor model.Decision) Verdict {
-	return decide(c.applying(in), in, floor)
+//
+// The calls are counted only if a count can change the answer. A request that is
+// denied anyway needs none, and no limit appears among the reasons for it.
+func (c *Compiled) Decide(in rules.Input, floor model.Decision, count Count) (Verdict, error) {
+	applying := c.applying(in)
+	most := map[model.Window]int{}
+	in.Used = map[model.Window]int{}
+	for _, r := range applying {
+		if l := r.clause.Limit; l != nil {
+			most[l.Window], in.Used[l.Window] = max(most[l.Window], l.Calls), 0
+		}
+	}
+	v := decide(applying, in, floor)
+	if len(most) == 0 || v.Decision == model.Deny {
+		return v, nil
+	}
+	used, err := count(most)
+	if err != nil {
+		return Verdict{Decision: model.Deny}, err
+	}
+	in.Used = used
+	return decide(applying, in, floor), nil
 }
 
 func decide(applying []*ready, in rules.Input, floor model.Decision) Verdict {
@@ -375,28 +399,11 @@ func decidingFirst(id string, ids []string) []string {
 	return append([]string{id}, slices.DeleteFunc(slices.Clone(ids), func(other string) bool { return other == id })...)
 }
 
-// Limits returns how many calls must be counted in each window before Evaluate
-// can permit this request. It returns nothing if no count could change the
-// answer, because the request is denied anyway.
-func (c *Compiled) Limits(in rules.Input, floor model.Decision) map[model.Window]int {
-	applying := c.applying(in)
-	out := map[model.Window]int{}
-	in.Used = map[model.Window]int{}
-	for _, r := range applying {
-		if l := r.clause.Limit; l != nil {
-			out[l.Window], in.Used[l.Window] = max(out[l.Window], l.Calls), 0
-		}
-	}
-	if len(out) == 0 || decide(applying, in, floor).Decision == model.Deny {
-		return nil
-	}
-	return out
-}
-
 // Outlook says what an agent may expect from a tool before its request is
 // known. It never decides a call.
 type Outlook struct {
-	// Verdict is the most that some request may get.
+	// Verdict is an upper bound: no request gets more. Conditions that exclude
+	// each other are not noticed, so it may be that no request gets as much.
 	Verdict
 	// Varies means that other requests may get less.
 	Varies bool

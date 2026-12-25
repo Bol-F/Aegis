@@ -122,17 +122,14 @@ func (s ManageStore) TenantLabel(ctx context.Context) (string, error) {
 
 const callOverdue = `coalesce(c.state IN ('pending', 'approved') AND ap.expires_at <= clock_timestamp(), false)`
 
-const callRecordColumns = `c.id, c.request_id, coalesce(c.credential_id, c.workload_id), c.agent_id, a.owner_id, a.slug, p.display_name, c.tool, c.effect, c.resource,
+const recordSelect = `SELECT c.id, c.request_id, coalesce(c.credential_id, c.workload_id), c.agent_id, a.owner_id, a.slug, p.display_name, c.tool, c.effect, c.resource,
 		i.slug, c.integration_id, c.integration_revision, c.policy_revision, c.state, c.decision, c.reason, c.matched_rules,
-		c.safe_summary, c.created_at, c.completed_at, c.dispatched_at, c.receipt_ref, ap.id, ` + callOverdue
-
-const callRecordFrom = ` FROM aegis.calls c
+		c.safe_summary, c.created_at, c.completed_at, c.dispatched_at, c.receipt_ref, ap.id, ` + callOverdue + `
+	FROM aegis.calls c
 	LEFT JOIN aegis.approvals ap ON ap.tenant_id = c.tenant_id AND ap.call_id = c.id
 	JOIN aegis.agents a ON a.tenant_id = c.tenant_id AND a.id = c.agent_id
 	JOIN aegis.people p ON p.tenant_id = a.tenant_id AND p.id = a.owner_id
 	JOIN aegis.integrations i ON i.tenant_id = c.tenant_id AND i.id = c.integration_id `
-
-const recordSelect = `SELECT ` + callRecordColumns + callRecordFrom
 
 func callRecordFields(c *ports.CallRecord) []any {
 	return []any{&c.ID, &c.RequestID, &c.CredentialID, &c.AgentID, &c.OwnerID, &c.Agent, &c.Owner, &c.Tool, &c.Effect,
@@ -147,39 +144,107 @@ func (s ManageStore) Call(ctx context.Context, id uuid.UUID) (ports.CallRecord, 
 	return c, err
 }
 
-// RecentCalls returns the newest calls of each agent, and for each one how many
-// calls a limit would have counted before it. One pass over the calls of an agent
-// counts for all of them, so an hour with many denials does not make it slow.
-func (s ManageStore) RecentCalls(ctx context.Context, agents []uuid.UUID, each int) ([]ports.RecentCall, error) {
-	ids := make([]string, len(agents))
-	for i, id := range agents {
-		ids[i] = id.String()
+// RecentCalls returns the newest calls of each kind of access, and for each one
+// how many calls a limit counted before it. One pass over the calls counts for
+// all of them, so an hour with many denials does not make it slow.
+func (s ManageStore) RecentCalls(ctx context.Context, of []ports.Access, each, within int) (calls []ports.RecentCall, older []bool, err error) {
+	var agents, integrations, tools []string
+	for _, a := range of {
+		agents, integrations, tools = append(agents, a.Agent.String()), append(integrations, a.Integration.String()), append(tools, a.Tool)
 	}
-	type row struct {
-		ports.CallRecord
-		minute, hour int
+	const access = `unnest($1::text[]::uuid[], $2::text[]::uuid[], $3::text[]) WITH ORDINALITY AS t(agent_id, integration_id, tool, n)`
+	since := make([]*time.Time, len(of))
+	older = make([]bool, len(of))
+	type start struct {
+		n, matched, seen int
+		since            *time.Time
 	}
+	starts, err := list(ctx, s.DB, func(v *start) []any { return []any{&v.n, &v.matched, &v.since, &v.seen} },
+		`SELECT t.n, m.matched, m.since, (SELECT count(*) FROM (SELECT 1 FROM aegis.calls WHERE agent_id = t.agent_id LIMIT $5 + 1) a)
+		FROM `+access+` CROSS JOIN LATERAL (
+			SELECT count(*) AS matched, min(created_at) FILTER (WHERE place <= $4) AS since FROM (
+				SELECT created_at, row_number() OVER (ORDER BY created_at DESC) AS place FROM (
+					SELECT created_at, integration_id, tool FROM aegis.calls WHERE agent_id = t.agent_id ORDER BY created_at DESC LIMIT $5) newest
+				WHERE integration_id = t.integration_id AND tool = t.tool ORDER BY created_at DESC LIMIT $4 + 1) ours) m`,
+		agents, integrations, tools, each, within)
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, v := range starts {
+		since[v.n-1], older[v.n-1] = v.since, v.matched > each || v.seen > within
+	}
+
+	// from is where the first window begins. Row security keeps a condition out of
+	// the index if it computes that from another column.
+	from := make([]*time.Time, len(since))
+	for i, t := range since {
+		if t != nil {
+			from[i] = new(t.Add(-model.WindowHour.Length()))
+		}
+	}
+	const started = access + ` JOIN unnest($4::timestamptz[], $5::timestamptz[]) WITH ORDINALITY AS u(since, started, n) USING (n)`
 	// A limit counts what is younger than its window and older than the call. The
 	// database keeps microseconds, so one of them stands for "more than".
 	before := func(window string) string {
 		return `count(*) FILTER (WHERE ` + taken + `) OVER (made RANGE BETWEEN ` + window + `::interval PRECEDING AND interval '1 microsecond' PRECEDING)`
 	}
-	found, err := list(ctx, s.DB, func(c *row) []any { return append(callRecordFields(&c.CallRecord), &c.minute, &c.hour) },
-		`SELECT `+callRecordColumns+`, n.minute, n.hour`+callRecordFrom+`JOIN (
-			SELECT m.* FROM unnest($1::text[]::uuid[]) AS agent(id) CROSS JOIN LATERAL (
-				SELECT id, `+before("$2")+` AS minute, `+before("$3")+` AS hour FROM aegis.calls
-				WHERE agent_id = agent.id AND created_at > (SELECT min(created_at) FROM (
-					SELECT created_at FROM aegis.calls WHERE agent_id = agent.id ORDER BY created_at DESC LIMIT $4) newest) - $3::interval
-				WINDOW made AS (PARTITION BY integration_id, tool ORDER BY created_at)
-				ORDER BY created_at DESC LIMIT $4) m) n ON n.id = c.id
-		ORDER BY c.created_at DESC, c.id DESC`,
-		ids, model.WindowMinute.Length()-time.Microsecond, model.WindowHour.Length()-time.Microsecond, each)
-	out := make([]ports.RecentCall, len(found))
-	for i, c := range found {
-		c.SafeSummary = wholeNumbers(c.SafeSummary)
-		out[i] = ports.RecentCall{CallRecord: c.CallRecord, Used: map[model.Window]int{model.WindowMinute: c.minute, model.WindowHour: c.hour}}
+	type count struct {
+		id           uuid.UUID
+		minute, hour int
 	}
-	return out, err
+	counts, err := list(ctx, s.DB, func(v *count) []any { return []any{&v.id, &v.minute, &v.hour} },
+		`SELECT m.id, m.minute, m.hour FROM `+started+` CROSS JOIN LATERAL (
+			SELECT id, created_at, `+before("$6")+` AS minute, `+before("$7")+` AS hour FROM aegis.calls
+			WHERE agent_id = t.agent_id AND integration_id = t.integration_id AND tool = t.tool
+				AND created_at >= u.started AND (created_at >= u.since OR `+taken+`)
+			WINDOW made AS (ORDER BY created_at)
+			ORDER BY created_at DESC LIMIT $8) m
+		WHERE m.created_at >= u.since`,
+		agents, integrations, tools, since, from, model.WindowMinute.Length()-time.Microsecond, model.WindowHour.Length()-time.Microsecond, each)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	// A review that the configuration ended gave its place back. Until then it had
+	// one.
+	type place struct {
+		ports.Access
+		taken, freed time.Time
+	}
+	places, err := list(ctx, s.DB, func(v *place) []any { return []any{&v.Agent, &v.Integration, &v.Tool, &v.taken, &v.freed} },
+		`SELECT t.agent_id, t.integration_id, t.tool, i.created_at, i.closed_at FROM `+started+` CROSS JOIN LATERAL (
+			SELECT c.created_at, (SELECT closed_at FROM aegis.approvals WHERE call_id = c.id) FROM aegis.calls c
+			WHERE agent_id = t.agent_id AND integration_id = t.integration_id AND tool = t.tool AND created_at >= u.started AND state = 'invalidated') i
+		WHERE i.closed_at IS NOT NULL`,
+		agents, integrations, tools, since, from)
+	if err != nil {
+		return nil, nil, err
+	}
+	held := map[ports.Access][]place{}
+	for _, v := range places {
+		held[v.Access] = append(held[v.Access], v)
+	}
+	ids, used := make([]string, len(counts)), make(map[uuid.UUID]map[model.Window]int, len(counts))
+	for i, v := range counts {
+		ids[i], used[v.id] = v.id.String(), map[model.Window]int{model.WindowMinute: v.minute, model.WindowHour: v.hour}
+	}
+	records, err := list(ctx, s.DB, callRecordFields, recordSelect+`WHERE c.id = ANY($1::text[]::uuid[]) ORDER BY c.created_at DESC, c.id DESC`, ids)
+	if err != nil {
+		return nil, nil, err
+	}
+	calls = make([]ports.RecentCall, len(records))
+	for i, c := range records {
+		c.SafeSummary = wholeNumbers(c.SafeSummary)
+		for _, v := range held[ports.Access{Agent: c.AgentID, Integration: c.IntegrationID, Tool: c.Tool}] {
+			for w := range used[c.ID] {
+				if v.taken.Before(c.CreatedAt) && v.freed.After(c.CreatedAt) && c.CreatedAt.Sub(v.taken) < w.Length() {
+					used[c.ID][w]++
+				}
+			}
+		}
+		calls[i] = ports.RecentCall{CallRecord: c, Used: used[c.ID]}
+	}
+	return calls, older, nil
 }
 
 // callWindow bounds how many calls of one state a page examines for an owner.

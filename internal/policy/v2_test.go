@@ -2,7 +2,9 @@ package policy
 
 import (
 	"encoding/json/jsontext"
+	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -26,6 +28,7 @@ func tools(t testing.TB) map[string]Tool {
 		"incident.get": {model.Allow, `{"required":["incident_id"],"properties":{"incident_id":{"type":"string","pattern":"^INC-[0-9]{1,10}$"}}}`},
 		"incident.close": {model.RequireApproval, `{"required":["incident_id","expected_version","resolution"],"properties":{"incident_id":{"type":"string","pattern":"^INC-[0-9]{1,10}$"},
 			"expected_version":{"type":"integer","minimum":1,"maximum":2147483647},"resolution":{"type":"string","enum":["resolved","duplicate"]}}}`},
+		"case.rate":  {model.Allow, `{"required":["case_id"],"properties":{"case_id":{"type":"string"},"level":{"type":"integer","enum":[1,2,3]},"offset":{"type":"integer","maximum":-5}}}`},
 		"note.write": {model.Allow, `{"required":["incident_id"],"properties":{"incident_id":{"type":"string"},"version":{"type":"integer"},"urgent":{"type":"boolean"},"text":{"type":"string","minLength":2,"maxLength":8}}}`},
 	} {
 		tool, err := DescribeTool(in.minimum, "incident_id", []byte(in.schema))
@@ -60,6 +63,12 @@ func v2(groups map[string][]uuid.UUID, rs ...rules.Rule) Document {
 		rs = []rules.Rule{}
 	}
 	return Document{Schema: Schema2, ID: "lab-policy", Groups: groups, Rules: rs}
+}
+
+// Evaluate answers with the counts that a request brings. A window that is
+// missing was not counted.
+func (c *Compiled) Evaluate(in rules.Input, floor model.Decision) Verdict {
+	return decide(c.applying(in), in, floor)
 }
 
 func compiled(t testing.TB, d Document) *Compiled {
@@ -135,6 +144,11 @@ func TestDocumentVersionTwoIsChecked(t *testing.T) {
 		{"unknown operator", one(with(cond, allow, get, `{"resource":{"prefix":"INC-1"}}`)), "rules[0].params invalid_value"},
 		{"two operators", one(with(cond, allow, get, `{"resource":{"equals":"INC-1","in":["INC-1"]}}`)), "rules[0].params.resource invalid_value"},
 		{"no operator", one(with(cond, allow, get, `{"resource":{}}`)), "rules[0].params.resource invalid_value"},
+		{"range over an enum", one(with(cond, deny, "case.rate", `{"arguments":{"level":{"at_least":3}}}`)), ""},
+		{"range beside an enum", one(with(cond, deny, "case.rate", `{"arguments":{"level":{"at_least":10}}}`)), "rules[0].params.arguments.level impossible_value"},
+		{"the resource twice", one(with(cond, deny, get, `{"resource":{"equals":"INC-1"},"arguments":{"incident_id":{"equals":"INC-2"}}}`)), "rules[0].params.arguments.incident_id invalid_value"},
+		{"the resource by the name of its argument", one(with(cond, deny, get, `{"arguments":{"incident_id":{"equals":"INC-2"}}}`)), ""},
+		{"limit that asks for a review", one(with(lim, review, get, `{"calls":1,"per":"hour"}`)), "rules[0].effect invalid_value"},
 		{"empty list", one(with(cond, allow, get, `{"resource":{"in":[]}}`)), "rules[0].params.resource invalid_value"},
 		{"repeated value", one(with(cond, allow, get, `{"resource":{"in":["INC-1","INC-1"]}}`)), "rules[0].params.resource invalid_value"},
 		{"mixed types", one(with(cond, allow, get, `{"resource":{"in":["INC-1",1]}}`)), "rules[0].params.resource invalid_value"},
@@ -323,16 +337,48 @@ func TestLimitsAreCountedOnlyIfTheyMatter(t *testing.T) {
 	in := func(id string) rules.Input {
 		return rules.Input{AgentID: agent, IntegrationID: integration, Tool: get, Resource: id, Arguments: map[string]any{"incident_id": id}}
 	}
-	if got := fmt.Sprint(c.Limits(in("INC-1"), model.Allow)); got != "map[hour:20 minute:3]" {
-		t.Errorf("limits %s", got)
-	}
-	if got := c.Limits(in("INC-2"), model.Allow); got != nil {
-		t.Errorf("a denied request needs no count, got %v", got)
-	}
 	stranger := in("INC-1")
 	stranger.AgentID = other
-	if got := c.Limits(stranger, model.Allow); got != nil {
-		t.Errorf("limits of another agent: %v", got)
+	for _, x := range []struct {
+		name string
+		in   rules.Input
+		used map[model.Window]int
+		want string // what was counted, and the verdict
+	}{
+		{"nothing used", in("INC-1"), map[model.Window]int{"hour": 0, "minute": 0}, "map[hour:20 minute:3] allow test_reason [rule-one]"},
+		{"used up", in("INC-1"), map[model.Window]int{"hour": 7, "minute": 0}, "map[hour:20 minute:3] deny test_reason [daily rule-one]"},
+		{"one window missing", in("INC-1"), map[model.Window]int{"hour": 0}, "map[hour:20 minute:3] deny condition_unclear [burst rule-one]"},
+		{"denied anyway", in("INC-2"), nil, "map[] deny no_grant []"},
+		{"another agent", stranger, nil, "map[] deny no_grant []"},
+	} {
+		asked := map[model.Window]int{}
+		v, err := c.Decide(x.in, model.Allow, func(most map[model.Window]int) (map[model.Window]int, error) { asked = most; return x.used, nil })
+		if got := fmt.Sprint(asked, " ", v.Decision, " ", v.Reason, " ", v.Matched); err != nil || got != x.want {
+			t.Errorf("%s: got %s, want %s, %v", x.name, got, x.want, err)
+		}
+	}
+	lost := errors.New("lost")
+	if v, err := c.Decide(in("INC-1"), model.Allow, func(map[model.Window]int) (map[model.Window]int, error) { return nil, lost }); err != lost || v.Decision != model.Deny {
+		t.Errorf("a failed count: %+v %v", v, err)
+	}
+}
+
+// TestUnclearRuleIsNamed leaves out an argument that a stricter rule tests. The
+// answer names that rule, and not a limit that nobody counted.
+func TestUnclearRuleIsNamed(t *testing.T) {
+	const write = "note.write"
+	named := func(id string, r rules.Rule) rules.Rule { r.ID = id; return r }
+	in := rules.Input{AgentID: agent, IntegrationID: integration, Tool: write, Resource: "INC-1", Arguments: map[string]any{"incident_id": "INC-1"}}
+	for _, effect := range []model.Decision{model.Deny, model.RequireApproval} {
+		c := compiled(t, v2(nil, named("all-allowed", rule("x", model.Allow, write)), named("a-limit", with("limit@1", model.Deny, write, `{"calls":1,"per":"hour"}`)),
+			named("urgent-ones", with("conditional@1", effect, write, `{"arguments":{"urgent":{"equals":true}}}`))))
+		v, err := c.Decide(in, model.Allow, func(map[model.Window]int) (map[model.Window]int, error) {
+			t.Error("counted for a request that is denied anyway")
+			return map[model.Window]int{"hour": 1}, nil
+		})
+		if got := fmt.Sprint(v.Decision, " ", v.Reason, " ", v.Matched); err != nil || got != "deny condition_unclear [urgent-ones all-allowed]" {
+			t.Errorf("%s: %s %v", effect, got, err)
+		}
 	}
 }
 
@@ -383,50 +429,118 @@ func TestCompareExplainsTheDifference(t *testing.T) {
 	list := func(ids ...string) rules.Rule {
 		return with("conditional@1", allow, get, `{"resource":{"in":["`+strings.Join(ids, `","`)+`"]}}`)
 	}
-	limited := func(calls int) []rules.Rule {
-		l := with("limit@1", deny, get, fmt.Sprintf(`{"calls":%d,"per":"hour"}`, calls))
-		l.ID = "hourly"
-		return []rules.Rule{rule("reads", allow, get), l}
-	}
 	triage := func(ids ...uuid.UUID) Document {
 		return v2(map[string][]uuid.UUID{"triage": ids}, grouped(rule("reads", allow, get), "triage"))
 	}
+	limit := func(calls int, per string) rules.Rule {
+		l := with("limit@1", deny, get, fmt.Sprintf(`{"calls":%d,"per":%q}`, calls, per))
+		l.ID = per
+		return l
+	}
+	reads, left := rule("reads", allow, get), rule("left-over", allow, get)
+	rate := func(params string) Document { return v2(nil, with("conditional@1", allow, "case.rate", params)) }
 	cases := []struct {
 		name          string
 		before, after Document
-		want          string
+		want          []string
 	}{
-		{"nothing", v2(nil, list("INC-1")), v2(nil, list("INC-1")), ""},
-		{"only the order of the values", v2(nil, list("INC-1", "INC-2")), v2(nil, list("INC-2", "INC-1")), ""},
-		{"only the ID", v2(nil, rule("one", allow, get)), v2(nil, rule("two", allow, get)), ""},
-		{"one more value", v2(nil, list("INC-1")), v2(nil, list("INC-1", "INC-2")), "1 agents incident.get deny>allow args map[incident_id:INC-2] other [] calls map[] wider true"},
-		{"one value less", v2(nil, list("INC-1", "INC-2")), v2(nil, list("INC-1")), "1 agents incident.get allow>deny args map[incident_id:INC-2] other [] calls map[] wider false"},
-		{"conditions lost", v2(nil, list("INC-1")), v2(nil, rule("rule-one", allow, get)), "1 agents incident.get deny>allow args map[] other [incident_id] calls map[] wider true"},
-		{"another value", v2(nil, list("INC-1")), v2(nil, list("INC-2")), "1 agents incident.get allow>deny args map[incident_id:INC-1] other [] calls map[] wider false; 1 agents incident.get deny>allow args map[incident_id:INC-2] other [] calls map[] wider true"},
-		{"higher limit", v2(nil, limited(20)...), v2(nil, limited(50)...), "1 agents incident.get deny>allow args map[] other [] calls map[hour:20] wider true"},
-		{"limit removed", v2(nil, limited(20)...), v2(nil, limited(20)[0]), "1 agents incident.get deny>allow args map[] other [] calls map[hour:20] wider true"},
-		{"limit added", v2(nil, limited(20)[0]), v2(nil, limited(20)...), "1 agents incident.get allow>deny args map[] other [] calls map[hour:20] wider false"},
-		{"member added", triage(agent), triage(agent, other), "1 agents incident.get deny>allow args map[] other [] calls map[] wider true"},
-		{"both members lose access", triage(agent, other), v2(nil), "2 agents incident.get allow>deny args map[] other [] calls map[] wider false"},
+		{"nothing", v2(nil, list("INC-1")), v2(nil, list("INC-1")), nil},
+		{"only the order of the values", v2(nil, list("INC-1", "INC-2")), v2(nil, list("INC-2", "INC-1")), nil},
+		{"only the ID", v2(nil, rule("one", allow, get)), v2(nil, rule("two", allow, get)), nil},
+		{"one more value", v2(nil, list("INC-1")), v2(nil, list("INC-1", "INC-2")), []string{"get deny>allow incident_id=INC-2"}},
+		{"three more values", v2(nil, list("INC-1")), v2(nil, list("INC-1", "INC-2", "INC-3", "INC-4")), []string{"get deny>allow incident_id=INC-2+2"}},
+		{"one more value and every other", v2(nil, list("INC-1")), v2(nil, list("INC-1", "INC-2"), left), []string{"get deny>allow other incident_id", "get deny>allow incident_id=INC-2"}},
+		{"one more value and a higher limit", v2(nil, list("INC-1"), limit(20, "hour")), v2(nil, list("INC-1", "INC-2"), limit(50, "hour")),
+			[]string{"get deny>allow incident_id=INC-1 hour=20", "get deny>allow incident_id=INC-2 hour=0"}},
+		{"one more value and no limit", v2(nil, list("INC-1"), limit(20, "hour")), v2(nil, list("INC-1", "INC-2")),
+			[]string{"get deny>allow incident_id=INC-1 hour=20", "get deny>allow incident_id=INC-2"}},
+		{"one value less", v2(nil, list("INC-1", "INC-2")), v2(nil, list("INC-1")), []string{"get allow>deny incident_id=INC-2"}},
+		{"conditions lost", v2(nil, list("INC-1")), v2(nil, rule("rule-one", allow, get)), []string{"get deny>allow other incident_id"}},
+		{"another value", v2(nil, list("INC-1")), v2(nil, list("INC-2")), []string{"get allow>deny incident_id=INC-1", "get deny>allow incident_id=INC-2"}},
+		{"higher limit", v2(nil, reads, limit(20, "hour")), v2(nil, reads, limit(50, "hour")), []string{"get deny>allow hour=20"}},
+		{"limit removed", v2(nil, reads, limit(20, "hour")), v2(nil, reads), []string{"get deny>allow hour=20"}},
+		{"limit added", v2(nil, reads), v2(nil, reads, limit(20, "hour")), []string{"get allow>deny hour=20"}},
+		{"a permission with a limit", v2(nil), v2(nil, reads, limit(20, "hour")), []string{"get deny>allow hour=0"}},
+		// Whoever made 20 calls in a minute made them in the last hour as well.
+		{"the same calls in an hour", v2(nil, reads, limit(20, "minute")), v2(nil, reads, limit(20, "hour")), []string{"get allow>deny minute=0 hour=20"}},
+		{"a limit that never decided", v2(nil, reads, limit(10, "hour"), limit(20, "minute")), v2(nil, reads, limit(10, "hour")), nil},
+		{"a limit for the minute as well", v2(nil, reads, limit(10, "hour")), v2(nil, reads, limit(10, "hour"), limit(5, "minute")), []string{"get allow>deny minute=5 hour=5"}},
+		{"member added", triage(agent), triage(agent, other), []string{"get deny>allow"}},
+		{"both members lose access", triage(agent, other), v2(nil), []string{"get allow>deny for 2"}},
 		{"range", v2(nil, with("conditional@1", review, close, `{"arguments":{"expected_version":{"at_most":5}}}`)), v2(nil, with("conditional@1", review, close, `{"arguments":{"expected_version":{"at_most":7}}}`)),
-			"1 agents incident.close deny>require_approval args map[expected_version:6] other [] calls map[] wider true"},
+			[]string{"close deny>require_approval expected_version=6"}},
+		{"numbers that no request has", v2(nil), rate(`{"arguments":{"offset":{"at_most":-3}}}`), []string{"rate deny>allow offset=-5"}},
 		{"an argument that does not matter is left out", v2(nil, with("conditional@1", review, close, `{"resource":{"equals":"INC-1"}}`)),
 			v2(nil, with("conditional@1", review, close, `{"resource":{"equals":"INC-1"}}`), func() rules.Rule {
 				r := with("conditional@1", deny, close, `{"arguments":{"resolution":{"equals":"duplicate"}}}`)
 				r.ID = "no-duplicates"
 				return r
-			}()), "1 agents incident.close require_approval>deny args map[incident_id:INC-1 resolution:duplicate] other [] calls map[] wider false"},
+			}()), []string{"close require_approval>deny incident_id=INC-1 resolution=duplicate"}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			var got []string
 			for _, d := range Compare(compiled(t, c.before), compiled(t, c.after), []uuid.UUID{agent, other}, []uuid.UUID{integration}, tools(t)) {
-				got = append(got, fmt.Sprintf("%d agents %s %s>%s args %v other %v calls %v wider %v", len(d.Agents), d.Tool, d.Before.Decision, d.After.Decision, d.Example.Arguments, d.Example.Other, d.Example.Calls, d.Widens()))
+				if d.Widens() != (d.After.Decision.Strictness() < d.Before.Decision.Strictness()) || d.More {
+					t.Errorf("%+v", d)
+				}
+				got = append(got, inShort(d))
 			}
-			if s := strings.Join(got, "; "); s != c.want {
-				t.Fatalf("got  %s\nwant %s", s, c.want)
+			if !slices.Equal(got, c.want) {
+				t.Fatalf("got  %q\nwant %q", got, c.want)
 			}
 		})
+	}
+}
+
+// inShort names the last part of the tool, the decisions, the example and, if it
+// is not one, the number of agents.
+func inShort(d Change) string {
+	_, tool, _ := strings.Cut(d.Tool, ".")
+	out := fmt.Sprintf("%s %s>%s", tool, d.Before.Decision, d.After.Decision)
+	for _, name := range d.Example.Other {
+		out += " other " + name
+	}
+	for _, name := range d.Example.Absent {
+		out += " no " + name
+	}
+	for _, name := range slices.Sorted(maps.Keys(d.Example.Arguments)) {
+		out += fmt.Sprintf(" %s=%v", name, d.Example.Arguments[name])
+		if n := d.Example.Alike[name]; n > 0 {
+			out += fmt.Sprintf("+%d", n)
+		}
+	}
+	for _, w := range []model.Window{model.WindowMinute, model.WindowHour} {
+		if n, matters := d.Example.Calls[w]; matters {
+			out += fmt.Sprintf(" %s=%d", w, n)
+		}
+	}
+	if n := len(d.Agents); n != 1 {
+		out += fmt.Sprintf(" for %d", n)
+	}
+	return out
+}
+
+// TestCompareSaysWhatItLeavesOut changes more kinds of requests than examples are
+// given.
+func TestCompareSaysWhatItLeavesOut(t *testing.T) {
+	document := func(shift int) *Compiled {
+		d := v2(nil)
+		for i := range 2 * maxWays {
+			r := with("conditional@1", model.Allow, "incident.get", fmt.Sprintf(`{"resource":{"equals":"INC-%d"}}`, i+shift))
+			r.ID = fmt.Sprintf("rule-%02d", i)
+			d.Rules = append(d.Rules, r)
+		}
+		return compiled(t, d)
+	}
+	got := map[string][]bool{}
+	for _, d := range Compare(document(0), document(100), []uuid.UUID{agent}, []uuid.UUID{integration}, tools(t)) {
+		way := fmt.Sprintf("%s>%s", d.Before.Decision, d.After.Decision)
+		got[way] = append(got[way], d.More)
+	}
+	want := []bool{false, false, false, false, true}
+	if len(got) != 2 || !slices.Equal(got["allow>deny"], want) || !slices.Equal(got["deny>allow"], want) {
+		t.Fatalf("%v", got)
 	}
 }
 
@@ -447,6 +561,31 @@ func TestCompareGivesUpOnTheSafeSide(t *testing.T) {
 	got := Compare(before, after, []uuid.UUID{agent}, []uuid.UUID{integration}, map[string]Tool{"wide": wide})
 	if len(got) != 1 || got[0].Example != nil || !got[0].Widens() {
 		t.Fatalf("%+v", got)
+	}
+	// What is simple is still compared, whatever comes before it. The names of the
+	// tools decide the order.
+	all := tools(t)
+	for i := range 30 {
+		all[fmt.Sprintf("a.wide-%02d", i)] = wide
+	}
+	many := func(params []string, reads model.Decision) *Compiled {
+		d := v2(nil, rule("reads", reads, "incident.get"))
+		for i := range 30 {
+			r := with("conditional@1", model.Allow, fmt.Sprintf("a.wide-%02d", i), `{"arguments":{`+strings.Join(params, ",")+`}}`)
+			r.ID = fmt.Sprintf("wide-%02d", i)
+			d.Rules = append(d.Rules, r)
+		}
+		return compiled(t, d)
+	}
+	got = Compare(many(params[:11], model.Allow), many(params[1:12], model.Deny), []uuid.UUID{agent}, []uuid.UUID{integration}, all)
+	open := 0
+	for _, d := range got[:len(got)-1] {
+		if d.Example == nil && d.Widens() {
+			open++
+		}
+	}
+	if last := got[len(got)-1]; open == 0 || last.Example == nil || last.Widens() || last.Tool != "incident.get" {
+		t.Errorf("%d tools were not compared, and the last one is %+v", open, last)
 	}
 	if slices.ContainsFunc(Compare(before, before, []uuid.UUID{agent}, []uuid.UUID{integration}, map[string]Tool{"wide": wide}), Change.Widens) {
 		t.Error("equal rules are wider")

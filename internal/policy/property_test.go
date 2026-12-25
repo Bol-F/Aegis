@@ -8,7 +8,9 @@ import (
 	"os"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
+	"time"
 	"uuid"
 
 	"github.com/Bol-F/Aegis/internal/model"
@@ -75,9 +77,11 @@ func (g gen) plus(d Document, r rules.Rule) Document {
 	return d
 }
 
+// input never has more calls in the last minute than in the last hour.
 func (g gen) input() rules.Input {
+	minute := g.IntN(4)
 	in := rules.Input{AgentID: one(g, agent, other, third), IntegrationID: integration, Tool: target, Resource: fmt.Sprintf("INC-%d", g.IntN(6)),
-		Used: map[model.Window]int{model.WindowMinute: g.IntN(5), model.WindowHour: g.IntN(5)}}
+		Used: map[model.Window]int{model.WindowMinute: minute, model.WindowHour: minute + g.IntN(3)}}
 	in.Arguments = map[string]any{"incident_id": in.Resource}
 	if g.IntN(3) > 0 {
 		in.Arguments["version"] = int64(g.IntN(9) - 1)
@@ -161,56 +165,136 @@ func TestOutlookPromisesTheMost(t *testing.T) {
 func TestLimitsCoverEveryCount(t *testing.T) {
 	t.Parallel()
 	g := gen{rand.New(rand.NewPCG(7, 8))}
-	none := 0
+	none, some := 0, 0
 	for range rounds(20_000) {
 		c, floor, in := compiled(t, g.document()), g.floor(), g.input()
-		full, limits := c.Evaluate(in, floor), c.Limits(in, floor)
-		if limits == nil {
+		want, asked := c.Evaluate(in, floor), false
+		got, err := c.Decide(in, floor, func(most map[model.Window]int) (map[model.Window]int, error) {
+			asked = true
+			counted := map[model.Window]int{}
+			for w, n := range most {
+				counted[w] = min(in.Used[w], n) // Nobody counts more calls than the highest limit.
+			}
+			return counted, nil
+		})
+		if asked {
+			some++
+		} else {
 			none++
+			if got.Decision != want.Decision {
+				t.Fatalf("without a count %+v, with all counts %+v", got, want)
+			}
+			in.Used = map[model.Window]int{model.WindowMinute: 0, model.WindowHour: 0}
+			want = c.Evaluate(in, floor) // No limit is among the reasons.
 		}
-		// Nobody counts more calls than the highest limit.
-		counted := map[model.Window]int{}
-		for w, n := range limits {
-			counted[w] = min(in.Used[w], n)
-		}
-		in.Used = counted
-		if got := c.Evaluate(in, floor); got.Decision != full.Decision || (limits != nil && !reflect.DeepEqual(got, full)) {
-			t.Fatalf("with all counts %+v, with %v only %+v", full, limits, got)
+		if err != nil || !reflect.DeepEqual(got, want) {
+			t.Fatalf("got %+v, want %+v, %v", got, want, err)
 		}
 	}
-	if none < 1000 {
-		t.Errorf("only %d requests without a count", none)
+	if none < 1000 || some < 500 {
+		t.Errorf("%d requests without and %d with a count are too few", none, some)
 	}
 }
 
-// TestCompareIsExact checks both directions: every request that is decided
-// differently is reported, and every example is right for each value that it
-// leaves out.
+// shape changes the schema of the number and the text of a tool, so that requests
+// can have only some of the values that the rules name.
+func (g gen) shape(tool Tool) Tool {
+	n := func(n int64) *int64 { return &n }
+	tool.Minimum, tool.Arguments = g.floor(), maps.Clone(tool.Arguments)
+	number, text := tool.Arguments["version"], tool.Arguments["text"]
+	switch g.IntN(6) {
+	case 0:
+		number.Least = n(3)
+	case 1:
+		number.Most = n(2)
+	case 2:
+		number.Most = n(-1)
+	case 3:
+		number.Enum = []any{int64(-1), int64(2), int64(5)}
+	}
+	if g.IntN(4) == 0 {
+		text.Enum = []any{"INC-2", "INC-3", "INC-5"}
+	}
+	number.Required, text.Required = g.IntN(3) == 0, g.IntN(3) == 0
+	tool.Arguments["version"], tool.Arguments["text"] = number, text
+	return tool
+}
+
+// request makes a request that the schema of a tool accepts.
+func (g gen) request(tool Tool) rules.Input {
+	for {
+		in, ok := g.input(), true
+		for name, a := range tool.Arguments {
+			v, given := in.Arguments[name]
+			ok = ok && ((!given && !a.Required) || (given && a.accepts(v)))
+		}
+		if ok {
+			return in
+		}
+	}
+}
+
+// stands reports whether an example stands for this request, given the rules
+// that name its agent. A number stands for all numbers that the rules treat
+// alike, and a text says for how many others it stands. A difference that depends
+// on a count begins there and goes on until a limit ends it.
+func (e *Example) stands(in rules.Input, applying []*ready) bool {
+	answers := func(name string, v any) string {
+		var out []byte
+		for _, r := range applying {
+			if c, tested := r.clause.Arguments[name]; tested {
+				out = append(out, byte(c.Match(v)))
+			}
+			if c := r.clause.Resource; c != nil && name == "incident_id" {
+				out = append(out, byte(c.Match(v)))
+			}
+		}
+		return string(out)
+	}
+	for name, v := range e.Arguments {
+		is := in.Arguments[name]
+		if _, text := v.(string); is != v && (is == nil || answers(name, is) != answers(name, v) || (text && e.Alike[name] == 0)) {
+			return false
+		}
+	}
+	for _, name := range e.Absent {
+		if _, given := in.Arguments[name]; given {
+			return false
+		}
+	}
+	for _, name := range e.Other {
+		if v, given := in.Arguments[name]; !given || strings.Trim(answers(name, v), string([]byte{byte(rules.No)})) != "" {
+			return false
+		}
+	}
+	for w, n := range e.Calls {
+		if in.Used[w] < n {
+			return false
+		}
+	}
+	return true
+}
+
+// TestCompareIsExact checks both directions: an example stands for every request
+// that is decided differently, and it is right for each value that it leaves out.
 func TestCompareIsExact(t *testing.T) {
 	t.Parallel()
 	g := gen{rand.New(rand.NewPCG(3, 4))}
-	all := map[string]Tool{target: tools(t)[target]}
-	differs, same := 0, 0
+	differs, same, more := 0, 0, 0
 	for range rounds(1500) {
 		x := g.document()
 		y := g.plus(x, g.rule(500))
 		if g.IntN(2) == 0 {
 			y = g.document()
 		}
-		before, after := compiled(t, x), compiled(t, y)
-		all[target] = Tool{Minimum: g.floor(), Resource: all[target].Resource, Arguments: all[target].Arguments}
-		have := map[string]bool{}
-		changes := Compare(before, after, []uuid.UUID{agent, other, third}, []uuid.UUID{integration}, all)
+		before, after, tool := compiled(t, x), compiled(t, y), g.shape(tools(t)[target])
+		changes := Compare(before, after, []uuid.UUID{agent, other, third}, []uuid.UUID{integration}, map[string]Tool{target: tool})
 		for _, c := range changes {
-			for _, who := range c.Agents {
-				key := fmt.Sprint(who, c.Before.Decision, c.After.Decision)
-				if have[key] {
-					t.Fatalf("reported twice: %+v", c)
-				}
-				have[key] = true
+			if c.More {
+				more++
 			}
 			for range 20 {
-				in := g.input()
+				in := g.request(tool)
 				in.AgentID = one(g, c.Agents...)
 				maps.Copy(in.Arguments, c.Example.Arguments)
 				for _, name := range c.Example.Other {
@@ -221,17 +305,29 @@ func TestCompareIsExact(t *testing.T) {
 				}
 				in.Resource = in.Arguments["incident_id"].(string)
 				maps.Copy(in.Used, c.Example.Calls)
-				b, a := before.Evaluate(in, all[target].Minimum), after.Evaluate(in, all[target].Minimum)
+				if _, matters := c.Example.Calls[model.WindowHour]; matters {
+					in.Used[model.WindowMinute] = min(in.Used[model.WindowMinute], in.Used[model.WindowHour])
+				}
+				in.Used[model.WindowHour] = max(in.Used[model.WindowMinute], in.Used[model.WindowHour])
+				for name, v := range c.Example.Arguments {
+					if !tool.Arguments[name].accepts(v) {
+						t.Fatalf("no request has the example %+v", c.Example)
+					}
+				}
+				b, a := before.Evaluate(in, tool.Minimum), after.Evaluate(in, tool.Minimum)
 				if b.Decision != c.Before.Decision || a.Decision != c.After.Decision {
 					t.Fatalf("the example %+v of %+v is wrong for %+v: %+v %+v", c.Example, c, in, b, a)
 				}
 			}
 		}
 		for range 200 {
-			in := g.input()
-			b, a := before.Evaluate(in, all[target].Minimum).Decision, after.Evaluate(in, all[target].Minimum).Decision
-			if b != a && !have[fmt.Sprint(in.AgentID, b, a)] {
-				t.Fatalf("missed %s to %s for %+v\n%+v\n%+v", b, a, in, x.Rules, y.Rules)
+			in := g.request(tool)
+			b, a := before.Evaluate(in, tool.Minimum).Decision, after.Evaluate(in, tool.Minimum).Decision
+			applying := append(before.applying(in), after.applying(in)...)
+			if b != a && !slices.ContainsFunc(changes, func(c Change) bool {
+				return slices.Contains(c.Agents, in.AgentID) && c.Before.Decision == b && c.After.Decision == a && (c.More || c.Example.stands(in, applying))
+			}) {
+				t.Fatalf("missed %s to %s for %+v\n%+v\n%+v\n%+v", b, a, in, x.Rules, y.Rules, changes)
 			}
 		}
 		if len(changes) > 0 {
@@ -243,39 +339,85 @@ func TestCompareIsExact(t *testing.T) {
 	if differs < 300 || same < 100 {
 		t.Errorf("%d comparisons with and %d without a difference are too few", differs, same)
 	}
+	t.Logf("%d changes with more than the examples", more)
 }
 
-// TestCompareStaysFast uses the largest policies: every member of a large group
-// is a cell of its own because of a rule that names it.
+// TestCompareStaysFast uses policies near all of their bounds. Each of them made
+// the comparison slow in another way.
 func TestCompareStaysFast(t *testing.T) {
-	groups, agents := map[string][]uuid.UUID{}, []uuid.UUID{}
-	for i := range 200 {
+	var agents []uuid.UUID
+	for range 4000 {
 		agents = append(agents, uuid.New())
-		name := fmt.Sprintf("team-%02d", i%MaxGroups)
-		groups[name] = append(groups[name], agents[i])
 	}
-	document := func(shift int) Document {
+	groups := map[string][]uuid.UUID{}
+	for i := range MaxGroups {
+		groups[fmt.Sprintf("team-%02d", i)] = agents[MaxMembers*i/2 : MaxMembers*(i+2)/2]
+	}
+	numbers := func(from int) string {
+		var out []string
+		for i := range rules.MaxValues {
+			out = append(out, fmt.Sprint(from+7*i))
+		}
+		return strings.Join(out, ",")
+	}
+	document := func(rs int, of func(i int) rules.Rule) Document {
 		d := v2(groups)
-		for i := range MaxRules {
-			r := with("conditional@1", model.Allow, target, fmt.Sprintf(`{"resource":{"equals":"INC-%d"},"arguments":{"version":{"at_most":%d}}}`, i+shift, i))
-			r.ID, r.AgentID = fmt.Sprintf("rule-%03d", i), agents[i]
-			if i%2 == 0 {
-				r = grouped(r, fmt.Sprintf("team-%02d", i%MaxGroups))
-			}
+		for i := range rs {
+			r := of(i)
+			r.ID = fmt.Sprintf("r-%03d", i)
 			d.Rules = append(d.Rules, r)
 		}
 		return d
 	}
-	before, after := compiled(t, document(0)), compiled(t, document(1))
-	result := testing.Benchmark(func(b *testing.B) {
-		for b.Loop() {
-			if len(Compare(before, after, agents, []uuid.UUID{integration}, tools(t))) == 0 {
-				b.Fatal("no difference")
+	conditional := func(params string) rules.Rule { return with("conditional@1", model.Allow, target, params) }
+	// Every member of a group is an agent of its own because of the rules that
+	// name it.
+	single := func(i int, r rules.Rule) rules.Rule { r.AgentID = agents[i]; return r }
+	for _, x := range []struct {
+		name string
+		make func(shift int) Document
+	}{
+		{"many agents", func(shift int) Document {
+			return document(MaxRules, func(i int) rules.Rule {
+				r := single(i, conditional(fmt.Sprintf(`{"resource":{"equals":"INC-%d"},"arguments":{"version":{"at_most":%d}}}`, i+shift, i)))
+				if i%2 == 0 {
+					r = grouped(r, fmt.Sprintf("team-%02d", i%MaxGroups))
+				}
+				return r
+			})
+		}},
+		{"long lists", func(shift int) Document {
+			return document(180, func(i int) rules.Rule {
+				if i < 80 {
+					return grouped(conditional(`{"arguments":{"version":{"in":[`+numbers(10_000*i+shift)+`]}}}`), "team-00")
+				}
+				return single(i, rule("", model.Allow, target))
+			})
+		}},
+		{"many kinds of requests", func(shift int) Document {
+			return document(MaxRules, func(i int) rules.Rule {
+				if i < 24 {
+					return grouped(conditional(fmt.Sprintf(`{"resource":{"equals":"INC-%d"},"arguments":{"version":{"equals":%d}}}`, i, 10*i+shift)), "team-00")
+				}
+				return single(i%200, conditional(fmt.Sprintf(`{"arguments":{"urgent":{"equals":%v}}}`, i%3 == 0)))
+			})
+		}},
+	} {
+		t.Run(x.name, func(t *testing.T) {
+			before, after := compiled(t, x.make(0)), compiled(t, x.make(1))
+			begin := time.Now()
+			changes := Compare(before, after, agents, []uuid.UUID{integration}, tools(t))
+			took := time.Since(begin)
+			open := 0
+			for _, c := range changes {
+				if c.Example == nil {
+					open++
+				}
 			}
-		}
-	})
-	t.Logf("%v", result)
-	if result.NsPerOp() > 1e9 {
-		t.Errorf("the comparison took %v", result)
+			t.Logf("%v for %d changes, %d not compared", took, len(changes), open)
+			if len(changes) == 0 || took > 3*time.Second {
+				t.Errorf("%d changes in %v", len(changes), took)
+			}
+		})
 	}
 }

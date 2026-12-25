@@ -126,7 +126,13 @@ func (c CallRecord) Current() (state, reason string) {
 	return c.State, c.Reason
 }
 
-// RecentCall is a stored call with what a limit would have counted before it.
+// Access is a tool that an agent may ask for at an integration.
+type Access struct {
+	Agent, Integration uuid.UUID
+	Tool               string
+}
+
+// RecentCall is a stored call with what a limit counted before it.
 type RecentCall struct {
 	CallRecord
 	Used map[model.Window]int
@@ -162,7 +168,9 @@ type Investigation interface {
 	Call(ctx context.Context, id uuid.UUID) (CallRecord, error)
 	// Calls returns up to Limit calls.
 	Calls(ctx context.Context, f CallFilter) (CallPage, error)
-	// RecentCalls returns the newest calls of each agent, newest first.
-	RecentCalls(ctx context.Context, agents []uuid.UUID, each int) ([]RecentCall, error)
+	// RecentCalls returns the newest calls of each kind of access, newest first.
+	// It looks for them only among the newest calls of the agent. older says
+	// where calls may be left that it did not return.
+	RecentCalls(ctx context.Context, of []Access, each, within int) (found []RecentCall, older []bool, err error)
 	TenantLabel(ctx context.Context) (string, error)
 }
