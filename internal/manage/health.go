@@ -2,6 +2,7 @@ package manage
 
 import (
 	"net/http"
+	"slices"
 	"strconv"
 
 	"github.com/Bol-F/Aegis/internal/identity"
@@ -56,7 +57,13 @@ func (s *Server) integrations(w http.ResponseWriter, r *http.Request, _ identity
 			out.Tools = append(out.Tools, toolBody{t.Name, t.Effect, t.MinimumDecision, t.DispatchEnabled})
 		}
 		if s.cfg.MCP != nil && s.cfg.MCPIntegration == i.Slug {
-			out.MCP = s.cfg.MCP
+			// The endpoint knows the reads of every connector. Only those of this
+			// integration can work.
+			info := *s.cfg.MCP
+			info.Tools = slices.DeleteFunc(slices.Clone(info.Tools), func(name string) bool {
+				return !slices.ContainsFunc(out.Tools, func(t toolBody) bool { return t.Name == name })
+			})
+			out.MCP = &info
 		}
 		items = append(items, out)
 	}

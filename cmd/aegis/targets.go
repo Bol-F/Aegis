@@ -130,7 +130,9 @@ type MCPConfig struct {
 	// Resource is the exact URL that clients use. It is also the audience of
 	// their tokens.
 	Resource string `json:"resource"`
-	// Integration is the slug of the integration behind the tools.
+	// Integration is the slug of the one integration that the endpoint serves.
+	// Another integration needs another process, because a token names only the
+	// resource and a tool name says nothing about the integration.
 	Integration string   `json:"integration"`
 	Issuer      string   `json:"issuer"`
 	Algorithms  []string `json:"algorithms"`

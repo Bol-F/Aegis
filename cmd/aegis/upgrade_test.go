@@ -1,8 +1,10 @@
 package main
 
 import (
+	"bytes"
 	"fmt"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -51,7 +53,7 @@ func ticketsWith(tools []ports.Tool) spec.Connector {
 
 // changes is another connector that a later release adds.
 func changes() spec.Connector {
-	return spec.Connector{Kind: "changes@1", Tools: []ports.Tool{changeTool(1)}, Build: func([]byte) (spec.Exchange, error) { return nil, nil }}
+	return spec.Connector{Kind: "changes@1", Tools: []ports.Tool{changeTool(1)}, Build: tickets.Connector.Build}
 }
 
 // release starts the process again with other connectors, as a new version does.
@@ -185,5 +187,84 @@ func TestDiscoveryAfterChange(t *testing.T) {
 	p.release(ticketsWith(changed))
 	if got := list(); strings.Contains(got, "incident.get") || !strings.Contains(got, `"tools":[]`) {
 		t.Errorf("after: %s", got)
+	}
+}
+
+// M2: the endpoint serves exactly one integration. The start says so when that
+// one has nothing to offer, and the integrations page lists no tool of another
+// connector.
+func TestMCPServesOneIntegration(t *testing.T) {
+	const nothing = "the MCP endpoint serves exactly one integration, and this one offers it no tool"
+	p := newProtocol(t)
+	started := func(integration string) string {
+		t.Helper()
+		p.logs = &bytes.Buffer{} // the process before may still write to the old one
+		p.config.MCP.Integration = integration
+		p.start()
+		return p.logs.String()
+	}
+	if got := started("lab-tickets"); strings.Contains(got, nothing) {
+		t.Errorf("a usable integration: %s", got)
+	}
+	if got := started("lab-ticket"); !strings.Contains(got, nothing) || !strings.Contains(got, `"integration":"lab-ticket"`) {
+		t.Errorf("an integration that does not exist: %s", got)
+	}
+
+	p.config.connectors = append(connectors.BuiltIn(), changes())
+	if got := started("lab-tickets"); strings.Contains(got, nothing) {
+		t.Errorf("another connector: %s", got)
+	}
+	if got := p.offered(); got != "[incident.get]" {
+		t.Errorf("the page lists %s", got)
+	}
+
+	onlyWrites := tickets.Tools()
+	onlyWrites = slices.DeleteFunc(onlyWrites, func(d ports.Tool) bool { return d.Effect == model.Read })
+	p.config.connectors = []spec.Connector{ticketsWith(onlyWrites), changes()}
+	if got := started("lab-tickets"); !strings.Contains(got, nothing) {
+		t.Errorf("an integration without reads: %s", got)
+	}
+	if got := p.offered(); got != "[]" {
+		t.Errorf("the page lists %s", got)
+	}
+	p.apply(`{"people":[],"integrations":` + strings.Replace(ticketsIntegration, "tickets@1", "disabled@1", 1) + `}`)
+	p.config.connectors = nil
+	if got := started("lab-tickets"); !strings.Contains(got, nothing) {
+		t.Errorf("a disabled integration: %s", got)
+	}
+}
+
+// offered lists the MCP tools on the integrations page.
+func (p *protocol) offered() string {
+	p.t.Helper()
+	item := p.otto.do("GET", "/api/v1/integrations", "").json["items"].([]any)[0].(map[string]any)
+	return fmt.Sprint(item["mcp"].(map[string]any)["tools"])
+}
+
+// M2: an integration that no target serves starts and says why it sends nothing.
+func TestIntegrationWithoutTarget(t *testing.T) {
+	const missing = "integration has no target that speaks its connector, so nothing is sent"
+	c := newReviewed(t)
+	c.start()
+	if strings.Contains(c.logs.String(), missing) {
+		t.Errorf("a usable integration: %s", c.logs.String())
+	}
+	config := c.config
+	c.config.connectors = append(connectors.BuiltIn(), changes())
+	for name, change := range map[string]func(TargetConfig) (string, TargetConfig){
+		"target of another connector": func(x TargetConfig) (string, TargetConfig) { x.Connector = "changes@1"; return "lab", x },
+		"other name":                  func(x TargetConfig) (string, TargetConfig) { return "elsewhere", x },
+	} {
+		target, changed := change(config.Targets["lab"])
+		c.config.Targets = map[string]TargetConfig{target: changed}
+		c.logs = &bytes.Buffer{}
+		c.start()
+		if got := c.logs.String(); !strings.Contains(got, missing) || !strings.Contains(got, `"connector":"tickets@1"`) {
+			t.Errorf("%s: %s", name, got)
+		}
+		want(t, c.call(getBody), 503, "dispatch_disabled")
+		if _, tools, _ := c.toolSet(); tools["incident.get"] || tools["incident.close"] {
+			t.Errorf("%s: the page offers %v", name, tools)
+		}
 	}
 }
