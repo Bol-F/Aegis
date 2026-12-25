@@ -41,7 +41,7 @@ type lab struct {
 func newConfig(t *testing.T, db *pgtest.Database) Config {
 	t.Helper()
 	dir := filepath.Join(t.TempDir(), "secrets")
-	if _, err := createSecrets(dir); err != nil {
+	if _, err := createSecrets(dir, false); err != nil {
 		t.Fatal(err)
 	}
 	// The server's roles already exist, so use their passwords.
@@ -94,7 +94,7 @@ func (l *lab) neighbour() *lab {
 	other := &lab{t: l.t, db: l.db, config: l.config, logs: &bytes.Buffer{}}
 	other.config.TenantID, other.config.TenantSlug = uuid.New(), "second"
 	other.config.SecretsDir = filepath.Join(l.t.TempDir(), "other")
-	if _, err := createSecrets(other.config.SecretsDir); err != nil {
+	if _, err := createSecrets(other.config.SecretsDir, false); err != nil {
 		l.t.Fatal(err)
 	}
 	for _, name := range []string{fileOwnerPassword, fileEnforcePassword, fileManagePassword, fileExportPassword} {

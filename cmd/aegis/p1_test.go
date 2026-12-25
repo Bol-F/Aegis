@@ -416,32 +416,6 @@ func TestFullPool(t *testing.T) {
 	}
 }
 
-// A pilot starts with an agent key that ends like every other one.
-func TestSeedKeyLifetime(t *testing.T) {
-	t.Parallel()
-	for mode, want := range map[string]string{modeDemo: "never", modePilot: "24"} {
-		db := pgtest.New(t)
-		c := newConfig(t, db)
-		c.Mode = mode
-		if _, err := migrate(t.Context(), c); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := seed(t.Context(), c); err != nil {
-			t.Fatal(err)
-		}
-		var got string
-		if err := db.Admin(t).QueryRow(t.Context(), `SELECT coalesce(round(extract(epoch FROM expires_at - created_at) / 3600)::text, 'never') FROM aegis.credentials WHERE principal_type = 'agent'`).Scan(&got); err != nil {
-			t.Fatal(err)
-		}
-		if got != want {
-			t.Errorf("%s: the key lives %s hours", mode, got)
-		}
-		if created, err := seed(t.Context(), c); err != nil || created {
-			t.Errorf("%s: repeated seed: %v %v", mode, created, err)
-		}
-	}
-}
-
 // P1-BOOT-01, P1-BOOT-02.
 func TestBootstrap(t *testing.T) {
 	l := newLab(t)
@@ -456,7 +430,7 @@ func TestBootstrap(t *testing.T) {
 		return s
 	}
 	before := snapshot()
-	if created, err := createSecrets(l.config.SecretsDir); err != nil || created {
+	if created, err := createSecrets(l.config.SecretsDir, false); err != nil || created {
 		t.Fatalf("repeated init: %v %v", created, err)
 	}
 	if applied, err := migrate(t.Context(), l.config); err != nil || len(applied) != 0 {
@@ -506,7 +480,7 @@ func TestBootstrap(t *testing.T) {
 	if err := os.Remove(filepath.Join(l.config.SecretsDir, fileBindingKey)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := createSecrets(l.config.SecretsDir); err == nil || !strings.Contains(err.Error(), fileBindingKey) {
+	if _, err := createSecrets(l.config.SecretsDir, false); err == nil || !strings.Contains(err.Error(), fileBindingKey) {
 		t.Fatalf("a partial set was accepted: %v", err)
 	}
 	if a, err := build(t.Context(), l.config, logger()); err == nil {

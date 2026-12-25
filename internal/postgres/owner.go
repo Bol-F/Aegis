@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"time"
 	"uuid"
 
 	"github.com/jackc/pgx/v5"
@@ -41,20 +40,26 @@ type Seed struct {
 	TenantSlug   string
 	BindingKeyID string
 	AuditKeyID   string
-	Reader       SeedPerson
-	ReaderToken  SeedToken
-	Owner        SeedPerson
-	AgentSlug    string
-	AgentToken   SeedToken
-	// AgentTokenLifetime is zero for a token that does not expire.
-	AgentTokenLifetime time.Duration
-	Integration        string
-	Connector          string
-	TargetRef          string
-	TargetLabel        string
-	CatalogDigest      string
-	// Policy builds revision 1 once the generated IDs are known.
+	// Lab holds the synthetic records of a demonstration. It is nil for a real
+	// installation, whose ledger must not name any of them.
+	Lab *SeedLab
+	// Policy builds revision 1 once the generated IDs are known. Without a lab
+	// there are none.
 	Policy func(agent, integration uuid.UUID) (content []byte, digest, id, schema string, rules int, err error)
+}
+
+// SeedLab is what the demonstration starts with. Its tokens do not expire.
+type SeedLab struct {
+	Reader        SeedPerson
+	ReaderToken   SeedToken
+	Owner         SeedPerson
+	AgentSlug     string
+	AgentToken    SeedToken
+	Integration   string
+	Connector     string
+	TargetRef     string
+	TargetLabel   string
+	CatalogDigest string
 }
 
 // Seed creates the first configuration in one transaction. A matching repeat
@@ -82,8 +87,10 @@ func (s OwnerStore) Seed(ctx context.Context, in Seed, record Append) (created b
 }
 
 func (s OwnerStore) createSeed(ctx context.Context, tx pgx.Tx, in Seed, record Append) error {
-	reader, owner, agent, integration := uuid.New(), uuid.New(), uuid.New(), uuid.New()
-	agentCredential, readerCredential := uuid.New(), uuid.New()
+	var agent, integration uuid.UUID
+	if in.Lab != nil {
+		agent, integration = uuid.New(), uuid.New()
+	}
 	content, digest, policyID, schema, rules, err := in.Policy(agent, integration)
 	if err != nil {
 		return err
@@ -94,21 +101,13 @@ func (s OwnerStore) createSeed(ctx context.Context, tx pgx.Tx, in Seed, record A
 	}
 	b := &pgx.Batch{}
 	b.Queue(`INSERT INTO aegis.tenants (id, slug, binding_key_id) VALUES (aegis.current_tenant(), $1, $2)`, in.TenantSlug, in.BindingKeyID)
-	person := func(id uuid.UUID, p SeedPerson) {
-		b.Queue(`INSERT INTO aegis.people (tenant_id, id, slug, display_name) VALUES (aegis.current_tenant(), $1, $2, $3)`, id, p.Slug, p.DisplayName)
-		b.Queue(`INSERT INTO aegis.memberships (tenant_id, person_id, role) VALUES (aegis.current_tenant(), $1, $2)`, id, p.Role)
+	events := []model.Event{offline(model.KindBootstrapped, map[string]any{"schema_version": version, "audit_key_id": in.AuditKeyID, "binding_key_id": in.BindingKeyID})}
+	if in.Lab != nil {
+		events = append(events, in.Lab.create(b, agent, integration)...)
 	}
-	person(reader, in.Reader)
-	person(owner, in.Owner)
-	b.Queue(`INSERT INTO aegis.agents (tenant_id, id, slug, owner_id) VALUES (aegis.current_tenant(), $1, $2, $3)`, agent, in.AgentSlug, owner)
-	b.Queue(`INSERT INTO aegis.credentials (tenant_id, id, principal_type, agent_id, key_id, digest, expires_at)
-		VALUES (aegis.current_tenant(), $1, 'agent', $2, $3, $4, CASE WHEN $5::bigint > 0 THEN clock_timestamp() + $5::bigint * interval '1 second' END)`,
-		agentCredential, agent, in.AgentToken.KeyID, in.AgentToken.Digest, int64(in.AgentTokenLifetime/time.Second))
-	b.Queue(`INSERT INTO aegis.credentials (tenant_id, id, principal_type, person_id, key_id, digest) VALUES (aegis.current_tenant(), $1, 'reader', $2, $3, $4)`,
-		readerCredential, reader, in.ReaderToken.KeyID, in.ReaderToken.Digest)
-	b.Queue(`INSERT INTO aegis.integrations (tenant_id, id, slug, active_revision) VALUES (aegis.current_tenant(), $1, $2, 1)`, integration, in.Integration)
-	b.Queue(`INSERT INTO aegis.integration_revisions (tenant_id, integration_id, revision, connector, target_ref, target_label, catalog_digest)
-		VALUES (aegis.current_tenant(), $1, 1, $2, $3, $4, $5)`, integration, in.Connector, in.TargetRef, in.TargetLabel, in.CatalogDigest)
+	published := offline(model.KindPolicyPublished, map[string]any{"rule_count": rules})
+	published.PolicyRevision, published.PolicyDigest = new(1), &digest
+	events = append(events, published)
 	b.Queue(`INSERT INTO aegis.policies (tenant_id, revision, policy_id, schema, content, digest, rule_count) VALUES (aegis.current_tenant(), 1, $1, $2, $3, $4, $5)`,
 		policyID, schema, string(content), digest, rules)
 	b.Queue(`INSERT INTO aegis.audit_heads (tenant_id, seq, tag, key_id) VALUES (aegis.current_tenant(), 0, decode(repeat('00', 64), 'hex'), $1)`, in.AuditKeyID)
@@ -116,51 +115,82 @@ func (s OwnerStore) createSeed(ctx context.Context, tx pgx.Tx, in Seed, record A
 	if err := tx.SendBatch(ctx, b).Close(); err != nil {
 		return err
 	}
-	l := ledger{tx}
-	offline := func(kind string, summary map[string]any, more func(*model.Event)) model.Event {
-		e := model.Event{ActorType: model.ActorOffline, Kind: kind, SafeSummary: summary}
-		if more != nil {
-			more(&e)
-		}
-		return e
-	}
-	events := []model.Event{
-		offline(model.KindBootstrapped, map[string]any{"schema_version": version, "audit_key_id": in.AuditKeyID, "binding_key_id": in.BindingKeyID}, nil),
-		offline(model.KindMembershipChanged, map[string]any{"person_id": reader.String(), "role": in.Reader.Role, "status": "active"}, nil),
-		offline(model.KindMembershipChanged, map[string]any{"person_id": owner.String(), "role": in.Owner.Role, "status": "active"}, nil),
-		offline(model.KindAgentCreated, map[string]any{"owner_id": owner.String(), "epoch": 1, "key_id": in.AgentToken.KeyID}, func(e *model.Event) { e.AgentID = &agent }),
-		offline(model.KindIntegrationChanged, map[string]any{"connector": in.Connector, "target_ref": in.TargetRef}, func(e *model.Event) {
-			e.IntegrationID, e.IntegrationRevision = &integration, model.Ptr(1)
-		}),
-		offline(model.KindPolicyPublished, map[string]any{"rule_count": rules}, func(e *model.Event) {
-			e.PolicyRevision, e.PolicyDigest = model.Ptr(1), &digest
-		}),
-	}
 	for _, e := range events {
-		if err := record(ctx, l, e); err != nil {
+		if err := record(ctx, ledger{tx}, e); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
+// LabRecords names the records of the lab that still work. An earlier release
+// put them into every new installation. Only that first configuration has a
+// reader credential, so a customer's own record with such a name is not meant.
+func (s OwnerStore) LabRecords(ctx context.Context, people []string, agent string) (found []string, err error) {
+	err = s.tx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `
+			SELECT x.name FROM (
+				SELECT 'agent ' || slug AS name FROM aegis.agents WHERE slug = $2 AND status = 'active'
+				UNION ALL SELECT 'person ' || slug FROM aegis.people WHERE slug = ANY($1) AND status = 'active'
+			) x WHERE EXISTS (SELECT 1 FROM aegis.credentials WHERE principal_type = 'reader') ORDER BY 1`, people, agent)
+		if err != nil {
+			return err
+		}
+		found, err = pgx.CollectRows(rows, pgx.RowTo[string])
+		return err
+	})
+	return found, err
+}
+
+func offline(kind string, summary map[string]any) model.Event {
+	return model.Event{ActorType: model.ActorOffline, Kind: kind, SafeSummary: summary}
+}
+
+// create queues the records of the lab and returns their events.
+func (in *SeedLab) create(b *pgx.Batch, agent, integration uuid.UUID) []model.Event {
+	reader, owner := uuid.New(), uuid.New()
+	person := func(id uuid.UUID, p SeedPerson) model.Event {
+		b.Queue(`INSERT INTO aegis.people (tenant_id, id, slug, display_name) VALUES (aegis.current_tenant(), $1, $2, $3)`, id, p.Slug, p.DisplayName)
+		b.Queue(`INSERT INTO aegis.memberships (tenant_id, person_id, role) VALUES (aegis.current_tenant(), $1, $2)`, id, p.Role)
+		return offline(model.KindMembershipChanged, map[string]any{"person_id": id.String(), "role": p.Role, "status": "active"})
+	}
+	events := []model.Event{person(reader, in.Reader), person(owner, in.Owner)}
+	b.Queue(`INSERT INTO aegis.agents (tenant_id, id, slug, owner_id) VALUES (aegis.current_tenant(), $1, $2, $3)`, agent, in.AgentSlug, owner)
+	b.Queue(`INSERT INTO aegis.credentials (tenant_id, id, principal_type, agent_id, key_id, digest) VALUES (aegis.current_tenant(), $1, 'agent', $2, $3, $4)`,
+		uuid.New(), agent, in.AgentToken.KeyID, in.AgentToken.Digest)
+	b.Queue(`INSERT INTO aegis.credentials (tenant_id, id, principal_type, person_id, key_id, digest) VALUES (aegis.current_tenant(), $1, 'reader', $2, $3, $4)`,
+		uuid.New(), reader, in.ReaderToken.KeyID, in.ReaderToken.Digest)
+	b.Queue(`INSERT INTO aegis.integrations (tenant_id, id, slug, active_revision) VALUES (aegis.current_tenant(), $1, $2, 1)`, integration, in.Integration)
+	b.Queue(`INSERT INTO aegis.integration_revisions (tenant_id, integration_id, revision, connector, target_ref, target_label, catalog_digest)
+		VALUES (aegis.current_tenant(), $1, 1, $2, $3, $4, $5)`, integration, in.Connector, in.TargetRef, in.TargetLabel, in.CatalogDigest)
+	created := offline(model.KindAgentCreated, map[string]any{"owner_id": owner.String(), "epoch": 1, "key_id": in.AgentToken.KeyID})
+	created.AgentID = &agent
+	connected := offline(model.KindIntegrationChanged, map[string]any{"connector": in.Connector, "target_ref": in.TargetRef})
+	connected.IntegrationID, connected.IntegrationRevision = &integration, new(1)
+	return append(events, created, connected)
+}
+
 // compareSeed checks revision 1 and the enrolled digests, not the active
-// revisions, so that it still matches after later configuration changes.
-func (s OwnerStore) compareSeed(ctx context.Context, tx pgx.Tx, in Seed) error {
+// revisions, so that it still matches after later configuration changes. The
+// audit key is the one that signs the next event, because it can be rotated.
+func (s OwnerStore) compareSeed(ctx context.Context, tx pgx.Tx, seed Seed) error {
 	conflict := func(item string) error { return &ConflictError{Item: item} }
 	var tenant, binding, auditKey string
-	err := tx.QueryRow(ctx, `SELECT t.slug, t.binding_key_id, e.payload -> 'safe_summary' ->> 'audit_key_id'
-		FROM aegis.tenants t LEFT JOIN aegis.events e ON e.tenant_id = t.id AND e.seq = 1`).Scan(&tenant, &binding, &auditKey)
+	err := tx.QueryRow(ctx, `SELECT t.slug, t.binding_key_id, h.key_id
+		FROM aegis.tenants t JOIN aegis.audit_heads h ON h.tenant_id = t.id`).Scan(&tenant, &binding, &auditKey)
 	switch {
 	case err != nil:
 		return err
-	case tenant != in.TenantSlug:
+	case tenant != seed.TenantSlug:
 		return conflict("tenant")
-	case binding != in.BindingKeyID:
+	case binding != seed.BindingKeyID:
 		return conflict("action binding key")
-	case auditKey != in.AuditKeyID:
+	case auditKey != seed.AuditKeyID:
 		return conflict("audit signing key")
+	case seed.Lab == nil:
+		return nil
 	}
+	in := seed.Lab
 	people := []SeedPerson{in.Reader, in.Owner}
 	for _, p := range people {
 		var name string
@@ -207,7 +237,7 @@ func (s OwnerStore) compareSeed(ctx context.Context, tx pgx.Tx, in Seed) error {
 	if err != nil {
 		return err
 	}
-	_, digest, _, _, _, err := in.Policy(agent, integration)
+	_, digest, _, _, _, err := seed.Policy(agent, integration)
 	if err != nil {
 		return err
 	}

@@ -17,13 +17,17 @@ import (
 // runInit creates every secret file or none. It never prints a value.
 func runInit(args []string) error {
 	var dir string
-	if err := flags("init", args, func(fs *flag.FlagSet) { fs.StringVar(&dir, "out", "", "directory outside the checkout") }); err != nil {
+	var pilot bool
+	if err := flags("init", args, func(fs *flag.FlagSet) {
+		fs.StringVar(&dir, "out", "", "directory outside the checkout")
+		fs.BoolVar(&pilot, "pilot", false, "leave out the two tokens of the lab")
+	}); err != nil {
 		return err
 	}
 	if dir == "" {
 		return errors.New("init needs --out")
 	}
-	created, err := createSecrets(dir)
+	created, err := createSecrets(dir, pilot)
 	if err != nil {
 		return err
 	}
@@ -35,7 +39,7 @@ func runInit(args []string) error {
 	return nil
 }
 
-func createSecrets(dir string) (bool, error) {
+func createSecrets(dir string, pilot bool) (bool, error) {
 	seed := make([]byte, 32)
 	_, _ = rand.Read(seed) // crypto/rand.Read never returns an error.
 	signer, err := evidence.NewSigner(seed)
@@ -52,6 +56,9 @@ func createSecrets(dir string) (bool, error) {
 		{fileManagePassword, random()}, {fileExportPassword, random()}, {fileBindingKey, random()},
 		{fileSigningKey, hex.EncodeToString(seed)}, {fileVerifyKey, hex.EncodeToString(signer.Public())},
 		{fileAgentToken, identity.NewToken(identity.AgentPrefix).Raw}, {fileReaderToken, identity.NewToken(identity.ReaderPrefix).Raw},
+	}
+	if pilot {
+		files = files[:len(files)-2]
 	}
 	var missing []string
 	for _, f := range files {

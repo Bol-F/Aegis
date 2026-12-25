@@ -19,7 +19,7 @@ const usage = `usage: aegis <mode> [flags]
 
   init         create the secret files for a new installation
   migrate      apply database migrations (owner role)
-  seed         create or check the lab configuration (owner role)
+  seed         create or check the first configuration (owner role)
   admin        change people, roles and integrations, publish a stored policy again or end a freeze offline (owner role)
   serve        run the agent and management listeners
   export       write the evidence ledger as JSON Lines (export role)
