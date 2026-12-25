@@ -1069,9 +1069,12 @@ main > .pin:has(+ :is(.queue-view, .two-sides)) {
     max-inline-size: none;
   }
 
-  /* Two of them stand side by side, and each says its whole value. */
+  /*
+   * Two of them stand side by side, and each says its whole value, also where the
+   * system rounds each letter to a whole pixel.
+   */
   .filters .select > .control {
-    padding-inline: 0.5rem 1.75rem;
+    padding-inline: 0.5rem 1.5rem;
   }
 
   .filters .select > .icon {
@@ -1174,6 +1177,7 @@ main > .pin:has(+ :is(.queue-view, .two-sides)) {
   }
 
   .filters {
+    column-gap: var(--space-2);
     padding: var(--space-3);
   }
 

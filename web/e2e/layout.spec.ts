@@ -220,7 +220,8 @@ test('shows the whole value of each filter on a phone', async ({ page }) => {
     '/events?agent=resolver-bot&tool=incident.close&decision=require_approval&range=24h',
   );
   await page.getByRole('button', { name: 'Filter', exact: true }).click();
-  for (const width of [320, 360, 375, 390, 412]) {
+  // Two fields stand side by side from 384 pixels.
+  for (const width of [320, 360, 375, 385, 390, 412]) {
     await page.setViewportSize({ width, height: 844 });
     const cut = await page.locator('.filters select').evaluateAll((selects) => {
       const pen = document.createElement('canvas').getContext('2d');
@@ -231,7 +232,9 @@ test('shows the whole value of each filter on a phone', async ({ page }) => {
         pen.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
         const room =
           select.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
-        return pen.measureText(text).width > room ? [text] : [];
+        // Linux can round each letter to a whole pixel, which adds up to half of one.
+        const widest = pen.measureText(text).width + text.length / 2;
+        return widest > room ? [text] : [];
       });
     });
     expect(cut, `${String(width)} px`).toEqual([]);
