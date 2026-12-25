@@ -275,6 +275,100 @@ func (a *applier) workload(ctx context.Context, w WorkloadState) error {
 	return a.record(model.Event{Kind: model.KindWorkloadBound, AgentID: &agent, SafeSummary: map[string]any{"binding_id": id.String(), "client_id": w.ClientID, "status": status}})
 }
 
+// Republication publishes a stored policy revision again.
+type Republication struct {
+	Revision int
+	// Publisher is the slug of the operator who answers for the policy. That
+	// person cannot vote on its reviews.
+	Publisher string
+	// Check refuses a document that this release cannot use now. It gets the
+	// slugs of all agents and integrations.
+	Check func(stored, active model.PolicyRevision, agents, integrations map[uuid.UUID]string) error
+}
+
+var errUnchanged = errors.New("unchanged")
+
+// Republish copies a stored revision to a new one and makes it active. It returns
+// the revision that was active before. If that one already has the same content,
+// it changes nothing and returns it twice.
+func (s OwnerStore) Republish(ctx context.Context, in Republication, record Append) (before, now int, err error) {
+	err = s.tx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		if err := lockConfiguration(ctx, tx, s.known); err != nil {
+			return err
+		}
+		if err := tx.QueryRow(ctx, `SELECT active_policy_revision FROM aegis.tenants`).Scan(&before); err != nil {
+			return err
+		}
+		read := func(revision int) (p model.PolicyRevision, rules int, err error) {
+			var content string
+			err = tx.QueryRow(ctx, `SELECT revision, digest, content, rule_count FROM aegis.policies WHERE revision = $1`, revision).Scan(&p.Revision, &p.Digest, &content, &rules)
+			if errors.Is(err, pgx.ErrNoRows) {
+				err = fmt.Errorf("policy revision %s does not exist", model.RevisionLabel(revision))
+			}
+			p.Content = []byte(content)
+			return p, rules, err
+		}
+		active, _, err := read(before)
+		if err != nil {
+			return err
+		}
+		stored, rules, err := read(in.Revision)
+		if err != nil {
+			return err
+		}
+		var publisher uuid.UUID
+		err = tx.QueryRow(ctx, `SELECT p.id FROM aegis.people p JOIN aegis.memberships m ON m.tenant_id = p.tenant_id AND m.person_id = p.id
+			WHERE p.slug = $1 AND p.status = 'active' AND m.role = 'operator' AND m.status = 'active'`, in.Publisher).Scan(&publisher)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return fmt.Errorf("person %s is not an active operator", in.Publisher)
+		}
+		if err != nil {
+			return err
+		}
+		if stored.Digest == active.Digest {
+			now = before
+			return errUnchanged
+		}
+		agents, err := slugs(ctx, tx, `SELECT id, slug FROM aegis.agents`)
+		if err != nil {
+			return err
+		}
+		integrations, err := slugs(ctx, tx, `SELECT id, slug FROM aegis.integrations`)
+		if err != nil {
+			return err
+		}
+		if err := in.Check(stored, active, agents, integrations); err != nil {
+			return err
+		}
+		if err := tx.QueryRow(ctx, `INSERT INTO aegis.policies (tenant_id, revision, policy_id, schema, content, digest, rule_count, publisher_id)
+			SELECT tenant_id, $2, policy_id, schema, content, digest, rule_count, $3 FROM aegis.policies WHERE revision = $1 RETURNING revision`,
+			in.Revision, before+1, publisher).Scan(&now); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `SELECT aegis.activate_policy($1)`, now); err != nil {
+			return err
+		}
+		return record(ctx, ledger{tx}, model.Event{ActorType: model.ActorOffline, Kind: model.KindPolicyPublished, PolicyRevision: &now, PolicyDigest: &stored.Digest,
+			SafeSummary: map[string]any{"rule_count": rules, "copy_of_revision": in.Revision, "publisher_id": publisher.String()}})
+	})
+	if errors.Is(err, errUnchanged) {
+		err = nil
+	}
+	return before, now, err
+}
+
+func slugs(ctx context.Context, tx pgx.Tx, sql string) (map[uuid.UUID]string, error) {
+	rows, err := tx.Query(ctx, sql)
+	if err != nil {
+		return nil, err
+	}
+	out := map[uuid.UUID]string{}
+	var id uuid.UUID
+	var slug string
+	_, err = pgx.ForEachRow(rows, []any{&id, &slug}, func() error { out[id] = slug; return nil })
+	return out, err
+}
+
 // Unfreeze reopens dispatch if the newest report confirmed the ledger after
 // the freeze.
 func (s OwnerStore) Unfreeze(ctx context.Context, record Append) error {

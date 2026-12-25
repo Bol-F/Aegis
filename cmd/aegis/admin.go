@@ -8,20 +8,30 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"maps"
 	"os"
 	"regexp"
 	"slices"
+	"strconv"
+	"strings"
+	"uuid"
 
 	"github.com/Bol-F/Aegis/internal/connectors"
 	"github.com/Bol-F/Aegis/internal/evidence"
+	"github.com/Bol-F/Aegis/internal/manage"
+	"github.com/Bol-F/Aegis/internal/model"
+	"github.com/Bol-F/Aegis/internal/policy"
+	"github.com/Bol-F/Aegis/internal/policy/rules"
 	"github.com/Bol-F/Aegis/internal/postgres"
 	"github.com/Bol-F/Aegis/internal/strict"
 )
 
 const adminUsage = `usage: aegis admin apply --file <changes.json> [--config <aegis.json>]
+       aegis admin publish --revision <p7> --publisher <person> [--config <aegis.json>]
        aegis admin unfreeze [--config <aegis.json>]
 
   apply     bring people, roles, integrations and OAuth clients to the state in the file
+  publish   make a stored policy revision active again, as a new revision
   unfreeze  reopen dispatch after the verifier has confirmed the ledger again
 
 These changes need the database owner and the signing key, and apply also needs
@@ -34,6 +44,8 @@ func runAdmin(ctx context.Context, args []string) error {
 	switch args[0] {
 	case "apply":
 		return runApply(ctx, args[1:])
+	case "publish":
+		return runPublish(ctx, args[1:])
 	case "unfreeze":
 		return runUnfreeze(ctx, args[1:])
 	default:
@@ -170,6 +182,120 @@ func apply(ctx context.Context, c Config, path string) ([]string, error) {
 	ctx, cancel := context.WithTimeout(ctx, maintenanceTimeout)
 	defer cancel()
 	return store.Apply(ctx, changes, writer.Append)
+}
+
+// runPublish is the way back to an earlier policy if the console cannot be used,
+// for example because the release before cannot evaluate the active policy.
+func runPublish(ctx context.Context, args []string) error {
+	var revision, publisher, config string
+	if err := flags("admin publish", args, func(fs *flag.FlagSet) {
+		fs.StringVar(&config, "config", "/etc/aegis/aegis.json", "configuration file")
+		fs.StringVar(&revision, "revision", "", "stored policy revision, for example p7")
+		fs.StringVar(&publisher, "publisher", "", "operator who answers for the policy and cannot vote on its reviews")
+	}); err != nil {
+		return err
+	}
+	c, err := loadConfig(config)
+	if err != nil {
+		return err
+	}
+	lines, err := publishAgain(ctx, c, revision, publisher)
+	if err != nil {
+		return err
+	}
+	for _, line := range lines {
+		fmt.Println(line)
+	}
+	return nil
+}
+
+func publishAgain(ctx context.Context, c Config, revision, publisher string) ([]string, error) {
+	n, err := strconv.Atoi(strings.TrimPrefix(revision, "p"))
+	if err != nil || n < 1 || model.RevisionLabel(n) != revision {
+		return nil, &exitError{2, errors.New("--revision needs a stored revision, for example p7")}
+	}
+	if publisher == "" {
+		return nil, &exitError{2, errors.New("--publisher needs the operator who answers for the policy")}
+	}
+	catalog, err := c.catalog()
+	if err != nil {
+		return nil, err
+	}
+	tools, err := manage.PolicyTools(catalog)
+	if err != nil {
+		return nil, err
+	}
+	store, writer, closeDB, err := c.owner(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer closeDB()
+	ctx, cancel := context.WithTimeout(ctx, maintenanceTimeout)
+	defer cancel()
+	var differences []string
+	before, now, err := store.Republish(ctx, postgres.Republication{Revision: n, Publisher: publisher,
+		Check: func(stored, active model.PolicyRevision, agents, integrations map[uuid.UUID]string) (err error) {
+			differences, err = compareRevisions(stored, active, agents, integrations, tools)
+			return err
+		}}, writer.Append)
+	switch {
+	case err != nil:
+		return nil, err
+	case before == now:
+		return []string{fmt.Sprintf("%s is active and has the same content, nothing was changed", model.RevisionLabel(now))}, nil
+	}
+	return append([]string{fmt.Sprintf("%s is active with the content of %s and replaces %s", model.RevisionLabel(now), revision, model.RevisionLabel(before))}, differences...), nil
+}
+
+// compareRevisions refuses a document that management would refuse as well, and
+// says what else is decided differently from now on.
+func compareRevisions(stored, active model.PolicyRevision, agents, integrations map[uuid.UUID]string, tools map[string]policy.Tool) ([]string, error) {
+	registry := rules.BuiltIn()
+	next, err := policy.Compile(stored.Content, stored.Digest, registry)
+	if err != nil {
+		return nil, fmt.Errorf("this release cannot use %s: %w", model.RevisionLabel(stored.Revision), err)
+	}
+	doc, err := policy.Parse(stored.Content)
+	if err != nil {
+		return nil, err
+	}
+	refs := policy.References{Agents: map[uuid.UUID]bool{}, Integrations: map[uuid.UUID]bool{}, Tools: tools}
+	for id := range agents {
+		refs.Agents[id] = true
+	}
+	for id := range integrations {
+		refs.Integrations[id] = true
+	}
+	if found := policy.Check(doc, registry, refs); len(found) > 0 {
+		return nil, fmt.Errorf("%s is not valid any more: %s at %s", model.RevisionLabel(stored.Revision), found[0].Code, found[0].Path)
+	}
+	current, err := policy.Compile(active.Content, active.Digest, registry)
+	if err != nil {
+		return []string{fmt.Sprintf("this release cannot evaluate %s, so it cannot say what becomes wider", model.RevisionLabel(active.Revision))}, nil
+	}
+	var wider, stricter []string
+	for _, change := range policy.Compare(current, next, slices.Collect(maps.Keys(agents)), slices.Collect(maps.Keys(integrations)), tools) {
+		names := make([]string, len(change.Agents))
+		for i, id := range change.Agents {
+			names[i] = agents[id]
+		}
+		slices.Sort(names)
+		if more := len(names) - 5; more > 0 {
+			names = append(names[:5], fmt.Sprintf("%d more", more))
+		}
+		line := fmt.Sprintf("%s %s: %s to %s for %s", integrations[change.Integration], change.Tool, change.Before.Decision, change.After.Decision, strings.Join(names, ", "))
+		switch {
+		case change.Example == nil:
+			wider = append(wider, "possibly wider, too many conditions to compare: "+line)
+		case change.Widens():
+			wider = append(wider, "wider: "+line)
+		default:
+			stricter = append(stricter, "stricter: "+line)
+		}
+	}
+	slices.Sort(wider)
+	slices.Sort(stricter)
+	return append(slices.Compact(wider), slices.Compact(stricter)...), nil
 }
 
 // identityDigest is keyed, because an exported ledger would otherwise let

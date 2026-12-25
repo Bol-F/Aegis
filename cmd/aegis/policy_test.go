@@ -563,3 +563,106 @@ func TestDryRunIsBounded(t *testing.T) {
 		t.Errorf("agents %v", a)
 	}
 }
+
+// again publishes a stored revision offline.
+func (c *reviewed) again(revision, publisher string) (string, error) {
+	lines, err := publishAgain(c.t.Context(), c.config, revision, publisher)
+	return strings.Join(lines, "\n"), err
+}
+
+// M2.5: a stored revision becomes active again without the console. The same
+// checks apply as online, the change is recorded and open reviews end.
+func TestStoredRevisionAgain(t *testing.T) {
+	c := newReviewed(t, roomy)
+	c.grant(c.otto, allowRead, reviewClose)
+	stored := c.otto.do("GET", "/api/v1/policies/active", "")
+	good := stored.json["revision"].(string)
+	c.publishes(c.promised(20))
+	want(t, c.call(getting("INC-1044")), 403, "no_grant")
+	p := c.ask(closeBody)
+	c.approve(p)
+
+	state := func() string {
+		return fmt.Sprint(c.count(`SELECT generation FROM aegis.tenants`), c.count(`SELECT active_policy_revision FROM aegis.tenants`), c.count(`SELECT count(*) FROM aegis.policies`), c.count(`SELECT count(*) FROM aegis.events`))
+	}
+	before := state()
+	for _, x := range []struct{ name, revision, publisher, want string }{
+		{"no such revision", "p99", "otto", "does not exist"},
+		{"not a label", strings.TrimPrefix(good, "p"), "otto", "--revision"},
+		{"another spelling", "p0" + strings.TrimPrefix(good, "p"), "otto", "--revision"},
+		{"no revision", "", "otto", "--revision"},
+		{"nobody", good, "", "--publisher"},
+		{"stranger", good, "mallory", "not an active operator"},
+		{"reviewer", good, "rita", "not an active operator"},
+	} {
+		if out, err := c.again(x.revision, x.publisher); err == nil || !strings.Contains(err.Error(), x.want) {
+			t.Errorf("%s: %q %v", x.name, out, err)
+		}
+	}
+	// This release no longer allows what the revision grants.
+	stricter := tickets.Tools()
+	for i := range stricter {
+		if stricter[i].Name == "incident.get" {
+			stricter[i].MinimumDecision = model.RequireApproval
+		}
+	}
+	c.config.connectors = []spec.Connector{ticketsWith(stricter)}
+	if out, err := c.again(good, "otto"); err == nil || !strings.Contains(err.Error(), "is not valid any more") {
+		t.Errorf("a grant below the minimum: %q %v", out, err)
+	}
+	c.config.connectors = nil
+	if after := state(); after != before {
+		t.Fatalf("a refused publication changed something: %s, then %s", before, after)
+	}
+
+	out, err := c.again(good, "otto")
+	if err != nil || !strings.Contains(out, "with the content of "+good) || !strings.Contains(out, "wider: lab-tickets incident.get: deny to allow for triage-bot") || strings.Contains(out, "incident.close") {
+		t.Fatalf("%q %v", out, err)
+	}
+	// The running gateway follows at once.
+	want(t, c.call(getting("INC-1044")), 200, "completed")
+	want(t, c.resume(p, closeBody), 409, "approval_invalidated")
+	active := c.otto.do("GET", "/api/v1/policies/active", "")
+	if active.json["digest"] != stored.json["digest"] || active.json["revision"] == good || active.json["publisher"] != "Otto Operator" {
+		t.Errorf("active: %s", active.body)
+	}
+	if n := c.count(`SELECT count(*) FROM aegis.events WHERE kind = 'policy.published' AND payload ->> 'actor_type' = 'offline_operator'
+		AND payload -> 'safe_summary' ->> 'publisher_id' = $1 AND 'p' || (payload -> 'safe_summary' ->> 'copy_of_revision') = $2`, c.personID("otto"), good); n != 1 {
+		t.Errorf("%d events", n)
+	}
+	// Once more changes nothing.
+	before = state()
+	if out, err := c.again(good, "otto"); err != nil || !strings.Contains(out, "nothing was changed") || state() != before {
+		t.Errorf("%q %v: %s, then %s", out, err, before, state())
+	}
+	// Whoever answers for the policy cannot approve under it.
+	q := c.ask(closeBody)
+	c.apply(`{"people":[{"slug":"otto","display_name":"Otto Operator","issuer":"` + c.config.OIDC.Issuer + `","subject":"lab-operator","status":"active","roles":["reviewer"]}],"integrations":[]}`)
+	want(t, c.as("lab-operator").vote(q.approval, "1", "approve", "matches_ticket"), 403, "publisher_cannot_review")
+	if out, err := c.again("p3", "otto"); err == nil {
+		t.Errorf("a former operator published: %q", out)
+	}
+	c.checkLedger()
+}
+
+// M2.5: a policy from a later release that this one cannot evaluate. The command
+// still leads back.
+func TestWayBackFromUnknownPolicy(t *testing.T) {
+	c := newReviewed(t, roomy)
+	c.grant(c.otto, allowRead)
+	good := c.otto.do("GET", "/api/v1/policies/active", "").json["revision"].(string)
+	c.publishes(c.promised(20))
+	c.rewrite(`UPDATE aegis.policies SET content = replace(content, 'policy/v2', 'policy/v9'), schema = 'policy/v9', digest = encode(sha256(replace(content, 'policy/v2', 'policy/v9')::bytea), 'hex')
+		WHERE revision = (SELECT max(revision) FROM aegis.policies) AND $1`, true)
+	sent := c.tickets.Stats().Requests
+	want(t, c.call(getBody), 503, "policy_unavailable")
+	out, err := c.again(good, "otto")
+	if err != nil || !strings.Contains(out, "cannot say what becomes wider") {
+		t.Fatalf("%q %v", out, err)
+	}
+	want(t, c.call(getBody), 200, "completed")
+	if n := c.tickets.Stats().Requests - sent; n != 1 {
+		t.Errorf("%d calls were sent", n)
+	}
+	c.checkLedger()
+}
