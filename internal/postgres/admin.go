@@ -1,6 +1,7 @@
 package postgres
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -11,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/Bol-F/Aegis/internal/model"
+	"github.com/Bol-F/Aegis/internal/ports"
 )
 
 // Changes is a desired state for the records that only an offline operator
@@ -283,8 +285,11 @@ type Revisions struct {
 	rules                int
 }
 
-// Same reports whether the active policy already has the stored content.
-func (r Revisions) Same() bool { return r.Stored.Digest == r.Active.Digest }
+// Same reports whether the active policy already has the stored content. The
+// digest alone does not tell, because the content of a row can be damaged.
+func (r Revisions) Same() bool {
+	return r.Stored.Digest == r.Active.Digest && bytes.Equal(r.Stored.Content, r.Active.Content)
+}
 
 // Revisions reads a stored revision and the active one. It takes no lock, so a
 // comparison of the two holds up nothing.
@@ -293,6 +298,10 @@ func (s OwnerStore) Revisions(ctx context.Context, revision int) (out Revisions,
 		out, err = revisions(ctx, tx, revision)
 		return err
 	})
+	if errors.Is(err, ports.ErrCommitUncertain) {
+		// Nothing was written, so nothing is in doubt.
+		err = ports.ErrUnavailable
+	}
 	return out, err
 }
 
@@ -337,11 +346,19 @@ type Republication struct {
 	Check func(Revisions) error
 }
 
-var errUnchanged = errors.New("unchanged")
+// ErrUnchanged means that the active policy already has the content that was to
+// be published. Nothing was recorded.
+var ErrUnchanged = errors.New("the active policy has the same content")
+
+// NotActiveError means that another revision is active than the one to replace.
+type NotActiveError struct{ Active, Expected int }
+
+func (e *NotActiveError) Error() string {
+	return fmt.Sprintf("%s is active and not %s, so nothing was changed", model.RevisionLabel(e.Active), model.RevisionLabel(e.Expected))
+}
 
 // Republish copies a stored revision to a new one and makes it active. It returns
-// the new revision. If the active one already has the same content, it changes
-// nothing and returns that.
+// the active revision, also with ErrUnchanged.
 func (s OwnerStore) Republish(ctx context.Context, in Republication, record Append) (now int, err error) {
 	err = s.tx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		if err := lockConfiguration(ctx, tx, s.known); err != nil {
@@ -353,10 +370,10 @@ func (s OwnerStore) Republish(ctx context.Context, in Republication, record Appe
 		}
 		now = found.Active.Revision
 		if found.Same() {
-			return errUnchanged
+			return ErrUnchanged
 		}
 		if now != in.Replaces {
-			return fmt.Errorf("%s is active and not %s, so nothing was changed", model.RevisionLabel(now), model.RevisionLabel(in.Replaces))
+			return &NotActiveError{Active: now, Expected: in.Replaces}
 		}
 		var publisher uuid.UUID
 		err = tx.QueryRow(ctx, `SELECT p.id FROM aegis.people p JOIN aegis.memberships m ON m.tenant_id = p.tenant_id AND m.person_id = p.id
@@ -381,9 +398,6 @@ func (s OwnerStore) Republish(ctx context.Context, in Republication, record Appe
 		return record(ctx, ledger{tx}, model.Event{ActorType: model.ActorOffline, Kind: model.KindPolicyPublished, PolicyRevision: &now, PolicyDigest: &found.Stored.Digest,
 			SafeSummary: map[string]any{"rule_count": found.rules, "copy_of_revision": in.Revision, "publisher_id": publisher.String()}})
 	})
-	if errors.Is(err, errUnchanged) {
-		err = nil
-	}
 	return now, err
 }
 

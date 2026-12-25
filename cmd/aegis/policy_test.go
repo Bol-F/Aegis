@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strconv"
@@ -878,9 +879,11 @@ func TestStoredRevisionAgain(t *testing.T) {
 	c.config.connectors = nil
 	// Without the revision that it replaces, it only shows what would change.
 	out, err := c.again(good, "", "")
+	wider := "wider: lab-tickets incident.get: deny to allow for triage-bot, for example with any other incident_id"
 	for _, line := range []string{
-		now + " is active. With the content of " + good + " these decisions change:",
-		"wider: lab-tickets incident.get: deny to allow for triage-bot, for example with any other incident_id",
+		now + " is active. With the content of " + good + " (policy/v1) these decisions change:",
+		wider,
+		"every open review and every unused approval ends as well",
 		"nothing was changed, publish with --replaces " + now + " --publisher <operator>",
 	} {
 		if err != nil || !strings.Contains(out, line) || strings.Contains(out, "incident.close") {
@@ -902,7 +905,9 @@ func TestStoredRevisionAgain(t *testing.T) {
 	generation := c.count(`SELECT generation FROM aegis.tenants`)
 	release()
 	<-done
-	if err != nil || out != c.active()+" is active with the content of "+good+" and replaces "+now {
+	// It says again what became wider, for whoever did not look before.
+	if err != nil || !strings.HasPrefix(out, c.active()+" is active with the content of "+good+" (policy/v1) and replaces "+now+". These decisions changed:\n"+wider) ||
+		!strings.HasSuffix(out, "\nevery open review and every unused approval ended as well") {
 		t.Fatalf("%q %v", out, err)
 	}
 	if n := c.count(`SELECT generation FROM aegis.tenants`); n != generation+1 {
@@ -945,7 +950,7 @@ func TestStoredRevisionIsNotForced(t *testing.T) {
 	seen := c.active()
 	c.publishes(c.promised(5))
 	newer := c.active()
-	if out, err := c.again(good, seen, "otto"); err == nil || !strings.Contains(err.Error(), newer+" is active and not "+seen) || c.active() != newer {
+	if out, err := c.again(good, seen, "otto"); err == nil || !strings.Contains(err.Error(), newer+" is active and not "+seen) || !strings.Contains(err.Error(), "without --replaces") || c.active() != newer {
 		t.Errorf("%q %v, active %s", out, err, c.active())
 	}
 	// Two of them at the same time: only one publishes.
@@ -964,6 +969,26 @@ func TestStoredRevisionIsNotForced(t *testing.T) {
 	if n := c.count(`SELECT count(*) FROM aegis.events WHERE payload -> 'safe_summary' ->> 'copy_of_revision' IS NOT NULL`); n != 1 {
 		t.Errorf("%d publications", n)
 	}
+	// Of two equal commands one publishes. The other one does not claim it, also
+	// not in the name of a person who does not exist.
+	c.publishes(c.promised(7))
+	now := c.active()
+	release = c.hold(`SELECT pg_advisory_xact_lock_shared(hashtextextended('aegis.configuration:` + c.config.TenantID.String() + `', 0))`)
+	both.Go(func() { out[0], errs[0] = c.again(good, now, "otto") })
+	c.waiting(1)
+	both.Go(func() { out[1], errs[1] = c.again(good, now, "mallory") })
+	c.waiting(2)
+	release()
+	both.Wait()
+	if errs[0] != nil || !strings.Contains(out[0], " and replaces "+now) {
+		t.Errorf("the first one: %q %v", out[0], errs[0])
+	}
+	if errs[1] != nil || out[1] != c.active()+" is active and has the same content, nothing was changed" {
+		t.Errorf("the second one: %q %v", out[1], errs[1])
+	}
+	if n := c.count(`SELECT count(*) FROM aegis.events WHERE payload -> 'safe_summary' ->> 'copy_of_revision' IS NOT NULL`); n != 2 {
+		t.Errorf("%d publications", n)
+	}
 	// A difference that it cannot find counts as wider.
 	many := []string{c.rule("reads", "exact", "incident.get", "allow")}
 	for i := range 70 {
@@ -972,6 +997,64 @@ func TestStoredRevisionIsNotForced(t *testing.T) {
 	c.publishes(c.triage("triage-bot", many...))
 	if out, err := c.again(good, "", ""); err != nil || !strings.Contains(out, "possibly wider, too many conditions to compare: lab-tickets incident.close: require_approval to require_approval for triage-bot") {
 		t.Errorf("%q %v", out, err)
+	}
+	c.checkLedger()
+}
+
+// M2.5: the active policy is a damaged copy of the revision that shall come
+// back. The digests are equal, but only one of the two can be used.
+func TestWayBackFromDamagedPolicy(t *testing.T) {
+	c := newReviewed(t, roomy)
+	c.grant(c.otto, allowRead)
+	good := c.active()
+	c.publishes(c.promised(20))
+	if out, err := c.again(good, c.active(), "otto"); err != nil {
+		t.Fatalf("%q %v", out, err)
+	}
+	damaged := c.active()
+	c.rewrite(`UPDATE aegis.policies SET content = content || ' ' WHERE revision = (SELECT max(revision) FROM aegis.policies) AND $1`, true)
+	want(t, c.call(getBody), 503, "policy_unavailable")
+	if out, err := c.again(good, "", ""); err != nil || !strings.Contains(out, "this release cannot evaluate "+damaged) {
+		t.Errorf("%q %v", out, err)
+	}
+	if out, err := c.again(good, damaged, "otto"); err != nil || !strings.Contains(out, "this release cannot evaluate "+damaged) || c.active() == damaged {
+		t.Errorf("%q %v", out, err)
+	}
+	want(t, c.call(getBody), 200, "completed")
+	c.checkLedger()
+}
+
+// M2.5: the connection ends at a COMMIT. Only a publication can be in doubt, not
+// a look at the difference.
+func TestStoredRevisionLostCommit(t *testing.T) {
+	c, cut := withCutter(t, roomy)
+	good := c.active()
+	c.publishes(c.promised(20))
+	seen := c.active()
+	done := cut.cut(lost)
+	if out, err := c.again(good, "", ""); err == nil || !errors.Is(err, ports.ErrUnavailable) || errors.Is(err, ports.ErrCommitUncertain) {
+		t.Errorf("a look: %q %v", out, err)
+	}
+	finished(t, done)
+
+	var out string
+	var err error
+	release := c.hold(`SELECT pg_advisory_xact_lock_shared(hashtextextended('aegis.configuration:` + c.config.TenantID.String() + `', 0))`)
+	ended := make(chan struct{})
+	go func() { defer close(ended); out, err = c.again(good, seen, "otto") }()
+	c.waiting(1)
+	done = cut.cut(lost)
+	release()
+	finished(t, done)
+	<-ended
+	if err == nil || !strings.Contains(err.Error(), "run the command again") {
+		t.Errorf("a publication: %q %v", out, err)
+	}
+	if out, err := c.again(good, seen, "otto"); err != nil || !strings.Contains(out, "nothing was changed") {
+		t.Errorf("once more: %q %v", out, err)
+	}
+	if n := c.count(`SELECT count(*) FROM aegis.events WHERE payload -> 'safe_summary' ->> 'copy_of_revision' IS NOT NULL`); n != 1 {
+		t.Errorf("%d publications", n)
 	}
 	c.checkLedger()
 }

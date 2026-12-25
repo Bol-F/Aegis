@@ -222,9 +222,9 @@ func revisionNumber(flag, label string) (int, error) {
 	return n, nil
 }
 
-// publishAgain compares a stored revision with the active one. It publishes only
-// if the caller names the revision that it was compared with, so the operator
-// has seen the difference and nobody published in between.
+// publishAgain compares a stored revision with the active one and says what
+// changes, also when it publishes. It publishes only if the caller names the
+// revision that is active, so nobody published in between.
 func publishAgain(ctx context.Context, c Config, in publication) ([]string, error) {
 	n, err := revisionNumber("revision", in.revision)
 	if err != nil {
@@ -258,38 +258,56 @@ func publishAgain(ctx context.Context, c Config, in publication) ([]string, erro
 	if err != nil {
 		return nil, err
 	}
+	unchanged := func(active int) []string {
+		return []string{model.RevisionLabel(active) + " is active and has the same content, nothing was changed"}
+	}
+	overtaken := func(e *postgres.NotActiveError) error {
+		return fmt.Errorf("%w. Run it without --replaces to see the difference to %s", e, model.RevisionLabel(e.Active))
+	}
 	active := model.RevisionLabel(found.Active.Revision)
-	next, err := usable(found, tools)
+	next, version, err := usable(found, tools)
 	switch {
 	case err != nil:
 		return nil, err
 	case found.Same():
-		return []string{active + " is active and has the same content, nothing was changed"}, nil
-	case replaces == 0:
-		lines := append([]string{fmt.Sprintf("%s is active. With the content of %s these decisions change:", active, in.revision)}, differences(found, next, tools)...)
-		return append(lines, fmt.Sprintf("nothing was changed, publish with --replaces %s --publisher <operator>", active)), nil
+		return unchanged(found.Active.Revision), nil
+	case replaces != 0 && replaces != found.Active.Revision:
+		return nil, overtaken(&postgres.NotActiveError{Active: found.Active.Revision, Expected: replaces})
+	}
+	changes, stored := differences(found, next, tools), fmt.Sprintf("%s (%s)", in.revision, version)
+	if replaces == 0 {
+		lines := append([]string{fmt.Sprintf("%s is active. With the content of %s these decisions change:", active, stored)}, changes...)
+		return append(lines, "every open review and every unused approval ends as well",
+			fmt.Sprintf("nothing was changed, publish with --replaces %s --publisher <operator>", active)), nil
 	}
 	now, err := store.Republish(ctx, postgres.Republication{Revision: n, Replaces: replaces, Publisher: in.publisher,
-		Check: func(r postgres.Revisions) error { _, err := usable(r, tools); return err }}, writer.Append)
+		Check: func(r postgres.Revisions) error { _, _, err := usable(r, tools); return err }}, writer.Append)
+	if e, ok := errors.AsType[*postgres.NotActiveError](err); ok {
+		return nil, overtaken(e)
+	}
 	switch {
+	case errors.Is(err, postgres.ErrUnchanged):
+		return unchanged(now), nil
 	case errors.Is(err, ports.ErrCommitUncertain):
 		return nil, fmt.Errorf("%w, run the command again: it changes nothing if %s was published", err, in.revision)
 	case err != nil:
 		return nil, err
 	}
-	return []string{fmt.Sprintf("%s is active with the content of %s and replaces %s", model.RevisionLabel(now), in.revision, in.replaces)}, nil
+	lines := append([]string{fmt.Sprintf("%s is active with the content of %s and replaces %s. These decisions changed:", model.RevisionLabel(now), stored, active)}, changes...)
+	return append(lines, "every open review and every unused approval ended as well"), nil
 }
 
-// usable refuses a stored document that management would refuse as well.
-func usable(found postgres.Revisions, tools map[string]policy.Tool) (*policy.Compiled, error) {
+// usable refuses a stored document that management would refuse as well. It
+// also returns the version of the document.
+func usable(found postgres.Revisions, tools map[string]policy.Tool) (*policy.Compiled, string, error) {
 	registry, label := rules.BuiltIn(), model.RevisionLabel(found.Stored.Revision)
 	compiled, err := policy.Compile(found.Stored.Content, found.Stored.Digest, registry)
 	if err != nil {
-		return nil, fmt.Errorf("this release cannot use %s: %w", label, err)
+		return nil, "", fmt.Errorf("this release cannot use %s: %w", label, err)
 	}
 	doc, err := policy.Parse(found.Stored.Content)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	refs := policy.References{Agents: map[uuid.UUID]bool{}, Integrations: map[uuid.UUID]bool{}, Tools: tools}
 	for id := range found.Agents {
@@ -299,9 +317,9 @@ func usable(found postgres.Revisions, tools map[string]policy.Tool) (*policy.Com
 		refs.Integrations[id] = true
 	}
 	if bad := policy.Check(doc, registry, refs); len(bad) > 0 {
-		return nil, fmt.Errorf("%s is not valid any more: %s at %s", label, bad[0].Code, bad[0].Path)
+		return nil, "", fmt.Errorf("%s is not valid any more: %s at %s", label, bad[0].Code, bad[0].Path)
 	}
-	return compiled, nil
+	return compiled, doc.Schema, nil
 }
 
 // differences says what the stored policy decides in another way than the active
