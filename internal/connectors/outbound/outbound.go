@@ -117,17 +117,27 @@ func approved(networks []netip.Prefix, ip netip.Addr) bool {
 	return slices.ContainsFunc(networks, func(p netip.Prefix) bool { return p.Contains(ip) })
 }
 
-// once is a body that the transport cannot rewind, so it can never send it
-// twice.
-type once struct{ io.Reader }
+// once notes when the transport starts to read a body, which it does after it
+// has sent the headers. It has no way to rewind, so the transport can never
+// send it twice.
+type once struct {
+	io.Reader
+	started *atomic.Bool
+}
+
+func (o once) Read(p []byte) (int, error) {
+	o.started.Store(true)
+	return o.Reader.Read(p)
+}
 
 // Close implements io.Closer.
 func (once) Close() error { return nil }
 
-// Send sends one request at most once. If no answer arrived, it returns what
-// that proves: a read failed, and a write is unknown once a connection stood.
-// The transport writes in a goroutine of its own, so nobody can say later that
-// nothing has left or will still leave.
+// Send sends one request at most once. If no usable answer arrived, it returns
+// what that proves. A read failed. A write failed only if the body was not
+// started and no answer either. Without an answer the transport returns its
+// error after it has stopped writing, so this is certain. An answer can come
+// while the transport is still about to write.
 func (c *Client) Send(ctx context.Context, effect model.Effect, credential string, r spec.Request) (reply spec.Reply, failure *ports.Outcome) {
 	fail := func(o ports.Outcome) (spec.Reply, *ports.Outcome) { return spec.Reply{}, &o }
 	if credential == "" || !valid(effect, r) {
@@ -135,16 +145,16 @@ func (c *Client) Send(ctx context.Context, effect model.Effect, credential strin
 	}
 	ctx, cancel := context.WithTimeout(ctx, Timeout)
 	defer cancel()
-	var connected atomic.Bool
-	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{GotConn: func(httptrace.GotConnInfo) { connected.Store(true) }})
-	reply, err := c.exchange(ctx, credential, r)
+	var started atomic.Bool
+	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{GotFirstResponseByte: func() { started.Store(true) }})
+	reply, err := c.exchange(ctx, credential, r, &started)
 	switch {
 	case err == nil:
 		return reply, nil
 	case effect == model.Read && ctx.Err() != nil:
 		return fail(spec.Failed(model.ReasonTargetTimeout))
-	case effect == model.Read || !connected.Load():
-		return fail(spec.Failed(model.ReasonTargetUnavailable)) // A read, or nothing can have left this process.
+	case effect == model.Read || !started.Load():
+		return fail(spec.Failed(model.ReasonTargetUnavailable)) // A read, or no whole request left this process.
 	default:
 		return fail(spec.Unknown())
 	}
@@ -175,7 +185,7 @@ func valid(effect model.Effect, r spec.Request) bool {
 	return ok && !slices.ContainsFunc(strings.Split(path, "/"), func(s string) bool { return s == "" || s == "." || s == ".." })
 }
 
-func (c *Client) exchange(ctx context.Context, credential string, r spec.Request) (spec.Reply, error) {
+func (c *Client) exchange(ctx context.Context, credential string, r spec.Request, started *atomic.Bool) (spec.Reply, error) {
 	u := *c.origin
 	u.Path = r.Path
 	req := (&http.Request{Method: r.Method, URL: &u, Host: u.Host, Proto: "HTTP/1.1", ProtoMajor: 1, ProtoMinor: 1, Header: http.Header{}}).WithContext(ctx)
@@ -183,7 +193,8 @@ func (c *Client) exchange(ctx context.Context, credential string, r spec.Request
 		req.Header.Set(name, value)
 	}
 	if r.Body != nil {
-		req.Body, req.ContentLength = once{bytes.NewReader(r.Body)}, -1
+		// Named here, because the transport reads ahead to choose it for a DELETE.
+		req.Body, req.ContentLength, req.TransferEncoding = once{bytes.NewReader(r.Body), started}, -1, []string{"chunked"}
 	}
 	// These come last, so a connector cannot replace them.
 	req.Header.Set("Authorization", "Bearer "+credential)

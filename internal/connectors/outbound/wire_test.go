@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/binary"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -125,6 +126,47 @@ func TestAnswerBeforeTheRequest(t *testing.T) {
 	close(released)
 	if failure == nil || failure.Status != ports.OutcomeUnknown {
 		t.Errorf("the outcome is %+v", failure)
+	}
+}
+
+// brokenConn refuses every write after the handshake, as a connection does
+// that the target has just closed.
+type brokenConn struct {
+	net.Conn
+	ready *atomic.Bool
+}
+
+func (c brokenConn) Write(p []byte) (int, error) {
+	if c.ready.Load() {
+		return 0, errors.New("the target closed the connection")
+	}
+	return c.Conn.Write(p)
+}
+
+// If the target closes the connection right after the handshake, nothing has
+// left. A write that is called unknown there needs a person for nothing.
+func TestClosedAfterTheHandshake(t *testing.T) {
+	s := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Error("a request arrived") }))
+	defer s.Close()
+	c, err := New(address(s))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ready atomic.Bool
+	transport := c.http.Transport.(*http.Transport)
+	dial := transport.DialContext
+	transport.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
+		conn, err := dial(ctx, network, address)
+		return brokenConn{conn, &ready}, err
+	}
+	for _, method := range writes {
+		ready.Store(false)
+		ctx := httptrace.WithClientTrace(t.Context(), &httptrace.ClientTrace{TLSHandshakeDone: func(tls.ConnectionState, error) { ready.Store(true) }})
+		request := write
+		request.Method = method
+		if _, failure := c.Send(ctx, model.Write, "credential", request); failure == nil || failure.Status != ports.OutcomeFailed || failure.Reason != model.ReasonTargetUnavailable {
+			t.Errorf("%s: the outcome is %+v", method, failure)
+		}
 	}
 }
 
