@@ -69,12 +69,24 @@ func (l *lab) readyz() int {
 	return rec.Code
 }
 
+// integration is what the integrations page says about one of them.
+func (b *browser) integration(slug string) map[string]any {
+	b.l.t.Helper()
+	r := b.do("GET", "/api/v1/integrations", "")
+	for _, each := range r.json["items"].([]any) {
+		if item := each.(map[string]any); item["id"] == slug {
+			return item
+		}
+	}
+	b.l.t.Fatalf("%s is not listed: %s", slug, r.body)
+	return nil
+}
+
 // toolSet returns what an operator sees: the state on the integrations page
 // and the integrations that the health page names.
 func (c *reviewed) toolSet() (set string, tools map[string]bool, health string) {
 	c.t.Helper()
-	r := c.otto.do("GET", "/api/v1/integrations", "")
-	item := r.json["items"].([]any)[0].(map[string]any)
+	item := c.otto.integration("lab-tickets")
 	tools = map[string]bool{}
 	for _, each := range item["tools"].([]any) {
 		tool := each.(map[string]any)
@@ -237,8 +249,7 @@ func TestMCPServesOneIntegration(t *testing.T) {
 // offered lists the MCP tools on the integrations page.
 func (p *protocol) offered() string {
 	p.t.Helper()
-	item := p.otto.do("GET", "/api/v1/integrations", "").json["items"].([]any)[0].(map[string]any)
-	return fmt.Sprint(item["mcp"].(map[string]any)["tools"])
+	return fmt.Sprint(p.otto.integration("lab-tickets")["mcp"].(map[string]any)["tools"])
 }
 
 // M2: an integration that no target serves starts and says why it sends nothing.

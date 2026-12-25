@@ -153,10 +153,10 @@ func finished(t *testing.T, done chan struct{}) {
 }
 
 // withCutter is a reviewed lab behind a cutter.
-func withCutter(t *testing.T) (*reviewed, *cutter) {
+func withCutter(t *testing.T, change ...func(*Config)) (*reviewed, *cutter) {
 	t.Helper()
 	var cut *cutter
-	c := newReviewed(t, behind(t, &cut))
+	c := newReviewed(t, append(change, behind(t, &cut))...)
 	return c, cut
 }
 

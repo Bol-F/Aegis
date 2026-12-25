@@ -22,6 +22,7 @@ import (
 	"github.com/google/jsonschema-go/jsonschema"
 	"go.yaml.in/yaml/v3"
 
+	"github.com/Bol-F/Aegis/internal/connectors"
 	"github.com/Bol-F/Aegis/internal/connectors/tickets"
 	fixture "github.com/Bol-F/Aegis/tests/fixtures/tickets"
 )
@@ -274,7 +275,7 @@ func (l *lab) conforms(c *contract, method, path, sent string, r reply) {
 		l.t.Errorf("%s %s with %d has no request ID or may be stored", method, path, r.status)
 	}
 	if l.config.connectors != nil {
-		sent = "" // a synthetic release has tools that the document does not know
+		sent, r = l.unpublished(sent, r)
 	}
 	if err := c.check(method, path, sent, r); err != nil {
 		l.t.Error(err)
@@ -286,6 +287,105 @@ func (l *lab) conforms(c *contract, method, path, sent string, r reply) {
 	}
 	if l.answers != nil {
 		*l.answers = append(*l.answers, answered{c, method, path, sent, r})
+	}
+}
+
+// publishedTools are the tools that the agent document describes.
+var publishedTools = agentContract.published["CallRequest"].(object)["properties"].(object)["tool"].(object)["enum"].([]any)
+
+// unpublished checks a call of a tool that the document does not know, because
+// only a test registers it. Its own schemas take the place of the document for
+// the arguments and the result. Everything else is left to the document.
+func (l *lab) unpublished(sent string, r reply) (string, reply) {
+	l.t.Helper()
+	var call struct {
+		Tool      string             `json:"tool"`
+		Arguments stdjson.RawMessage `json:"arguments"`
+	}
+	if stdjson.Unmarshal([]byte(sent), &call) != nil || call.Tool == "" || slices.Contains(publishedTools, any(call.Tool)) {
+		return sent, r
+	}
+	tool, known := must(l.config.catalog()).Tool(call.Tool)
+	if !known {
+		return sent, r
+	}
+	fits := func(schema, value []byte) {
+		var s jsonschema.Schema
+		var v any
+		if err := errors.Join(stdjson.Unmarshal(schema, &s), stdjson.Unmarshal(value, &v)); err != nil {
+			l.t.Fatal(err)
+		}
+		if err := must(s.Resolve(nil)).Validate(v); err != nil {
+			l.t.Errorf("%s: %v, %s", call.Tool, err, value)
+		}
+	}
+	if r.status < 300 || r.json["call_id"] != nil {
+		fits(tool.InputSchema, call.Arguments)
+	}
+	if r.json["result"] != nil {
+		fits(tool.OutputSchema, must(stdjson.Marshal(r.json["result"])))
+		r.json = maps.Clone(r.json)
+		delete(r.json, "result")
+		r.body = string(must(stdjson.Marshal(r.json)))
+	}
+	return "", r
+}
+
+// bare drops the parts of a schema that only explain it.
+func bare(schema any) any {
+	switch x := schema.(type) {
+	case object:
+		out := object{}
+		for name, v := range x {
+			if _, text := v.(string); !text || (name != "$schema" && name != "description") {
+				out[name] = bare(v)
+			}
+		}
+		return out
+	case []any:
+		out := []any{}
+		for _, v := range x {
+			out = append(out, bare(v))
+		}
+		return out
+	}
+	return schema
+}
+
+// Every tool of the release is in the agent document, with the same arguments
+// and no result field that a client could not know.
+func TestPublishedTools(t *testing.T) {
+	missing := slices.Clone(publishedTools)
+	fields := agentContract.published["CallResult"].(object)["properties"].(object)["result"].(object)["properties"].(object)
+	for _, tool := range must(connectors.NewCatalog(connectors.BuiltIn())).Tools() {
+		if !slices.Contains(missing, any(tool.Name)) {
+			t.Errorf("the document does not know %s", tool.Name)
+			continue
+		}
+		missing = slices.DeleteFunc(missing, func(name any) bool { return name == tool.Name })
+		var input, output object
+		if err := errors.Join(stdjson.Unmarshal(tool.InputSchema, &input), stdjson.Unmarshal(tool.OutputSchema, &output)); err != nil {
+			t.Fatal(err)
+		}
+		var published any
+		for _, each := range agentContract.published["CallRequest"].(object)["oneOf"].([]any) {
+			properties := each.(object)["properties"].(object)
+			if properties["tool"].(object)["const"] == tool.Name {
+				ref := properties["arguments"].(object)["$ref"].(string)
+				published = agentContract.published[strings.TrimPrefix(ref, schemaRef)]
+			}
+		}
+		if got, want := string(must(stdjson.Marshal(bare(published)))), string(must(stdjson.Marshal(bare(input)))); got != want {
+			t.Errorf("%s takes %s, the document says %s", tool.Name, want, got)
+		}
+		for name := range output["properties"].(object) {
+			if fields[name] == nil {
+				t.Errorf("the document does not know the result field %s of %s", name, tool.Name)
+			}
+		}
+	}
+	if len(missing) != 0 {
+		t.Errorf("the release does not have %v", missing)
 	}
 }
 
