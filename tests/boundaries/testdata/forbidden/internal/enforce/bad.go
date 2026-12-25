@@ -5,16 +5,20 @@ import "C"
 
 import (
 	"crypto/tls"
+	"html/template"
+	"io/ioutil"
 	"log/syslog"
 	"net"
 	"net/http"
 	"net/http/cgi"
+	"net/http/httptest"
 	"net/http/httputil"
 	"net/rpc"
 	"net/smtp"
 	"net/textproto"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"plugin"
 	"syscall"
 	"unsafe"
@@ -28,8 +32,13 @@ import (
 var (
 	_, _ = tls.Dial("tcp", "target.example:443", nil)
 	_    = syslog.Dial
+	_    = template.ParseFiles
+	_    = ioutil.ReadFile
 	_    = net.ListenPacket
 	_    = http.DefaultTransport
+	_    = http.FileServer(http.Dir("/"))
+	_    = httptest.NewServer(nil).Client()
+	_    = filepath.WalkDir
 	_    = cgi.Handler{}
 	_    = httputil.NewSingleHostReverseProxy
 	_    = rpc.Dial

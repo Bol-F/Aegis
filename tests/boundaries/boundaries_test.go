@@ -53,7 +53,7 @@ var roots = []string{"cmd/aegis"}
 
 // pure packages may use only these imports besides project packages.
 var pure = map[string][]string{
-	"internal/model":           {"strconv", "time", "uuid"},
+	"internal/model":           {"errors", "strconv", "time", "uuid"},
 	"internal/ports":           {"context", "errors", "time", "uuid"},
 	"internal/connectors/spec": {"regexp"},
 	"tests/connectors":         {},
@@ -67,9 +67,16 @@ var pure = map[string][]string{
 // system.
 var network = []string{"internal/connectors/outbound", "internal/identity", "internal/postgres", "cmd/aegis", "cmd/demoagent"}
 
-// system lists standard packages that reach the network, files or processes.
-// Of net/http the others may use the server, so its clients are found by name.
-var system = []string{"crypto/tls", "log/syslog", "net", "net/http/cgi", "net/http/fcgi", "net/http/httputil", "net/rpc", "net/rpc/jsonrpc", "net/smtp", "net/textproto", "os", "os/signal", "syscall"}
+// standard lists the standard packages that every other package may use. None of
+// them opens a connection, a file or a process for its caller, except net/http,
+// of which only the names in server are allowed. A new one needs a line here.
+var standard = []string{"bufio", "bytes", "cmp", "context", "crypto/aes", "crypto/cipher", "crypto/ed25519", "crypto/hmac", "crypto/rand", "crypto/sha256", "crypto/subtle", "crypto/x509",
+	"embed", "encoding/base64", "encoding/binary", "encoding/hex", "encoding/json/jsontext", "encoding/json/v2", "errors", "fmt", "io", "io/fs", "log/slog", "maps", "mime", "net/http", "net/netip", "net/url",
+	"path", "reflect", "regexp", "slices", "strconv", "strings", "sync", "sync/atomic", "time", "unicode/utf8", "uuid"}
+
+// server lists the names of net/http that answer requests. The constants for
+// methods and statuses are allowed too.
+var server = []string{"Cookie", "ErrAbortHandler", "FileServerFS", "Handler", "HandlerFunc", "MaxBytesError", "MaxBytesReader", "NewResponseController", "NewServeMux", "Redirect", "Request", "ResponseWriter", "SameSiteLaxMode", "ServeMux", "SetCookie"}
 
 // foreign lists the modules of others by package. A new one needs a line here.
 var foreign = map[string][]string{
@@ -154,6 +161,9 @@ func load(t *testing.T, root string, dirs ...string) []source {
 	return out
 }
 
+// compiled are the files besides Go files that go build compiles or links.
+var compiled = []string{".c", ".cc", ".cpp", ".cxx", ".f", ".F", ".for", ".f90", ".h", ".hh", ".hpp", ".hxx", ".m", ".s", ".S", ".sx", ".swig", ".swigcxx", ".syso"}
+
 var sqlText = regexp.MustCompile(`(?is)^\s*(select\s.+\sfrom|insert\s+into|update\s+\S+\s+set|delete\s+from|truncate|alter\s+table|create\s+(table|role|function)|grant|revoke|with\s+\S+\s+as)\b`)
 
 // check returns every violation in the given sources.
@@ -167,6 +177,8 @@ func check(sources []source) []string {
 		if s.tree == nil {
 			if connector {
 				out = append(out, s.file+": a connector holds only Go files")
+			} else if slices.Contains(compiled, path.Ext(s.file)) {
+				out = append(out, s.file+": only Go files may hold code")
 			}
 			continue
 		}
@@ -205,15 +217,18 @@ func check(sources []source) []string {
 				out = append(out, s.file+": only storage may use the database driver")
 			}
 			host, _, _ := strings.Cut(i, "/")
-			unlisted := strings.Contains(host, ".") && !slices.ContainsFunc(foreign[s.pkg], func(p string) bool { return strings.HasPrefix(i, p) })
-			if i == "os/exec" || i == "plugin" || i == "unsafe" || i == "C" || unlisted || (slices.Contains(system, i) && !slices.Contains(network, s.pkg)) {
+			listed := slices.Contains(network, s.pkg) || slices.Contains(standard, i)
+			if strings.Contains(host, ".") {
+				listed = slices.ContainsFunc(foreign[s.pkg], func(p string) bool { return strings.HasPrefix(i, p) })
+			}
+			if i == "os/exec" || i == "plugin" || i == "unsafe" || i == "C" || !listed {
 				out = append(out, s.file+": may not import "+i)
 			}
 		}
 		ast.Inspect(s.tree, func(n ast.Node) bool {
 			switch x := n.(type) {
 			case *ast.BasicLit:
-				if x.Kind == token.STRING && s.pkg != "internal/postgres" {
+				if x.Kind == token.STRING && s.pkg != "internal/postgres" && !connector {
 					if text, err := strconv.Unquote(x.Value); err == nil && sqlText.MatchString(text) {
 						out = append(out, s.file+": SQL outside storage")
 					}
@@ -232,8 +247,8 @@ func check(sources []source) []string {
 				if !ok || slices.Contains(network, s.pkg) {
 					return true
 				}
-				if pkg.Name == "http" && slices.Contains([]string{"DefaultClient", "DefaultTransport", "Get", "Post", "Client", "Transport", "Head", "PostForm"}, x.Sel.Name) {
-					out = append(out, s.file+": may not open a connection with http."+x.Sel.Name)
+				if pkg.Name == "http" && !slices.Contains(server, x.Sel.Name) && !strings.HasPrefix(x.Sel.Name, "Method") && !strings.HasPrefix(x.Sel.Name, "Status") {
+					out = append(out, s.file+": may not use http."+x.Sel.Name)
 				}
 			}
 			return true
@@ -278,7 +293,7 @@ func TestCheckDetectsViolations(t *testing.T) {
 		"internal/manage/bad.go: may not import internal/connectors",
 		"internal/manage/bad.go: SQL outside storage",
 		"internal/manage/bad.go: only storage may use the database driver",
-		"internal/manage/bad.go: may not open a connection with http.Get",
+		"internal/manage/bad.go: may not use http.Get",
 		"internal/manage reaches internal/connectors",
 		"internal/manage reaches internal/enforce",
 		"internal/policy/bad.go: pure package may not import net/http",
@@ -297,9 +312,10 @@ func TestCheckDetectsViolations(t *testing.T) {
 		"internal/gateway/bad.go: production code imports a test package",
 		"internal/gateway/bad.go: only the registry may import tests/connectors/notes",
 		"internal/connectors/testdata/hidden.go: a connector may not import net/http",
-		"internal/connectors/testdata/hidden.go: may not open a connection with http.Get",
+		"internal/connectors/testdata/hidden.go: may not use http.Get",
 		"internal/connectors/other/testdata/client/client.go: package is not in the import matrix",
-		"internal/connectors/other/testdata/client/client.go: may not open a connection with http.Get",
+		"internal/connectors/other/testdata/client/client.go: may not use http.Get",
+		"internal/enforce/fast.s: only Go files may hold code",
 		"internal/enforce/bad.go: may not import C",
 		"internal/enforce/bad.go: may not import os/exec",
 		"internal/enforce/bad.go: may not import plugin",
@@ -314,9 +330,15 @@ func TestCheckDetectsViolations(t *testing.T) {
 		"internal/enforce/bad.go: may not import net/textproto",
 		"internal/enforce/bad.go: may not import os",
 		"internal/enforce/bad.go: may not import syscall",
+		"internal/enforce/bad.go: may not import html/template",
+		"internal/enforce/bad.go: may not import io/ioutil",
+		"internal/enforce/bad.go: may not import net/http/httptest",
+		"internal/enforce/bad.go: may not import path/filepath",
 		"internal/enforce/bad.go: may not import golang.org/x/oauth2",
 		"internal/enforce/bad.go: may not import github.com/Bol-F/Aegis",
-		"internal/enforce/bad.go: may not open a connection with http.DefaultTransport",
+		"internal/enforce/bad.go: may not use http.DefaultTransport",
+		"internal/enforce/bad.go: may not use http.Dir",
+		"internal/enforce/bad.go: may not use http.FileServer",
 		"internal/enforce/bad.go: imports pkg/client, which is not in the import matrix",
 		"cmd/aegis/bad.go: imports pkg/client, which is not in the import matrix",
 		"tests/connectors/service/service.go: a connector may not import net/http",
@@ -327,7 +349,7 @@ func TestCheckDetectsViolations(t *testing.T) {
 		}
 	}
 	for _, v := range found {
-		if strings.Contains(v, "answer.txt") || strings.Contains(v, "some/service") {
+		if strings.Contains(v, "answer.txt") || strings.Contains(v, "some/service") || strings.Contains(v, "other/other.go") {
 			t.Error(v)
 		}
 	}
