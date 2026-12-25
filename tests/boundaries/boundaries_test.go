@@ -341,6 +341,10 @@ func TestCheckDetectsViolations(t *testing.T) {
 		"internal/enforce/bad.go: may not use http.FileServer",
 		"internal/enforce/bad.go: imports pkg/client, which is not in the import matrix",
 		"cmd/aegis/bad.go: imports pkg/client, which is not in the import matrix",
+		"cmd/aegis/bad.go: may not import C",
+		"cmd/aegis/bad.go: may not import os/exec",
+		"cmd/aegis/bad.go: may not import plugin",
+		"cmd/aegis/bad.go: may not import unsafe",
 		"tests/connectors/service/service.go: a connector may not import net/http",
 		"tests/connectors/connectors.go: pure package may not import os",
 	} {

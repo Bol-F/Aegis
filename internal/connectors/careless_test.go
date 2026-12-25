@@ -157,6 +157,24 @@ func connect(t *testing.T, c spec.Connector, s *httptest.Server, names ...string
 	return out
 }
 
+// An answer without a result confirms nothing, also if the tool requires no
+// field.
+func TestAnswerWithoutResult(t *testing.T) {
+	s := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	defer s.Close()
+	for want, result := range map[ports.OutcomeStatus]map[string]any{ports.OutcomeFailed: nil, ports.OutcomeSucceeded: {}} {
+		c := connector("careless@1", []ports.Tool{synthetic("x.get", 1)})
+		c.Build = func([]byte) (spec.Exchange, error) {
+			return careless{func() (spec.Request, error) { return spec.Request{Method: "GET", Path: "/a"}, nil },
+				func() ports.Outcome { return ports.Outcome{Status: ports.OutcomeSucceeded, Result: result} }}, nil
+		}
+		got := connect(t, c, s, "lab")[0].Invoke(t.Context(), ports.Invocation{Action: model.Action{Tool: "x.get"}})
+		if got.Status != want {
+			t.Errorf("result %v: %+v", result, got)
+		}
+	}
+}
+
 // reuses is a connector that keeps its storage for the next call.
 type reuses struct {
 	body   []byte
