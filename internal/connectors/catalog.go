@@ -3,6 +3,7 @@
 package connectors
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json/jsontext"
@@ -165,7 +166,7 @@ func named(t ports.Tool) ports.Tool {
 		if err != nil {
 			return nil, err
 		}
-		if t.Resource(args.Summary()) == "" || !covered(raw, args.Fields()) || !covered(raw, args.Summary()) {
+		if t.Resource(args.Summary()) == "" || !covered(raw, args) {
 			return nil, strict.Fail(strict.InvalidValue)
 		}
 		return args, nil
@@ -173,21 +174,31 @@ func named(t ports.Tool) ports.Tool {
 	return t
 }
 
-// covered reports whether values holds every argument of a request in a form
-// that an approval and an event can hold. A connector that forgets one would let
-// it change after the approval, or hide it from the reviewer.
-func covered(raw []byte, values map[string]any) bool {
-	var given map[string]jsontext.Value
-	if json.Unmarshal(raw, &given) != nil || len(values) > model.MaxArguments || model.CheckValues(values) != nil {
+// covered reports whether an approval would bind the request as it is and a
+// reviewer would see it as it is, and whether an event can hold it. The
+// connector may add a value, for example a default, if it is shown too.
+func covered(raw []byte, args model.Arguments) bool {
+	bound, shown := args.Fields(), args.Summary()
+	if len(bound) > model.MaxArguments || model.CheckValues(bound) != nil || model.CheckValues(shown) != nil {
 		return false
 	}
 	for _, name := range reserved {
-		if _, ok := values[name]; ok {
+		if _, ok := bound[name]; ok {
 			return false
 		}
 	}
-	for name := range given {
-		if _, ok := values[name]; !ok {
+	var given map[string]jsontext.Value
+	if json.Unmarshal(raw, &given) != nil {
+		return false
+	}
+	whole := map[string]any{}
+	maps.Copy(whole, bound)
+	for name, value := range given {
+		whole[name] = value
+	}
+	want, err := strict.Canonical(whole)
+	for _, values := range []map[string]any{bound, shown} {
+		if got, failed := strict.Canonical(values); err != nil || failed != nil || !bytes.Equal(got, want) {
 			return false
 		}
 	}

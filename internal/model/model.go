@@ -5,7 +5,9 @@ package model
 import (
 	"errors"
 	"strconv"
+	"strings"
 	"time"
+	"unicode/utf8"
 	"uuid"
 )
 
@@ -166,19 +168,20 @@ const (
 )
 
 // Arguments are validated, typed tool arguments. Implementations live with
-// their connector. Both functions name every argument of the request and return
-// at most MaxArguments values that CheckValues accepts. Aegis refuses any other
-// request before a decision.
+// their connector. Both functions return the same: every argument of the request
+// as it was sent, and values that the connector adds, for example a default. No
+// more than MaxArguments, and only what CheckValues accepts. Aegis refuses any
+// other request before a decision.
 type Arguments interface {
-	// Fields returns the complete normalized arguments. They are hashed,
-	// bound to approvals and sent to the target.
+	// Fields returns what is hashed, bound to approvals and sent to the target.
 	Fields() map[string]any
 	// Summary returns what evidence and the reviewer get to see.
 	Summary() map[string]any
 }
 
-// CheckValues allows only flat, bounded values. An event can hold them, and a
-// digest of them is exact, because JSON numbers are exact up to 2^53.
+// CheckValues allows only flat, bounded values. An event can hold them: a text
+// has only whole letters and no NUL, which the database refuses. A digest of
+// them is exact, because JSON numbers are exact up to 2^53.
 func CheckValues(m map[string]any) error {
 	if len(m) > MaxArguments+1 {
 		return errors.New("too many fields")
@@ -189,6 +192,9 @@ func CheckValues(m map[string]any) error {
 		case string:
 			if len(x) > 256 {
 				return errors.New("field " + name + " is too long")
+			}
+			if !utf8.ValidString(x) || strings.ContainsRune(x, 0) {
+				return errors.New("field " + name + " is no text that can be stored")
 			}
 		case int:
 			n = int64(x)

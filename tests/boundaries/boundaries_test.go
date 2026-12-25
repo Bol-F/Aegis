@@ -53,7 +53,7 @@ var roots = []string{"cmd/aegis"}
 
 // pure packages may use only these imports besides project packages.
 var pure = map[string][]string{
-	"internal/model":           {"errors", "strconv", "time", "uuid"},
+	"internal/model":           {"errors", "strconv", "strings", "time", "unicode/utf8", "uuid"},
 	"internal/ports":           {"context", "errors", "time", "uuid"},
 	"internal/connectors/spec": {"regexp"},
 	"tests/connectors":         {},
@@ -342,6 +342,7 @@ func TestCheckDetectsViolations(t *testing.T) {
 		"internal/enforce/bad.go: imports pkg/client, which is not in the import matrix",
 		"cmd/aegis/bad.go: imports pkg/client, which is not in the import matrix",
 		"cmd/aegis/bad.go: may not import C",
+		"cmd/aegis/bad.go: may not import golang.org/x/oauth2",
 		"cmd/aegis/bad.go: may not import os/exec",
 		"cmd/aegis/bad.go: may not import plugin",
 		"cmd/aegis/bad.go: may not import unsafe",

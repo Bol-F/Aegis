@@ -1,6 +1,7 @@
 package connectors
 
 import (
+	"encoding/json/v2"
 	"fmt"
 	"maps"
 	"math/rand/v2"
@@ -149,6 +150,9 @@ func TestCatalogRefusals(t *testing.T) {
 	unbuilt := one(good)
 	unbuilt[0].Build = nil
 	named := func(kind string) []spec.Connector { return []spec.Connector{connector(kind, []ports.Tool{good})} }
+	if _, err := NewCatalog(input(`"b":{"type":"boolean"},"c":{"type":"integer"},"d":{"type":"string"}`)); err != nil {
+		t.Errorf("every type of argument: %v", err)
+	}
 	for name, list := range map[string][]spec.Connector{
 		"kind twice":             {connector("aa@1", []ports.Tool{good}), connector("aa@1", []ports.Tool{synthetic("a.c", 1)})},
 		"the disabled kind":      named(DisabledKind),
@@ -200,12 +204,11 @@ type loose struct{ fields, summary map[string]any }
 func (l loose) Fields() map[string]any  { return l.fields }
 func (l loose) Summary() map[string]any { return l.summary }
 
-// An argument that Fields leaves out could change after the approval. One that
-// Summary leaves out would be approved unseen, and one that no event can hold
-// would leave even a denial without a record. All are refused before a
-// decision.
+// An argument that Fields leaves out or changes could change after the approval.
+// One that Summary leaves out or changes would be approved unseen, and one that
+// no event can hold would leave even a denial without a record. All are refused
+// before a decision.
 func TestForgottenArgument(t *testing.T) {
-	const raw = `{"id":"a","team":"network"}`
 	all := map[string]any{"id": "a", "team": "network"}
 	with := func(name string, v any) map[string]any {
 		out := maps.Clone(all)
@@ -218,22 +221,48 @@ func TestForgottenArgument(t *testing.T) {
 	}
 	many := maps.Clone(most)
 	many["13"] = 13
-	for name, c := range map[string]struct {
+	// same is a request for the team and arguments that say the same.
+	same := func(team any) (string, loose) {
+		raw, err := json.Marshal(map[string]any{"id": "a", "team": team})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(raw), loose{with("team", team), with("team", team)}
+	}
+	type row struct {
+		raw  string
 		args loose
 		fits bool
-	}{
-		"complete":        {loose{all, all}, true},
-		"not bound":       {loose{map[string]any{"id": "a"}, all}, false},
-		"not shown":       {loose{all, map[string]any{"id": "a"}}, false},
-		"longest text":    {loose{all, with("team", strings.Repeat("a", 256))}, true},
-		"too long a text": {loose{all, with("team", strings.Repeat("a", 257))}, false},
-		"list":            {loose{all, with("team", []string{"network"})}, false},
-		"large number":    {loose{all, with("team", 1<<53+1)}, false},
-		"rounded number":  {loose{with("team", int64(1<<53+1)), with("team", "9007199254740993")}, false},
-		"most":            {loose{all, most}, true},
-		"too many":        {loose{all, many}, false},
-		"name of a vote":  {loose{all, with("vote_reason", "a")}, false},
-		"name of a lapse": {loose{all, with("cause", "a")}, false},
+	}
+	equal := func(team any, fits bool) row { raw, args := same(team); return row{raw, args, fits} }
+	differ := func(fields, summary map[string]any) row {
+		raw, _ := same("network")
+		return row{raw, loose{fields, summary}, false}
+	}
+	for name, c := range map[string]row{
+		"complete":             equal("network", true),
+		"longest text":         equal(strings.Repeat("a", 256), true),
+		"too long a text":      equal(strings.Repeat("a", 257), false),
+		"text with NUL":        equal("net\x00work", false),
+		"yes or no":            equal(true, true),
+		"largest number":       equal(1<<53, true),
+		"smallest number":      equal(int64(-1<<53), true),
+		"too large a number":   equal(1<<53+1, false),
+		"too small a number":   equal(int64(-1<<53-1), false),
+		"fraction":             equal(1.5, false),
+		"list":                 equal([]string{"network"}, false),
+		"another form of it":   {`{"id":"a","team":"\u006eetwork"}`, loose{all, all}, true},
+		"not bound":            differ(map[string]any{"id": "a"}, all),
+		"not shown":            differ(all, map[string]any{"id": "a"}),
+		"bound differently":    differ(with("team", "net"), all),
+		"shown differently":    differ(all, with("team", "net")),
+		"both differ":          differ(with("team", "net"), with("team", "net")),
+		"cut inside a letter":  {`{"id":"a","team":"сеть"}`, loose{with("team", "с\xd0"), with("team", "с\xd0")}, false},
+		"default is not shown": differ(with("mode", "force"), all),
+		"most":                 {`{"id":"a","team":"network"}`, loose{most, most}, true},
+		"too many":             differ(many, many),
+		"name of a vote":       differ(with("vote_reason", "a"), with("vote_reason", "a")),
+		"name of a lapse":      differ(with("cause", "a"), with("cause", "a")),
 	} {
 		tool := synthetic("a.b", 1)
 		tool.Decode = func([]byte) (model.Arguments, error) { return c.args, nil }
@@ -242,7 +271,7 @@ func TestForgottenArgument(t *testing.T) {
 			t.Fatal(err)
 		}
 		used, _ := catalog.Tool("a.b")
-		if args, err := used.Decode([]byte(raw)); (err == nil) != c.fits || (args != nil) != c.fits {
+		if args, err := used.Decode([]byte(c.raw)); (err == nil) != c.fits || (args != nil) != c.fits {
 			t.Errorf("%s: %v, error %v", name, args, err)
 		}
 	}

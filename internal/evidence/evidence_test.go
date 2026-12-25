@@ -288,7 +288,7 @@ func TestSummaryRefusesNestedAndLongValues(t *testing.T) {
 	record := func(summary map[string]any) error {
 		return w.Append(context.Background(), m, model.Event{Kind: "x", ActorType: "system", SafeSummary: summary})
 	}
-	for name, v := range map[string]any{"nested": map[string]any{"a": 1}, "list": []string{"a"}, "long": strings.Repeat("a", 257), "float": 1.5, "rounded": 1<<53 + 1} {
+	for name, v := range map[string]any{"nested": map[string]any{"a": 1}, "list": []string{"a"}, "long": strings.Repeat("a", 257), "float": 1.5, "rounded": 1<<53 + 1, "rounded down": -1<<53 - 1, "NUL": "a\x00", "cut letter": "\xd0"} {
 		if err := record(map[string]any{name: v}); err == nil {
 			t.Errorf("%s was accepted", name)
 		}

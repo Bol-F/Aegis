@@ -175,6 +175,42 @@ func TestAnswerWithoutResult(t *testing.T) {
 	}
 }
 
+// A connector that panicked still serves the next call.
+func TestCallAfterPanic(t *testing.T) {
+	s := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	defer s.Close()
+	step := 0
+	c := connector("careless@1", []ports.Tool{synthetic("x.get", 1)})
+	c.Build = func([]byte) (spec.Exchange, error) {
+		return careless{func() (spec.Request, error) {
+			if step++; step == 1 {
+				panic("in the request")
+			}
+			return spec.Request{Method: "GET", Path: "/a"}, nil
+		}, func() ports.Outcome {
+			if step == 2 {
+				panic("in the outcome")
+			}
+			return ports.Outcome{Status: ports.OutcomeSucceeded, Result: map[string]any{"id": "a"}}
+		}}, nil
+	}
+	used := connect(t, c, s, "lab")[0]
+	for i, want := range []ports.OutcomeStatus{ports.OutcomeFailed, ports.OutcomeFailed, ports.OutcomeSucceeded} {
+		done := make(chan ports.Outcome, 1)
+		go func() {
+			done <- used.Invoke(t.Context(), ports.Invocation{Action: model.Action{Tool: "x.get"}})
+		}()
+		select {
+		case got := <-done:
+			if got.Status != want {
+				t.Errorf("call %d: %+v", i+1, got)
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatalf("call %d never ended", i+1)
+		}
+	}
+}
+
 // reuses is a connector that keeps its storage for the next call.
 type reuses struct {
 	body   []byte

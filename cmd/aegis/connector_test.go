@@ -466,9 +466,11 @@ func TestRequestThatNoEventHolds(t *testing.T) {
 	c.moves(wholeMove)
 	want(t, c.call(moveBody("network")), 403, "no_grant")
 	events := c.count(`SELECT count(*) FROM aegis.events`)
-	want(t, c.call(moveBody(strings.Repeat("a", 257))), 400, "invalid_request")
-	if n := c.count(`SELECT count(*) FROM aegis.events`); n != events+1 {
-		t.Errorf("a refused request left %d events", n-events)
+	for i, team := range []string{strings.Repeat("a", 257), `net\u0000work`} {
+		want(t, c.call(moveBody(team)), 400, "invalid_request")
+		if n := c.count(`SELECT count(*) FROM aegis.events`); n != events+i+1 {
+			t.Errorf("%.10q left %d events", team, n-events-i)
+		}
 	}
 }
 
@@ -495,6 +497,7 @@ func TestDecisionCoversTheRequest(t *testing.T) {
 		"not shown": func(id, team string) (_, _ map[string]any) {
 			return map[string]any{"case_id": id, "team": team}, map[string]any{"case_id": id}
 		},
+		"cut": func(id, team string) (_, _ map[string]any) { return wholeMove(id, team[:3]) },
 	} {
 		asked := c.moves(forget)
 		key := header("Idempotency-Key", uuid.New().String())
@@ -502,7 +505,7 @@ func TestDecisionCoversTheRequest(t *testing.T) {
 		if r.status == 202 {
 			p := pending{key: key, call: r.json["call_id"].(string), approval: r.json["approval_id"].(string)}
 			c.approve(p)
-			c.resume(p, moveBody("access"))
+			c.resume(p, moveBody("netbook"))
 			t.Errorf("%s: approved for network, asked for %q", name, *asked)
 			continue
 		}
