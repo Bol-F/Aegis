@@ -66,6 +66,10 @@ var pure = map[string][]string{
 // network lists the packages that may open outbound connections.
 var network = []string{"internal/connectors/outbound", "internal/identity", "internal/postgres", "cmd/aegis", "cmd/demoagent"}
 
+// clients are standard packages that open connections. The check knows the
+// other ways by their name, so a new one in Go needs a line here.
+var clients = []string{"net/http/httputil", "net/rpc", "net/rpc/jsonrpc", "net/smtp"}
+
 // lists are the packages that register connectors. Every folder directly below
 // them that has no line above holds one connector. A new one needs no line in
 // this file. It may use the contract and packages without I/O, so it can reach
@@ -103,8 +107,8 @@ func load(t *testing.T, root string, dirs ...string) []source {
 			}
 			rel = filepath.ToSlash(rel)
 			if d.IsDir() {
-				if d.Name() == "testdata" || (d.Name() == "service" && strings.HasPrefix(rel, "tests/connectors/")) {
-					return filepath.SkipDir // Inputs of tests, and the synthetic service of a test connector.
+				if d.Name() == "service" && strings.HasPrefix(rel, "tests/connectors/") {
+					return filepath.SkipDir // The synthetic service of a test connector.
 				}
 				return nil
 			}
@@ -112,7 +116,11 @@ func load(t *testing.T, root string, dirs ...string) []source {
 				return nil
 			}
 			if !strings.HasSuffix(file, ".go") {
-				out = append(out, source{pkg: path.Dir(rel), file: rel})
+				// Inputs of tests are data. Go code next to them is compiled as soon as
+				// somebody imports it, so it is checked like any other.
+				if !strings.Contains(rel, "/testdata/") {
+					out = append(out, source{pkg: path.Dir(rel), file: rel})
+				}
 				return nil
 			}
 			tree, err := parser.ParseFile(token.NewFileSet(), file, nil, parser.SkipObjectResolution)
@@ -173,6 +181,9 @@ func check(sources []source) []string {
 				if strings.HasPrefix(inside, "tests/") && !strings.HasPrefix(s.pkg, "tests/") {
 					out = append(out, s.file+": production code imports a test package")
 				}
+				if _, listed := allowed[inside]; !listed && !isConnector(inside) && !strings.HasPrefix(inside, "tests/") {
+					out = append(out, s.file+": imports "+inside+", which is not in the import matrix")
+				}
 				continue
 			}
 			if connector && !slices.Contains(connectorStandard, i) {
@@ -184,7 +195,7 @@ func check(sources []source) []string {
 			if (strings.HasPrefix(i, "github.com/jackc/") || i == "database/sql") && s.pkg != "internal/postgres" {
 				out = append(out, s.file+": only storage may use the database driver")
 			}
-			if i == "os/exec" || i == "plugin" || i == "unsafe" || i == "C" {
+			if i == "os/exec" || i == "plugin" || i == "unsafe" || i == "C" || (slices.Contains(clients, i) && !slices.Contains(network, s.pkg)) {
 				out = append(out, s.file+": may not import "+i)
 			}
 		}
@@ -202,7 +213,7 @@ func check(sources []source) []string {
 				}
 			case *ast.ImportSpec:
 				// The rules below know these packages by their own name.
-				if x.Name != nil && x.Name.Name != "_" && (x.Path.Value == `"net/http"` || x.Path.Value == `"net"`) {
+				if x.Name != nil && x.Name.Name != "_" && slices.Contains([]string{`"net/http"`, `"net"`, `"crypto/tls"`}, x.Path.Value) {
 					out = append(out, s.file+": may not rename "+x.Path.Value)
 				}
 			case *ast.SelectorExpr:
@@ -210,10 +221,10 @@ func check(sources []source) []string {
 				if !ok || slices.Contains(network, s.pkg) {
 					return true
 				}
-				dial := (pkg.Name == "http" && slices.Contains([]string{"DefaultClient", "Get", "Post", "Client", "Transport", "Head", "PostForm"}, x.Sel.Name)) ||
-					(pkg.Name == "net" && strings.HasPrefix(x.Sel.Name, "Dial"))
+				dial := (pkg.Name == "http" && slices.Contains([]string{"DefaultClient", "DefaultTransport", "Get", "Post", "Client", "Transport", "Head", "PostForm"}, x.Sel.Name)) ||
+					((pkg.Name == "net" || pkg.Name == "tls") && strings.HasPrefix(x.Sel.Name, "Dial"))
 				if dial {
-					out = append(out, s.file+": may not open outbound connections")
+					out = append(out, s.file+": may not open a connection with "+pkg.Name+"."+x.Sel.Name)
 				}
 			}
 			return true
@@ -253,12 +264,12 @@ func TestImportMatrix(t *testing.T) {
 
 // TestCheckDetectsViolations proves that the check can fail.
 func TestCheckDetectsViolations(t *testing.T) {
-	found := check(load(t, filepath.Join("testdata", "forbidden"), "internal"))
+	found := check(load(t, filepath.Join("testdata", "forbidden"), "internal", "cmd", "tests/connectors"))
 	for _, want := range []string{
 		"internal/manage/bad.go: may not import internal/connectors",
 		"internal/manage/bad.go: SQL outside storage",
 		"internal/manage/bad.go: only storage may use the database driver",
-		"internal/manage/bad.go: may not open outbound connections",
+		"internal/manage/bad.go: may not open a connection with http.Get",
 		"internal/manage reaches internal/connectors",
 		"internal/manage reaches internal/enforce",
 		"internal/policy/bad.go: pure package may not import net/http",
@@ -276,9 +287,34 @@ func TestCheckDetectsViolations(t *testing.T) {
 		`internal/gateway/bad.go: may not rename "net/http"`,
 		"internal/gateway/bad.go: production code imports a test package",
 		"internal/gateway/bad.go: only the registry may import tests/connectors/notes",
+		"internal/connectors/testdata/hidden.go: a connector may not import net/http",
+		"internal/connectors/testdata/hidden.go: may not open a connection with http.Get",
+		"internal/connectors/other/testdata/client/client.go: package is not in the import matrix",
+		"internal/connectors/other/testdata/client/client.go: may not open a connection with http.Get",
+		"internal/enforce/bad.go: may not import C",
+		"internal/enforce/bad.go: may not import os/exec",
+		"internal/enforce/bad.go: may not import plugin",
+		"internal/enforce/bad.go: may not import unsafe",
+		"internal/enforce/bad.go: may not import net/http/httputil",
+		"internal/enforce/bad.go: may not import net/rpc",
+		"internal/enforce/bad.go: may not import net/smtp",
+		"internal/enforce/bad.go: may not open a connection with tls.Dial",
+		"internal/enforce/bad.go: may not open a connection with http.DefaultTransport",
+		"internal/enforce/bad.go: imports pkg/client, which is not in the import matrix",
+		"cmd/aegis/bad.go: imports pkg/client, which is not in the import matrix",
+		`cmd/aegis/bad.go: may not rename "crypto/tls"`,
+		"tests/connectors/connectors.go: pure package may not import os",
 	} {
 		if !slices.Contains(found, want) {
-			t.Errorf("not detected: %s\nfound %q", want, found)
+			t.Errorf("not detected: %s", want)
 		}
+	}
+	for _, v := range found {
+		if strings.Contains(v, "answer.txt") {
+			t.Error(v)
+		}
+	}
+	if t.Failed() {
+		t.Logf("found %q", found)
 	}
 }
