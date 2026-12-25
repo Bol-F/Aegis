@@ -198,17 +198,18 @@ All P1 to P3 tests ran again with P4 in place. Covers C3–C5, G3–G4. **MVP st
 |---|---|---|
 | M2-TIC-01 | The ticket connector sends the same requests and draws the same conclusions as before M2. Its tools, their sets and the stored digests are unchanged. | Passed: TestTicketExchange with a recording of 121 exchanges that the client before M2 made, TestReleasedToolSets |
 | M2-EXT-01 | A connector needs its own folder and one line in the list. | Passed: the commit that adds `notes@1` holds only these. TestNotes, TestSecondConnector, TestImportMatrix |
-| M2-SND-01 | One package contacts targets. A request goes out at most once, and one whose fate could not be told is refused. | Passed: TestDestination, TestRequestRules, TestRedirectIsNotFollowed, TestBrokenConnectionIsNotRetried |
-| M2-JDG-01 | A careless connector cannot turn an answer into more than it proves. | Passed: TestJudge, TestNotesAnswers, TestCatalogRefusals |
+| M2-SND-01 | One package contacts targets. A request goes out at most once, and one whose fate could not be told is refused. | Passed: TestDestination, TestNamedDestination, TestOldTLS, TestRequestRules, TestRedirectIsNotFollowed, TestBrokenConnectionIsNotRetried, TestReplyBody |
+| M2-JDG-01 | A careless connector cannot turn an answer into more than it proves, leave a call open or add a field to a result. The release refuses tools that no call could use. | Passed: TestJudge, TestCarelessConnector, TestNotesAnswers, TestCatalogRefusals |
+| M2-LAT-01 | A write whose headers have left is never recorded as failed, also if the answer breaks before the body was started. | Passed: TestBrokenAnswerBeforeTheBody |
 | M2-TGT-01 | An integration uses only a target of its own connector, also after a changed row. No error repeats a setting. | Passed: TestTargetConnector, TestConnectorTargetMismatch, TestNothingSent, TestShelves, TestSettingsStayOutOfErrors, TestIntegrationWithoutTarget |
-| M2-IMP-01 | The import check covers a new connector folder without a change. It refuses network and file access, another name for `net/http` and an import from outside the list. | Passed: TestImportMatrix, TestCheckDetectsViolations |
-| M2-MCP-01 | The MCP endpoint serves exactly one integration, says so at the start if it has nothing to offer, and shows no tool of another connector. | Passed: TestMCPServesOneIntegration, TestSecondConnectorMCP |
+| M2-IMP-01 | The import check covers a new connector folder without a change. It refuses network and file access, another name for `net/http`, code below `testdata` and an import from outside the list. | Passed: TestImportMatrix, TestCheckDetectsViolations |
+| M2-MCP-01 | The MCP endpoint serves exactly one integration, says so at the start if it has nothing to offer, and the integrations page lists what it offers. | Passed: TestMCPServesOneIntegration, TestSecondConnectorMCP |
 | M2-LOG-01 | Text that a target sends before it is asked does not reach the log. | Passed: TestStandardLoggerIsQuiet |
-| M2-API-01 | Every tool of the release is in the agent contract, with its arguments and result fields. | Passed: TestPublishedTools |
+| M2-API-01 | Every tool of the release is in the agent contract, with its arguments and the names and types of its result fields. | Passed: TestPublishedTools |
 | M2-ORD-01 | A lost answer, a crash, equal requests at the same time and a connector that changes during a review send a write at most once. | Passed: TestSecondConnectorLostAnswer, TestSecondConnectorSendsOnce, TestConnectorChangedDuringReview |
-| M2-UPG-01 | The last commits before M1 and before M2 can be upgraded and serve the installation again, also after a second connector was used. | Passed: TestPreviousRelease, TestReleaseBeforeConnectors, TestRollbackWithSecondConnector, TestOlderReleaseRefusesConnectorKey |
+| M2-UPG-01 | The last commits before M1 and before M2 can be upgraded and serve the installation again, also after a second connector was used. A release without a connector keeps serving the others with the same configuration file. | Passed: TestPreviousRelease, TestReleaseBeforeConnectors, TestRollbackWithSecondConnector, TestOlderReleaseRefusesConnectorKey, TestTargetOfUnknownConnector, TestConnectorChangedDuringReview |
 
-Left for M3, before the first connector with a list of allowed objects ships: refuse an object outside the list before the permit, and warn when a policy names a tool of another connector.
+Left for M3, before the first connector with a list of allowed objects ships: refuse an object outside the list before the permit, warn when a policy names a tool of another connector, and take the ticket service out of the texts of the MCP endpoint.
 
 ## P5 — Optional integrations and signals
 

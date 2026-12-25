@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"strconv"
@@ -378,9 +379,10 @@ func TestPublishedTools(t *testing.T) {
 		if got, want := string(must(stdjson.Marshal(bare(published)))), string(must(stdjson.Marshal(bare(input)))); got != want {
 			t.Errorf("%s takes %s, the document says %s", tool.Name, want, got)
 		}
-		for name := range output["properties"].(object) {
-			if fields[name] == nil {
-				t.Errorf("the document does not know the result field %s of %s", name, tool.Name)
+		for name, field := range output["properties"].(object) {
+			known, _ := fields[name].(object)
+			if known == nil || !reflect.DeepEqual(known["type"], field.(object)["type"]) {
+				t.Errorf("the document says %v about the result field %s of %s, which is %v", fields[name], name, tool.Name, field)
 			}
 		}
 	}
