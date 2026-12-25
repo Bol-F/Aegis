@@ -104,24 +104,33 @@ func outputOf(t ports.Tool) (fields, bool) {
 	return out, !slices.ContainsFunc(out.required, func(name string) bool { return !slices.Contains(out.known, name) })
 }
 
-// keep returns a copy of a result, because the connector may fill the same map
-// for its next answer. It returns nothing if a required field is missing, if a
-// field is unknown and so could be any text of the target, or if a value has no
-// JSON and so would cost the caller the whole answer. It does not judge values.
-func (f fields) keep(result map[string]any) map[string]any {
-	own := maps.Clone(result)
-	for name := range own {
+// copy returns a result as the JSON that the agent gets, so nothing can change
+// it any more. It returns nothing if a required field is missing, if a field is
+// unknown and so could be any text of the target, or if a value has no JSON. It
+// does not judge the values.
+func (f fields) copy(result map[string]any) map[string]any {
+	if result == nil {
+		return nil
+	}
+	data, err := json.Marshal(result, json.Deterministic(true))
+	if err != nil {
+		return nil
+	}
+	var values map[string]jsontext.Value // Not any, which rounds a large number.
+	if json.Unmarshal(data, &values) != nil {
+		return nil
+	}
+	out := map[string]any{}
+	for name, value := range values {
 		if !slices.Contains(f.known, name) {
 			return nil
 		}
+		out[name] = value
 	}
-	if slices.ContainsFunc(f.required, func(name string) bool { _, ok := own[name]; return !ok }) {
+	if slices.ContainsFunc(f.required, func(name string) bool { _, ok := out[name]; return !ok }) {
 		return nil
 	}
-	if _, err := json.Marshal(own); err != nil {
-		return nil
-	}
-	return own
+	return out
 }
 
 // identifies reports whether every accepted request names its resource.

@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"context"
 	"crypto/x509"
+	"encoding/json/jsontext"
 	"fmt"
 	"io"
 	"log"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -31,6 +33,20 @@ import (
 // dots stands for the same request as in "200 good". AEGIS_TRANSCRIPT=write
 // writes the file again.
 const transcript = "testdata/tickets.txt"
+
+// plain shows the JSON values of a result as the client before M2 returned
+// them, so its recording stays the reference.
+func plain(result map[string]any) map[string]any {
+	out := maps.Clone(result)
+	for name, v := range out {
+		raw := v.(jsontext.Value)
+		out[name] = string(raw)
+		if text, err := jsontext.AppendUnquote(nil, raw); err == nil {
+			out[name] = string(text)
+		}
+	}
+	return out
+}
 
 type answer struct {
 	name string
@@ -122,7 +138,7 @@ func TestTicketExchange(t *testing.T) {
 		o := c.Invoke(context.Background(), call)
 		mu.Lock()
 		defer mu.Unlock()
-		results = append(results, result{key, fmt.Sprintf("  outcome %d %s %v %q\n", o.Status, o.Reason, o.Result, o.ReceiptRef), requests()})
+		results = append(results, result{key, fmt.Sprintf("  outcome %d %s %v %q\n", o.Status, o.Reason, plain(o.Result), o.ReceiptRef), requests()})
 	}
 	loopback := []netip.Prefix{netip.MustParsePrefix("127.0.0.0/8")}
 	integration := ports.Integration{Connector: tickets.Connector.Kind, TargetRef: "lab", ReadCredential: "reader", WriteCredential: "closer", CatalogDigest: catalog.Digest(tickets.Connector.Kind)}

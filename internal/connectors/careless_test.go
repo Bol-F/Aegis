@@ -2,7 +2,9 @@ package connectors
 
 import (
 	"bytes"
+	"crypto/tls"
 	"crypto/x509"
+	json "encoding/json/v2"
 	"io"
 	"log/slog"
 	"math"
@@ -10,7 +12,10 @@ import (
 	"net/http/httptest"
 	"net/netip"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 	"uuid"
 
 	"github.com/Bol-F/Aegis/internal/connectors/spec"
@@ -23,6 +28,11 @@ type careless struct {
 	request func() (spec.Request, error)
 	outcome func() ports.Outcome
 }
+
+// unwritable is a value that panics as soon as it becomes JSON.
+type unwritable struct{}
+
+func (unwritable) MarshalJSON() ([]byte, error) { panic("canary-4711 of a value") }
 
 func (c careless) Request(ports.Invocation) (spec.Request, error)     { return c.request() }
 func (c careless) Outcome(ports.Invocation, spec.Reply) ports.Outcome { return c.outcome() }
@@ -65,6 +75,7 @@ func TestCarelessConnector(t *testing.T) {
 		"missing field":    {true, done(map[string]any{"state": "open"}), spec.Failed(model.ReasonTargetInvalid), spec.Unknown(), 1},
 		"cut text":         {true, done(map[string]any{"words": 1, "state": "\xd0"}), spec.Failed(model.ReasonTargetInvalid), spec.Unknown(), 1},
 		"no number":        {true, done(map[string]any{"words": math.NaN()}), spec.Failed(model.ReasonTargetInvalid), spec.Unknown(), 1},
+		"broken value":     {true, done(map[string]any{"words": unwritable{}}), spec.Failed(model.ReasonTargetInvalid), spec.Unknown(), 1},
 		"declared fields":  {true, done(map[string]any{"words": 1}), ports.Outcome{Status: ports.OutcomeSucceeded, Reason: model.ReasonCompleted}, ports.Outcome{Status: ports.OutcomeSucceeded, Reason: model.ReasonCompleted, ReceiptRef: "r-1"}, 1},
 	} {
 		for effect, tool := range map[model.Effect]ports.Tool{model.Read: reader, model.Write: writer} {
@@ -113,40 +124,148 @@ func TestCarelessConnector(t *testing.T) {
 			}
 		}
 	}
-	if strings.Contains(got, "4711") || strings.Count(got, "\n") != 4 {
+	if strings.Contains(got, "4711") || strings.Count(got, "\n") != 6 {
 		t.Errorf("log: %s", got)
 	}
 }
 
-// A connector may fill the same map for its next answer. A result that was
-// checked does not change any more.
-func TestResultIsKept(t *testing.T) {
-	reused := map[string]any{"id": "first"}
-	c := connector("careless@1", []ports.Tool{synthetic("x.get", 1)})
-	c.Build = func([]byte) (spec.Exchange, error) {
-		return careless{func() (spec.Request, error) { return spec.Request{Method: "GET", Path: "/a"}, nil },
-			func() ports.Outcome { return ports.Outcome{Status: ports.OutcomeSucceeded, Result: reused} }}, nil
-	}
+// connect returns a connector for each named target. All of them are s.
+func connect(t *testing.T, c spec.Connector, s *httptest.Server, names ...string) []ports.Connector {
+	t.Helper()
 	catalog, err := NewCatalog([]spec.Connector{c})
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
-	defer s.Close()
 	roots := x509.NewCertPool()
 	roots.AddCert(s.Certificate())
-	r, err := NewRegistry(catalog, map[string]Target{"lab": {Connector: "careless@1", Origin: s.URL, RootCAs: roots, Networks: []netip.Prefix{netip.MustParsePrefix("127.0.0.0/8")}, Credentials: map[string]string{"c": "credential"}}}, slog.New(slog.DiscardHandler))
+	targets := map[string]Target{}
+	for _, name := range names {
+		targets[name] = Target{Connector: c.Kind, Origin: s.URL, RootCAs: roots, Networks: []netip.Prefix{netip.MustParsePrefix("127.0.0.0/8")}, Credentials: map[string]string{"c": "credential"}}
+	}
+	r, err := NewRegistry(catalog, targets, slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatal(err)
 	}
-	used, err := r.For(ports.Integration{Connector: "careless@1", TargetRef: "lab", ReadCredential: "c", CatalogDigest: catalog.Digest("careless@1")})
-	if err != nil {
-		t.Fatal(err)
+	var out []ports.Connector
+	for _, name := range names {
+		used, err := r.For(ports.Integration{Connector: c.Kind, TargetRef: name, ReadCredential: "c", WriteCredential: "c", CatalogDigest: catalog.Digest(c.Kind)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, used)
 	}
-	first := used.Invoke(t.Context(), ports.Invocation{Action: model.Action{Tool: "x.get"}})
-	reused["id"], reused["text"] = "second", "canary-4711"
-	if len(first.Result) != 1 || first.Result["id"] != "first" {
-		t.Errorf("the result became %v", first.Result)
+	return out
+}
+
+// reuses is a connector that keeps its storage for the next call.
+type reuses struct {
+	body   []byte
+	header map[string]string
+	labels []string
+	result map[string]any
+}
+
+// fill is what the next call does to the storage.
+func (r *reuses) fill(text string) {
+	copy(r.body, text)
+	r.header["If-Match"], r.labels[0], r.result["id"] = text, text, text
+}
+
+func (r *reuses) Request(in ports.Invocation) (spec.Request, error) {
+	if in.Action.Tool == "x.get" {
+		return spec.Request{Method: "GET", Path: "/a"}, nil
+	}
+	return spec.Request{Method: "POST", Path: "/a", Body: r.body, Header: r.header}, nil
+}
+
+func (r *reuses) Outcome(ports.Invocation, spec.Reply) ports.Outcome {
+	return ports.Outcome{Status: ports.OutcomeSucceeded, Result: r.result, ReceiptRef: "r-1"}
+}
+
+// What a connector returned does not change any more when it uses its storage
+// again. Otherwise an approved write could leave with the content of another,
+// and an agent could read the answer to another call.
+func TestReturnedStorageIsCopied(t *testing.T) {
+	labels := []string{""}
+	own := &reuses{make([]byte, 5), map[string]string{}, labels, map[string]any{"labels": labels, "count": int64(1<<53 + 1)}}
+	own.fill("first")
+	var arrived string
+	s := httptest.NewUnstartedServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		arrived = r.Header.Get("If-Match") + " " + string(body)
+	}))
+	// The handshake comes after the request was described and before it is sent.
+	s.TLS = &tls.Config{GetConfigForClient: func(*tls.ClientHelloInfo) (*tls.Config, error) {
+		own.fill("other")
+		return nil, nil
+	}}
+	s.StartTLS()
+	defer s.Close()
+	reader, writer := synthetic("x.get", 1), synthetic("x.set", 1)
+	writer.Effect, writer.MinimumDecision = model.Write, model.RequireApproval
+	schema := []byte(`{"type":"object","properties":{"id":{"type":"string"},"labels":{"type":"array","items":{"type":"string"}},"count":{"type":"integer"}}}`)
+	reader.OutputSchema, writer.OutputSchema = schema, schema
+	c := connector("careless@1", []ports.Tool{reader, writer})
+	c.Build = func([]byte) (spec.Exchange, error) { return own, nil }
+	used := connect(t, c, s, "lab")[0]
+	if o := used.Invoke(t.Context(), ports.Invocation{Action: model.Action{Tool: "x.set"}}); o.Status != ports.OutcomeSucceeded || arrived != "first first" {
+		t.Errorf("the target got %q, outcome %+v", arrived, o)
+	}
+	o := used.Invoke(t.Context(), ports.Invocation{Action: model.Action{Tool: "x.get"}})
+	own.fill("third")
+	own.result["text"] = "canary-4711"
+	// A large number keeps every digit.
+	if got, err := json.Marshal(o.Result, json.Deterministic(true)); err != nil || string(got) != `{"count":9007199254740993,"id":"other","labels":["other"]}` {
+		t.Errorf("the result became %s, error %v", got, err)
+	}
+}
+
+// alone notices when two steps of its connector overlap. A value of a result
+// takes part, because it is read when it becomes JSON.
+type alone struct{ busy, overlaps *atomic.Int32 }
+
+func (a alone) step() {
+	if a.busy.Add(1) > 1 {
+		a.overlaps.Add(1)
+	}
+	time.Sleep(time.Millisecond)
+	a.busy.Add(-1)
+}
+
+func (a alone) MarshalJSON() ([]byte, error) { a.step(); return []byte(`"x"`), nil }
+
+func (a alone) Request(ports.Invocation) (spec.Request, error) {
+	a.step()
+	return spec.Request{Method: "GET", Path: "/a"}, nil
+}
+
+func (a alone) Outcome(ports.Invocation, spec.Reply) ports.Outcome {
+	a.step()
+	return ports.Outcome{Status: ports.OutcomeSucceeded, Result: map[string]any{"id": a}}
+}
+
+// One connector never works for two calls at once, also not for two targets,
+// because a package can share storage between them.
+func TestOneStepAtATime(t *testing.T) {
+	s := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	defer s.Close()
+	a := alone{new(atomic.Int32), new(atomic.Int32)}
+	c := connector("careless@1", []ports.Tool{synthetic("x.get", 1)})
+	c.Build = func([]byte) (spec.Exchange, error) { return a, nil }
+	used := connect(t, c, s, "lab", "other")
+	var group sync.WaitGroup
+	for worker := range 8 {
+		group.Go(func() {
+			for range 5 {
+				if o := used[worker%2].Invoke(t.Context(), ports.Invocation{Action: model.Action{Tool: "x.get"}}); o.Status != ports.OutcomeSucceeded {
+					t.Errorf("outcome %+v", o)
+				}
+			}
+		})
+	}
+	group.Wait()
+	if n := a.overlaps.Load(); n != 0 {
+		t.Errorf("%d steps overlapped", n)
 	}
 }
 

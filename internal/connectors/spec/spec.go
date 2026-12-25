@@ -27,7 +27,8 @@ type Connector struct {
 }
 
 // Exchange is the connector's part of a call to one target. It sees neither an
-// address nor a credential, and it must be safe for concurrent use.
+// address nor a credential. Aegis runs one function of a connector at a time and
+// copies what it returns, so the connector may use its storage again.
 type Exchange interface {
 	// Request describes the single request of a call and has no other effect.
 	// An error means that this target does not take the object.

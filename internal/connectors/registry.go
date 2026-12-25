@@ -1,13 +1,16 @@
 package connectors
 
 import (
+	"bytes"
 	"context"
 	"crypto/x509"
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/netip"
 	"slices"
+	"sync"
 
 	"github.com/Bol-F/Aegis/internal/connectors/outbound"
 	"github.com/Bol-F/Aegis/internal/connectors/spec"
@@ -45,6 +48,10 @@ type target struct {
 	exchange    spec.Exchange // nil if this release does not have the connector
 	client      *outbound.Client
 	credentials map[string]string
+	// step is held while the connector works and until its answer is copied, so
+	// it may use its storage again. All targets of a kind share it, because a
+	// package can share storage between them.
+	step *sync.Mutex
 }
 
 var _ ports.Connectors = (*Registry)(nil)
@@ -54,6 +61,7 @@ var _ ports.Connectors = (*Registry)(nil)
 // needs no other configuration file.
 func NewRegistry(catalog *Catalog, targets map[string]Target, log *slog.Logger) (*Registry, error) {
 	r := &Registry{catalog: catalog, targets: map[string]target{}, log: log}
+	steps := map[string]*sync.Mutex{}
 	for name, t := range targets {
 		fail := func(err error) (*Registry, error) { return nil, fmt.Errorf("target %s: %w", name, err) }
 		client, err := outbound.New(outbound.Address{Origin: t.Origin, RootCAs: t.RootCAs, Networks: t.Networks})
@@ -71,7 +79,10 @@ func NewRegistry(catalog *Catalog, targets map[string]Target, log *slog.Logger) 
 				return fail(errors.New("a credential is empty"))
 			}
 		}
-		r.targets[name] = target{kind, exchange, client, t.Credentials}
+		if steps[kind] == nil {
+			steps[kind] = new(sync.Mutex)
+		}
+		r.targets[name] = target{kind, exchange, client, t.Credentials, steps[kind]}
 	}
 	return r, nil
 }
@@ -166,9 +177,7 @@ func (c *call) Invoke(ctx context.Context, in ports.Invocation) ports.Outcome {
 	if failure != nil {
 		return *failure
 	}
-	o := c.outcome(in, reply)
-	o.Result = c.registry.catalog.output[tool.Name].keep(o.Result)
-	return judge(tool.Effect, reply.Status, o)
+	return judge(tool.Effect, reply.Status, c.outcome(in, reply))
 }
 
 var errPanic = errors.New("the connector panicked")
@@ -181,11 +190,15 @@ func (c *call) request(in ports.Invocation) (r spec.Request, err error) {
 			err = errPanic
 		}
 	}()
-	return c.target.exchange.Request(in)
+	c.target.step.Lock()
+	defer c.target.step.Unlock()
+	r, err = c.target.exchange.Request(in)
+	r.Header, r.Body = maps.Clone(r.Header), bytes.Clone(r.Body)
+	return r, err
 }
 
-// outcome asks the connector what an answer means. If it panics, it has said
-// nothing.
+// outcome asks the connector what an answer means and copies the result. If the
+// connector or one of its values panics, it has said nothing.
 func (c *call) outcome(in ports.Invocation, reply spec.Reply) (o ports.Outcome) {
 	defer func() {
 		if recover() != nil {
@@ -193,7 +206,13 @@ func (c *call) outcome(in ports.Invocation, reply spec.Reply) (o ports.Outcome) 
 			o = ports.Outcome{}
 		}
 	}()
-	return c.target.exchange.Outcome(in, reply)
+	c.target.step.Lock()
+	defer c.target.step.Unlock()
+	o = c.target.exchange.Outcome(in, reply)
+	if o.Status == ports.OutcomeSucceeded { // No other outcome has a result.
+		o.Result = c.registry.catalog.output[in.Action.Tool].copy(o.Result)
+	}
+	return o
 }
 
 // panicked logs no value, because it can hold data of a request or a target.
