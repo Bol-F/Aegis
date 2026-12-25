@@ -189,6 +189,12 @@ const (
 	MaxArguments      = 15
 )
 
+// Fields of a recovery. They name the position that the verifier confirmed last.
+const (
+	SummaryConfirmedSeq = "confirmed_seq"
+	SummaryConfirmedTag = "confirmed_tag"
+)
+
 // Arguments are validated, typed tool arguments. Implementations live with
 // their connector. Both functions return the same, on every call: each argument
 // of the request as it was sent, and what the connector adds of the input
@@ -386,6 +392,8 @@ const (
 	KindDispatchFrozen      = "dispatch.frozen"
 	KindDispatchUnfrozen    = "dispatch.unfrozen"
 	KindAuditKeyRotated     = "audit.key_rotated"
+	// KindLedgerRecovered is the first event after a restore from a backup.
+	KindLedgerRecovered = "ledger.recovered"
 )
 
 // TimeFormat is UTC with exactly six fractional digits, so stored times also

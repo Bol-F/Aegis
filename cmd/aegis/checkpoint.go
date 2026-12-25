@@ -12,7 +12,9 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"regexp"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/Bol-F/Aegis/internal/evidence"
@@ -47,7 +49,7 @@ type verifier struct {
 }
 
 func runCheckpoint(ctx context.Context, args []string) error {
-	var base, ca, cert, key, head string
+	var base, ca, cert, key, head, code string
 	var keys stringList
 	var first bool
 	var every, fullEvery time.Duration
@@ -58,6 +60,7 @@ func runCheckpoint(ctx context.Context, args []string) error {
 		fs.StringVar(&key, "cert-key", "", "client certificate key")
 		fs.StringVar(&head, "head", "", "file with the last confirmed position, kept outside the installation")
 		fs.BoolVar(&first, "first", false, "allow a start without a saved position")
+		fs.StringVar(&code, "accept-recovery", "", "move the saved position to a restored ledger, once, with the code from aegis admin recover")
 		fs.DurationVar(&every, "every", 0, "repeat after this pause instead of running once")
 		fs.DurationVar(&fullEvery, "full-every", 24*time.Hour, "how often a repeating job checks the whole ledger again")
 		fs.Var(&keys, "key", "audit public key file, repeatable")
@@ -77,6 +80,14 @@ func runCheckpoint(ctx context.Context, args []string) error {
 		}{time.Now().UTC().Format(time.RFC3339), full, report, message(err)})
 		fmt.Println(string(line))
 	}}
+	if code != "" {
+		if every > 0 || !recoveryCode.MatchString(code) {
+			return &exitError{2, errors.New("--accept-recovery needs the code from aegis admin recover and runs once, without --every")}
+		}
+		report, err := v.accept(ctx, code)
+		job.print(true, report, err)
+		return result(report, err)
+	}
 	if every <= 0 {
 		return job.once(ctx)
 	}
@@ -211,6 +222,11 @@ func (w *watch) once(ctx context.Context) error {
 			report, err = w.piece(ctx)
 		}
 	}
+	return result(report, err)
+}
+
+// result is the exit code of a single run.
+func result(report evidence.Report, err error) error {
 	switch {
 	case report.Status != evidence.Verified:
 		return &exitError{report.Status.ExitCode(), errors.Join(errors.New(string(report.Status)), err)}
@@ -399,6 +415,74 @@ func (v *verifier) run(ctx context.Context, full bool) (evidence.Report, error) 
 		// A ledger that ends before the saved position gives an empty range
 		// next, which is a mismatch.
 	}
+}
+
+var recoveryCode = regexp.MustCompile(`^[0-9a-f]{32}$`)
+
+// accept moves the saved position to a ledger that was restored from a backup.
+// The code comes from the person who ran the recovery on the other machine. So
+// neither the database nor a signed event can move the position by itself.
+func (v *verifier) accept(ctx context.Context, code string) (evidence.Report, error) {
+	incomplete := evidence.Report{Status: evidence.Incomplete}
+	old, err := loadHead(v.headPath)
+	if err != nil {
+		return incomplete, err
+	}
+	walk := evidence.WalkRestored(v.trusted, old)
+	report, target := incomplete, int64(-1)
+	for at := int64(0); target < 0 || at < target; {
+		page, end, err := v.fetch(ctx, walk.At())
+		if err != nil {
+			return incomplete, err
+		}
+		if target < 0 {
+			target = end
+		}
+		before := at
+		switch report = walk.Next(bytes.NewReader(page)); {
+		case report.Status == evidence.Mismatch:
+			return report, v.mismatch(ctx)
+		case report.Last == nil:
+			return report, errors.New(report.Detail)
+		}
+		if at, err = strconv.ParseInt(report.Last.Seq, 10, 64); err != nil {
+			return incomplete, err
+		}
+		if at < target && at == before {
+			return incomplete, errors.New("the evidence listener withholds a part of the ledger")
+		}
+	}
+	// The saved position can still be there, for example after a run that was
+	// interrupted. Then nothing has to be given up.
+	kept := report.Status == evidence.Verified
+	found := walk.Recovered()
+	switch named := found != nil && strings.HasPrefix(found.Tag, code); {
+	case !named && kept:
+		return incomplete, errors.New("the newest recovery in the ledger has another code, and the saved position is still part of the ledger")
+	case !named:
+		return evidence.Report{Status: evidence.Mismatch, Detail: "the saved position is missing, and the newest recovery in the ledger has another code"}, v.mismatch(ctx)
+	case !kept && !found.Replaces(old):
+		return evidence.Report{Status: evidence.Mismatch, Detail: "the recovery was made for another position, run aegis admin recover again with this saved position"}, v.mismatch(ctx)
+	}
+	report = evidence.Report{Status: evidence.Verified, Detail: "the chain is valid and contains the accepted recovery", Last: report.Last}
+	if !kept {
+		// The lost position stays as evidence of what was confirmed.
+		data, err := os.ReadFile(v.headPath)
+		if err == nil {
+			err = replaceFile(v.headPath+".lost-"+old.Seq, data)
+		}
+		if err != nil {
+			return report, errors.New("the lost position could not be kept, so nothing was changed")
+		}
+	}
+	if err := writeHead(v.headPath, *report.Last); err != nil {
+		return report, err
+	}
+	v.frozen, _ = walk.Freeze()
+	if err := v.pass(); err != nil {
+		return report, err
+	}
+	return report, v.confirm(ctx, *report.Last)
 }
 
 // fetch returns the range after a position and the end of the ledger as the

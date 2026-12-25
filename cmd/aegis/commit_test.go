@@ -19,6 +19,8 @@ type cutter struct {
 	next atomic.Pointer[func(*severed)]
 	// away makes the database unreachable through this cutter.
 	away atomic.Bool
+	// user limits the cut to the sessions of one database role.
+	user string
 	// direct is the way around the cutter.
 	direct DatabaseConfig
 }
@@ -93,12 +95,15 @@ func newCutter(t *testing.T, target int) *cutter {
 			go func() {
 				defer func() { _ = server.Close(); _ = client.Close() }()
 				buf := make([]byte, 32<<10)
+				mine := false
 				for {
 					n, err := client.Read(buf)
+					// The first message names the role.
+					mine = mine || bytes.Contains(buf[:n], []byte(c.user))
 					if c.away.Load() {
 						return
 					}
-					if n > 0 && bytes.Contains(buf[:n], commitMessage) {
+					if n > 0 && mine && bytes.Contains(buf[:n], commitMessage) {
 						if how := c.next.Swap(nil); how != nil {
 							muted.Store(true)
 							(*how)(&severed{client, server, bytes.Clone(buf[:n]), answered})

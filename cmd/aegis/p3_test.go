@@ -849,7 +849,7 @@ type watched struct {
 	head string
 }
 
-func newWatched(t *testing.T) *watched {
+func newWatched(t *testing.T, change ...func(*Config)) *watched {
 	t.Helper()
 	dir := t.TempDir()
 	ca, signer := keyPair(t, dir, "ca", nil, nil, 0)
@@ -859,13 +859,13 @@ func newWatched(t *testing.T) *watched {
 	keyPair(t, dir, "stranger", nil, nil, 0)
 	file := func(name string) string { return filepath.Join(dir, name) }
 	w := &watched{dir: dir, head: file("head.json")}
-	w.reviewed = &reviewed{connected: newConnected(t, func(c *Config) {
+	w.reviewed = &reviewed{connected: newConnected(t, append([]func(*Config){func(c *Config) {
 		c.CheckpointsRequired = true
 		c.Verifier = &VerifierConfig{Address: "127.0.0.1:8443", Hosts: []string{"127.0.0.1"}, TLSCert: file("evidence.crt"), TLSKey: file("evidence.key"), ClientCA: file("ca.crt"), ClientName: "verifier"}
 		if err := c.validate(); err != nil {
 			t.Fatal(err)
 		}
-	})}
+	}}, change...)...)}
 	w.otto, w.rita = w.as("lab-operator"), w.as("lab-reviewer")
 	if r := w.grant(w.otto, allowRead, reviewClose); r.status != 201 {
 		t.Fatalf("publish: %d %s", r.status, r.body)

@@ -168,14 +168,6 @@ func (c *Config) lab() (*postgres.SeedLab, error) {
 	}, nil
 }
 
-// emptyPolicy is revision 1 of a real installation. It has no rule, so it
-// denies everything. Every release can evaluate policy/v1.
-func emptyPolicy(uuid.UUID, uuid.UUID) (content []byte, digest, id, schema string, count int, err error) {
-	doc := policy.Document{Schema: policy.Schema, ID: "agent-access", Rules: []rules.Rule{}}
-	content, digest, err = policy.Encode(doc)
-	return content, digest, doc.ID, doc.Schema, 0, err
-}
-
 // labPolicy is revision 1: one deny rule and no grant.
 func labPolicy(agent, integration uuid.UUID) (content []byte, digest, id, schema string, count int, err error) {
 	doc := policy.Document{Schema: policy.Schema, ID: "lab-policy", Rules: []rules.Rule{{

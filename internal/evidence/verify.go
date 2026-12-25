@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -217,10 +218,41 @@ type Walker struct {
 	anchored bool
 	frozen   bool
 	changed  bool
+	// restored accepts that another event took the place of the saved head.
+	restored  bool
+	keys      []string
+	recovered *Recovery
+}
+
+// Recovery is an event that records a restore from a backup.
+type Recovery struct {
+	// Tag is the signature of the event.
+	Tag string
+	seq string
+	tag string
+	// keys are the audit keys that were in use until then.
+	keys []string
+}
+
+// Replaces reports whether the restore was made for a verifier that had
+// confirmed exactly this position. An audit key that was replaced before that
+// position cannot vouch for a restore.
+func (r *Recovery) Replaces(head *SavedHead) bool {
+	return r.seq == head.Seq && r.tag == head.Tag && slices.Contains(r.keys, head.KeyID)
 }
 
 // Walk starts at the first event.
 func Walk(trusted Trusted, head *SavedHead) *Walker { return &Walker{trusted: trusted, head: head} }
+
+// WalkRestored starts at the first event of a ledger that may come from a
+// backup. A ledger without the saved head stays incomplete and is no mismatch,
+// because the caller decides with Recovered.
+func WalkRestored(trusted Trusted, head *SavedHead) *Walker {
+	return &Walker{trusted: trusted, head: head, restored: true}
+}
+
+// Recovered is the newest recovery in the ranges read so far, or nil.
+func (w *Walker) Recovered() *Recovery { return w.recovered }
 
 // Resume starts right after the saved head and trusts everything before it.
 func Resume(trusted Trusted, head *SavedHead) *Walker {
@@ -304,6 +336,9 @@ func (w *Walker) check(s span) Report {
 		}
 		currentKey = w.at.KeyID
 	}
+	if currentKey != "" && !slices.Contains(w.keys, currentKey) {
+		w.keys = append(w.keys, currentKey)
+	}
 
 	seq, prev := s.first-1, s.previous
 	for s.in.Scan() {
@@ -330,6 +365,7 @@ func (w *Walker) check(s span) Report {
 			if _, ok := w.trusted[currentKey]; !ok {
 				return bad("the event names a key that is not trusted")
 			}
+			w.keys = append(w.keys, currentKey)
 		}
 		if p.KeyID != currentKey {
 			return bad("the event names an unannounced key")
@@ -346,6 +382,11 @@ func (w *Walker) check(s span) Report {
 			w.frozen, w.changed = true, true
 		case model.KindDispatchUnfrozen:
 			w.frozen, w.changed = false, true
+		case model.KindLedgerRecovered:
+			// Without a saved position the event names none.
+			at, _ := p.SafeSummary[model.SummaryConfirmedSeq].(string)
+			had, _ := p.SafeSummary[model.SummaryConfirmedTag].(string)
+			w.recovered = &Recovery{Tag: hex.EncodeToString(tag), seq: at, tag: had, keys: slices.Clone(w.keys)}
 		}
 		if p.Kind == model.KindAuditKeyRotated {
 			next, _ := p.SafeSummary["new_key_id"].(string)
@@ -353,12 +394,13 @@ func (w *Walker) check(s span) Report {
 				return bad("the key rotation names no key")
 			}
 			currentKey = next
+			w.keys = append(w.keys, next)
 		}
 		if w.head != nil && seq == headSeq {
-			if !bytes.Equal(tag, headTag) {
+			w.anchored = bytes.Equal(tag, headTag)
+			if !w.anchored && !w.restored {
 				return bad("the event differs from the saved head")
 			}
-			w.anchored = true
 		}
 		prev = tag
 	}

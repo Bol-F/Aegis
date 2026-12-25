@@ -409,7 +409,8 @@ func slugs(ctx context.Context, tx pgx.Tx, sql string) (map[uuid.UUID]string, er
 }
 
 // Unfreeze reopens dispatch if the newest report confirmed the ledger after
-// the freeze.
+// the freeze and including the event of it. A restored report can carry a later
+// time, but it cannot name an event that did not exist.
 func (s OwnerStore) Unfreeze(ctx context.Context, record Append) error {
 	return s.tx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		if err := lockConfiguration(ctx, tx, s.known); err != nil {
@@ -417,7 +418,8 @@ func (s OwnerStore) Unfreeze(ctx context.Context, record Append) error {
 		}
 		var frozen, confirmed bool
 		var seq int64
-		err := tx.QueryRow(ctx, `SELECT t.frozen_at IS NOT NULL, coalesce(n.status = 'verified' AND n.reported_at > t.frozen_at, false), coalesce(n.seq, 0)
+		err := tx.QueryRow(ctx, `SELECT t.frozen_at IS NOT NULL, coalesce(n.status = 'verified' AND n.reported_at > t.frozen_at
+				AND n.seq >= (SELECT coalesce(max(seq), 0) FROM aegis.events WHERE kind = 'dispatch.frozen'), false), coalesce(n.seq, 0)
 			FROM aegis.tenants t LEFT JOIN LATERAL (SELECT status, reported_at, seq FROM aegis.checkpoints ORDER BY reported_at DESC LIMIT 1) n ON true`).
 			Scan(&frozen, &confirmed, &seq)
 		switch {

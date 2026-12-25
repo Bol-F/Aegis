@@ -35,6 +35,9 @@ const (
 	// Unconfirmed is a vote from before the process or the database started. A
 	// restored copy can show a used grant as unused.
 	Unconfirmed Cause = "unconfirmed"
+	// Restored is a review in a restored copy. Its grant may have been used after
+	// the copy was made.
+	Restored Cause = "restored"
 )
 
 // Lapse returns why an open review can no longer be used, or an empty Cause.

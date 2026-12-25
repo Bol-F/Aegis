@@ -189,6 +189,10 @@ func saveHead(path string, head evidence.SavedHead) error {
 	} else if _, statErr := os.Stat(path); !errors.Is(statErr, os.ErrNotExist) {
 		return errors.New("the existing saved head is not valid, move it away first")
 	}
+	return writeHead(path, head)
+}
+
+func writeHead(path string, head evidence.SavedHead) error {
 	head.SavedAt = time.Now().UTC().Format(model.TimeFormat)
 	data, err := json.Marshal(head)
 	if err != nil {
@@ -199,7 +203,13 @@ func saveHead(path string, head evidence.SavedHead) error {
 
 func replaceFile(path string, data []byte) error {
 	temporary := path + ".new"
-	if err := os.WriteFile(temporary, data, 0o600); err != nil {
+	f, err := os.OpenFile(temporary, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	// Without the sync a power failure could leave an empty file behind the name.
+	_, err = f.Write(data)
+	if err := errors.Join(err, f.Sync(), f.Close()); err != nil {
 		return err
 	}
 	return os.Rename(temporary, path)
