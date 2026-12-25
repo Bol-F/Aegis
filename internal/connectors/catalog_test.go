@@ -6,7 +6,6 @@ import (
 	"maps"
 	"math/rand/v2"
 	"slices"
-	"strconv"
 	"strings"
 	"testing"
 
@@ -215,29 +214,21 @@ func TestForgottenArgument(t *testing.T) {
 		out[name] = v
 		return out
 	}
-	most := maps.Clone(all)
-	for i := range 13 {
-		most[strconv.Itoa(i)] = i
+	type row struct {
+		raw  string
+		args model.Arguments
+		fits bool
 	}
-	many := maps.Clone(most)
-	many["13"] = 13
-	// same is a request for the team and arguments that say the same.
-	same := func(team any) (string, loose) {
-		raw, err := json.Marshal(map[string]any{"id": "a", "team": team})
+	const network = `{"id":"a","team":"network"}`
+	equal := func(team any, fits bool) row {
+		raw, err := json.Marshal(with("team", team))
 		if err != nil {
 			t.Fatal(err)
 		}
-		return string(raw), loose{with("team", team), with("team", team)}
+		return row{string(raw), loose{with("team", team), with("team", team)}, fits}
 	}
-	type row struct {
-		raw  string
-		args loose
-		fits bool
-	}
-	equal := func(team any, fits bool) row { raw, args := same(team); return row{raw, args, fits} }
-	differ := func(fields, summary map[string]any) row {
-		raw, _ := same("network")
-		return row{raw, loose{fields, summary}, false}
+	number := func(sent string, seen any) row {
+		return row{`{"id":"a","team":` + sent + `}`, loose{with("team", seen), with("team", seen)}, false}
 	}
 	for name, c := range map[string]row{
 		"complete":             equal("network", true),
@@ -249,30 +240,42 @@ func TestForgottenArgument(t *testing.T) {
 		"smallest number":      equal(int64(-1<<53), true),
 		"too large a number":   equal(1<<53+1, false),
 		"too small a number":   equal(int64(-1<<53-1), false),
-		"fraction":             equal(1.5, false),
 		"list":                 equal([]string{"network"}, false),
+		"rounded":              number(`9007199254740993`, 1<<53),
+		"cut fraction":         number(`4503599627370496.2`, int64(1<<52)),
+		"fraction":             number(`1.5`, 1.5),
+		"text for a number":    number(`7`, "7"),
 		"another form of it":   {`{"id":"a","team":"\u006eetwork"}`, loose{all, all}, true},
-		"not bound":            differ(map[string]any{"id": "a"}, all),
-		"not shown":            differ(all, map[string]any{"id": "a"}),
-		"bound differently":    differ(with("team", "net"), all),
-		"shown differently":    differ(all, with("team", "net")),
-		"both differ":          differ(with("team", "net"), with("team", "net")),
 		"cut inside a letter":  {`{"id":"a","team":"сеть"}`, loose{with("team", "с\xd0"), with("team", "с\xd0")}, false},
-		"default is not shown": differ(with("mode", "force"), all),
-		"most":                 {`{"id":"a","team":"network"}`, loose{most, most}, true},
-		"too many":             differ(many, many),
-		"name of a vote":       differ(with("vote_reason", "a"), with("vote_reason", "a")),
-		"name of a lapse":      differ(with("cause", "a"), with("cause", "a")),
+		"not bound":            {network, loose{map[string]any{"id": "a"}, all}, false},
+		"not shown":            {network, loose{all, map[string]any{"id": "a"}}, false},
+		"bound differently":    {network, loose{with("team", "net"), all}, false},
+		"shown differently":    {network, loose{all, with("team", "net")}, false},
+		"both differ":          {network, loose{with("team", "net"), with("team", "net")}, false},
+		"shown as a fraction":  {`{"id":"a","team":7}`, loose{with("team", 7), with("team", 7.0)}, false},
+		"default":              {network, loose{with("mode", "force"), with("mode", "force")}, true},
+		"default is not shown": {network, loose{with("mode", "force"), all}, false},
+		"unlisted name":        {`{"id":"a","team":"network","no\u0000te":"b"}`, loose{with("no\x00te", "b"), with("no\x00te", "b")}, false},
+		"unlisted value":       {network, loose{with("vote_reason", "a"), with("vote_reason", "a")}, false},
+		"no arguments":         {network, nil, false},
 	} {
 		tool := synthetic("a.b", 1)
+		tool.InputSchema = []byte(`{"required":["id"],"properties":{"id":{"type":"string"},"team":{"type":"string"},"mode":{"type":"string"}}}`)
 		tool.Decode = func([]byte) (model.Arguments, error) { return c.args, nil }
 		catalog, err := NewCatalog([]spec.Connector{connector("aa@1", []ports.Tool{tool})})
 		if err != nil {
 			t.Fatal(err)
 		}
 		used, _ := catalog.Tool("a.b")
-		if args, err := used.Decode([]byte(c.raw)); (err == nil) != c.fits || (args != nil) != c.fits {
-			t.Errorf("%s: %v, error %v", name, args, err)
-		}
+		func() {
+			defer func() {
+				if v := recover(); v != nil {
+					t.Errorf("%s: %v", name, v)
+				}
+			}()
+			if args, err := used.Decode([]byte(c.raw)); (err == nil) != c.fits || (args != nil) != c.fits {
+				t.Errorf("%s: %v, error %v", name, args, err)
+			}
+		}()
 	}
 }

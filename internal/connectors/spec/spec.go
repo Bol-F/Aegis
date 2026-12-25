@@ -32,7 +32,8 @@ type Connector struct {
 // address nor a credential. Aegis runs one of these functions at a time for each
 // connector and copies what it returns, so they may use their storage again.
 type Exchange interface {
-	// Request describes the single request of a call and has no other effect.
+	// Request describes the single request of a call and has no other effect. It
+	// says exactly what the arguments say, because only these were approved.
 	// An error means that this target does not take the object.
 	Request(in ports.Invocation) (Request, error)
 	// Outcome says what an answer proves. It is asked only when an answer

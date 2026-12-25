@@ -53,7 +53,7 @@ var roots = []string{"cmd/aegis"}
 
 // pure packages may use only these imports besides project packages.
 var pure = map[string][]string{
-	"internal/model":           {"errors", "strconv", "strings", "time", "unicode/utf8", "uuid"},
+	"internal/model":           {"errors", "strconv", "strings", "time", "uuid"},
 	"internal/ports":           {"context", "errors", "time", "uuid"},
 	"internal/connectors/spec": {"regexp"},
 	"tests/connectors":         {},

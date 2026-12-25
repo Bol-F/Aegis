@@ -160,13 +160,17 @@ var reserved = []string{model.SummaryCause, model.SummaryVoteReason}
 // named refuses a request before anything is decided if its resource is empty
 // or if a decision would not cover all of it.
 func named(t ports.Tool) ports.Tool {
+	var schema struct {
+		Properties map[string]jsontext.Value `json:"properties"`
+	}
+	listed := json.Unmarshal(t.InputSchema, &schema) == nil
 	decode := t.Decode
 	t.Decode = func(raw []byte) (model.Arguments, error) {
 		args, err := decode(raw)
 		if err != nil {
 			return nil, err
 		}
-		if t.Resource(args.Summary()) == "" || !covered(raw, args) {
+		if !listed || args == nil || t.Resource(args.Summary()) == "" || !covered(raw, schema.Properties, args) {
 			return nil, strict.Fail(strict.InvalidValue)
 		}
 		return args, nil
@@ -176,29 +180,30 @@ func named(t ports.Tool) ports.Tool {
 
 // covered reports whether an approval would bind the request as it is and a
 // reviewer would see it as it is, and whether an event can hold it. The
-// connector may add a value, for example a default, if it is shown too.
-func covered(raw []byte, args model.Arguments) bool {
-	bound, shown := args.Fields(), args.Summary()
-	if len(bound) > model.MaxArguments || model.CheckValues(bound) != nil || model.CheckValues(shown) != nil {
-		return false
-	}
-	for _, name := range reserved {
-		if _, ok := bound[name]; ok {
-			return false
-		}
-	}
+// connector may add a value of the input schema, for example a default.
+func covered(raw []byte, listed map[string]jsontext.Value, args model.Arguments) bool {
 	var given map[string]jsontext.Value
 	if json.Unmarshal(raw, &given) != nil {
 		return false
 	}
 	whole := map[string]any{}
-	maps.Copy(whole, bound)
+	maps.Copy(whole, args.Fields())
 	for name, value := range given {
+		// The canonical form rounds, so a number must be exact before.
+		var n int64
+		if value.Kind() == '0' && (json.Unmarshal(value, &n) != nil || model.CheckValues(map[string]any{name: n}) != nil) {
+			return false
+		}
 		whole[name] = value
 	}
+	for name := range whole {
+		if _, ok := listed[name]; !ok {
+			return false
+		}
+	}
 	want, err := strict.Canonical(whole)
-	for _, values := range []map[string]any{bound, shown} {
-		if got, failed := strict.Canonical(values); err != nil || failed != nil || !bytes.Equal(got, want) {
+	for _, values := range []map[string]any{args.Fields(), args.Summary()} {
+		if got, failed := strict.Canonical(values); err != nil || failed != nil || model.CheckValues(values) != nil || !bytes.Equal(got, want) {
 			return false
 		}
 	}
