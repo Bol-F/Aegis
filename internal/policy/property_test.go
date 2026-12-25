@@ -235,9 +235,8 @@ func (g gen) request(tool Tool) rules.Input {
 }
 
 // stands reports whether an example stands for this request, given the rules
-// that name its agent. A number stands for all numbers that the rules treat
-// alike, and a text says for how many others it stands. A difference that depends
-// on a count begins there and goes on until a limit ends it.
+// that name its agent. A value says for how many others it stands. A difference
+// that depends on a count begins there and goes on until a limit ends it.
 func (e *Example) stands(in rules.Input, applying []*ready) bool {
 	answers := func(name string, v any) string {
 		var out []byte
@@ -253,7 +252,7 @@ func (e *Example) stands(in rules.Input, applying []*ready) bool {
 	}
 	for name, v := range e.Arguments {
 		is := in.Arguments[name]
-		if _, text := v.(string); is != v && (is == nil || answers(name, is) != answers(name, v) || (text && e.Alike[name] == 0)) {
+		if is != v && (is == nil || answers(name, is) != answers(name, v) || e.Alike[name] == 0) {
 			return false
 		}
 	}

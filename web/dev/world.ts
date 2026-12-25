@@ -27,7 +27,7 @@ import type {
   Verification,
 } from '../src/api/types.ts';
 import { problemsOf } from './check.ts';
-import { decide, differences, outlook, RESOURCE, rulesFor, type Value } from './rules.ts';
+import { decide, differences, outlook, RESOURCE, rulesFor, TOOLS, type Value } from './rules.ts';
 
 export const HOSTILE = '<img src=x onerror=alert(1)>';
 /** Reverses the text after it in a careless interface. */
@@ -1154,14 +1154,14 @@ export class World {
     const { document } = this.active;
     for (const agent of this.agents) {
       agent.access = this.integrations.flatMap((integration) =>
-        integration.tools.map((tool) => {
-          const rules = rulesFor(document, agent.id, integration.uuid, tool.name);
-          const { verdict, depends } = outlook(rules, tool.name);
+        Object.keys(TOOLS).map((tool) => {
+          const rules = rulesFor(document, agent.id, integration.uuid, tool);
+          const { verdict, depends } = outlook(rules);
           const inactive: Verdict = { decision: 'deny', reason: 'agent_inactive', rule: null };
           const active = agent.status !== 'disabled';
           return {
             integration: integration.id,
-            tool: tool.name,
+            tool,
             verdict: active ? verdict : inactive,
             depends_on_request: active && depends,
           };
@@ -1170,16 +1170,16 @@ export class World {
     }
   }
 
-  /** What a draft changes, for every agent and every tool. */
+  /** What a draft changes, for every agent and every tool that the server knows. */
   compare(document: PolicyDocument): PolicyChange[] {
     return this.agents.flatMap((agent) =>
       this.integrations.flatMap((integration) =>
-        integration.tools.flatMap((tool) => {
+        Object.keys(TOOLS).flatMap((tool) => {
           const [before, after] = [this.active.document, document].map((each) =>
-            rulesFor(each, agent.id, integration.uuid, tool.name),
+            rulesFor(each, agent.id, integration.uuid, tool),
           );
-          const place = { agent: agent.name, integration: integration.id, tool: tool.name };
-          return differences(before ?? [], after ?? [], tool.name).map((each) => ({
+          const place = { agent: agent.name, integration: integration.id, tool };
+          return differences(before ?? [], after ?? [], tool).map((each) => ({
             ...place,
             ...each,
           }));
@@ -1232,7 +1232,8 @@ export class World {
         each.integration_id === call.integration_id &&
         each.tool === call.tool &&
         each.decision !== 'deny' &&
-        each.state !== 'invalidated' &&
+        // A review that ended without a decision gave its place back, but only then.
+        (each.state !== 'invalidated' || Date.parse(each.completed_at ?? '') > at) &&
         Date.parse(each.created_at) <= at,
     );
     const since = (length: number) =>
@@ -1455,10 +1456,16 @@ function integrations(): Integration[] {
       connector: 'disabled@1',
       dispatch_enabled: false,
       target_label: ARCHIVE,
-      read_credential: 'missing',
+      read_credential: 'not_required',
       write_credential: 'not_required',
       tool_set: 'none',
       tools: [
+        {
+          name: 'incident.close',
+          effect: 'write',
+          minimum_decision: 'require_approval',
+          dispatch_enabled: false,
+        },
         {
           name: 'incident.get',
           effect: 'read',

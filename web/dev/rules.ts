@@ -1,6 +1,7 @@
 // Decides requests as the gateway does, for the rules of policy/v1 and policy/v2, and
 // compares two policies as internal/policy/compare.go does.
 import type {
+  Decision,
   PolicyDocument,
   PolicyRule,
   RequestExample,
@@ -26,12 +27,12 @@ const incident: Argument = { type: 'string', pattern: /^INC-[0-9]{1,10}$/ };
 
 /** The tools of internal/connectors/tickets. `check.test.ts` compares them with the server. */
 export const TOOLS: Record<string, Record<string, Argument>> = {
-  'incident.get': { [RESOURCE]: incident },
   'incident.close': {
     [RESOURCE]: incident,
     expected_version: { type: 'integer', least: 1, most: 2 ** 31 - 1 },
     resolution: { type: 'string', enum: ['resolved', 'duplicate'] },
   },
+  'incident.get': { [RESOURCE]: incident },
 };
 
 export const typeOf = (value: unknown): string =>
@@ -62,10 +63,10 @@ const WAYS = 5;
 const order = { deny: 0, require_approval: 1, allow: 2 };
 
 export function conditionsOf(rule: PolicyRule): [name: string, condition: RuleCondition][] {
-  const { resource, arguments: named = {} } = rule.params ?? {};
+  const { resource, arguments: named } = rule.params ?? {};
   return [
     ...(resource ? [[RESOURCE, resource] as [string, RuleCondition]] : []),
-    ...Object.entries(named),
+    ...Object.entries(named ?? {}),
   ];
 }
 
@@ -109,18 +110,28 @@ export function rulesFor(
           ? rule.agent_id === agent
           : lookup(document.groups ?? {}, rule.agent_group)?.includes(agent) === true),
     )
-    .sort((a, b) => order[a.effect] - order[b.effect] || a.id.localeCompare(b.id));
+    .sort((a, b) => (a.id < b.id ? -1 : 1));
 }
 
+const NOBODY: Verdict = { decision: 'deny', reason: 'no_grant', rule: null };
+const by = (rule: PolicyRule): Verdict => ({
+  decision: rule.effect,
+  reason: rule.reason,
+  rule: rule.id,
+});
+
 export function decide(rules: readonly PolicyRule[], request: MockRequest): Verdict {
-  const certain = rules.find((rule) => applies(rule, request) === true);
-  if (!certain) return { decision: 'deny', reason: 'no_grant', rule: null };
-  const unclear = rules.find(
-    (rule) => applies(rule, request) === null && order[rule.effect] < order[certain.effect],
-  );
-  return unclear
-    ? { decision: 'deny', reason: 'condition_unclear', rule: unclear.id }
-    : { decision: certain.effect, reason: certain.reason, rule: certain.id };
+  const answers = rules.map((rule) => applies(rule, request));
+  const first = (effect: Decision, answer: boolean | null) =>
+    rules.find((rule, index) => rule.effect === effect && answers[index] === answer);
+  let open: PolicyRule | undefined;
+  for (const effect of ['deny', 'require_approval', 'allow'] as const) {
+    const rule = first(effect, true);
+    if (rule && open) return { decision: 'deny', reason: 'condition_unclear', rule: open.id };
+    if (rule) return by(rule);
+    open ??= first(effect, null);
+  }
+  return NOBODY;
 }
 
 /** An argument or a window, with one value for each way in which the rules can answer. */
@@ -145,7 +156,7 @@ function dimensionsOf(rules: readonly PolicyRule[], tool: string): Dimension[] {
   return [
     ...[...named].sort().map(([argument, conditions]): Dimension => {
       const schema = TOOLS[tool]?.[argument] ?? { type: 'string' };
-      return { argument, ...distinct(candidates(schema, conditions), conditions) };
+      return { argument, ...distinct(schema, candidates(schema, conditions), conditions) };
     }),
     ...['minute', 'hour'].flatMap((window): Dimension[] => {
       const of = counts.get(window);
@@ -175,18 +186,34 @@ function candidates(
   return [...named];
 }
 
-/** Keeps the first value for each way to answer, and counts the further texts like it. */
-function distinct(all: (Value | typeof OTHER)[], conditions: readonly RuleCondition[]) {
+/** Keeps the first value for each way to answer, and counts the further ones like it. */
+function distinct(
+  schema: Argument,
+  all: (Value | typeof OTHER)[],
+  conditions: readonly RuleCondition[],
+) {
   const [values, alike, seen]: [typeof all, number[], string[]] = [[], [], []];
+  const numbers: { value: number; at: number }[] = [];
+  const count = (at: number, more: number) => {
+    alike[at] = (alike[at] ?? 0) + more;
+  };
   for (const value of all) {
     const answers = conditions.map((condition) => String(meets(condition, value))).join();
-    const at = seen.indexOf(answers);
-    if (at === -1) {
+    const known = seen.indexOf(answers);
+    const at = known === -1 ? seen.length : known;
+    if (known === -1) {
       seen.push(answers);
       values.push(value);
       alike.push(0);
-    } else if (typeof value === 'string') {
-      alike[at] = (alike[at] ?? 0) + 1;
+    } else count(at, 1);
+    if (typeof value === 'number') numbers.push({ value, at });
+  }
+  // The numbers between two of these are like the lower one. The schema of every tool here
+  // names the least and the most, so none is beyond them.
+  if (schema.type === 'integer') {
+    numbers.sort((a, b) => a.value - b.value);
+    for (const [index, { value, at }] of numbers.entries()) {
+      count(at, (numbers[index + 1]?.value ?? value + 1) - value - 1);
     }
   }
   return { values, alike };
@@ -223,21 +250,32 @@ function requestAt(dimensions: readonly Dimension[], at: readonly number[]): Moc
 const isCountable = (dimensions: readonly Dimension[]) =>
   dimensions.reduce((product, one) => product * sizeOf(one), 1) <= KINDS;
 
-const NOBODY: Verdict = { decision: 'deny', reason: 'no_grant', rule: null };
+/** No request gets more than this. As on the server, conditions that exclude each other are not
+ * noticed. */
+export function outlook(rules: readonly PolicyRule[]): { verdict: Verdict; depends: boolean } {
+  const first = (effect: Decision, always: boolean) =>
+    rules.find((rule) => rule.effect === effect && (rule.kind === 'exact') === always);
+  const [deny, review, allow] = [
+    first('deny', true),
+    first('require_approval', true),
+    first('allow', true),
+  ];
+  const [mayDeny, mayAsk] = [first('deny', false), first('require_approval', false)];
+  if (deny) return { verdict: by(deny), depends: false };
+  if (review) return { verdict: by(review), depends: mayDeny !== undefined };
+  const granted = allow ?? first('allow', false);
+  if (granted) {
+    return { verdict: by(granted), depends: !allow || Boolean(mayDeny) || Boolean(mayAsk) };
+  }
+  return mayAsk ? { verdict: by(mayAsk), depends: true } : { verdict: NOBODY, depends: false };
+}
 
-/** The most that some request gets, and whether others get less. */
-export function outlook(
-  rules: readonly PolicyRule[],
-  tool: string,
-): { verdict: Verdict; depends: boolean } {
-  const dimensions = dimensionsOf(rules, tool);
-  const all = (isCountable(dimensions) ? places(dimensions) : [])
-    .map((at) => requestAt(dimensions, at))
-    .filter((request) => request !== null)
-    .map((request) => decide(rules, request))
-    .sort((a, b) => order[b.decision] - order[a.decision]);
-  const most = all[0] ?? NOBODY;
-  return { verdict: most, depends: all.at(-1)?.decision !== most.decision };
+/** Whether two lists of rules say the same, whatever their IDs and reasons are. */
+function sayTheSame(before: readonly PolicyRule[], after: readonly PolicyRule[]): boolean {
+  const [had, has] = [before, after].map(
+    (rules) => new Set(rules.map((rule) => JSON.stringify([rule.effect, rule.kind, rule.params]))),
+  ) as [Set<string>, Set<string>];
+  return had.size === has.size && [...had].every((each) => has.has(each));
 }
 
 export interface Difference {
@@ -254,9 +292,10 @@ export function differences(
   after: readonly PolicyRule[],
   tool: string,
 ): Difference[] {
+  if (sayTheSame(before, after)) return [];
   const dimensions = dimensionsOf([...before, ...after], tool);
   if (!isCountable(dimensions)) {
-    const [from, to] = [outlook(before, tool).verdict, outlook(after, tool).verdict];
+    const [from, to] = [outlook(before).verdict, outlook(after).verdict];
     return [{ before: from, after: to, widens: true, example: null, more: false }];
   }
   const kinds = places(dimensions).flatMap((at) => {

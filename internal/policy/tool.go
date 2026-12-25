@@ -55,6 +55,9 @@ func DescribeTool(minimum model.Decision, resource string, inputSchema []byte) (
 		a := Argument{Type: p.Type, Required: slices.Contains(schema.Required, name), Least: whole(p.Minimum), Most: whole(p.Maximum), Short: whole(p.MinLength), Long: whole(p.MaxLength)}
 		for _, raw := range read[[]jsontext.Value](p.Enum) {
 			v, _ := rules.Scalar(raw)
+			if n := whole(raw); n != nil {
+				v = *n
+			}
 			a.Enum = append(a.Enum, v)
 		}
 		if pattern := read[string](p.Pattern); pattern != "" {
@@ -77,7 +80,7 @@ func read[T any](raw jsontext.Value) (out T) {
 // may also hold a fraction or a number that a request cannot have.
 func whole(raw jsontext.Value) *int64 {
 	f := read[*float64](raw)
-	if f == nil || *f < -1<<53 || *f > 1<<53 {
+	if f == nil || *f < -largest || *f > largest {
 		return nil
 	}
 	n := int64(*f)
@@ -86,6 +89,9 @@ func whole(raw jsontext.Value) *int64 {
 	}
 	return &n
 }
+
+// largest bounds every number of a request. model.CheckValues enforces it.
+const largest = 1 << 53
 
 // accepts reports whether a request can have this value.
 func (a Argument) accepts(v any) bool {
@@ -97,7 +103,7 @@ func (a Argument) accepts(v any) bool {
 		n := int64(utf8.RuneCountInString(x))
 		return a.Type == "string" && (a.Short == nil || n >= *a.Short) && (a.Long == nil || n <= *a.Long) && (a.Pattern == nil || a.Pattern.MatchString(x))
 	case int64:
-		return a.Type == "integer" && (a.Least == nil || x >= *a.Least) && (a.Most == nil || x <= *a.Most)
+		return a.Type == "integer" && -largest <= x && x <= largest && (a.Least == nil || x >= *a.Least) && (a.Most == nil || x <= *a.Most)
 	case bool:
 		return a.Type == "boolean"
 	}

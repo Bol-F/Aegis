@@ -19,9 +19,9 @@ import (
 	"github.com/Bol-F/Aegis/internal/policy/rules"
 )
 
-// The mock of the console finds the same problems in a policy as the server, and
-// the same differences between two. Both run these documents, so a browser test
-// cannot rely on something that the server does not do.
+// The mock of the console should find the same problems in a policy as the server,
+// and the same differences between two. Both run these documents. What none of them
+// covers can still differ.
 type sharedPolicies struct {
 	agent, integration uuid.UUID
 	refs               policy.References
@@ -82,10 +82,14 @@ func TestSharedPolicyProblems(t *testing.T) {
 			Repeat   int              `json:"repeat"`
 			Problems []policy.Problem `json:"problems"`
 		} `json:"cases"`
+		Reserved []model.Reason `json:"reserved"`
 	}
 	s := shared(t, "problems.json", &file)
 	if len(file.Cases) < 60 {
 		t.Errorf("only %d documents", len(file.Cases))
+	}
+	if want := slices.Sorted(maps.Keys(model.ReservedReasons())); !slices.Equal(file.Reserved, want) {
+		t.Errorf("the reserved reasons are %q, want %q", file.Reserved, want)
 	}
 	for _, x := range file.Cases {
 		if x.Rules == nil {
@@ -110,7 +114,7 @@ func TestSharedPolicyChanges(t *testing.T) {
 		Before  model.Decision `json:"before"`
 		After   model.Decision `json:"after"`
 		Widens  bool           `json:"widens"`
-		Example example        `json:"example"`
+		Example *example       `json:"example"`
 		More    bool           `json:"more"`
 	}
 	var file struct {
@@ -119,6 +123,9 @@ func TestSharedPolicyChanges(t *testing.T) {
 			Before  []map[string]any `json:"before"`
 			After   []map[string]any `json:"after"`
 			Changes jsontext.Value   `json:"changes"`
+			// Access is the most that a request gets with the second policy, and
+			// whether that depends on the request.
+			Access jsontext.Value `json:"access"`
 		} `json:"cases"`
 	}
 	s := shared(t, "changes.json", &file)
@@ -141,21 +148,33 @@ func TestSharedPolicyChanges(t *testing.T) {
 		return out
 	}
 	for _, x := range file.Cases {
-		got := []change{}
+		got, access := []change{}, map[string][2]any{}
+		for tool, described := range s.refs.Tools {
+			o := compiled(x.After).Outlook(s.agent, s.integration, tool, described.Minimum)
+			access[tool] = [2]any{o.Decision, o.Varies}
+		}
 		for _, c := range policy.Compare(compiled(x.Before), compiled(x.After), []uuid.UUID{s.agent}, []uuid.UUID{s.integration}, s.refs.Tools) {
-			e := *c.Example
-			got = append(got, change{c.Tool, c.Before.Decision, c.After.Decision, c.Widens(), example{e.Arguments, e.Alike, e.Other, e.Absent, e.Calls}, c.More})
+			next := change{c.Tool, c.Before.Decision, c.After.Decision, c.Widens(), nil, c.More}
+			if e := c.Example; e != nil {
+				next.Example = &example{e.Arguments, e.Alike, e.Other, e.Absent, e.Calls}
+			}
+			got = append(got, next)
 		}
-		text, err := json.Marshal(got, json.Deterministic(true))
-		if err != nil {
-			t.Fatal(err)
-		}
-		want := slices.Clone(x.Changes)
-		if err := errors.Join(want.Canonicalize(), (*jsontext.Value)(&text).Canonicalize()); err != nil {
-			t.Fatal(err)
-		}
-		if string(text) != string(want) {
-			t.Errorf("%s: %s, want %s", x.Name, text, want)
+		for _, both := range []struct {
+			got  any
+			want jsontext.Value
+		}{{got, x.Changes}, {access, x.Access}} {
+			text, err := json.Marshal(both.got, json.Deterministic(true))
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := slices.Clone(both.want)
+			if err := errors.Join(want.Canonicalize(), (*jsontext.Value)(&text).Canonicalize()); err != nil {
+				t.Fatal(err)
+			}
+			if string(text) != string(want) {
+				t.Errorf("%s: %s, want %s", x.Name, text, want)
+			}
 		}
 	}
 }

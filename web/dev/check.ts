@@ -1,4 +1,5 @@
-// Finds the problems of a policy as internal/policy does. `check.test.ts` compares both.
+// Finds the problems of a policy as internal/policy does. `check.test.ts` compares both for the
+// shared documents. One thing is lost here: the server refuses a number that is written as 5.0.
 import type { PolicyDocument, PolicyRule, Problem, RuleCondition } from '../src/api/types.ts';
 import { lookup } from '../src/lookup.ts';
 import {
@@ -15,8 +16,54 @@ import {
 /** What the server accepts as a new name. */
 export const NAME = /^[a-z][a-z0-9-]{1,62}$/;
 const REASON = /^[a-z][a-z0-9_]{2,62}$/;
-/** Some of the reasons that only Aegis gives. */
-const RESERVED = ['no_grant', 'agent_inactive', 'completed', 'condition_unclear'];
+/** The reasons that only Aegis gives. `check.test.ts` compares them with the server. */
+export const RESERVED = [
+  'agent_inactive',
+  'approval_expired',
+  'approval_invalidated',
+  'approval_mismatch',
+  'approval_rejected',
+  'approval_required',
+  'awaiting_checkpoint',
+  'below_minimum_decision',
+  'body_too_large',
+  'completed',
+  'condition_unclear',
+  'dispatch_disabled',
+  'dispatch_expired',
+  'dispatch_frozen',
+  'effect_confirmed',
+  'forbidden',
+  'idempotency_mismatch',
+  'in_progress',
+  'internal',
+  'interrupted',
+  'invalid_host',
+  'invalid_origin',
+  'invalid_request',
+  'method_not_allowed',
+  'no_effect',
+  'no_grant',
+  'not_found',
+  'outcome_unknown',
+  'overloaded',
+  'policy_unavailable',
+  'rate_limited',
+  'retry_window_elapsed',
+  'review_pending',
+  'review_unsupported',
+  'storage_unavailable',
+  'target_conflict',
+  'target_not_found',
+  'target_rejected',
+  'target_response_invalid',
+  'target_timeout',
+  'target_unavailable',
+  'too_many_pending',
+  'unauthenticated',
+  'unsupported_media_type',
+  'write_unresolved',
+];
 const OPERATORS = ['equals', 'in', 'at_least', 'at_most'];
 const APPLYING = 100;
 const BYTES = 64 * 1024;
@@ -31,6 +78,8 @@ export interface References {
 
 const isObject = (value: unknown): boolean =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
+/** Reading a document does not make sure that a text is there. */
+const fits = (pattern: RegExp, text: unknown) => typeof text === 'string' && pattern.test(text);
 const onlyHas = (value: object, names: readonly string[]) =>
   Object.keys(value).every((name) => names.includes(name));
 
@@ -84,9 +133,17 @@ function readParams(rule: PolicyRule, report: Report): boolean {
     }
     return rule.effect === 'deny' || refuse('effect');
   }
-  const { resource, arguments: named = {} } = params;
+  const { resource } = params;
+  const named = params.arguments ?? {};
   const all = [...(resource === undefined ? [] : [resource]), ...Object.values(named)];
-  const readable = all.every((each) => isObject(each) && onlyHas(each, OPERATORS));
+  const readable =
+    isObject(named) &&
+    all.every(
+      (each) =>
+        isObject(each) &&
+        onlyHas(each, OPERATORS) &&
+        (each.in === undefined || Array.isArray(each.in)),
+    );
   if (!onlyHas(params, ['resource', 'arguments']) || all.length === 0 || !readable) {
     return refuse('params');
   }
@@ -97,7 +154,8 @@ function readParams(rule: PolicyRule, report: Report): boolean {
 
 /** Refuses conditions that no request can meet. */
 function checkConditions(rule: PolicyRule, tool: Record<string, Argument>, report: Report): void {
-  const { resource, arguments: named = {} } = rule.params ?? {};
+  const { resource } = rule.params ?? {};
+  const named = rule.params?.arguments ?? {};
   for (const [index, [name, condition]] of conditionsOf(rule).entries()) {
     const member = resource && index === 0 ? 'params.resource' : `params.arguments.${name}`;
     const argument = lookup(tool, name);
@@ -129,7 +187,7 @@ export function problemsOf(document: PolicyDocument, references: References): Pr
   const newer = document.schema === 'policy/v2';
   const known = newer || document.schema === 'policy/v1';
   if (!known) add('schema', 'invalid_value');
-  if (!NAME.test(document.id)) add('id', 'invalid_value');
+  if (!fits(NAME, document.id)) add('id', 'invalid_value');
   if (!known) return found;
   // A forgotten list must not become a policy that denies everything.
   if (!Array.isArray(document.rules) || document.rules.length > (newer ? 200 : 100)) {
@@ -151,11 +209,12 @@ export function problemsOf(document: PolicyDocument, references: References): Pr
     const report: Report = (member, code) => {
       add(`rules[${String(index)}].${member}`, code);
     };
-    if (!NAME.test(rule.id)) report('id', 'invalid_value');
+    if (!fits(NAME, rule.id)) report('id', 'invalid_value');
     else if (seen.has(rule.id)) report('id', 'duplicate_rule_id');
     seen.add(rule.id);
     const kinds = newer ? ['exact', 'conditional@1', 'limit@1'] : ['exact'];
-    if (!(rule.effect in reach)) report('effect', 'invalid_value');
+    const effect = lookup(reach, rule.effect);
+    if (effect === undefined) report('effect', 'invalid_value');
     const isKind = kinds.includes(rule.kind);
     if (!isKind) report('kind', 'unknown_kind');
     const readable = isKind && readParams(rule, report);
@@ -164,7 +223,7 @@ export function problemsOf(document: PolicyDocument, references: References): Pr
       if (!references.agents.includes(rule.agent_id ?? '')) report('agent_id', 'unknown_agent');
     } else if (!newer || rule.agent_id !== undefined) report('agent_group', 'invalid_value');
     else if (!members) report('agent_group', 'unknown_group');
-    if (!REASON.test(rule.reason)) report('reason', 'invalid_value');
+    if (!fits(REASON, rule.reason)) report('reason', 'invalid_value');
     if (RESERVED.includes(rule.reason)) report('reason', 'reserved_reason');
     if (!lookup(references.integrations, rule.integration_id)) {
       report('integration_id', 'unknown_integration');
@@ -174,7 +233,7 @@ export function problemsOf(document: PolicyDocument, references: References): Pr
     const tool = lookup(TOOLS, rule.tool);
     if (!tool) report('tool', 'unknown_tool');
     else {
-      if ((reach[rule.effect] ?? 0) > (reach[least[0] ?? 'allow'] ?? 0)) {
+      if ((effect ?? 0) > (reach[least[0] ?? 'allow'] ?? 0)) {
         report('effect', 'below_minimum_decision');
       }
       if (readable) checkConditions(rule, tool, report);

@@ -1,5 +1,6 @@
 {
-  "about": "Policy documents with the problems that the server finds in them. TestSharedPolicyProblems runs them against the server and web/dev/check.test.ts against the mock of the console. A case changes one valid document with one plain rule. null takes a member away.",
+  "about": "Policy documents with the problems that the server finds in them. TestSharedPolicyProblems runs them against the server and web/dev/check.test.ts against the mock of the console. A case changes one valid document with one plain rule. null takes a member away. reserved lists the reasons that no rule may give.",
+  "reserved": ["agent_inactive", "approval_expired", "approval_invalidated", "approval_mismatch", "approval_rejected", "approval_required", "awaiting_checkpoint", "below_minimum_decision", "body_too_large", "completed", "condition_unclear", "dispatch_disabled", "dispatch_expired", "dispatch_frozen", "effect_confirmed", "forbidden", "idempotency_mismatch", "in_progress", "internal", "interrupted", "invalid_host", "invalid_origin", "invalid_request", "method_not_allowed", "no_effect", "no_grant", "not_found", "outcome_unknown", "overloaded", "policy_unavailable", "rate_limited", "retry_window_elapsed", "review_pending", "review_unsupported", "storage_unavailable", "target_conflict", "target_not_found", "target_rejected", "target_response_invalid", "target_timeout", "target_unavailable", "too_many_pending", "unauthenticated", "unsupported_media_type", "write_unresolved"],
   "cases": [
     {"name": "a plain deny", "problems": []},
     {"name": "no rules at all", "rules": [], "problems": []},
@@ -67,6 +68,12 @@
     {"name": "a limit of nothing", "rules": [{"kind": "limit@1", "params": {"calls": 0, "per": "hour"}}], "problems": [{"path": "rules[0].params", "code": "invalid_value"}]},
     {"name": "a limit for one day", "rules": [{"kind": "limit@1", "params": {"calls": 5, "per": "day"}}], "problems": [{"path": "rules[0].params", "code": "invalid_value"}]},
     {"name": "a limit without a number", "rules": [{"kind": "limit@1", "params": {"per": "hour"}}], "problems": [{"path": "rules[0].params", "code": "invalid_value"}]},
-    {"name": "a limit that asks for a review", "rules": [{"kind": "limit@1", "effect": "require_approval", "params": {"calls": 5, "per": "hour"}}], "problems": [{"path": "rules[0].effect", "code": "invalid_value"}]}
+    {"name": "a limit that asks for a review", "rules": [{"kind": "limit@1", "effect": "require_approval", "params": {"calls": 5, "per": "hour"}}], "problems": [{"path": "rules[0].effect", "code": "invalid_value"}]},
+    {"name": "a reason of an outage", "rules": [{"reason": "storage_unavailable"}], "problems": [{"path": "rules[0].reason", "code": "reserved_reason"}]},
+    {"name": "no reason", "rules": [{"reason": null}], "problems": [{"path": "rules[0].reason", "code": "invalid_value"}]},
+    {"name": "no ID of a rule", "rules": [{"id": null}], "problems": [{"path": "rules[0].id", "code": "invalid_value"}]},
+    {"name": "no ID of the policy", "document": {"id": null}, "problems": [{"path": "id", "code": "invalid_value"}]},
+    {"name": "an effect named like a member of every object", "rules": [{"effect": "constructor"}], "problems": [{"path": "rules[0].effect", "code": "invalid_value"}]},
+    {"name": "one text instead of a list", "rules": [{"kind": "conditional@1", "params": {"resource": {"in": "INC-1"}}}], "problems": [{"path": "rules[0].params", "code": "invalid_value"}]}
   ]
 }

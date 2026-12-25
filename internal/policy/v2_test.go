@@ -1,10 +1,12 @@
 package policy
 
 import (
+	"cmp"
 	"encoding/json/jsontext"
 	"errors"
 	"fmt"
 	"maps"
+	"math/rand/v2"
 	"slices"
 	"strings"
 	"testing"
@@ -468,8 +470,8 @@ func TestCompareExplainsTheDifference(t *testing.T) {
 		{"member added", triage(agent), triage(agent, other), []string{"get deny>allow"}},
 		{"both members lose access", triage(agent, other), v2(nil), []string{"get allow>deny for 2"}},
 		{"range", v2(nil, with("conditional@1", review, close, `{"arguments":{"expected_version":{"at_most":5}}}`)), v2(nil, with("conditional@1", review, close, `{"arguments":{"expected_version":{"at_most":7}}}`)),
-			[]string{"close deny>require_approval expected_version=6"}},
-		{"numbers that no request has", v2(nil), rate(`{"arguments":{"offset":{"at_most":-3}}}`), []string{"rate deny>allow offset=-5"}},
+			[]string{"close deny>require_approval expected_version=6+1"}},
+		{"numbers that no request has", v2(nil), rate(`{"arguments":{"offset":{"at_most":-3}}}`), []string{"rate deny>allow offset=-5+9007199254740987"}},
 		{"an argument that does not matter is left out", v2(nil, with("conditional@1", review, close, `{"resource":{"equals":"INC-1"}}`)),
 			v2(nil, with("conditional@1", review, close, `{"resource":{"equals":"INC-1"}}`), func() rules.Rule {
 				r := with("conditional@1", deny, close, `{"arguments":{"resolution":{"equals":"duplicate"}}}`)
@@ -490,6 +492,107 @@ func TestCompareExplainsTheDifference(t *testing.T) {
 				t.Fatalf("got  %q\nwant %q", got, c.want)
 			}
 		})
+	}
+}
+
+// TestCompareReadsEverySchema covers what a schema may say in more than one way,
+// and an argument for which no request can be made up.
+func TestCompareReadsEverySchema(t *testing.T) {
+	const tool = "case.odd"
+	when := func(params string) *Compiled {
+		return compiled(t, v2(nil, with("conditional@1", model.Allow, tool, `{"arguments":`+params+`}`)))
+	}
+	all, none := compiled(t, v2(nil, rule("rule-one", model.Allow, tool))), compiled(t, v2(nil))
+	for _, x := range []struct {
+		name, n       string // the schema of the argument n
+		required      bool
+		before, after *Compiled
+		want          string
+	}{
+		{"a listed number in another spelling", `"type":"integer","enum":[1,2.0,3e0]`, true, when(`{"n":{"equals":1}}`), all, "[odd deny>allow n=2+1]"},
+		{"both truth values", `"type":"boolean"`, false, none, when(`{"n":{"in":[true,false]}}`), "[odd deny>allow n=false+1]"},
+		{"one truth value", `"type":"boolean"`, false, none, when(`{"n":{"equals":true}}`), "[odd deny>allow n=true]"},
+		{"the largest number", `"type":"integer"`, true, all, when(`{"n":{"at_most":9007199254740992}}`), "[]"},
+		{"the smallest number", `"type":"integer"`, true, all, when(`{"n":{"at_least":-9007199254740992}}`), "[]"},
+		{"one more number", `"type":"integer","minimum":0`, true, when(`{"n":{"at_most":5}}`), when(`{"n":{"at_most":6}}`), "[odd deny>allow n=6]"},
+		{"many more numbers", `"type":"integer","minimum":0`, true, when(`{"n":{"at_most":5}}`), when(`{"n":{"at_most":2147483647}}`), "[odd deny>allow n=6+2147483641]"},
+		{"listed numbers", `"type":"integer"`, true, when(`{"n":{"equals":1}}`), when(`{"n":{"in":[1,2,3,40]}}`), "[odd deny>allow n=2+2]"},
+		{"every number but one", `"type":"integer"`, true, when(`{"n":{"equals":1}}`), all, "[odd deny>allow n=0+9007199254740991]"},
+	} {
+		required := ""
+		if x.required {
+			required = `"required":["n"],`
+		}
+		described, err := DescribeTool(model.Allow, "", []byte(`{`+required+`"properties":{"n":{`+x.n+`}}}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := []string{}
+		for _, d := range Compare(x.before, x.after, []uuid.UUID{agent}, []uuid.UUID{integration}, map[string]Tool{tool: described}) {
+			got = append(got, inShort(d))
+		}
+		if fmt.Sprint(got) != x.want {
+			t.Errorf("%s: got %v, want %s", x.name, got, x.want)
+		}
+	}
+
+	// The active policy was right when it was published, but the tool has changed
+	// since. Nobody may call this unchanged, even if no request can be made up.
+	for name, a := range map[string]Argument{"a condition of another type": {Type: "integer", Required: true}, "no possible value": {Type: "integer", Required: true, Enum: []any{nil}}} {
+		changes := Compare(when(`{"n":{"equals":"high"}}`), all, []uuid.UUID{agent}, []uuid.UUID{integration}, map[string]Tool{tool: {Minimum: model.Allow, Arguments: map[string]Argument{"n": a}}})
+		if len(changes) != 1 || !changes[0].Widens() || (changes[0].Example == nil) != (a.Enum != nil) {
+			t.Errorf("%s: %+v", name, changes)
+		}
+	}
+}
+
+// TestAlikeCountsEveryValue compares the count of values that an example stands
+// for with all values of a small range.
+func TestAlikeCountsEveryValue(t *testing.T) {
+	g := gen{rand.New(rand.NewPCG(11, 12))}
+	several := 0
+	for range rounds(3000) {
+		least := int64(g.IntN(8) - 4)
+		most := least + int64(g.IntN(14))
+		a := Argument{Type: "integer", Required: true, Least: &least, Most: &most}
+		if g.IntN(4) == 0 {
+			a.Enum = []any{least, least + 1, least + 5, most}
+			slices.SortFunc(a.Enum, func(a, b any) int { return cmp.Compare(a.(int64), b.(int64)) })
+			a.Enum = slices.Compact(a.Enum)
+		}
+		var conditions []rules.Condition
+		for range 1 + g.IntN(3) {
+			clause := compiled(t, v2(nil, with("conditional@1", model.Allow, target, `{"arguments":{"version":`+g.condition("number")+`}}`))).rules[0].clause
+			conditions = append(conditions, clause.Arguments["version"])
+		}
+		answers := func(v any) string {
+			var out []byte
+			for _, c := range conditions {
+				out = append(out, byte(c.Match(v)))
+			}
+			return string(out)
+		}
+		want := map[string]int{}
+		for n := least - 3; n <= most+3; n++ {
+			if a.accepts(n) {
+				want[answers(n)]++
+			}
+		}
+		values, alike := distinct(a, candidates(a, conditions), conditions)
+		for i, v := range values {
+			if want[answers(v)] != alike[i]+1 {
+				t.Fatalf("%v stands for %d more, want %d in all: %+v from %d to %d, %v", v, alike[i], want[answers(v)], conditions, least, most, a.Enum)
+			}
+			if alike[i] > 1 {
+				several++
+			}
+		}
+		if len(values) != len(want) {
+			t.Fatalf("%d of %d ways to answer: %+v from %d to %d", len(values), len(want), conditions, least, most)
+		}
+	}
+	if several < 1000 {
+		t.Errorf("only %d values stand for several others", several)
 	}
 }
 

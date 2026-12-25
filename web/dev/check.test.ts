@@ -1,12 +1,12 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import type { PolicyDocument, PolicyRule, Problem } from '../src/api/types.ts';
-import { problemsOf, repeatsName } from './check.ts';
-import { differences, rulesFor, TOOLS } from './rules.ts';
+import { problemsOf, repeatsName, RESERVED } from './check.ts';
+import { differences, outlook, rulesFor, TOOLS } from './rules.ts';
 import { idOf } from './world.ts';
 
-// The server runs the same documents in cmd/aegis/shared_test.go. A browser test can then not
-// rely on a policy that the server refuses.
+// The server runs the same documents in cmd/aegis/shared_test.go. A browser test should not rely
+// on a policy that the server refuses. What none of the documents covers can still differ.
 
 interface Case {
   name: string;
@@ -21,6 +21,8 @@ interface Pair {
   before: Record<string, unknown>[];
   after: Record<string, unknown>[];
   changes: unknown[];
+  /** For each tool the most that a request gets then, and whether others get less. */
+  access: Record<string, [string, boolean]>;
 }
 
 const [agent, other, integration] = ['agent', 'other', 'integration'].map(idOf) as [
@@ -35,7 +37,7 @@ const read = (name: string): unknown =>
       .replaceAll('$other', other)
       .replaceAll('$stranger', idOf('stranger')),
   );
-const { cases } = read('problems.json') as { cases: Case[] };
+const { cases, reserved } = read('problems.json') as { cases: Case[]; reserved: string[] };
 const { cases: pairs } = read('changes.json') as { cases: Pair[] };
 
 /** Null takes a member away. */
@@ -73,25 +75,34 @@ describe('the mock', () => {
 
   it.each(pairs.map((each) => [each.name, each] as const))(
     'compares as the server does: %s',
-    (_, { before, after, changes }) => {
+    (_, { before, after, changes, access }) => {
       const [had, has] = [before, after].map((list) =>
         list.map((rule, index) => ({ ...plain(index), ...rule }) as unknown as PolicyRule),
       ) as [PolicyRule[], PolicyRule[]];
-      const found = Object.keys(TOOLS).flatMap((tool) => {
-        const of = (rules: PolicyRule[]) => {
-          const document = { schema: 'policy/v2', id: 'synthetic-policy', rules };
-          return rulesFor(document, agent, integration, tool);
-        };
-        return differences(of(had), of(has), tool).map((each) => ({
+      const of = (rules: PolicyRule[], tool: string) => {
+        const document = { schema: 'policy/v2', id: 'synthetic-policy', rules };
+        return rulesFor(document, agent, integration, tool);
+      };
+      const found = Object.keys(TOOLS).flatMap((tool) =>
+        differences(of(had, tool), of(has, tool), tool).map((each) => ({
           ...each,
           tool,
           before: each.before.decision,
           after: each.after.decision,
-        }));
-      });
+        })),
+      );
       expect(found).toEqual(changes);
+      const most = Object.keys(TOOLS).map((tool) => {
+        const { verdict, depends } = outlook(of(has, tool));
+        return [tool, [verdict.decision, depends]];
+      });
+      expect(Object.fromEntries(most)).toEqual(access);
     },
   );
+
+  it('reserves the same reasons as the server', () => {
+    expect(RESERVED).toEqual(reserved);
+  });
 
   it('sees a name that occurs twice in one object', () => {
     expect(repeatsName('{"a": {"b": 1, "c": [{"b": "a:"}, {"b": ":"}]}, "b": "a"}')).toBe(false);

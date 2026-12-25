@@ -37,12 +37,14 @@ func (c Change) Widens() bool {
 // does not matter for the difference.
 type Example struct {
 	Arguments map[string]any
-	// Alike says for how many further texts of an argument the same holds. Only
-	// texts that a rule or the schema of the tool names are counted.
+	// Alike says for how many further values of an argument the same holds. A
+	// text is counted only if a rule or the schema of the tool names it, a number
+	// always.
 	Alike map[string]int
 	// Other names arguments with any value that no rule of the two names.
 	Other []string
-	// Absent names arguments that the request leaves out.
+	// Absent names arguments that the request leaves out. A connector may fill one
+	// in. The request is then decided with that value.
 	Absent []string
 	// Calls says after how many calls in a window the difference begins.
 	Calls map[model.Window]int
@@ -180,7 +182,7 @@ type dimension struct {
 	argument string
 	window   model.Window
 	values   []any
-	alike    []int // further texts for each value of an argument
+	alike    []int // further values like each value of an argument
 }
 
 // space holds a pair of decisions for each kind of request.
@@ -259,7 +261,9 @@ func compare(before, after []*ready, tool Tool, left *int) []Change {
 	dimensions, ok := split(rs, tool, left)
 	kinds := 1
 	for _, d := range dimensions {
-		if kinds *= len(d.values); kinds > maxKinds {
+		// Without any value the schema and the rules contradict each other, and
+		// nobody can tell what a request gets.
+		if kinds *= len(d.values); kinds == 0 || kinds > maxKinds {
 			ok = false
 			break
 		}
@@ -366,11 +370,12 @@ func split(applying []*ready, tool Tool, left *int) ([]dimension, bool) {
 	var out []dimension
 	for _, name := range slices.Sorted(maps.Keys(named)) {
 		d := dimension{argument: name}
-		candidates := candidates(tool.Arguments[name], named[name])
+		a := tool.Arguments[name]
+		candidates := candidates(a, named[name])
 		if !take(left, len(candidates)*len(named[name])) {
 			return nil, false
 		}
-		d.values, d.alike = distinct(candidates, named[name])
+		d.values, d.alike = distinct(a, candidates, named[name])
 		out = append(out, d)
 	}
 	for _, w := range slices.SortedFunc(maps.Keys(counts), func(a, b model.Window) int { return cmp.Compare(a.Length(), b.Length()) }) {
@@ -429,19 +434,28 @@ func candidates(a Argument, conditions []rules.Condition) []any {
 			}
 		}
 	}
-	// The rules may name only numbers that no request has.
-	for _, end := range []*int64{a.Least, a.Most} {
+	// The rules may name only numbers that no request has. With both ends,
+	// distinct can count all numbers. An end that the schema names is the better
+	// example.
+	ends := []any{}
+	for i, end := range []*int64{a.Least, a.Most} {
 		if end != nil {
 			add(*end)
+		} else {
+			ends = append(ends, []any{int64(-largest), int64(largest)}[i])
 		}
+	}
+	for _, end := range ends {
+		add(end)
 	}
 	return out
 }
 
 // distinct keeps the first candidate for each way in which the conditions
-// answer, and says how many further texts are like it.
-func distinct(candidates []any, conditions []rules.Condition) (values []any, alike []int) {
+// answer, and says how many further values are like it.
+func distinct(a Argument, candidates []any, conditions []rules.Condition) (values []any, alike []int) {
 	seen := map[string]int{}
+	numbers := map[int64]int{} // the place in values
 	answers := make([]byte, len(conditions))
 	for _, v := range candidates {
 		for i, c := range conditions {
@@ -457,9 +471,22 @@ func distinct(candidates []any, conditions []rules.Condition) (values []any, ali
 		at, known := seen[string(answers)]
 		if !known {
 			seen[string(answers)] = len(values)
+			at = len(values)
 			values, alike = append(values, v), append(alike, 0)
-		} else if _, text := v.(string); text {
+		} else {
 			alike[at]++
+		}
+		if n, number := v.(int64); number {
+			numbers[n] = at
+		}
+	}
+	if a.Enum == nil {
+		// All numbers between two candidates are like the lower one, because every
+		// number that a condition names has both of its neighbors here.
+		sorted := slices.Sorted(maps.Keys(numbers))
+		for i := 1; i < len(sorted); i++ {
+			at := numbers[sorted[i-1]]
+			alike[at] = min(alike[at]+int(sorted[i]-sorted[i-1]-1), largest-1)
 		}
 	}
 	return values, alike

@@ -671,7 +671,25 @@ async function readDocument(req: IncomingMessage): Promise<PolicyDocument> {
   ) {
     throw new Refusal(400, 'invalid_request');
   }
-  return document as unknown as PolicyDocument;
+  // The server reads each ID as a UUID, so its letters may be capitals.
+  const id = (value: unknown) => {
+    if (typeof value !== 'string' || !UUID.test(value.toLowerCase())) {
+      throw new Refusal(400, 'invalid_request');
+    }
+    return value.toLowerCase();
+  };
+  const read: Json = { ...document };
+  if (document['groups']) {
+    const lists = Object.entries(groups as Record<string, unknown[]>);
+    read['groups'] = Object.fromEntries(lists.map(([name, members]) => [name, members.map(id)]));
+  }
+  if (document['rules']) {
+    read['rules'] = rules.map((rule) => {
+      const ids = ['agent_id', 'integration_id'].filter((name) => rule[name] !== undefined);
+      return { ...rule, ...Object.fromEntries(ids.map((name) => [name, id(rule[name])])) };
+    });
+  }
+  return read as unknown as PolicyDocument;
 }
 
 function sendJson(res: ServerResponse, body: unknown): void {

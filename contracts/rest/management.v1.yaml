@@ -822,10 +822,16 @@ components:
     RequestExample:
       type: object
       properties:
-        arguments: { type: object, additionalProperties: { type: [string, integer, boolean] }, description: A number stands for every number that the rules treat like it }
-        alike: { type: object, additionalProperties: { type: integer }, description: For how many further named texts of an argument the same holds }
+        arguments: { type: object, additionalProperties: { type: [string, integer, boolean] } }
+        alike:
+          type: object
+          description: >
+            For how many further values of an argument the same holds. A text is
+            counted only if a rule or the tool names it, a number always. The
+            count ends at 9007199254740991.
+          additionalProperties: { type: integer }
         other: { type: array, items: { type: string }, description: Arguments with any value that no rule names }
-        absent: { type: array, items: { type: string }, description: Arguments that the request leaves out }
+        absent: { type: array, items: { type: string }, description: Arguments that the request leaves out. A connector may fill one in and is then asked with that value. }
         calls:
           type: object
           description: >
