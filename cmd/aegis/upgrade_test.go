@@ -270,6 +270,11 @@ func TestMCPServesOneIntegration(t *testing.T) {
 			t.Errorf("%s: %d %s", x.name, r.status, r.body)
 		}
 	}
+	// The same process offers the read again after the next change.
+	p.apply(`{"people":[],"integrations":` + ticketsIntegration + `}`)
+	if got := p.offered(); got != "[incident.get]" {
+		t.Errorf("enabled again: the page lists %s", got)
+	}
 }
 
 // offered lists the MCP tools on the integrations page.

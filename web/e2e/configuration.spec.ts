@@ -127,7 +127,7 @@ test('says that the MCP endpoint offers nothing', async ({ page }) => {
   });
   await open(page, 'demo-developer', '/integrations');
   await page.getByText('Connect an MCP client').click();
-  await expect(page.getByText('None. This integration can send no read now.')).toBeVisible();
+  await expect(page.getByText('None. The endpoint offers no read of this integration now.')).toBeVisible();
 });
 
 test('shows a credential that an enabled integration lacks as a fault', async ({ page }) => {
