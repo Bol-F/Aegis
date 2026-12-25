@@ -1,6 +1,6 @@
 # Working on Aegis
 
-Phases P1 to P4, the milestones M1 and M1.5, the behavior of U1 and the design of U2 are implemented. P5 and P6 are proposals. Wait for explicit approval before starting them.
+Phases P1 to P4, the milestones M1, M1.5 and M2, the behavior of U1 and the design of U2 are implemented. P5 and P6 are proposals. Wait for explicit approval before starting them.
 
 ## Start here
 
@@ -17,7 +17,7 @@ Phases P1 to P4, the milestones M1 and M1.5, the behavior of U1 and the design o
 - `internal/` owns enforcement, management, storage, evidence and adapters.
 - `contracts/` and `migrations/` carry compatibility obligations.
 - `web/` talks only to management. `deploy/` owns local deployment inputs.
-- `tests/` holds the boundary checks and synthetic services. Integration tests are in `cmd/aegis`.
+- `tests/` holds the boundary checks, the synthetic services and a connector for tests only. Integration tests are in `cmd/aegis`.
 - `.github/workflows/` runs every check on a pull request, except the browser tests in Firefox and WebKit.
 - Follow the [import matrix](docs/ARCHITECTURE.md#allowed-dependencies).
 - Only enforcement may dispatch. Management cannot invoke connectors.

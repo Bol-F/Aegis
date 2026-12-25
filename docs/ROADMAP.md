@@ -190,6 +190,26 @@ All P1 to P3 tests ran again with P4 in place. Covers C3–C5, G3–G4. **MVP st
 | U2-REA-01 | The operator and the reviewer finish their work against the real server. | Passed in all three browsers for four changes: done, unknown and settled as happened, unknown and settled as not happened, and rejected. The script is not in the repository |
 | U2-USE-01 | A person who has never seen Aegis finds what needs them, and explains one call, in five minutes. | **Open.** The script is in the report, and no such person has tried it |
 
+## M2 — Connectors as real extension points
+
+**Built.** A connector describes requests and judges answers, one shared package sends them, and the registry limits what an answer can prove. The ticket connector behaves as before. [ADR 0012](adr/0012-connectors.md) holds the decisions and the [report](reports/M2.md) says what was tested.
+
+| Check | Pass condition | Result |
+|---|---|---|
+| M2-TIC-01 | The ticket connector sends the same requests and draws the same conclusions as before M2. Its tools, their sets and the stored digests are unchanged. | Passed: TestTicketExchange with a recording of 121 exchanges that the client before M2 made, TestReleasedToolSets |
+| M2-EXT-01 | A connector needs its own folder and one line in the list. | Passed: the commit that adds `notes@1` holds only these. TestNotes, TestSecondConnector, TestImportMatrix |
+| M2-SND-01 | One package contacts targets. A request goes out at most once, and one whose fate could not be told is refused. | Passed: TestDestination, TestRequestRules, TestRedirectIsNotFollowed, TestBrokenConnectionIsNotRetried |
+| M2-JDG-01 | A careless connector cannot turn an answer into more than it proves. | Passed: TestJudge, TestNotesAnswers, TestCatalogRefusals |
+| M2-TGT-01 | An integration uses only a target of its own connector, also after a changed row. No error repeats a setting. | Passed: TestTargetConnector, TestConnectorTargetMismatch, TestNothingSent, TestShelves, TestSettingsStayOutOfErrors, TestIntegrationWithoutTarget |
+| M2-IMP-01 | The import check covers a new connector folder without a change. It refuses network and file access, another name for `net/http` and an import from outside the list. | Passed: TestImportMatrix, TestCheckDetectsViolations |
+| M2-MCP-01 | The MCP endpoint serves exactly one integration, says so at the start if it has nothing to offer, and shows no tool of another connector. | Passed: TestMCPServesOneIntegration, TestSecondConnectorMCP |
+| M2-LOG-01 | Text that a target sends before it is asked does not reach the log. | Passed: TestStandardLoggerIsQuiet |
+| M2-API-01 | Every tool of the release is in the agent contract, with its arguments and result fields. | Passed: TestPublishedTools |
+| M2-ORD-01 | A lost answer, a crash, equal requests at the same time and a connector that changes during a review send a write at most once. | Passed: TestSecondConnectorLostAnswer, TestSecondConnectorSendsOnce, TestConnectorChangedDuringReview |
+| M2-UPG-01 | The last commits before M1 and before M2 can be upgraded and serve the installation again, also after a second connector was used. | Passed: TestPreviousRelease, TestReleaseBeforeConnectors, TestRollbackWithSecondConnector, TestOlderReleaseRefusesConnectorKey |
+
+Left for M3, before the first connector with a list of allowed objects ships: refuse an object outside the list before the permit, and warn when a policy names a tool of another connector.
+
 ## P5 — Optional integrations and signals
 
 Deliver each increment independently. Keep disabled until a customer asks for it.

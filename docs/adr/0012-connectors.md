@@ -1,0 +1,44 @@
+# ADR 0012 — Connectors describe and judge, one package sends
+
+Accepted · 2026-12-25 · with the approved M2 plan
+
+## Context
+
+The registry held ticket clients, and `admin apply` knew the connector by name. A second connector needed changes in five files outside its folder. The rules for a safe request were part of the ticket client, so every new connector would have had to repeat them, and a forgotten one would have opened the network or sent a write twice.
+
+An integration revision named its connector, its target and its credentials separately. With a second connector, a changed row could have sent the credential of one target with a request that was made for another.
+
+## Decision
+
+1. **Contract.** A connector is one value of `spec.Connector`: its kind with the contract major, its tools, and a function that checks the settings of a target and builds the connector's part of a call. That part describes one request and says what an answer proves. It sees no address and no credential. The effect of a tool decides which credential it needs.
+2. **One sender.** `internal/connectors/outbound` is the only package that contacts a target. It holds every rule about the address, the connection, the size and the time, and it sends at most one request per call. It judges an exchange without an answer itself, because that is a statement about the connection: a read has failed, and a write is unknown once its body was started.
+3. **Limited judgment.** The connector judges an answer, and the registry limits what it can conclude. Only a success status with a result confirms a call, a finished write also needs a valid receipt, and only a client error rules out the effect of a write. Everything else is unknown. The reason comes from a fixed list.
+4. **A target speaks one connector.** The configuration of a target can name its `connector` and the `settings` for it. Without a name it is `tickets@1`, as every target was before. An integration can use only a target of its own connector.
+5. **Settings only narrow.** No event and no approval shows a setting. So a setting may exclude objects but never change what a request means, and the resource of a request names its object completely.
+6. **Registration.** Each list of connectors has one line per connector. The import check treats every folder below a list as a connector, without a line of its own. A connector may import the contract and a short list of standard packages without I/O.
+7. **MCP stays with one integration.** The endpoint serves the integration that the configuration names. A token names only the resource, and a tool name says nothing about the integration, so a second one would need its own address and audience.
+
+## Consequences
+
+The ticket connector sends the same requests and draws the same conclusions. A recording of 121 exchanges, made with the client before M2, proves it. Its tools, their sets and the stored digests are unchanged.
+
+Existing configuration files stay valid. An older release refuses a file with the new keys, so a rollback first removes `connector` and `settings` from the ticket targets and every target of another connector.
+
+The import check reads source files. It guides reviewed code and is no sandbox: a connector runs in the process and is trusted like the rest of it.
+
+An object that the settings do not list is refused only after the permit. The ledger then shows a permit and a failure, and nothing is sent. No shipped connector has settings. The first one with a list of allowed objects needs the refusal before the permit.
+
+A policy can still name a tool together with an integration of another connector. Such a call is refused before a permit, but the publication does not warn.
+
+A connector gets the status and a body of up to 64 KiB of JSON. It cannot see the headers of an answer, send several requests or use another way to authenticate. A connector that needs this needs a change of the contract and a review of the sender.
+
+## Rejected
+
+- A connector with its own HTTP client. Each one would repeat the rules above, and a review could not rely on them.
+- Plugins that are loaded at run time. They would let unreviewed code into the process that holds the credentials.
+- One MCP address for each integration. A trial changed five files, and only one integration has something to offer today.
+- The same tool name in two connectors. A rule and an event name the tool alone.
+
+## Revisit
+
+Reconsider the contract with the first real integration, above all the headers of an answer, renewed credentials and the refusal before the permit. Reconsider the MCP limit when a second integration has reads. See the [connector contract](../ARCHITECTURE.md#connector-contract) and the [recipe](../ARCHITECTURE.md#three-extension-recipes).
