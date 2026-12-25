@@ -1,0 +1,349 @@
+incident.close: 200 64 KiB
+  outcome 2 completed map[incident_id:INC-1042 status:closed version:8] "rcpt-0123456789"
+  ...
+incident.close: 200 bad receipt
+  outcome 0 outcome_unknown map[] ""
+  ...
+incident.close: 200 cut
+  outcome 0 outcome_unknown map[] ""
+  ...
+incident.close: 200 empty
+  outcome 0 outcome_unknown map[] ""
+  ...
+incident.close: 200 good
+  outcome 2 completed map[incident_id:INC-1042 status:closed version:8] "rcpt-0123456789"
+  POST /incidents/INC-1042/close HTTP/1.1 host true close true length -1 transfer [chunked] body "{\"resolution\":\"resolved\"}"
+    Accept: ["application/json"]
+    Authorization: ["Bearer write-credential"]
+    Connection: ["close"]
+    Content-Type: ["application/json"]
+    Idempotency-Key: ["7b1f5a4e-6c1d-4f0a-9a55-0c6a4b1d2e3f"]
+    If-Match: ["\"7\""]
+    User-Agent: ["aegis"]
+incident.close: 200 good as ""
+  outcome 0 outcome_unknown map[] ""
+  ...
+incident.close: 200 good as "%%"
+  outcome 0 outcome_unknown map[] ""
+  ...
+incident.close: 200 good as "application/json; charset=utf-8"
+  outcome 2 completed map[incident_id:INC-1042 status:closed version:8] "rcpt-0123456789"
+  ...
+incident.close: 200 good as "application/problem+json"
+  outcome 0 outcome_unknown map[] ""
+  ...
+incident.close: 200 good as "text/html"
+  outcome 0 outcome_unknown map[] ""
+  ...
+incident.close: 200 more members
+  outcome 2 completed map[incident_id:INC-1042 status:closed version:8] "rcpt-0123456789"
+  ...
+incident.close: 200 no receipt
+  outcome 0 outcome_unknown map[] ""
+  ...
+incident.close: 200 old version
+  outcome 0 outcome_unknown map[] ""
+  ...
+incident.close: 200 open
+  outcome 0 outcome_unknown map[] ""
+  ...
+incident.close: 200 other incident
+  outcome 0 outcome_unknown map[] ""
+  ...
+incident.close: 200 other status
+  outcome 0 outcome_unknown map[] ""
+  ...
+incident.close: 200 oversized
+  outcome 0 outcome_unknown map[] ""
+  ...
+incident.close: 200 repeated member
+  outcome 0 outcome_unknown map[] ""
+  ...
+incident.close: 200 version 0
+  outcome 0 outcome_unknown map[] ""
+  ...
+incident.close: 201 good
+  outcome 0 outcome_unknown map[] ""
+  ...
+incident.close: 202 good
+  outcome 0 outcome_unknown map[] ""
+  ...
+incident.close: 204 good
+  outcome 0 outcome_unknown map[] ""
+  ...
+incident.close: 301 good
+  outcome 0 outcome_unknown map[] ""
+  ...
+incident.close: 302 good
+  outcome 0 outcome_unknown map[] ""
+  ...
+incident.close: 304 good
+  outcome 0 outcome_unknown map[] ""
+  ...
+incident.close: 307 good
+  outcome 0 outcome_unknown map[] ""
+  ...
+incident.close: 400 good
+  outcome 1 target_rejected map[] ""
+  ...
+incident.close: 401 good
+  outcome 1 target_rejected map[] ""
+  ...
+incident.close: 403 good
+  outcome 1 target_rejected map[] ""
+  ...
+incident.close: 404 good
+  outcome 1 target_not_found map[] ""
+  ...
+incident.close: 408 good
+  outcome 0 outcome_unknown map[] ""
+  ...
+incident.close: 409 good
+  outcome 0 outcome_unknown map[] ""
+  ...
+incident.close: 410 good
+  outcome 0 outcome_unknown map[] ""
+  ...
+incident.close: 412 good
+  outcome 1 target_conflict map[] ""
+  ...
+incident.close: 413 good
+  outcome 1 target_rejected map[] ""
+  ...
+incident.close: 415 good
+  outcome 1 target_rejected map[] ""
+  ...
+incident.close: 422 good
+  outcome 1 target_rejected map[] ""
+  ...
+incident.close: 428 good
+  outcome 1 target_rejected map[] ""
+  ...
+incident.close: 429 good
+  outcome 0 outcome_unknown map[] ""
+  ...
+incident.close: 500 good
+  outcome 0 outcome_unknown map[] ""
+  ...
+incident.close: 502 good
+  outcome 0 outcome_unknown map[] ""
+  ...
+incident.close: 503 good
+  outcome 0 outcome_unknown map[] ""
+  ...
+incident.close: 504 good
+  outcome 0 outcome_unknown map[] ""
+  ...
+incident.close: connection closed inside the body
+  outcome 0 outcome_unknown map[] ""
+  ...
+incident.close: connection closed without an answer
+  outcome 0 outcome_unknown map[] ""
+  ...
+incident.close: credential that the target lacks
+  outcome 1 dispatch_disabled map[] ""
+incident.close: disabled connector
+  outcome 1 dispatch_disabled map[] ""
+incident.close: large headers
+  outcome 0 outcome_unknown map[] ""
+  ...
+incident.close: no TLS handshake
+  outcome 1 target_unavailable map[] ""
+incident.close: no answer in time
+  outcome 0 outcome_unknown map[] ""
+  ...
+incident.close: no credentials
+  outcome 1 dispatch_disabled map[] ""
+incident.close: nobody listens
+  outcome 1 target_unavailable map[] ""
+incident.close: other network
+  outcome 1 target_unavailable map[] ""
+incident.close: read credential only
+  outcome 1 dispatch_disabled map[] ""
+incident.close: unknown connector
+  outcome 1 dispatch_disabled map[] ""
+incident.close: unknown name
+  outcome 1 target_unavailable map[] ""
+incident.close: unknown target
+  outcome 1 dispatch_disabled map[] ""
+incident.close: untrusted certificate
+  outcome 1 target_unavailable map[] ""
+incident.close: write credential only
+  outcome 2 completed map[incident_id:INC-1042 status:closed version:8] "rcpt-0123456789"
+  ...
+incident.get: 200 64 KiB
+  outcome 2 completed map[incident_id:INC-1042 status:closed version:8] ""
+  ...
+incident.get: 200 bad receipt
+  outcome 1 target_response_invalid map[] ""
+  ...
+incident.get: 200 cut
+  outcome 1 target_response_invalid map[] ""
+  ...
+incident.get: 200 empty
+  outcome 1 target_response_invalid map[] ""
+  ...
+incident.get: 200 good
+  outcome 2 completed map[incident_id:INC-1042 status:closed version:8] ""
+  GET /incidents/INC-1042 HTTP/1.1 host true close true length 0 transfer [] body ""
+    Accept: ["application/json"]
+    Authorization: ["Bearer read-credential"]
+    Connection: ["close"]
+    User-Agent: ["aegis"]
+incident.get: 200 good as ""
+  outcome 1 target_response_invalid map[] ""
+  ...
+incident.get: 200 good as "%%"
+  outcome 1 target_response_invalid map[] ""
+  ...
+incident.get: 200 good as "application/json; charset=utf-8"
+  outcome 2 completed map[incident_id:INC-1042 status:closed version:8] ""
+  ...
+incident.get: 200 good as "application/problem+json"
+  outcome 1 target_response_invalid map[] ""
+  ...
+incident.get: 200 good as "text/html"
+  outcome 1 target_response_invalid map[] ""
+  ...
+incident.get: 200 more members
+  outcome 2 completed map[incident_id:INC-1042 status:closed version:8] ""
+  ...
+incident.get: 200 no receipt
+  outcome 2 completed map[incident_id:INC-1042 status:closed version:8] ""
+  ...
+incident.get: 200 old version
+  outcome 2 completed map[incident_id:INC-1042 status:closed version:7] ""
+  ...
+incident.get: 200 open
+  outcome 2 completed map[incident_id:INC-1042 status:open version:8] ""
+  ...
+incident.get: 200 other incident
+  outcome 1 target_response_invalid map[] ""
+  ...
+incident.get: 200 other status
+  outcome 1 target_response_invalid map[] ""
+  ...
+incident.get: 200 oversized
+  outcome 1 target_response_invalid map[] ""
+  ...
+incident.get: 200 repeated member
+  outcome 1 target_response_invalid map[] ""
+  ...
+incident.get: 200 version 0
+  outcome 1 target_response_invalid map[] ""
+  ...
+incident.get: 201 good
+  outcome 1 target_rejected map[] ""
+  ...
+incident.get: 202 good
+  outcome 1 target_rejected map[] ""
+  ...
+incident.get: 204 good
+  outcome 1 target_rejected map[] ""
+  ...
+incident.get: 301 good
+  outcome 1 target_rejected map[] ""
+  ...
+incident.get: 302 good
+  outcome 1 target_rejected map[] ""
+  ...
+incident.get: 304 good
+  outcome 1 target_rejected map[] ""
+  ...
+incident.get: 307 good
+  outcome 1 target_rejected map[] ""
+  ...
+incident.get: 400 good
+  outcome 1 target_rejected map[] ""
+  ...
+incident.get: 401 good
+  outcome 1 target_rejected map[] ""
+  ...
+incident.get: 403 good
+  outcome 1 target_rejected map[] ""
+  ...
+incident.get: 404 good
+  outcome 1 target_not_found map[] ""
+  ...
+incident.get: 408 good
+  outcome 1 target_rejected map[] ""
+  ...
+incident.get: 409 good
+  outcome 1 target_rejected map[] ""
+  ...
+incident.get: 410 good
+  outcome 1 target_rejected map[] ""
+  ...
+incident.get: 412 good
+  outcome 1 target_rejected map[] ""
+  ...
+incident.get: 413 good
+  outcome 1 target_rejected map[] ""
+  ...
+incident.get: 415 good
+  outcome 1 target_rejected map[] ""
+  ...
+incident.get: 422 good
+  outcome 1 target_rejected map[] ""
+  ...
+incident.get: 428 good
+  outcome 1 target_rejected map[] ""
+  ...
+incident.get: 429 good
+  outcome 1 target_rejected map[] ""
+  ...
+incident.get: 500 good
+  outcome 1 target_unavailable map[] ""
+  ...
+incident.get: 502 good
+  outcome 1 target_unavailable map[] ""
+  ...
+incident.get: 503 good
+  outcome 1 target_unavailable map[] ""
+  ...
+incident.get: 504 good
+  outcome 1 target_unavailable map[] ""
+  ...
+incident.get: connection closed inside the body
+  outcome 1 target_unavailable map[] ""
+  ...
+incident.get: connection closed without an answer
+  outcome 1 target_unavailable map[] ""
+  ...
+incident.get: credential that the target lacks
+  outcome 1 dispatch_disabled map[] ""
+incident.get: disabled connector
+  outcome 1 dispatch_disabled map[] ""
+incident.get: large headers
+  outcome 1 target_unavailable map[] ""
+  ...
+incident.get: no TLS handshake
+  outcome 1 target_unavailable map[] ""
+incident.get: no answer in time
+  outcome 1 target_timeout map[] ""
+  ...
+incident.get: no credentials
+  outcome 1 dispatch_disabled map[] ""
+incident.get: nobody listens
+  outcome 1 target_unavailable map[] ""
+incident.get: other network
+  outcome 1 target_unavailable map[] ""
+incident.get: read credential only
+  outcome 2 completed map[incident_id:INC-1042 status:closed version:8] ""
+  ...
+incident.get: unknown connector
+  outcome 1 dispatch_disabled map[] ""
+incident.get: unknown name
+  outcome 1 target_unavailable map[] ""
+incident.get: unknown target
+  outcome 1 dispatch_disabled map[] ""
+incident.get: untrusted certificate
+  outcome 1 target_unavailable map[] ""
+incident.get: write credential only
+  outcome 1 dispatch_disabled map[] ""
+mismatched call 1
+  outcome 1 dispatch_disabled map[] ""
+mismatched call 2
+  outcome 1 dispatch_disabled map[] ""
+mismatched call 3
+  outcome 1 dispatch_disabled map[] ""
