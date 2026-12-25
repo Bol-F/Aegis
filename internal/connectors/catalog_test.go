@@ -6,6 +6,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/Bol-F/Aegis/internal/connectors/spec"
 	"github.com/Bol-F/Aegis/internal/connectors/tickets"
 	"github.com/Bol-F/Aegis/internal/model"
 	"github.com/Bol-F/Aegis/internal/ports"
@@ -20,8 +21,8 @@ func TestReleasedToolSets(t *testing.T) {
 		t.Fatal(err)
 	}
 	released := map[string][]string{
-		tickets.Kind: {"0a1cf42d9e3a49fa81d7382dae4a9f1b22a5248c6871562c14444e01e1c0e417"},
-		DisabledKind: {"4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"},
+		tickets.Connector.Kind: {"0a1cf42d9e3a49fa81d7382dae4a9f1b22a5248c6871562c14444e01e1c0e417"},
+		DisabledKind:           {"4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"},
 	}
 	for kind, digests := range released {
 		var got []string
@@ -35,6 +36,10 @@ func TestReleasedToolSets(t *testing.T) {
 	if len(c.sets) != len(released) {
 		t.Errorf("%d connectors, %d are pinned here", len(c.sets), len(released))
 	}
+}
+
+func connector(kind string, tools []ports.Tool) spec.Connector {
+	return spec.Connector{Kind: kind, Tools: tools, Build: func([]byte) (spec.Exchange, error) { return nil, nil }}
 }
 
 func synthetic(name string, since int) ports.Tool {
@@ -66,22 +71,22 @@ func TestToolSetHistory(t *testing.T) {
 			}
 			return out
 		}
-		build := func(families ...Family) *Catalog {
-			c, err := NewCatalog(families)
+		build := func(list ...spec.Connector) *Catalog {
+			c, err := NewCatalog(list)
 			if err != nil {
 				t.Fatalf("seed %d: %v", seed, err)
 			}
 			return c
 		}
 		applied := 1 + r.IntN(releases)
-		in := ports.Integration{Connector: kind, CatalogDigest: build(Family{kind, until(applied)}).Digest(kind)}
+		in := ports.Integration{Connector: kind, CatalogDigest: build(connector(kind, until(applied))).Digest(kind)}
 		want := []string{}
 		for _, tool := range until(applied) {
 			want = append(want, tool.Name)
 		}
 		slices.Sort(want)
 
-		now := build(Family{other, []ports.Tool{synthetic("x.y", 1)}}, Family{kind, tools})
+		now := build(connector(other, []ports.Tool{synthetic("x.y", 1)}), connector(kind, tools))
 		state := ports.ToolSetOlder
 		if applied == releases {
 			state = ports.ToolSetCurrent
@@ -102,7 +107,7 @@ func TestToolSetHistory(t *testing.T) {
 		case 3:
 			changed[victim].OutputSchema = []byte(`{"type":"string"}`)
 		}
-		names, got := build(Family{kind, changed}).Applied(in)
+		names, got := build(connector(kind, changed)).Applied(in)
 		if belongs := tools[victim].Since <= applied; belongs != (got == ports.ToolSetUnknown) || belongs != (len(names) == 0) {
 			t.Fatalf("seed %d: a change of %s gives %v %s", seed, tools[victim].Name, names, got)
 		}
@@ -117,19 +122,28 @@ func TestCatalogRefusals(t *testing.T) {
 	optional.InputSchema = []byte(`{"properties":{"id":{"type":"string"}}}`)
 	number.InputSchema = []byte(`{"required":["id"],"properties":{"id":{"type":"integer"}}}`)
 	unnamed.ResourceField = ""
-	for name, families := range map[string][]Family{
-		"kind twice":          {{"a@1", nil}, {"a@1", nil}},
-		"no kind":             {{"", nil}},
-		"tool twice":          {{"a@1", []ports.Tool{good, good}}},
-		"tool in two kinds":   {{"a@1", []ports.Tool{good}}, {"b@1", []ports.Tool{good}}},
-		"no set":              {{"a@1", []ports.Tool{synthetic("a.b", 0)}}},
-		"skipped set":         {{"a@1", []ports.Tool{good, synthetic("a.c", 3)}}},
-		"tool without decode": {{"a@1", []ports.Tool{noDecoder}}},
-		"optional resource":   {{"a@1", []ports.Tool{optional}}},
-		"number as resource":  {{"a@1", []ports.Tool{number}}},
-		"unnamed resource":    {{"a@1", []ports.Tool{unnamed}}},
+	one := func(tools ...ports.Tool) []spec.Connector { return []spec.Connector{connector("aa@1", tools)} }
+	unbuilt := one(good)
+	unbuilt[0].Build = nil
+	named := func(kind string) []spec.Connector { return []spec.Connector{connector(kind, []ports.Tool{good})} }
+	for name, list := range map[string][]spec.Connector{
+		"kind twice":          {connector("aa@1", []ports.Tool{good}), connector("aa@1", []ports.Tool{synthetic("a.c", 1)})},
+		"the disabled kind":   named(DisabledKind),
+		"no kind":             named(""),
+		"no major":            named("aa"),
+		"major 0":             named("aa@0"),
+		"no tools":            one(),
+		"no build function":   unbuilt,
+		"tool twice":          one(good, good),
+		"tool in two kinds":   {connector("aa@1", []ports.Tool{good}), connector("bb@1", []ports.Tool{good})},
+		"no set":              one(synthetic("a.b", 0)),
+		"skipped set":         one(good, synthetic("a.c", 3)),
+		"tool without decode": one(noDecoder),
+		"optional resource":   one(optional),
+		"number as resource":  one(number),
+		"unnamed resource":    one(unnamed),
 	} {
-		if _, err := NewCatalog(families); err == nil {
+		if _, err := NewCatalog(list); err == nil {
 			t.Errorf("%s was accepted", name)
 		}
 	}

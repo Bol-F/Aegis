@@ -35,10 +35,10 @@ var allowed = map[string][]string{
 	"internal/evidence":            shared,
 	"internal/identity":            shared,
 	"internal/postgres":            {"internal/model", "internal/ports"},
-	"internal/connectors":          append([]string{"internal/connectors/tickets"}, shared...),
+	"internal/connectors":          append([]string{"internal/connectors/spec", "internal/connectors/outbound", "internal/connectors/tickets"}, shared...),
 	"internal/connectors/spec":     {"internal/model", "internal/ports"},
 	"internal/connectors/outbound": append([]string{"internal/connectors/spec"}, shared...),
-	"internal/connectors/tickets":  shared,
+	"internal/connectors/tickets":  append([]string{"internal/connectors/spec"}, shared...),
 	"internal/enforce":             append([]string{"internal/identity", "internal/policy", "internal/policy/rules", "internal/review", "internal/evidence", "internal/telemetry"}, shared...),
 	"internal/gateway":             append([]string{"internal/identity", "internal/enforce", "internal/telemetry", "internal/wire"}, shared...),
 	"internal/gateway/mcp":         append([]string{"internal/identity", "internal/enforce", "internal/gateway", "internal/telemetry", "internal/wire"}, shared...),
@@ -60,7 +60,7 @@ var pure = map[string][]string{
 }
 
 // network lists the packages that may open outbound connections.
-var network = []string{"internal/connectors/outbound", "internal/connectors/tickets", "internal/identity", "internal/postgres", "cmd/aegis", "cmd/demoagent"}
+var network = []string{"internal/connectors/outbound", "internal/identity", "internal/postgres", "cmd/aegis", "cmd/demoagent"}
 
 type source struct {
 	pkg     string

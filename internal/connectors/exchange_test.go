@@ -124,7 +124,7 @@ func TestTicketExchange(t *testing.T) {
 		results = append(results, result{key, fmt.Sprintf("  outcome %d %s %v %q\n", o.Status, o.Reason, o.Result, o.ReceiptRef), requests()})
 	}
 	loopback := []netip.Prefix{netip.MustParsePrefix("127.0.0.0/8")}
-	integration := ports.Integration{Connector: tickets.Kind, TargetRef: "lab", ReadCredential: "reader", WriteCredential: "closer", CatalogDigest: catalog.Digest(tickets.Kind)}
+	integration := ports.Integration{Connector: tickets.Connector.Kind, TargetRef: "lab", ReadCredential: "reader", WriteCredential: "closer", CatalogDigest: catalog.Digest(tickets.Connector.Kind)}
 	serve := func(a answer) (Target, func() string, func()) {
 		var lock sync.Mutex
 		var seen bytes.Buffer

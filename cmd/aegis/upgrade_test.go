@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/Bol-F/Aegis/internal/connectors"
+	"github.com/Bol-F/Aegis/internal/connectors/spec"
 	"github.com/Bol-F/Aegis/internal/connectors/tickets"
 	"github.com/Bol-F/Aegis/internal/model"
 	"github.com/Bol-F/Aegis/internal/ports"
@@ -41,10 +42,22 @@ const changeBody = `{"integration_id":"lab-tickets","tool":"change.get","argumen
 
 const allowChange = "triage-bot change.get allow"
 
+// ticketsWith is a release whose ticket connector has other tools.
+func ticketsWith(tools []ports.Tool) spec.Connector {
+	c := tickets.Connector
+	c.Tools = tools
+	return c
+}
+
+// changes is another connector that a later release adds.
+func changes() spec.Connector {
+	return spec.Connector{Kind: "changes@1", Tools: []ports.Tool{changeTool(1)}, Build: func([]byte) (spec.Exchange, error) { return nil, nil }}
+}
+
 // release starts the process again with other connectors, as a new version does.
-func (l *lab) release(families ...connectors.Family) {
+func (l *lab) release(list ...spec.Connector) {
 	l.t.Helper()
-	l.config.families = families
+	l.config.connectors = list
 	l.start()
 }
 
@@ -75,7 +88,7 @@ func TestNewConnector(t *testing.T) {
 	want(t, c.call(getBody), 200, "completed")
 	p := c.ask(closeBody)
 	c.approve(p)
-	c.release(append(connectors.BuiltIn(), connectors.Family{Kind: "changes@1", Tools: []ports.Tool{changeTool(1)}})...)
+	c.release(append(connectors.BuiltIn(), changes())...)
 	want(t, c.call(getBody), 200, "completed")
 	want(t, c.resume(p, closeBody), 200, "completed")
 	set, tools, health := c.toolSet()
@@ -95,7 +108,7 @@ func TestNewTool(t *testing.T) {
 	c := newReviewed(t)
 	p := c.ask(closeBody)
 	c.approve(p)
-	c.release(connectors.Family{Kind: connectors.DisabledKind}, connectors.Family{Kind: tickets.Kind, Tools: append(tickets.Tools(), changeTool(2))})
+	c.release(ticketsWith(append(tickets.Tools(), changeTool(2))))
 	want(t, c.call(getBody), 200, "completed")
 	want(t, c.resume(p, closeBody), 200, "completed")
 	if r := c.grant(c.otto, allowRead, allowChange); r.status != 201 {
@@ -131,7 +144,7 @@ func TestChangedTool(t *testing.T) {
 	c := newReviewed(t)
 	changed := tickets.Tools()
 	changed[0].OutputSchema = []byte(`{"type":"object"}`)
-	c.release(connectors.Family{Kind: connectors.DisabledKind}, connectors.Family{Kind: tickets.Kind, Tools: changed})
+	c.release(ticketsWith(changed))
 	want(t, c.call(getBody), 503, "dispatch_disabled")
 	set, tools, health := c.toolSet()
 	if set != "unknown" || tools["incident.get"] || tools["incident.close"] || !strings.Contains(health, "unknown") || c.readyz() != 200 {
@@ -169,7 +182,7 @@ func TestDiscoveryAfterChange(t *testing.T) {
 	}
 	changed := tickets.Tools()
 	changed[0].OutputSchema = []byte(`{"type":"object"}`)
-	p.release(connectors.Family{Kind: connectors.DisabledKind}, connectors.Family{Kind: tickets.Kind, Tools: changed})
+	p.release(ticketsWith(changed))
 	if got := list(); strings.Contains(got, "incident.get") || !strings.Contains(got, `"tools":[]`) {
 		t.Errorf("after: %s", got)
 	}

@@ -8,22 +8,17 @@ import (
 	"encoding/json/jsontext"
 	json "encoding/json/v2"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 
-	"github.com/Bol-F/Aegis/internal/connectors/tickets"
+	"github.com/Bol-F/Aegis/internal/connectors/spec"
 	"github.com/Bol-F/Aegis/internal/model"
 	"github.com/Bol-F/Aegis/internal/ports"
 	"github.com/Bol-F/Aegis/internal/strict"
 )
 
-// Family is one connector kind with the tools it offers.
-type Family struct {
-	Kind  string
-	Tools []ports.Tool
-}
-
-// toolSet is one released state of a family. An integration revision stores
+// toolSet is one released state of a connector. An integration revision stores
 // the digest of the set that an operator applied.
 type toolSet struct {
 	digest string
@@ -32,27 +27,36 @@ type toolSet struct {
 
 // Catalog is the immutable set of registered tools.
 type Catalog struct {
-	tools []ports.Tool
-	sets  map[string][]toolSet // by kind, oldest first
+	tools  []ports.Tool
+	sets   map[string][]toolSet // by kind, oldest first
+	builds map[string]func([]byte) (spec.Exchange, error)
 }
 
 var _ ports.Catalog = (*Catalog)(nil)
 
-// BuiltIn lists the connectors of this release.
-func BuiltIn() []Family { return []Family{{DisabledKind, nil}, {tickets.Kind, tickets.Tools()}} }
+var (
+	kindPattern = regexp.MustCompile(`^[a-z][a-z0-9-]{1,40}@[1-9][0-9]{0,2}$`)
+	// toolPattern is what the filter of the events accepts.
+	toolPattern = regexp.MustCompile(`^[a-z][a-z0-9._-]{1,62}$`)
+)
 
-// NewCatalog registers families.
-func NewCatalog(families []Family) (*Catalog, error) {
-	c := &Catalog{sets: map[string][]toolSet{}}
-	for _, f := range families {
-		if _, taken := c.sets[f.Kind]; taken || f.Kind == "" {
-			return nil, fmt.Errorf("connector %q is unnamed or registered twice", f.Kind)
+// NewCatalog registers the connector that refuses everything and the given
+// ones.
+func NewCatalog(list []spec.Connector) (*Catalog, error) {
+	c := &Catalog{sets: map[string][]toolSet{}, builds: map[string]func([]byte) (spec.Exchange, error){}}
+	for _, f := range append([]spec.Connector{{Kind: DisabledKind}}, list...) {
+		if _, taken := c.sets[f.Kind]; taken || !kindPattern.MatchString(f.Kind) {
+			return nil, fmt.Errorf("connector %q has no valid kind or is registered twice", f.Kind)
 		}
+		if (f.Build == nil || len(f.Tools) == 0) && f.Kind != DisabledKind {
+			return nil, fmt.Errorf("connector %s has no tools or cannot be built", f.Kind)
+		}
+		c.builds[f.Kind] = f.Build
 		tools := slices.Clone(f.Tools)
 		slices.SortFunc(tools, byName)
 		newest := 1
 		for _, t := range tools {
-			if _, taken := c.Tool(t.Name); taken || t.Name == "" || t.Decode == nil || !t.MinimumDecision.Valid() || t.Since < 1 || !identifies(t) {
+			if _, taken := c.Tool(t.Name); taken || !toolPattern.MatchString(t.Name) || t.Decode == nil || !t.MinimumDecision.Valid() || t.Since < 1 || !identifies(t) {
 				return nil, fmt.Errorf("tool %q is incomplete or registered twice", t.Name)
 			}
 			newest = max(newest, t.Since)
@@ -99,7 +103,7 @@ func named(t ports.Tool) ports.Tool {
 
 func byName(a, b ports.Tool) int { return strings.Compare(a.Name, b.Name) }
 
-// setOf digests the tools that a family had in one set. Installations store
+// setOf digests the tools that a connector had in one set. Installations store
 // these digests and approvals are bound to them, so the encoding never changes.
 func setOf(tools []ports.Tool, version int) (toolSet, error) {
 	type entry struct {
@@ -137,6 +141,9 @@ func (c *Catalog) Tool(name string) (ports.Tool, bool) {
 
 // Tools lists all tools by name.
 func (c *Catalog) Tools() []ports.Tool { return slices.Clone(c.tools) }
+
+// Knows reports whether an integration may name this kind.
+func (c *Catalog) Knows(kind string) bool { return len(c.sets[kind]) > 0 }
 
 // Digest identifies the newest tool set of a connector kind. It is empty for a
 // kind that is not registered.

@@ -7,7 +7,6 @@ import (
 	"github.com/Bol-F/Aegis/internal/connectors"
 	"github.com/Bol-F/Aegis/internal/connectors/tickets"
 	"github.com/Bol-F/Aegis/internal/model"
-	"github.com/Bol-F/Aegis/internal/ports"
 )
 
 func (c *reviewed) shown(call string) (status, resource string) {
@@ -23,7 +22,7 @@ func (c *reviewed) shown(call string) (status, resource string) {
 // a release that does not know the tool claims nothing.
 func TestOtherResourceField(t *testing.T) {
 	c := newReviewed(t)
-	families := append(connectors.BuiltIn(), connectors.Family{Kind: "changes@1", Tools: []ports.Tool{changeTool(1)}})
+	families := append(connectors.BuiltIn(), changes())
 	c.release(families...)
 	r := c.call(changeBody)
 	want(t, r, 403, "no_grant")
@@ -61,7 +60,7 @@ func TestReviewedResource(t *testing.T) {
 	c := newReviewed(t)
 	write := changeTool(2)
 	write.Name, write.Effect, write.MinimumDecision = "change.apply", model.Write, model.RequireApproval
-	c.release(connectors.Family{Kind: connectors.DisabledKind}, connectors.Family{Kind: tickets.Kind, Tools: append(tickets.Tools(), write)})
+	c.release(ticketsWith(append(tickets.Tools(), write)))
 	c.apply(`{"people":[],"integrations":` + ticketsIntegration + `}`)
 	if r := c.grant(c.otto, "triage-bot change.apply require_approval"); r.status != 201 {
 		t.Fatalf("publish: %d %s", r.status, r.body)
@@ -79,7 +78,7 @@ func TestReviewedResource(t *testing.T) {
 // A request that names nothing is refused before a decision.
 func TestEmptyResource(t *testing.T) {
 	c := newReviewed(t)
-	c.release(append(connectors.BuiltIn(), connectors.Family{Kind: "changes@1", Tools: []ports.Tool{changeTool(1)}})...)
+	c.release(append(connectors.BuiltIn(), changes())...)
 	calls := c.calls()
 	want(t, c.call(strings.Replace(changeBody, "CHG-7", "", 1)), 400, "invalid_request")
 	if c.calls() != calls {

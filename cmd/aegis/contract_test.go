@@ -22,7 +22,6 @@ import (
 	"github.com/google/jsonschema-go/jsonschema"
 	"go.yaml.in/yaml/v3"
 
-	"github.com/Bol-F/Aegis/internal/connectors"
 	"github.com/Bol-F/Aegis/internal/connectors/tickets"
 	fixture "github.com/Bol-F/Aegis/tests/fixtures/tickets"
 )
@@ -274,7 +273,7 @@ func (l *lab) conforms(c *contract, method, path, sent string, r reply) {
 	if r.header.Get("Aegis-Request-ID") == "" || r.header.Get("Cache-Control") != "no-store" {
 		l.t.Errorf("%s %s with %d has no request ID or may be stored", method, path, r.status)
 	}
-	if l.config.families != nil {
+	if l.config.connectors != nil {
 		sent = "" // a synthetic release has tools that the document does not know
 	}
 	if err := c.check(method, path, sent, r); err != nil {
@@ -683,9 +682,9 @@ func walkManagement(t *testing.T, c *reviewed) {
 	// A release that changed a tool shows up on the health page.
 	changed := tickets.Tools()
 	changed[0].OutputSchema = []byte(`{"type":"object"}`)
-	c.release(connectors.Family{Kind: connectors.DisabledKind}, connectors.Family{Kind: tickets.Kind, Tools: changed})
+	c.release(ticketsWith(changed))
 	do(c.otto, "GET", "/api/v1/health", "", 200)
-	c.config.families = nil
+	c.config.connectors = nil
 
 	// An agent that used up its quota.
 	limits := c.config.Limits

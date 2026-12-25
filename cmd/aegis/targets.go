@@ -2,6 +2,7 @@ package main
 
 import (
 	"crypto/x509"
+	"encoding/json/jsontext"
 	"errors"
 	"fmt"
 	"net"
@@ -21,7 +22,12 @@ import (
 // TargetConfig is one approved destination. Integration revisions in the
 // database refer to it and to its credentials by name only.
 type TargetConfig struct {
-	Origin string `json:"origin"`
+	// Connector is the kind that the target speaks. Without it the target is a
+	// ticket service, as every target was before there was a second kind.
+	Connector string `json:"connector"`
+	// Settings belong to the connector, which checks them.
+	Settings jsontext.Value `json:"settings"`
+	Origin   string         `json:"origin"`
 	// RootCA is a PEM file with the only trusted issuers.
 	RootCA string `json:"root_ca"`
 	// Networks are the only address ranges that may be dialed.
@@ -218,7 +224,7 @@ func (c *Config) registry(catalog *connectors.Catalog) (*connectors.Registry, er
 				return nil, err
 			}
 		}
-		targets[name] = connectors.Target{Origin: t.Origin, RootCAs: roots, Networks: networks, Credentials: credentials}
+		targets[name] = connectors.Target{Connector: t.Connector, Settings: t.Settings, Origin: t.Origin, RootCAs: roots, Networks: networks, Credentials: credentials}
 	}
 	return connectors.NewRegistry(catalog, targets)
 }
@@ -249,9 +255,9 @@ func connectorStatus(catalog *connectors.Catalog, registry *connectors.Registry)
 		_, out.ToolSet = catalog.Applied(in)
 		offers := catalog.Offers(in.Connector)
 		for _, t := range catalog.Tools() {
-			// A connector without tools of its own shows all of them, because rules
+			// The connector that refuses everything shows all of them, because rules
 			// may already name them for the time after it is switched on.
-			if len(offers) > 0 && !slices.Contains(offers, t.Name) {
+			if in.Connector != connectors.DisabledKind && !slices.Contains(offers, t.Name) {
 				continue
 			}
 			enabled := registry.Enabled(in, t.Name)
