@@ -89,7 +89,11 @@ func (s *Server) signOut(w http.ResponseWriter, r *http.Request, p identity.Prin
 
 // readInto strictly decodes a request body and answers failures itself.
 func readInto(w http.ResponseWriter, r *http.Request, v any) bool {
-	body, err := wire.ReadJSON(w, r, bodyLimit)
+	return readUpTo(bodyLimit, w, r, v)
+}
+
+func readUpTo(limit int64, w http.ResponseWriter, r *http.Request, v any) bool {
+	body, err := wire.ReadJSON(w, r, limit)
 	switch {
 	case errors.Is(err, wire.ErrTooLarge):
 		wire.Fail(w, http.StatusRequestEntityTooLarge, model.ReasonBodyTooLarge)

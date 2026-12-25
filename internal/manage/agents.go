@@ -12,7 +12,6 @@ import (
 	"github.com/Bol-F/Aegis/internal/identity"
 	"github.com/Bol-F/Aegis/internal/model"
 	"github.com/Bol-F/Aegis/internal/policy"
-	"github.com/Bol-F/Aegis/internal/policy/rules"
 	"github.com/Bol-F/Aegis/internal/ports"
 	"github.com/Bol-F/Aegis/internal/wire"
 )
@@ -96,11 +95,11 @@ func (s *Server) describeAgent(a ports.AgentRecord, inv inventory) agentBody {
 	}
 	for _, i := range inv.integrations {
 		for _, t := range s.catalog.Tools() {
-			v := policy.Verdict{Decision: model.Deny, Reason: model.ReasonAgentInactive}
+			o := policy.Outlook{Verdict: policy.Verdict{Decision: model.Deny, Reason: model.ReasonAgentInactive}}
 			if a.Active {
-				v = inv.policy.Evaluate(rules.Input{AgentID: a.ID, IntegrationID: i.ID, Tool: t.Name}, t.MinimumDecision)
+				o = inv.policy.Outlook(a.ID, i.ID, t.Name, t.MinimumDecision)
 			}
-			out.Access = append(out.Access, accessBody{Integration: i.Slug, Tool: t.Name, Verdict: verdict(v)})
+			out.Access = append(out.Access, accessBody{Integration: i.Slug, Tool: t.Name, Verdict: verdict(o.Verdict)})
 		}
 	}
 	return out

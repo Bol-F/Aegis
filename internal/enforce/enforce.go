@@ -195,7 +195,7 @@ func (s *Service) admit(ctx context.Context, tx ports.EnforceTx, caller model.Ca
 		return out, refuse(model.ReasonApprovalMismatch)
 	}
 
-	revision, verdict, err := s.evaluate(ctx, tx, cfg, agent, integration, req)
+	revision, verdict, err := s.evaluate(ctx, tx, admitted{cfg, caller, agent, integration, req}, tx.Used)
 	if err != nil {
 		return out, err
 	}
@@ -277,31 +277,53 @@ func (s *Service) admit(ctx context.Context, tx ports.EnforceTx, caller model.Ca
 	return out, nil
 }
 
-// evaluate applies the active policy to one request.
-func (s *Service) evaluate(ctx context.Context, tx ports.EnforceTx, cfg model.Config, agent ports.Agent, integration ports.Integration, req Request) (model.PolicyRevision, policy.Verdict, error) {
-	none := policy.Verdict{Decision: model.Deny, Reason: model.ReasonAgentInactive}
+// active loads the active policy.
+func (s *Service) active(ctx context.Context, tx ports.EnforceTx, cfg model.Config) (model.PolicyRevision, *policy.Compiled, error) {
 	if cfg.ActiveRevision == 0 {
-		return model.PolicyRevision{}, none, errPolicy
+		return model.PolicyRevision{}, nil, errPolicy
 	}
 	revision, err := tx.Policy(ctx, cfg.ActiveRevision)
 	if errors.Is(err, ports.ErrNotFound) {
-		return revision, none, errPolicy
+		return revision, nil, errPolicy
 	}
 	if err != nil {
-		return revision, none, err
+		return revision, nil, err
 	}
 	compiled, err := policy.Compile(revision.Content, revision.Digest, s.registry)
 	if err != nil {
-		return revision, none, errPolicy
+		return revision, nil, errPolicy
 	}
-	if !agent.Active {
-		return revision, none, nil
+	return revision, compiled, nil
+}
+
+// counter returns how many calls of an agent count in each window.
+type counter func(ctx context.Context, agent, integration uuid.UUID, tool string, most map[model.Window]int) (map[model.Window]int, error)
+
+// evaluate applies the active policy to one request. The calls are counted here
+// and not in a matcher, and only if a count can change the answer.
+func (s *Service) evaluate(ctx context.Context, tx ports.EnforceTx, in admitted, used counter) (model.PolicyRevision, policy.Verdict, error) {
+	revision, compiled, err := s.active(ctx, tx, in.cfg)
+	if err != nil || !in.agent.Active {
+		return revision, policy.Verdict{Decision: model.Deny, Reason: model.ReasonAgentInactive}, err
 	}
-	resource := "" // Discovery asks about a tool, not about one object.
-	if req.Args != nil {
-		resource = req.Tool.Resource(req.Args.Summary())
+	tool, summary := in.req.Tool, in.req.Args.Summary()
+	view := rules.Input{AgentID: in.agent.ID, IntegrationID: in.integration.ID, Tool: tool.Name, Resource: tool.Resource(summary), Arguments: in.req.Args.Fields()}
+	if limits := compiled.Limits(view, tool.MinimumDecision); limits != nil {
+		if view.Used, err = used(ctx, view.AgentID, view.IntegrationID, view.Tool, limits); err != nil {
+			return revision, policy.Verdict{Decision: model.Deny, Reason: model.ReasonAgentInactive}, err
+		}
 	}
-	return revision, compiled.Evaluate(rules.Input{AgentID: agent.ID, IntegrationID: integration.ID, Tool: req.Tool.Name, Resource: resource}, req.Tool.MinimumDecision), nil
+	return revision, compiled.Evaluate(view, tool.MinimumDecision), nil
+}
+
+// counted answers for a call that waited for its review. It took its place in
+// every limit when it was asked for, so it is not counted again.
+func counted(_ context.Context, _, _ uuid.UUID, _ string, most map[model.Window]int) (map[model.Window]int, error) {
+	out := make(map[model.Window]int, len(most))
+	for w := range most {
+		out[w] = 0
+	}
+	return out, nil
 }
 
 // replay answers a repeated retry key from the stored call.
@@ -389,8 +411,9 @@ func (s *Service) Reject(ctx context.Context, caller model.Caller, request uuid.
 	}
 }
 
-// Allowed lists the tools that the caller may use directly on an integration.
-// It is a view for discovery. Each call is decided again.
+// Allowed lists the tools of an integration that some request of the caller may
+// use directly. It is a view for discovery and says nothing about conditions or
+// limits. Each call is decided again.
 func (s *Service) Allowed(ctx context.Context, caller model.Caller, integration string, tools []ports.Tool) ([]ports.Tool, error) {
 	ctx, cancel := context.WithTimeout(ctx, s.cfg.Deadline)
 	defer cancel()
@@ -409,12 +432,13 @@ func (s *Service) Allowed(ctx context.Context, caller model.Caller, integration 
 		if err != nil {
 			return err
 		}
+		_, compiled, err := s.active(ctx, tx, cfg)
+		if err != nil || !agent.Active {
+			return err
+		}
 		for _, tool := range tools {
-			_, verdict, err := s.evaluate(ctx, tx, cfg, agent, target, Request{Tool: tool})
-			if err != nil {
-				return err
-			}
-			if verdict.Decision == model.Allow && s.connectors.Enabled(target, tool.Name) {
+			outlook := compiled.Outlook(agent.ID, target.ID, tool.Name, tool.MinimumDecision)
+			if outlook.Decision == model.Allow && s.connectors.Enabled(target, tool.Name) {
 				out = append(out, tool)
 			}
 		}

@@ -151,7 +151,7 @@ func (s *Service) usable(ctx context.Context, tx ports.EnforceTx, in admitted, c
 	if !same {
 		return "", review.BindingChanged, nil
 	}
-	_, verdict, err := s.evaluate(ctx, tx, in.cfg, in.agent, in.integration, in.req)
+	_, verdict, err := s.evaluate(ctx, tx, in, counted)
 	if err != nil {
 		return "", "", err
 	}

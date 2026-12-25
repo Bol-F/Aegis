@@ -19,6 +19,7 @@ import (
 	"github.com/Bol-F/Aegis/internal/evidence"
 	"github.com/Bol-F/Aegis/internal/identity"
 	"github.com/Bol-F/Aegis/internal/model"
+	"github.com/Bol-F/Aegis/internal/policy"
 	"github.com/Bol-F/Aegis/internal/policy/rules"
 	"github.com/Bol-F/Aegis/internal/ports"
 	"github.com/Bol-F/Aegis/internal/telemetry"
@@ -33,7 +34,11 @@ const (
 	Operator  = "operator"
 )
 
-const bodyLimit = 64 << 10
+const (
+	bodyLimit = 64 << 10
+	// policyLimit leaves room for an indented document of policy.MaxBytes.
+	policyLimit = 4 * policy.MaxBytes
+)
 
 // Config holds the fixed parts of a Server.
 type Config struct {
@@ -96,6 +101,7 @@ type Server struct {
 	ledger   identity.Appender
 	auditKey ed25519.PublicKey
 	catalog  ports.Catalog
+	tools    map[string]policy.Tool
 	registry *rules.Registry
 	status   func(ports.Integration) ports.ConnectorStatus
 	ticket   func(ports.Integration, string) *string
@@ -114,8 +120,12 @@ func New(cfg Config, d Deps) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
+	tools, err := PolicyTools(d.Catalog)
+	if err != nil {
+		return nil, err
+	}
 	return &Server{cfg: cfg, sessions: d.Sessions, provider: d.Provider, store: d.Store, config: d.Store, evidence: d.Store, ledger: d.Ledger, auditKey: d.AuditKey,
-		catalog: d.Catalog, registry: d.Registry, status: d.Status, ticket: d.TicketURL, ready: d.Ready, assets: d.Assets, metrics: d.Metrics, log: d.Log,
+		catalog: d.Catalog, tools: tools, registry: d.Registry, status: d.Status, ticket: d.TicketURL, ready: d.Ready, assets: d.Assets, metrics: d.Metrics, log: d.Log,
 		signIns: rate.NewLimiter(1, 10), cursors: cursors, started: time.Now().UTC()}, nil
 }
 

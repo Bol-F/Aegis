@@ -196,10 +196,8 @@ func (t *enforceTx) Withdraw(ctx context.Context, id uuid.UUID, dispatched time.
 
 func (t *enforceTx) OpenWork(ctx context.Context, integration uuid.UUID, resource string, agent uuid.UUID) (ports.OpenWork, error) {
 	var w ports.OpenWork
-	// Parallel requests of one agent must count one after another. The key is
-	// taken after the configuration and before any call, like everywhere.
-	if _, err := t.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('aegis.reviews:' || $1::text, 0))`, agent); err != nil {
-		return w, classify(err)
+	if err := t.alone(ctx, agent); err != nil {
+		return w, err
 	}
 	err := t.QueryRow(ctx, `SELECT
 		EXISTS (SELECT 1 FROM aegis.calls WHERE integration_id = $1 AND resource = $2 AND effect = 'write' AND state IN ('dispatching', 'unknown')),
@@ -208,6 +206,37 @@ func (t *enforceTx) OpenWork(ctx context.Context, integration uuid.UUID, resourc
 			WHERE c.agent_id = $3 AND c.state IN ('pending', 'approved') AND a.expires_at > clock_timestamp())`,
 		integration, resource, agent).Scan(&w.Write, &w.Review, &w.Reviews)
 	return w, classify(err)
+}
+
+// alone makes parallel requests of one agent count one after another. The key is
+// taken after the configuration and before any call, like everywhere.
+func (t *enforceTx) alone(ctx context.Context, agent uuid.UUID) error {
+	_, err := t.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('aegis.reviews:' || $1::text, 0))`, agent)
+	return classify(err)
+}
+
+// taken selects the calls that take a place in a limit: whatever was not denied,
+// whether it succeeded or not. A review that the configuration ended does not
+// count, because the agent has to ask again.
+const taken = `decision <> 'deny' AND state <> 'invalidated'`
+
+func (t *enforceTx) Used(ctx context.Context, agent, integration uuid.UUID, tool string, most map[model.Window]int) (map[model.Window]int, error) {
+	if err := t.alone(ctx, agent); err != nil {
+		return nil, err
+	}
+	out := make(map[model.Window]int, len(most))
+	for w, n := range most {
+		var used int
+		// The statement time is after the lock and, unlike the clock, lets the
+		// index find the window.
+		if err := t.QueryRow(ctx, `SELECT count(*) FROM (SELECT 1 FROM aegis.calls
+			WHERE agent_id = $1 AND integration_id = $2 AND tool = $3 AND `+taken+` AND created_at > statement_timestamp() - $4::interval
+			LIMIT $5) c`, agent, integration, tool, w.Length(), n).Scan(&used); err != nil {
+			return nil, classify(err)
+		}
+		out[w] = used
+	}
+	return out, nil
 }
 
 func (t *enforceTx) InsertReview(ctx context.Context, id, call, owner uuid.UUID, binding []byte, lifetime time.Duration) (time.Time, error) {

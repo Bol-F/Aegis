@@ -3,10 +3,12 @@
 package policy
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -17,11 +19,33 @@ import (
 	"github.com/Bol-F/Aegis/internal/strict"
 )
 
-// Schema is the only supported document version.
-const Schema = "policy/v1"
+// The versions of a policy document. What a version may contain never changes
+// after its release, so an older binary refuses a document that it cannot
+// evaluate as a whole.
+const (
+	Schema  = "policy/v1"
+	Schema2 = "policy/v2"
+)
 
-// MaxRules bounds a document.
-const MaxRules = 100
+// Bounds of a document. An older version keeps its own number of rules.
+const (
+	MaxRulesV1 = 100
+	MaxRules   = 200
+	MaxGroups  = 20
+	MaxMembers = 200
+	// MaxBytes bounds the canonical document, because each request loads it.
+	MaxBytes = 64 << 10
+	// MaxApplying bounds the rules for one agent, integration and tool, because
+	// an event names every rule that applied.
+	MaxApplying = 100
+)
+
+type version struct{ number, rules, groups int }
+
+var versions = map[string]version{
+	Schema:  {number: 1, rules: MaxRulesV1},
+	Schema2: {number: 2, rules: MaxRules, groups: MaxGroups},
+}
 
 var (
 	idPattern     = regexp.MustCompile(`^[a-z][a-z0-9-]{1,62}$`)
@@ -29,11 +53,14 @@ var (
 	reserved      = model.ReservedReasons()
 )
 
-// Document is a policy/v1 document.
+// Document is a policy document.
 type Document struct {
-	Schema string       `json:"schema"`
-	ID     string       `json:"id"`
-	Rules  []rules.Rule `json:"rules"`
+	Schema string `json:"schema"`
+	ID     string `json:"id"`
+	// Groups names sets of agents for the rules of this document. Whoever
+	// publishes it decides who belongs to them.
+	Groups map[string][]uuid.UUID `json:"groups,omitzero"`
+	Rules  []rules.Rule           `json:"rules"`
 }
 
 // Problem is one validation failure with a fixed code.
@@ -46,20 +73,25 @@ type Problem struct {
 const (
 	InvalidValue         = "invalid_value"
 	DuplicateRuleID      = "duplicate_rule_id"
+	DuplicateAgent       = "duplicate_agent"
 	UnknownKind          = "unknown_kind"
 	UnknownAgent         = "unknown_agent"
+	UnknownGroup         = "unknown_group"
 	UnknownIntegration   = "unknown_integration"
 	UnknownTool          = "unknown_tool"
+	UnknownArgument      = "unknown_argument"
+	ImpossibleValue      = "impossible_value"
 	BelowMinimumDecision = "below_minimum_decision"
 	ReservedReason       = "reserved_reason"
+	TooManyForOneTool    = "too_many_for_one_tool"
+	TooLarge             = "too_large"
 )
 
-// References are the records and tool floors that a document may name.
+// References are the records and tools that a document may name.
 type References struct {
 	Agents       map[uuid.UUID]bool
 	Integrations map[uuid.UUID]bool
-	// Floors maps each registered tool to its minimum decision.
-	Floors map[string]model.Decision
+	Tools        map[string]Tool
 }
 
 // Parse strictly decodes a document. Field-level problems are left to Check.
@@ -89,66 +121,167 @@ func Digest(content []byte) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// Check validates the whole document against current references.
-func Check(doc Document, registry *rules.Registry, refs References) []Problem {
-	var out []Problem
-	add := func(path, code string) { out = append(out, Problem{Path: path, Code: code}) }
-	if doc.Schema != Schema {
-		add("schema", InvalidValue)
+// problems collects different problems in the order in which they are found.
+type problems []Problem
+
+func (p *problems) add(path, code string) {
+	if next := (Problem{path, code}); !slices.Contains(*p, next) {
+		*p = append(*p, next)
 	}
-	if !idPattern.MatchString(doc.ID) {
-		add("id", InvalidValue)
+}
+
+func at(rule int, member string) string { return fmt.Sprintf("rules[%d].%s", rule, member) }
+
+// build turns the rules into their evaluated form. It reports everything that
+// is wrong without looking at a record, so Check never accepts a document that
+// Compile refuses.
+func (d Document) build(registry *rules.Registry) ([]ready, problems) {
+	var bad problems
+	v, known := versions[d.Schema]
+	if !known {
+		bad.add("schema", InvalidValue)
+	}
+	if !idPattern.MatchString(d.ID) {
+		bad.add("id", InvalidValue)
 	}
 	// A forgotten list must not publish a policy that denies everything. An
 	// empty list says so.
-	if doc.Rules == nil || len(doc.Rules) > MaxRules {
-		add("rules", InvalidValue)
-		return out
+	if !known || d.Rules == nil || len(d.Rules) > v.rules {
+		if known {
+			bad.add("rules", InvalidValue)
+		}
+		return nil, bad
 	}
+	if (d.Groups != nil && v.groups == 0) || len(d.Groups) > v.groups {
+		bad.add("groups", InvalidValue)
+		return nil, bad
+	}
+	groups := map[string]map[uuid.UUID]bool{}
+	for _, name := range slices.Sorted(maps.Keys(d.Groups)) {
+		if !idPattern.MatchString(name) || len(d.Groups[name]) > MaxMembers {
+			bad.add("groups."+name, InvalidValue)
+			continue
+		}
+		groups[name] = make(map[uuid.UUID]bool, len(d.Groups[name]))
+		for _, id := range d.Groups[name] {
+			if groups[name][id] {
+				bad.add("groups."+name, DuplicateAgent)
+			}
+			groups[name][id] = true
+		}
+	}
+	out := make([]ready, 0, len(d.Rules))
 	seen := map[string]bool{}
-	for i, r := range doc.Rules {
-		at := func(field string) string { return fmt.Sprintf("rules[%d].%s", i, field) }
+	for i, r := range d.Rules {
 		if !idPattern.MatchString(r.ID) {
-			add(at("id"), InvalidValue)
+			bad.add(at(i, "id"), InvalidValue)
 		} else if seen[r.ID] {
-			add(at("id"), DuplicateRuleID)
+			bad.add(at(i, "id"), DuplicateRuleID)
 		}
 		seen[r.ID] = true
-		if kind, ok := registry.Lookup(r.Kind); !ok {
-			add(at("kind"), UnknownKind)
-		} else if err := kind.Validate(r); err != nil {
-			add(at("params"), InvalidValue)
+		next := ready{Rule: r, position: i, effect: model.Decision(r.Effect), agents: groups[r.AgentGroup]}
+		if !next.effect.Valid() {
+			bad.add(at(i, "effect"), InvalidValue)
 		}
-		if !refs.Agents[r.AgentID] {
-			add(at("agent_id"), UnknownAgent)
+		if kind, ok := registry.Lookup(r.Kind, v.number); !ok {
+			bad.add(at(i, "kind"), UnknownKind)
+		} else if clause, err := kind.Build(r); err != nil {
+			fault, _ := errors.AsType[*rules.Fault](err)
+			if fault == nil {
+				fault = &rules.Fault{At: "params"}
+			}
+			bad.add(at(i, fault.At), InvalidValue)
+		} else {
+			next.clause = clause
 		}
-		if !refs.Integrations[r.IntegrationID] {
-			add(at("integration_id"), UnknownIntegration)
-		}
-		floor, known := refs.Floors[r.Tool]
-		if !known {
-			add(at("tool"), UnknownTool)
-		}
-		effect := model.Decision(r.Effect)
-		if !effect.Valid() {
-			add(at("effect"), InvalidValue)
-		} else if known && effect.Strictness() < floor.Strictness() {
-			add(at("effect"), BelowMinimumDecision)
+		switch {
+		case r.AgentGroup == "":
+			if r.AgentID == uuid.Nil() {
+				bad.add(at(i, "agent_id"), UnknownAgent)
+			}
+		case v.groups == 0 || r.AgentID != uuid.Nil():
+			bad.add(at(i, "agent_group"), InvalidValue)
+		case next.agents == nil:
+			bad.add(at(i, "agent_group"), UnknownGroup)
 		}
 		if !reasonPattern.MatchString(r.Reason) {
-			add(at("reason"), InvalidValue)
-		} else if reserved[model.Reason(r.Reason)] {
-			add(at("reason"), ReservedReason)
+			bad.add(at(i, "reason"), InvalidValue)
+		}
+		out = append(out, next)
+	}
+	return out, bad
+}
+
+// Check validates the whole document against current references.
+func Check(doc Document, registry *rules.Registry, refs References) []Problem {
+	built, bad := doc.build(registry)
+	for _, name := range slices.Sorted(maps.Keys(doc.Groups)) {
+		if slices.ContainsFunc(doc.Groups[name], func(id uuid.UUID) bool { return !refs.Agents[id] }) {
+			bad.add("groups."+name, UnknownAgent)
 		}
 	}
-	return out
+	type place struct {
+		agent, integration uuid.UUID
+		tool               string
+	}
+	applying := map[place]int{}
+	for i := range built {
+		r := &built[i]
+		if r.AgentGroup == "" && !refs.Agents[r.AgentID] {
+			bad.add(at(i, "agent_id"), UnknownAgent)
+		}
+		if !refs.Integrations[r.IntegrationID] {
+			bad.add(at(i, "integration_id"), UnknownIntegration)
+		}
+		if tool, known := refs.Tools[r.Tool]; !known {
+			bad.add(at(i, "tool"), UnknownTool)
+		} else {
+			if r.effect.Valid() && r.effect.Strictness() < tool.Minimum.Strictness() {
+				bad.add(at(i, "effect"), BelowMinimumDecision)
+			}
+			tool.check(r.clause, func(member, code string) { bad.add(at(i, "params."+member), code) })
+		}
+		if reserved[model.Reason(r.Reason)] {
+			bad.add(at(i, "reason"), ReservedReason)
+		}
+		for _, agent := range r.who() {
+			p := place{agent, r.IntegrationID, r.Tool}
+			if applying[p]++; applying[p] > MaxApplying {
+				bad.add(at(i, "tool"), TooManyForOneTool)
+			}
+		}
+	}
+	if content, _, err := Encode(doc); err != nil || len(content) > MaxBytes {
+		bad.add("document", TooLarge)
+	}
+	return bad
+}
+
+// ready is one rule in the form that is evaluated.
+type ready struct {
+	rules.Rule
+	position int
+	effect   model.Decision
+	agents   map[uuid.UUID]bool // nil if the rule names one agent
+	clause   rules.Clause
+}
+
+func (r *ready) who() []uuid.UUID {
+	if r.AgentGroup == "" {
+		return []uuid.UUID{r.AgentID}
+	}
+	return slices.Collect(maps.Keys(r.agents))
+}
+
+func (r *ready) names(agent uuid.UUID) bool {
+	if r.AgentGroup == "" {
+		return r.AgentID == agent
+	}
+	return r.agents[agent]
 }
 
 // Compiled is a validated document ready for evaluation. It is immutable.
-type Compiled struct {
-	doc      Document
-	registry *rules.Registry
-}
+type Compiled struct{ rules []ready } // by ID
 
 // ErrUnusable means that an active document cannot be evaluated. Callers must
 // treat it as an unavailable policy and never as a permission.
@@ -164,25 +297,12 @@ func Compile(content []byte, digest string, registry *rules.Registry) (*Compiled
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrUnusable, err)
 	}
-	if doc.Schema != Schema || len(doc.Rules) > MaxRules {
-		return nil, fmt.Errorf("%w: unsupported document", ErrUnusable)
+	built, bad := doc.build(registry)
+	if len(bad) > 0 {
+		return nil, fmt.Errorf("%w: %s at %s", ErrUnusable, bad[0].Code, bad[0].Path)
 	}
-	ids := map[string]bool{}
-	for _, r := range doc.Rules {
-		kind, ok := registry.Lookup(r.Kind)
-		if !ok || kind.Validate(r) != nil || !model.Decision(r.Effect).Valid() || r.ID == "" || ids[r.ID] {
-			return nil, fmt.Errorf("%w: unsupported rule", ErrUnusable)
-		}
-		ids[r.ID] = true
-	}
-	return &Compiled{doc: doc, registry: registry}, nil
-}
-
-// Document returns a copy of the compiled document.
-func (c *Compiled) Document() Document {
-	doc := c.doc
-	doc.Rules = slices.Clone(c.doc.Rules)
-	return doc
+	slices.SortFunc(built, func(a, b ready) int { return strings.Compare(a.ID, b.ID) })
+	return &Compiled{built}, nil
 }
 
 // Verdict is the outcome of evaluating all rules.
@@ -191,40 +311,131 @@ type Verdict struct {
 	Reason   model.Reason
 	// Rule is the displayed rule. It is empty for a default denial.
 	Rule string
-	// Matched holds every matching rule ID. The deciding rule comes first.
+	// Matched holds the ID of every rule that applied. The deciding rule comes
+	// first.
 	Matched []string
 }
 
-// Evaluate applies deny, then review, then permission. The floor is checked
-// again here even though publication already refuses weaker rules.
-func (c *Compiled) Evaluate(in rules.Input, floor model.Decision) Verdict {
-	var matched []rules.Rule
-	for _, r := range c.doc.Rules {
-		kind, ok := c.registry.Lookup(r.Kind)
-		if ok && kind.Match(r, in) {
-			matched = append(matched, r)
+// applying returns the rules for one agent, integration and tool, by ID.
+func (c *Compiled) applying(in rules.Input) []*ready {
+	var out []*ready
+	for i := range c.rules {
+		if r := &c.rules[i]; r.IntegrationID == in.IntegrationID && r.Tool == in.Tool && r.names(in.AgentID) {
+			out = append(out, r)
 		}
 	}
-	slices.SortFunc(matched, func(a, b rules.Rule) int { return strings.Compare(a.ID, b.ID) })
-	ids := make([]string, 0, len(matched))
-	for _, r := range matched {
-		ids = append(ids, r.ID)
+	return out
+}
+
+// Evaluate applies deny, then review, then permission. A permission that cannot
+// be evaluated grants nothing. If a stricter rule cannot be evaluated and could
+// change the answer, the request is denied. The floor is checked again here
+// even though publication already refuses weaker rules.
+func (c *Compiled) Evaluate(in rules.Input, floor model.Decision) Verdict {
+	return decide(c.applying(in), in, floor)
+}
+
+func decide(applying []*ready, in rules.Input, floor model.Decision) Verdict {
+	var ids []string
+	yes, unclear := map[model.Decision]*ready{}, map[model.Decision]*ready{}
+	for _, r := range applying {
+		found := yes
+		switch r.clause.Match(in) {
+		case rules.No:
+			continue
+		case rules.Unclear:
+			found = unclear
+		default:
+			ids = append(ids, r.ID)
+		}
+		if found[r.effect] == nil {
+			found[r.effect] = r
+		}
 	}
+	var open *ready // the strictest rule so far that cannot be evaluated
 	for _, want := range []model.Decision{model.Deny, model.RequireApproval, model.Allow} {
-		for _, r := range matched {
-			if model.Decision(r.Effect) != want {
-				continue
-			}
-			if want.Strictness() < floor.Strictness() {
-				return Verdict{Decision: model.Deny, Reason: model.ReasonBelowMinimum, Rule: r.ID, Matched: decidingFirst(r.ID, ids)}
-			}
+		r := yes[want]
+		switch {
+		case r == nil:
+		case want.Strictness() < floor.Strictness():
+			return Verdict{Decision: model.Deny, Reason: model.ReasonBelowMinimum, Rule: r.ID, Matched: decidingFirst(r.ID, ids)}
+		case open != nil:
+			return Verdict{Decision: model.Deny, Reason: model.ReasonConditionUnclear, Rule: open.ID, Matched: decidingFirst(open.ID, ids)}
+		default:
 			return Verdict{Decision: want, Reason: model.Reason(r.Reason), Rule: r.ID, Matched: decidingFirst(r.ID, ids)}
+		}
+		if open == nil {
+			open = unclear[want]
 		}
 	}
 	return Verdict{Decision: model.Deny, Reason: model.ReasonNoGrant, Matched: ids}
 }
 
 func decidingFirst(id string, ids []string) []string {
-	at := slices.Index(ids, id)
-	return append([]string{id}, slices.Delete(slices.Clone(ids), at, at+1)...)
+	return append([]string{id}, slices.DeleteFunc(slices.Clone(ids), func(other string) bool { return other == id })...)
+}
+
+// Limits returns how many calls must be counted in each window before Evaluate
+// can permit this request. It returns nothing if no count could change the
+// answer, because the request is denied anyway.
+func (c *Compiled) Limits(in rules.Input, floor model.Decision) map[model.Window]int {
+	applying := c.applying(in)
+	out := map[model.Window]int{}
+	in.Used = map[model.Window]int{}
+	for _, r := range applying {
+		if l := r.clause.Limit; l != nil {
+			out[l.Window], in.Used[l.Window] = max(out[l.Window], l.Calls), 0
+		}
+	}
+	if len(out) == 0 || decide(applying, in, floor).Decision == model.Deny {
+		return nil
+	}
+	return out
+}
+
+// Outlook says what an agent may expect from a tool before its request is
+// known. It never decides a call.
+type Outlook struct {
+	// Verdict is the most that some request may get.
+	Verdict
+	// Varies means that other requests may get less.
+	Varies bool
+}
+
+// Outlook answers for a tool while the arguments and the counts are unknown.
+func (c *Compiled) Outlook(agent, integration uuid.UUID, tool string, floor model.Decision) Outlook {
+	return outlook(c.applying(rules.Input{AgentID: agent, IntegrationID: integration, Tool: tool}), floor)
+}
+
+func outlook(applying []*ready, floor model.Decision) Outlook {
+	yes, unclear := map[model.Decision]*ready{}, map[model.Decision]*ready{}
+	for _, r := range applying {
+		found := yes
+		if r.clause.Match(rules.Input{}) == rules.Unclear {
+			found = unclear
+		}
+		if found[r.effect] == nil {
+			found[r.effect] = r
+		}
+	}
+	show := func(r *ready, varies bool) Outlook {
+		return Outlook{Verdict{Decision: r.effect, Reason: model.Reason(r.Reason), Rule: r.ID, Matched: []string{r.ID}}, varies}
+	}
+	deny, review, allow := model.Deny, model.RequireApproval, model.Allow
+	granted := cmp.Or(yes[allow], unclear[allow])
+	switch meets := func(want model.Decision) bool { return want.Strictness() >= floor.Strictness() }; {
+	case yes[deny] != nil:
+		return show(yes[deny], false)
+	case yes[review] != nil && meets(review):
+		return show(yes[review], unclear[deny] != nil)
+	case yes[review] == nil && granted != nil && meets(allow):
+		return show(granted, yes[allow] == nil || unclear[deny] != nil || unclear[review] != nil)
+	case yes[review] == nil && unclear[review] != nil && meets(review):
+		return show(unclear[review], true)
+	}
+	// Whatever is left is below the floor.
+	if r := cmp.Or(yes[review], unclear[review], granted); r != nil {
+		return Outlook{Verdict: Verdict{Decision: deny, Reason: model.ReasonBelowMinimum, Rule: r.ID, Matched: []string{r.ID}}}
+	}
+	return Outlook{Verdict: Verdict{Decision: deny, Reason: model.ReasonNoGrant}}
 }

@@ -179,6 +179,10 @@ type EnforceTx interface {
 	Integration(ctx context.Context, slug string) (Integration, error)
 	Policy(ctx context.Context, revision int) (model.PolicyRevision, error)
 	CallByRetryKey(ctx context.Context, agentID uuid.UUID, digest []byte) (model.Call, error)
+	// Used counts the calls of an agent that took a place in a limit, up to the
+	// given number for each window. Admissions of one agent then wait for each
+	// other until the transaction ends.
+	Used(ctx context.Context, agent, integration uuid.UUID, tool string, most map[model.Window]int) (map[model.Window]int, error)
 	// InsertCall claims the retry key. It returns false if the key exists. For
 	// a reservation it also returns the dispatch time.
 	InsertCall(ctx context.Context, call model.Call) (inserted bool, dispatched *time.Time, err error)

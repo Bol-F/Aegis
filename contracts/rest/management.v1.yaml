@@ -589,6 +589,14 @@ components:
           properties: { url: { type: string }, issuer: { type: string }, scope: { type: string }, protocol_version: { type: string }, tools: { type: array, items: { type: string } } }
     Verdict: { type: object, properties: { decision: { enum: [deny, allow, require_approval] }, reason: { type: string }, rule: { type: [string, "null"] } } }
     PolicyDocument:
+      description: >
+        A published version never changes. policy/v2 adds groups of agents,
+        conditions and limits. A release that knows only policy/v1 refuses a
+        policy/v2 document and then answers every call with policy_unavailable.
+      oneOf:
+        - { $ref: "#/components/schemas/PolicyDocumentV1" }
+        - { $ref: "#/components/schemas/PolicyDocumentV2" }
+    PolicyDocumentV1:
       type: object
       additionalProperties: false
       required: [schema, id, rules]
@@ -610,6 +618,103 @@ components:
               tool: { type: string }
               effect: { enum: [deny, allow, require_approval] }
               reason: { type: string, pattern: "^[a-z][a-z0-9_]{2,62}$" }
+    PolicyDocumentV2:
+      description: At most 64 KiB in canonical form, and at most 100 rules for one agent, integration and tool.
+      type: object
+      additionalProperties: false
+      required: [schema, id, rules]
+      properties:
+        schema: { const: policy/v2 }
+        id: { type: string, pattern: "^[a-z][a-z0-9-]{1,62}$" }
+        groups:
+          type: object
+          description: Sets of agents that rules of this document may name. The keys look like rule IDs.
+          maxProperties: 20
+          additionalProperties: { type: array, maxItems: 200, uniqueItems: true, items: { type: string, format: uuid } }
+        rules:
+          type: array
+          maxItems: 200
+          items:
+            oneOf:
+              - { $ref: "#/components/schemas/RuleExact" }
+              - { $ref: "#/components/schemas/RuleConditional" }
+              - { $ref: "#/components/schemas/RuleLimit" }
+    RuleExact:
+      description: Applies to every request.
+      type: object
+      additionalProperties: false
+      required: [id, kind, integration_id, tool, effect, reason]
+      oneOf: [{ required: [agent_id] }, { required: [agent_group] }]
+      properties:
+        id: { type: string, pattern: "^[a-z][a-z0-9-]{1,62}$" }
+        kind: { const: exact }
+        agent_id: { type: string, format: uuid }
+        agent_group: { type: string, description: A key of groups }
+        integration_id: { type: string, format: uuid }
+        tool: { type: string }
+        effect: { enum: [deny, allow, require_approval] }
+        reason: { type: string, pattern: "^[a-z][a-z0-9_]{2,62}$" }
+    RuleConditional:
+      description: >
+        Applies to a request that meets every condition. A request without a
+        named argument leaves the rule unclear. An unclear allow grants nothing.
+        An unclear deny or review denies a request that would otherwise get more,
+        with the reason condition_unclear.
+      type: object
+      additionalProperties: false
+      required: [id, kind, integration_id, tool, effect, reason, params]
+      oneOf: [{ required: [agent_id] }, { required: [agent_group] }]
+      properties:
+        id: { type: string, pattern: "^[a-z][a-z0-9-]{1,62}$" }
+        kind: { const: conditional@1 }
+        agent_id: { type: string, format: uuid }
+        agent_group: { type: string, description: A key of groups }
+        integration_id: { type: string, format: uuid }
+        tool: { type: string }
+        effect: { enum: [deny, allow, require_approval] }
+        reason: { type: string, pattern: "^[a-z][a-z0-9_]{2,62}$" }
+        params:
+          type: object
+          additionalProperties: false
+          minProperties: 1
+          properties:
+            resource:
+              description: The object that the call acts on, compared as text. Another spelling is another object.
+              $ref: "#/components/schemas/Condition"
+            arguments:
+              description: Conditions by argument name. The names, types and values must fit the input schema of the tool.
+              type: object
+              additionalProperties: { $ref: "#/components/schemas/Condition" }
+    RuleLimit:
+      description: >
+        Denies once the agent made this many calls of the tool in the minute or
+        hour that just ended. Every agent has its own count. Denied calls and
+        replays do not count, and neither does a review that the configuration
+        ended.
+      type: object
+      additionalProperties: false
+      required: [id, kind, integration_id, tool, effect, reason, params]
+      oneOf: [{ required: [agent_id] }, { required: [agent_group] }]
+      properties:
+        id: { type: string, pattern: "^[a-z][a-z0-9-]{1,62}$" }
+        kind: { const: limit@1 }
+        agent_id: { type: string, format: uuid }
+        agent_group: { type: string, description: A key of groups }
+        integration_id: { type: string, format: uuid }
+        tool: { type: string }
+        effect: { const: deny }
+        reason: { type: string, pattern: "^[a-z][a-z0-9_]{2,62}$" }
+        params:
+          type: object
+          additionalProperties: false
+          required: [calls, per]
+          properties: { calls: { type: integer, minimum: 1, maximum: 1000 }, per: { enum: [minute, hour] } }
+    Condition:
+      description: One operator, or both ends of a range. Values have one type.
+      oneOf:
+        - { type: object, additionalProperties: false, required: [equals], properties: { equals: { type: [string, integer, boolean] } } }
+        - { type: object, additionalProperties: false, required: [in], properties: { in: { type: array, minItems: 1, maxItems: 50, uniqueItems: true, items: { type: [string, integer, boolean] } } } }
+        - { type: object, additionalProperties: false, minProperties: 1, properties: { at_least: { type: integer }, at_most: { type: integer } } }
     PolicySummary: { type: object, properties: { revision: { type: string }, digest: { type: string }, publisher: { type: string }, published_at: { type: string }, rule_count: { type: integer }, active: { type: boolean } } }
     Policy:
       allOf:
@@ -622,7 +727,7 @@ components:
               type: object
               description: Display names for the IDs used in the document.
               properties: { agents: { type: object, additionalProperties: { type: string } }, integrations: { type: object, additionalProperties: { type: string } } }
-    Problem: { type: object, properties: { path: { type: string, examples: ["rules[2].effect"] }, code: { type: string, examples: [below_minimum_decision, unknown_agent, unknown_integration, unknown_tool, duplicate_rule_id, invalid_value, reserved_reason] } } }
+    Problem: { type: object, properties: { path: { type: string, examples: ["rules[2].effect"] }, code: { type: string, examples: [below_minimum_decision, unknown_agent, unknown_group, unknown_integration, unknown_tool, unknown_kind, unknown_argument, impossible_value, duplicate_rule_id, duplicate_agent, too_many_for_one_tool, too_large, invalid_value, reserved_reason] } } }
     PolicyProblems: { type: object, properties: { reason: { const: policy_invalid }, problems: { type: array, items: { $ref: "#/components/schemas/Problem" } } } }
     VoteReason: { enum: [verified_with_requester, matches_ticket, wrong_target, not_needed, insufficient_context, suspicious_request] }
     Approval:

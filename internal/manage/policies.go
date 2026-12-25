@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json/jsontext"
 	"errors"
+	"fmt"
 	"net/http"
 	"regexp"
 	"slices"
@@ -14,7 +15,6 @@ import (
 	"github.com/Bol-F/Aegis/internal/identity"
 	"github.com/Bol-F/Aegis/internal/model"
 	"github.com/Bol-F/Aegis/internal/policy"
-	"github.com/Bol-F/Aegis/internal/policy/rules"
 	"github.com/Bol-F/Aegis/internal/ports"
 	"github.com/Bol-F/Aegis/internal/wire"
 )
@@ -121,7 +121,7 @@ func document(w http.ResponseWriter, r *http.Request) (policy.Document, bool) {
 	var in struct {
 		Document jsontext.Value `json:"document"`
 	}
-	if !readInto(w, r, &in) {
+	if !readUpTo(policyLimit, w, r, &in) {
 		return policy.Document{}, false
 	}
 	doc, err := policy.Parse(in.Document)
@@ -132,12 +132,17 @@ func document(w http.ResponseWriter, r *http.Request) (policy.Document, bool) {
 	return doc, true
 }
 
-func (s *Server) floors() map[string]model.Decision {
-	out := map[string]model.Decision{}
-	for _, t := range s.catalog.Tools() {
-		out[t.Name] = t.MinimumDecision
+// PolicyTools describes the registered tools for the checks of a policy.
+func PolicyTools(catalog ports.Catalog) (map[string]policy.Tool, error) {
+	out := map[string]policy.Tool{}
+	for _, t := range catalog.Tools() {
+		tool, err := policy.DescribeTool(t.MinimumDecision, t.ResourceField, t.InputSchema)
+		if err != nil {
+			return nil, fmt.Errorf("tool %s: %w", t.Name, err)
+		}
+		out[t.Name] = tool
 	}
-	return out
+	return out, nil
 }
 
 func set(ids []uuid.UUID) map[uuid.UUID]bool {
@@ -168,12 +173,16 @@ func (s *Server) preview(w http.ResponseWriter, r *http.Request, _ identity.Prin
 		s.fail(w, r, err)
 		return
 	}
-	refs := policy.References{Agents: map[uuid.UUID]bool{}, Integrations: map[uuid.UUID]bool{}, Floors: s.floors()}
+	refs := policy.References{Agents: map[uuid.UUID]bool{}, Integrations: map[uuid.UUID]bool{}, Tools: s.tools}
+	var who, where []uuid.UUID
+	names := map[uuid.UUID]string{}
 	for _, a := range agents {
-		refs.Agents[a.ID] = true
+		refs.Agents[a.ID], names[a.ID] = true, a.Slug
+		who = append(who, a.ID)
 	}
 	for _, i := range integrations {
-		refs.Integrations[i.ID] = true
+		refs.Integrations[i.ID], names[i.ID] = true, i.Slug
+		where = append(where, i.ID)
 	}
 	active, err := s.inventoryView(r.Context())
 	if err != nil {
@@ -208,16 +217,10 @@ func (s *Server) preview(w http.ResponseWriter, r *http.Request, _ identity.Prin
 		s.fail(w, r, err)
 		return
 	}
-	for _, a := range agents {
-		for _, i := range integrations {
-			for _, t := range s.catalog.Tools() {
-				in := rules.Input{AgentID: a.ID, IntegrationID: i.ID, Tool: t.Name}
-				before, after := active.policy.Evaluate(in, t.MinimumDecision), next.Evaluate(in, t.MinimumDecision)
-				if before.Decision != after.Decision {
-					out.Changes = append(out.Changes, changeBody{Agent: a.Slug, Integration: i.Slug, Tool: t.Name, Before: verdict(before), After: verdict(after),
-						Widens: after.Decision.Strictness() < before.Decision.Strictness()})
-				}
-			}
+	for _, c := range policy.Compare(active.policy, next, who, where, s.tools) {
+		for _, agent := range c.Agents {
+			out.Changes = append(out.Changes, changeBody{Agent: names[agent], Integration: names[c.Integration], Tool: c.Tool,
+				Before: verdict(c.Before), After: verdict(c.After), Widens: c.Widens()})
 		}
 	}
 	slices.SortStableFunc(out.Changes, func(a, b changeBody) int {
@@ -255,7 +258,7 @@ func (s *Server) publish(w http.ResponseWriter, r *http.Request, p identity.Prin
 		if err != nil {
 			return err
 		}
-		if problems := policy.Check(doc, s.registry, policy.References{Agents: set(agents), Integrations: set(integrations), Floors: s.floors()}); len(problems) > 0 {
+		if problems := policy.Check(doc, s.registry, policy.References{Agents: set(agents), Integrations: set(integrations), Tools: s.tools}); len(problems) > 0 {
 			return &invalidPolicy{problems}
 		}
 		next.Revision = cfg.ActiveRevision + 1

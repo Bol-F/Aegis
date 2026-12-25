@@ -133,8 +133,31 @@ const (
 	ReasonEffectConfirmed     Reason = "effect_confirmed"
 	ReasonNoEffect            Reason = "no_effect"
 	ReasonReviewUnsupported   Reason = "review_unsupported"
-	ReasonInternal            Reason = "internal"
+	// ReasonConditionUnclear denies a request because a stricter rule could not
+	// be evaluated for it.
+	ReasonConditionUnclear Reason = "condition_unclear"
+	ReasonInternal         Reason = "internal"
 )
+
+// Window is a span of time over which a policy may limit calls.
+type Window string
+
+// The windows that a policy may name.
+const (
+	WindowMinute Window = "minute"
+	WindowHour   Window = "hour"
+)
+
+// Length returns zero for a window that does not exist.
+func (w Window) Length() time.Duration {
+	switch w {
+	case WindowMinute:
+		return time.Minute
+	case WindowHour:
+		return time.Hour
+	}
+	return 0
+}
 
 // ReservedReasons may not be used by a policy rule, so a rule can never
 // impersonate a system outcome.
@@ -151,7 +174,7 @@ func ReservedReasons() map[Reason]bool {
 		ReasonTargetNotFound, ReasonTargetConflict, ReasonTargetInvalid, ReasonOutcomeUnknown,
 		ReasonInterrupted, ReasonApprovalRequired, ReasonApprovalRejected,
 		ReasonApprovalExpired, ReasonApprovalInvalidated, ReasonApprovalMismatch, ReasonReviewPending,
-		ReasonTooManyPending, ReasonWriteUnresolved, ReasonEffectConfirmed, ReasonNoEffect, ReasonReviewUnsupported, ReasonInternal,
+		ReasonTooManyPending, ReasonWriteUnresolved, ReasonEffectConfirmed, ReasonNoEffect, ReasonReviewUnsupported, ReasonConditionUnclear, ReasonInternal,
 	} {
 		out[r] = true
 	}

@@ -460,6 +460,17 @@ func (c *contract) fields(at string, schema object, value any, all bool, found f
 			c.fields(at+"."+name, s.(object), in[name], all, found)
 		}
 	}
+	// Any other name holds a value of one form.
+	if others, ok := schema["additionalProperties"].(object); ok {
+		if all {
+			c.fields(at+"{}", others, nil, all, found)
+		}
+		for name, v := range in {
+			if names[name] == nil {
+				c.fields(at+"{}", others, v, all, found)
+			}
+		}
+	}
 }
 
 // The comparison refuses values that a client would misread. Each pair differs
@@ -768,6 +779,10 @@ func walkManagement(t *testing.T, c *reviewed) {
 	c.grant(c.otto, allowRead)
 	want(t, c.resume(withdrawn, closing("INC-1045", 1)), 409, "approval_invalidated")
 	do(c.otto, "GET", "/api/v1/events?limit=100", "", 200)
+
+	// Every kind of rule and every operator of the second document version.
+	c.publishes(c.promised(20, c.rule("old-versions", "conditional@1", "incident.close", "deny",
+		`{"arguments":{"expected_version":{"at_least":1,"at_most":2},"resolution":{"equals":"duplicate"}}}`)))
 
 	do(c.as("lab-analyst"), "DELETE", "/api/v1/session", "", 204)
 	want(t, c.manage("DELETE", "/api/v1/session", ""), 401, "unauthenticated")

@@ -1,0 +1,444 @@
+package policy
+
+import (
+	"encoding/json/jsontext"
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+	"uuid"
+
+	"github.com/Bol-F/Aegis/internal/model"
+	"github.com/Bol-F/Aegis/internal/policy/rules"
+)
+
+var third = uuid.MustParse("44444444-4444-4444-8444-444444444444")
+
+// tools are the two operations of the ticket connector and one with optional
+// arguments of every type.
+func tools(t testing.TB) map[string]Tool {
+	t.Helper()
+	out := map[string]Tool{}
+	for name, in := range map[string]struct {
+		minimum model.Decision
+		schema  string
+	}{
+		"incident.get": {model.Allow, `{"required":["incident_id"],"properties":{"incident_id":{"type":"string","pattern":"^INC-[0-9]{1,10}$"}}}`},
+		"incident.close": {model.RequireApproval, `{"required":["incident_id","expected_version","resolution"],"properties":{"incident_id":{"type":"string","pattern":"^INC-[0-9]{1,10}$"},
+			"expected_version":{"type":"integer","minimum":1,"maximum":2147483647},"resolution":{"type":"string","enum":["resolved","duplicate"]}}}`},
+		"note.write": {model.Allow, `{"required":["incident_id"],"properties":{"incident_id":{"type":"string"},"version":{"type":"integer"},"urgent":{"type":"boolean"},"text":{"type":"string","minLength":2,"maxLength":8}}}`},
+	} {
+		tool, err := DescribeTool(in.minimum, "incident_id", []byte(in.schema))
+		if err != nil {
+			t.Fatal(err)
+		}
+		out[name] = tool
+	}
+	return out
+}
+
+func references(t testing.TB) References {
+	return References{Agents: map[uuid.UUID]bool{agent: true, other: true}, Integrations: map[uuid.UUID]bool{integration: true}, Tools: tools(t)}
+}
+
+func with(kind string, effect model.Decision, tool, params string) rules.Rule {
+	r := rule("rule-one", effect, tool)
+	r.Kind = kind
+	if params != "" {
+		r.Params = jsontext.Value(params)
+	}
+	return r
+}
+
+func grouped(r rules.Rule, group string) rules.Rule {
+	r.AgentID, r.AgentGroup = uuid.Nil(), group
+	return r
+}
+
+func v2(groups map[string][]uuid.UUID, rs ...rules.Rule) Document {
+	if rs == nil {
+		rs = []rules.Rule{}
+	}
+	return Document{Schema: Schema2, ID: "lab-policy", Groups: groups, Rules: rs}
+}
+
+func compiled(t testing.TB, d Document) *Compiled {
+	t.Helper()
+	content, digest, err := Encode(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := Compile(content, digest, rules.BuiltIn())
+	if err != nil {
+		t.Fatalf("%v: %s", err, content)
+	}
+	return c
+}
+
+func TestDocumentVersionTwoIsChecked(t *testing.T) {
+	const cond, lim, get, close, write = "conditional@1", "limit@1", "incident.get", "incident.close", "note.write"
+	deny, allow, review := model.Deny, model.Allow, model.RequireApproval
+	many := func(n int, each func(int) rules.Rule) (out []rules.Rule) {
+		for i := range n {
+			r := each(i)
+			r.ID = fmt.Sprintf("rule-%03d", i)
+			out = append(out, r)
+		}
+		return out
+	}
+	list := func(n int) string {
+		out := make([]string, n)
+		for i := range out {
+			out[i] = fmt.Sprintf(`"INC-%d"`, i)
+		}
+		return `{"resource":{"in":[` + strings.Join(out, ",") + `]}}`
+	}
+	members := func(n int) (out []uuid.UUID) {
+		for range n {
+			out = append(out, uuid.New())
+		}
+		return out
+	}
+	one := func(r rules.Rule) Document { return v2(nil, r) }
+	cases := []struct {
+		name string
+		doc  Document
+		want string // problems as "path code", empty if the document is valid
+	}{
+		{"values", one(with(cond, allow, get, `{"resource":{"in":["INC-1","INC-2"]}}`)), ""},
+		{"one value", one(with(cond, deny, get, `{"resource":{"equals":"INC-1"}}`)), ""},
+		{"range", one(with(cond, review, close, `{"arguments":{"expected_version":{"at_least":2,"at_most":2}}}`)), ""},
+		{"truth value", one(with(cond, deny, write, `{"arguments":{"urgent":{"equals":false}}}`)), ""},
+		{"resource under its own name", one(with(cond, allow, get, `{"arguments":{"incident_id":{"equals":"INC-1"}}}`)), ""},
+		{"limit", one(with(lim, deny, get, `{"calls":1000,"per":"minute"}`)), ""},
+		{"group", v2(map[string][]uuid.UUID{"triage": {agent, other}}, grouped(rule("rule-one", allow, get), "triage")), ""},
+		{"empty group", v2(map[string][]uuid.UUID{"triage": {}}), ""},
+		{"200 rules", v2(nil, many(200, func(i int) rules.Rule {
+			r := rule("", deny, get)
+			if i%2 == 0 {
+				r.AgentID = other
+			}
+			return r
+		})...), ""},
+
+		{"no params", one(with(cond, allow, get, ``)), "rules[0].params invalid_value"},
+		{"no condition", one(with(cond, allow, get, `{}`)), "rules[0].params invalid_value"},
+		{"no condition in the list", one(with(cond, allow, get, `{"arguments":{}}`)), "rules[0].params invalid_value"},
+		{"unknown member", one(with(cond, allow, get, `{"resource":{"equals":"INC-1"},"or":{}}`)), "rules[0].params invalid_value"},
+		{"unknown operator", one(with(cond, allow, get, `{"resource":{"prefix":"INC-1"}}`)), "rules[0].params invalid_value"},
+		{"two operators", one(with(cond, allow, get, `{"resource":{"equals":"INC-1","in":["INC-1"]}}`)), "rules[0].params.resource invalid_value"},
+		{"no operator", one(with(cond, allow, get, `{"resource":{}}`)), "rules[0].params.resource invalid_value"},
+		{"empty list", one(with(cond, allow, get, `{"resource":{"in":[]}}`)), "rules[0].params.resource invalid_value"},
+		{"repeated value", one(with(cond, allow, get, `{"resource":{"in":["INC-1","INC-1"]}}`)), "rules[0].params.resource invalid_value"},
+		{"mixed types", one(with(cond, allow, get, `{"resource":{"in":["INC-1",1]}}`)), "rules[0].params.resource invalid_value"},
+		{"50 values", one(with(cond, allow, get, list(50))), ""},
+		{"51 values", one(with(cond, allow, get, list(51))), "rules[0].params.resource invalid_value"},
+		{"number for a resource", one(with(cond, allow, get, `{"resource":{"equals":1}}`)), "rules[0].params.resource invalid_value"},
+		{"list as a value", one(with(cond, allow, get, `{"resource":{"equals":["INC-1"]}}`)), "rules[0].params.resource invalid_value"},
+		{"fraction", one(with(cond, deny, close, `{"arguments":{"expected_version":{"equals":1.5}}}`)), "rules[0].params.arguments.expected_version invalid_value"},
+		{"other form of a whole number", one(with(cond, deny, close, `{"arguments":{"expected_version":{"equals":1.0}}}`)), "rules[0].params.arguments.expected_version invalid_value"},
+		{"number that JSON rounds", one(with(cond, deny, write, `{"arguments":{"version":{"equals":9007199254740993}}}`)), "rules[0].params.arguments.version invalid_value"},
+		{"end that JSON rounds", one(with(cond, deny, write, `{"arguments":{"version":{"at_most":9007199254740993}}}`)), "rules[0].params.arguments.version invalid_value"},
+		{"range of texts", one(with(cond, deny, write, `{"arguments":{"version":{"at_least":"1"}}}`)), "rules[0].params.arguments.version invalid_value"},
+		{"empty range", one(with(cond, deny, write, `{"arguments":{"version":{"at_least":3,"at_most":2}}}`)), "rules[0].params.arguments.version invalid_value"},
+		{"text with NUL", one(with(cond, deny, write, `{"arguments":{"text":{"equals":"a\u0000"}}}`)), "rules[0].params.arguments.text invalid_value"},
+
+		{"typing error in the resource", one(with(cond, deny, get, `{"resource":{"equals":"INC1042"}}`)), "rules[0].params.resource impossible_value"},
+		{"one of the values is impossible", one(with(cond, deny, get, `{"resource":{"in":["INC-1","inc-2"]}}`)), "rules[0].params.resource impossible_value"},
+		{"typing error in a choice", one(with(cond, deny, close, `{"arguments":{"resolution":{"equals":"duplicated"}}}`)), "rules[0].params.arguments.resolution impossible_value"},
+		{"below the range", one(with(cond, deny, close, `{"arguments":{"expected_version":{"equals":0}}}`)), "rules[0].params.arguments.expected_version impossible_value"},
+		{"range below the range", one(with(cond, deny, close, `{"arguments":{"expected_version":{"at_most":0}}}`)), "rules[0].params.arguments.expected_version impossible_value"},
+		{"range above the range", one(with(cond, deny, close, `{"arguments":{"expected_version":{"at_least":2147483648}}}`)), "rules[0].params.arguments.expected_version impossible_value"},
+		{"too short", one(with(cond, deny, write, `{"arguments":{"text":{"equals":"a"}}}`)), "rules[0].params.arguments.text impossible_value"},
+		{"too long", one(with(cond, deny, write, `{"arguments":{"text":{"equals":"123456789"}}}`)), "rules[0].params.arguments.text impossible_value"},
+		{"unknown argument", one(with(cond, deny, get, `{"arguments":{"incident":{"equals":"INC-1"}}}`)), "rules[0].params.arguments.incident unknown_argument"},
+		{"another type", one(with(cond, deny, close, `{"arguments":{"expected_version":{"equals":"1"}}}`)), "rules[0].params.arguments.expected_version invalid_value"},
+		{"range of a text", one(with(cond, deny, close, `{"arguments":{"resolution":{"at_least":1}}}`)), "rules[0].params.arguments.resolution invalid_value"},
+
+		{"limit that allows", one(with(lim, allow, get, `{"calls":1,"per":"hour"}`)), "rules[0].effect invalid_value"},
+		{"limit with an unknown effect", one(with(lim, "maybe", get, `{"calls":1,"per":"hour"}`)), "rules[0].effect invalid_value"},
+		{"no calls", one(with(lim, deny, get, `{"calls":0,"per":"hour"}`)), "rules[0].params invalid_value"},
+		{"too many calls", one(with(lim, deny, get, `{"calls":1001,"per":"hour"}`)), "rules[0].params invalid_value"},
+		{"per day", one(with(lim, deny, get, `{"calls":1,"per":"day"}`)), "rules[0].params invalid_value"},
+		{"no window", one(with(lim, deny, get, `{"calls":1}`)), "rules[0].params invalid_value"},
+
+		{"unknown group", v2(nil, grouped(rule("rule-one", allow, get), "triage")), "rules[0].agent_group unknown_group"},
+		{"agent and group", v2(map[string][]uuid.UUID{"triage": {agent}}, func() rules.Rule { r := rule("rule-one", allow, get); r.AgentGroup = "triage"; return r }()), "rules[0].agent_group invalid_value"},
+		{"neither", v2(nil, grouped(rule("rule-one", allow, get), "")), "rules[0].agent_id unknown_agent"},
+		{"unknown agent in a group", v2(map[string][]uuid.UUID{"triage": {agent, third}}), "groups.triage unknown_agent"},
+		{"agent twice in a group", v2(map[string][]uuid.UUID{"triage": {agent, agent}}), "groups.triage duplicate_agent"},
+		{"group name", v2(map[string][]uuid.UUID{"Triage": {agent}}), "groups.Triage invalid_value"},
+		{"201 members", v2(map[string][]uuid.UUID{"triage": members(201)}), "groups.triage invalid_value, groups.triage unknown_agent"},
+		{"201 rules", v2(nil, many(201, func(int) rules.Rule { return rule("", deny, get) })...), "rules invalid_value"},
+		{"101 rules for one agent and tool", v2(map[string][]uuid.UUID{"triage": {agent}}, many(101, func(i int) rules.Rule {
+			if i%2 == 0 {
+				return grouped(rule("", deny, get), "triage")
+			}
+			return rule("", deny, get)
+		})...), "rules[100].tool too_many_for_one_tool"},
+		{"too large", v2(nil, many(200, func(i int) rules.Rule {
+			r := with(cond, allow, get, list(50))
+			if i%2 == 0 {
+				r.AgentID = other
+			}
+			return r
+		})...), "document too_large"},
+
+		{"groups in version one", Document{Schema: Schema, ID: "lab-policy", Groups: map[string][]uuid.UUID{}, Rules: []rules.Rule{}}, "groups invalid_value"},
+		{"group rule in version one", Document{Schema: Schema, ID: "lab-policy", Rules: []rules.Rule{grouped(rule("rule-one", allow, get), "triage")}}, "rules[0].agent_group invalid_value"},
+		{"condition in version one", Document{Schema: Schema, ID: "lab-policy", Rules: []rules.Rule{with(cond, allow, get, `{"resource":{"equals":"INC-1"}}`)}}, "rules[0].kind unknown_kind"},
+		{"limit in version one", Document{Schema: Schema, ID: "lab-policy", Rules: []rules.Rule{with(lim, deny, get, `{"calls":1,"per":"hour"}`)}}, "rules[0].kind unknown_kind"},
+		{"101 rules in version one", Document{Schema: Schema, ID: "lab-policy", Rules: many(101, func(int) rules.Rule { return rule("", deny, get) })}, "rules invalid_value"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			found := Check(c.doc, rules.BuiltIn(), references(t))
+			got := make([]string, len(found))
+			for i, p := range found {
+				got[i] = p.Path + " " + p.Code
+			}
+			if s := strings.Join(got, ", "); s != c.want {
+				t.Fatalf("got %q, want %q", s, c.want)
+			}
+			// Whatever was published can be evaluated.
+			if c.want == "" {
+				compiled(t, c.doc)
+			}
+		})
+	}
+}
+
+// TestKindsOfReleasedVersions fails if a released version of the document gets
+// another kind. An older binary could not evaluate a document that it claims to
+// read, so a new kind needs a new version.
+func TestKindsOfReleasedVersions(t *testing.T) {
+	for number, want := range map[int]string{1: "exact", 2: "conditional@1 exact limit@1"} {
+		var got []string
+		for _, name := range []string{"conditional@1", "exact", "limit@1"} {
+			if _, ok := rules.BuiltIn().Lookup(name, number); ok {
+				got = append(got, name)
+			}
+		}
+		if strings.Join(got, " ") != want {
+			t.Errorf("version %d knows %v", number, got)
+		}
+	}
+	if len(versions) != 2 {
+		t.Errorf("%d versions", len(versions))
+	}
+}
+
+// TestVersionOneKeepsItsBytes pins the encoding, because installations store the
+// digest and approvals are bound to the revision.
+func TestVersionOneKeepsItsBytes(t *testing.T) {
+	content, digest, err := Encode(Document{Schema: Schema, ID: "lab-policy", Rules: []rules.Rule{rule("block-close", model.Deny, "incident.close")}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const want = `{"id":"lab-policy","rules":[{"agent_id":"11111111-1111-4111-8111-111111111111","effect":"deny","id":"block-close","integration_id":"33333333-3333-4333-8333-333333333333","kind":"exact","reason":"test_reason","tool":"incident.close"}],"schema":"policy/v1"}`
+	if string(content) != want || digest != "818d58969d95a5474980df20be956239ff828946b49160cdd87d62bb305d40bc" {
+		t.Fatalf("%s %s", digest, content)
+	}
+}
+
+func TestConditionsDecide(t *testing.T) {
+	allow, deny, review, get := model.Allow, model.Deny, model.RequireApproval, "note.write"
+	named := func(id string, r rules.Rule) rules.Rule {
+		r.ID, r.Reason = id, strings.ReplaceAll(id, "-", "_")
+		return r
+	}
+	mine := named("only-mine", with("conditional@1", allow, get, `{"resource":{"in":["INC-1","INC-2"]}}`))
+	urgent := named("no-urgent", with("conditional@1", deny, get, `{"arguments":{"urgent":{"equals":true}}}`))
+	old := named("old-reviewed", with("conditional@1", review, get, `{"arguments":{"version":{"at_least":3,"at_most":5}}}`))
+	hourly := named("hourly", with("limit@1", deny, get, `{"calls":2,"per":"hour"}`))
+	all := named("all-allowed", rule("", allow, get))
+	reviewed := named("all-reviewed", rule("", review, get))
+	hour := func(n int) map[model.Window]int { return map[model.Window]int{model.WindowHour: n} }
+	cases := []struct {
+		name  string
+		rules []rules.Rule
+		args  map[string]any
+		used  map[model.Window]int
+		want  string // decision, reason and matched rules
+	}{
+		{"listed", []rules.Rule{mine}, map[string]any{"incident_id": "INC-2"}, nil, "allow only_mine [only-mine]"},
+		{"not listed", []rules.Rule{mine}, map[string]any{"incident_id": "INC-3"}, nil, "deny no_grant []"},
+		{"other spelling", []rules.Rule{mine}, map[string]any{"incident_id": "INC-02"}, nil, "deny no_grant []"},
+		{"arguments not known", []rules.Rule{mine}, nil, nil, "deny no_grant []"},
+		{"in the range", []rules.Rule{all, old}, map[string]any{"incident_id": "INC-1", "version": 5}, nil, "require_approval old_reviewed [old-reviewed all-allowed]"},
+		{"every integer type", []rules.Rule{all, old}, map[string]any{"incident_id": "INC-1", "version": int32(3)}, nil, "require_approval old_reviewed [old-reviewed all-allowed]"},
+		{"above the range", []rules.Rule{all, old}, map[string]any{"incident_id": "INC-1", "version": int64(6)}, nil, "allow all_allowed [all-allowed]"},
+		{"below the range", []rules.Rule{all, old}, map[string]any{"incident_id": "INC-1", "version": 2}, nil, "allow all_allowed [all-allowed]"},
+		{"deny wins", []rules.Rule{all, reviewed, urgent}, map[string]any{"incident_id": "INC-1", "urgent": true}, nil, "deny no_urgent [no-urgent all-allowed all-reviewed]"},
+		{"absent argument of a deny", []rules.Rule{all, urgent}, map[string]any{"incident_id": "INC-1"}, nil, "deny condition_unclear [no-urgent all-allowed]"},
+		{"absent argument of a review", []rules.Rule{all, old}, map[string]any{"incident_id": "INC-1"}, nil, "deny condition_unclear [old-reviewed all-allowed]"},
+		{"unclear review beside a certain one", []rules.Rule{reviewed, old}, map[string]any{"incident_id": "INC-1"}, nil, "require_approval all_reviewed [all-reviewed]"},
+		{"unclear deny beside a certain review", []rules.Rule{reviewed, urgent}, map[string]any{"incident_id": "INC-1"}, nil, "deny condition_unclear [no-urgent all-reviewed]"},
+		{"unclear deny without a grant", []rules.Rule{urgent}, map[string]any{"incident_id": "INC-1"}, nil, "deny no_grant []"},
+		{"value of another type", []rules.Rule{all, urgent}, map[string]any{"incident_id": "INC-1", "urgent": "true"}, nil, "deny condition_unclear [no-urgent all-allowed]"},
+		{"fraction from a store", []rules.Rule{all, old}, map[string]any{"incident_id": "INC-1", "version": 4.0}, nil, "deny condition_unclear [old-reviewed all-allowed]"},
+		{"below the limit", []rules.Rule{all, hourly}, map[string]any{"incident_id": "INC-1"}, hour(1), "allow all_allowed [all-allowed]"},
+		{"at the limit", []rules.Rule{all, hourly}, map[string]any{"incident_id": "INC-1"}, hour(2), "deny hourly [hourly all-allowed]"},
+		{"nobody counted", []rules.Rule{all, hourly}, map[string]any{"incident_id": "INC-1"}, nil, "deny condition_unclear [hourly all-allowed]"},
+		{"another window counted", []rules.Rule{all, hourly}, map[string]any{"incident_id": "INC-1"}, map[model.Window]int{model.WindowMinute: 0}, "deny condition_unclear [hourly all-allowed]"},
+		{"denied anyway, so the limit is not named", []rules.Rule{mine, hourly}, map[string]any{"incident_id": "INC-3"}, nil, "deny no_grant []"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			resource, _ := c.args["incident_id"].(string)
+			in := rules.Input{AgentID: agent, IntegrationID: integration, Tool: get, Resource: resource, Arguments: c.args, Used: c.used}
+			v := compiled(t, v2(nil, c.rules...)).Evaluate(in, allow)
+			if got := fmt.Sprint(v.Decision, " ", v.Reason, " ", v.Matched); got != c.want {
+				t.Fatalf("got %s, want %s", got, c.want)
+			}
+		})
+	}
+}
+
+func TestGroupsNameTheirMembers(t *testing.T) {
+	c := compiled(t, v2(map[string][]uuid.UUID{"triage": {agent, other}, "night": {third}},
+		grouped(rule("triage-reads", model.Allow, "incident.get"), "triage"), grouped(func() rules.Rule { r := rule("night-blocked", model.Deny, "incident.get"); return r }(), "night")))
+	for id, want := range map[uuid.UUID]model.Reason{agent: "allow", other: "allow", third: "deny", uuid.New(): "deny", uuid.Nil(): "deny"} {
+		if v := c.Evaluate(rules.Input{AgentID: id, IntegrationID: integration, Tool: "incident.get", Arguments: map[string]any{}}, model.Allow); string(v.Decision) != string(want) {
+			t.Errorf("%s: %+v", id, v)
+		}
+	}
+}
+
+func TestLimitsAreCountedOnlyIfTheyMatter(t *testing.T) {
+	get := "incident.get"
+	limit := func(id, params string) rules.Rule { r := with("limit@1", model.Deny, get, params); r.ID = id; return r }
+	allowed := with("conditional@1", model.Allow, get, `{"resource":{"equals":"INC-1"}}`)
+	c := compiled(t, v2(nil, allowed, limit("hourly", `{"calls":20,"per":"hour"}`), limit("daily", `{"calls":7,"per":"hour"}`), limit("burst", `{"calls":3,"per":"minute"}`)))
+	in := func(id string) rules.Input {
+		return rules.Input{AgentID: agent, IntegrationID: integration, Tool: get, Resource: id, Arguments: map[string]any{"incident_id": id}}
+	}
+	if got := fmt.Sprint(c.Limits(in("INC-1"), model.Allow)); got != "map[hour:20 minute:3]" {
+		t.Errorf("limits %s", got)
+	}
+	if got := c.Limits(in("INC-2"), model.Allow); got != nil {
+		t.Errorf("a denied request needs no count, got %v", got)
+	}
+	stranger := in("INC-1")
+	stranger.AgentID = other
+	if got := c.Limits(stranger, model.Allow); got != nil {
+		t.Errorf("limits of another agent: %v", got)
+	}
+}
+
+func TestOutlook(t *testing.T) {
+	tool := "note.write"
+	some := func(id string, effect model.Decision) rules.Rule {
+		r := with("conditional@1", effect, tool, `{"resource":{"equals":"INC-1"}}`)
+		r.ID = id
+		return r
+	}
+	all := func(id string, effect model.Decision) rules.Rule { return rule(id, effect, tool) }
+	limit := with("limit@1", model.Deny, tool, `{"calls":1,"per":"hour"}`)
+	limit.ID = "hourly"
+	allow, review, deny := model.Allow, model.RequireApproval, model.Deny
+	cases := []struct {
+		name  string
+		rules []rules.Rule
+		floor model.Decision
+		want  string // decision, rule and whether it varies
+	}{
+		{"nothing", nil, allow, "deny  false"},
+		{"only a limit", []rules.Rule{limit}, allow, "deny  false"},
+		{"only a deny for some", []rules.Rule{some("some-denied", deny)}, allow, "deny  false"},
+		{"allow for some", []rules.Rule{some("some-allowed", allow)}, allow, "allow some-allowed true"},
+		{"allow for all and for some", []rules.Rule{some("some-allowed", allow), all("z-allowed", allow)}, allow, "allow z-allowed false"},
+		{"allow with a limit", []rules.Rule{all("all-allowed", allow), limit}, allow, "allow all-allowed true"},
+		{"review for some", []rules.Rule{all("all-allowed", allow), some("some-reviewed", review)}, allow, "allow all-allowed true"},
+		{"only review for some", []rules.Rule{some("some-reviewed", review)}, allow, "require_approval some-reviewed true"},
+		{"review for all beside an allow for some", []rules.Rule{all("all-reviewed", review), some("some-allowed", allow)}, allow, "require_approval all-reviewed false"},
+		{"deny for all", []rules.Rule{all("all-denied", deny), some("some-allowed", allow), limit}, allow, "deny all-denied false"},
+		{"allow below the floor", []rules.Rule{all("all-allowed", allow), limit}, review, "deny all-allowed false"},
+		{"allow for some below the floor", []rules.Rule{some("some-allowed", allow)}, review, "deny some-allowed false"},
+		{"review for some beside an allow below the floor", []rules.Rule{all("all-allowed", allow), some("some-reviewed", review)}, review, "require_approval some-reviewed true"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			o := compiled(t, v2(nil, c.rules...)).Outlook(agent, integration, tool, c.floor)
+			if got := fmt.Sprint(o.Decision, " ", o.Rule, " ", o.Varies); got != c.want {
+				t.Fatalf("got %q, want %q", got, c.want)
+			}
+		})
+	}
+}
+
+func TestCompareExplainsTheDifference(t *testing.T) {
+	const get, close = "incident.get", "incident.close"
+	allow, deny, review := model.Allow, model.Deny, model.RequireApproval
+	list := func(ids ...string) rules.Rule {
+		return with("conditional@1", allow, get, `{"resource":{"in":["`+strings.Join(ids, `","`)+`"]}}`)
+	}
+	limited := func(calls int) []rules.Rule {
+		l := with("limit@1", deny, get, fmt.Sprintf(`{"calls":%d,"per":"hour"}`, calls))
+		l.ID = "hourly"
+		return []rules.Rule{rule("reads", allow, get), l}
+	}
+	triage := func(ids ...uuid.UUID) Document {
+		return v2(map[string][]uuid.UUID{"triage": ids}, grouped(rule("reads", allow, get), "triage"))
+	}
+	cases := []struct {
+		name          string
+		before, after Document
+		want          string
+	}{
+		{"nothing", v2(nil, list("INC-1")), v2(nil, list("INC-1")), ""},
+		{"only the order of the values", v2(nil, list("INC-1", "INC-2")), v2(nil, list("INC-2", "INC-1")), ""},
+		{"only the ID", v2(nil, rule("one", allow, get)), v2(nil, rule("two", allow, get)), ""},
+		{"one more value", v2(nil, list("INC-1")), v2(nil, list("INC-1", "INC-2")), "1 agents incident.get deny>allow args map[incident_id:INC-2] other [] calls map[] wider true"},
+		{"one value less", v2(nil, list("INC-1", "INC-2")), v2(nil, list("INC-1")), "1 agents incident.get allow>deny args map[incident_id:INC-2] other [] calls map[] wider false"},
+		{"conditions lost", v2(nil, list("INC-1")), v2(nil, rule("rule-one", allow, get)), "1 agents incident.get deny>allow args map[] other [incident_id] calls map[] wider true"},
+		{"another value", v2(nil, list("INC-1")), v2(nil, list("INC-2")), "1 agents incident.get allow>deny args map[incident_id:INC-1] other [] calls map[] wider false; 1 agents incident.get deny>allow args map[incident_id:INC-2] other [] calls map[] wider true"},
+		{"higher limit", v2(nil, limited(20)...), v2(nil, limited(50)...), "1 agents incident.get deny>allow args map[] other [] calls map[hour:20] wider true"},
+		{"limit removed", v2(nil, limited(20)...), v2(nil, limited(20)[0]), "1 agents incident.get deny>allow args map[] other [] calls map[hour:20] wider true"},
+		{"limit added", v2(nil, limited(20)[0]), v2(nil, limited(20)...), "1 agents incident.get allow>deny args map[] other [] calls map[hour:20] wider false"},
+		{"member added", triage(agent), triage(agent, other), "1 agents incident.get deny>allow args map[] other [] calls map[] wider true"},
+		{"both members lose access", triage(agent, other), v2(nil), "2 agents incident.get allow>deny args map[] other [] calls map[] wider false"},
+		{"range", v2(nil, with("conditional@1", review, close, `{"arguments":{"expected_version":{"at_most":5}}}`)), v2(nil, with("conditional@1", review, close, `{"arguments":{"expected_version":{"at_most":7}}}`)),
+			"1 agents incident.close deny>require_approval args map[expected_version:6] other [] calls map[] wider true"},
+		{"an argument that does not matter is left out", v2(nil, with("conditional@1", review, close, `{"resource":{"equals":"INC-1"}}`)),
+			v2(nil, with("conditional@1", review, close, `{"resource":{"equals":"INC-1"}}`), func() rules.Rule {
+				r := with("conditional@1", deny, close, `{"arguments":{"resolution":{"equals":"duplicate"}}}`)
+				r.ID = "no-duplicates"
+				return r
+			}()), "1 agents incident.close require_approval>deny args map[incident_id:INC-1 resolution:duplicate] other [] calls map[] wider false"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			var got []string
+			for _, d := range Compare(compiled(t, c.before), compiled(t, c.after), []uuid.UUID{agent, other}, []uuid.UUID{integration}, tools(t)) {
+				got = append(got, fmt.Sprintf("%d agents %s %s>%s args %v other %v calls %v wider %v", len(d.Agents), d.Tool, d.Before.Decision, d.After.Decision, d.Example.Arguments, d.Example.Other, d.Example.Calls, d.Widens()))
+			}
+			if s := strings.Join(got, "; "); s != c.want {
+				t.Fatalf("got  %s\nwant %s", s, c.want)
+			}
+		})
+	}
+}
+
+// TestCompareGivesUpOnTheSafeSide needs more kinds of requests than Compare
+// looks at.
+func TestCompareGivesUpOnTheSafeSide(t *testing.T) {
+	schema, params := []string{}, []string{}
+	for i := range 13 {
+		schema = append(schema, fmt.Sprintf(`"flag_%d":{"type":"boolean"}`, i))
+		params = append(params, fmt.Sprintf(`"flag_%d":{"equals":true}`, i))
+	}
+	wide, err := DescribeTool(model.Allow, "id", []byte(`{"required":["id"],"properties":{"id":{"type":"string"},`+strings.Join(schema, ",")+`}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := compiled(t, v2(nil, with("conditional@1", model.Allow, "wide", `{"arguments":{`+strings.Join(params, ",")+`}}`)))
+	after := compiled(t, v2(nil, with("conditional@1", model.Allow, "wide", `{"arguments":{`+strings.Join(params[1:], ",")+`}}`)))
+	got := Compare(before, after, []uuid.UUID{agent}, []uuid.UUID{integration}, map[string]Tool{"wide": wide})
+	if len(got) != 1 || got[0].Example != nil || !got[0].Widens() {
+		t.Fatalf("%+v", got)
+	}
+	if slices.ContainsFunc(Compare(before, before, []uuid.UUID{agent}, []uuid.UUID{integration}, map[string]Tool{"wide": wide}), Change.Widens) {
+		t.Error("equal rules are wider")
+	}
+}
