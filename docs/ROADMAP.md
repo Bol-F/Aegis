@@ -174,7 +174,7 @@ All P1 to P3 tests ran again with P4 in place. Covers C3–C5, G3–G4. **MVP st
 
 ## U2 — A console that looks like a product
 
-**Built.** U2 replaced the look of every page and kept the decisions, the states and the statements of U1. The owner chose the direction, "The crossing", and accepted the core. The backend did not change. [UI](UI.md#design-system) describes the design system and the [report](reports/U2.md) has pictures, sizes and a script for a first visit.
+**Built, and accepted by the owner on 25 December 2026.** U2 replaced the look of every page and kept the decisions, the states and the statements of U1. The owner chose the direction, "The crossing". The backend did not change. [UI](UI.md#design-system) describes the design system and the [report](reports/U2.md) has pictures, sizes and a script for a first visit.
 
 | Check | Pass condition | Result |
 |---|---|---|
