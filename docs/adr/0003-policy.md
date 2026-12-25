@@ -1,6 +1,6 @@
 # ADR 0003 — Keep the source of authority deterministic
 
-Implemented · 2026-12-23 · proposed 2026-12-22
+Implemented · 2026-12-23 · proposed 2026-12-22 · extended by [ADR 0013](0013-conditions-groups-limits.md)
 
 ## Context
 
@@ -17,3 +17,5 @@ A published revision is straightforward to test and reference. Changing a rule k
 ## Revisit
 
 Existing Rego or Cedar estates may justify an alternative evaluator. Run it in comparison mode against archived safe fixtures and demonstrate consistent defaults, review floors, timeouts and unknown-state handling. Preserve the external [policy contract](../ARCHITECTURE.md#input-and-policy-contract).
+
+M2.5 needed conditions, groups and limits. [ADR 0013](0013-conditions-groups-limits.md) compares both engines for that and keeps this one.

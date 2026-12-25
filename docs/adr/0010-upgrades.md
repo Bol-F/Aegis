@@ -25,6 +25,8 @@ Every admission reads the statement in the same round trip as the configuration 
 
 The release before this one ignores the statement and accepts only schema version 5. A rollback to it ends with migration 6.
 
+Since M2.5 the active policy can also be too new for an older release. That needs no migration and has its own way back ([ADR 0013](0013-conditions-groups-limits.md)).
+
 The alternative of one digest per connector without sets would still close the integration for every new tool. Failing `/readyz` was rejected for the reason above.
 
 ## Revisit
