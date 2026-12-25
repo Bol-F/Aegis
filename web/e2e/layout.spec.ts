@@ -229,12 +229,14 @@ test('shows the whole value of each filter on a phone', async ({ page }) => {
         const style = getComputedStyle(select);
         const text = select.selectedOptions[0]?.text ?? '';
         if (!pen) return ['No canvas'];
-        pen.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+        // Linux rounds each letter to a whole pixel, which adds up to half of one. A
+        // hundred times as large, the rounding no longer counts on any system.
+        const size = parseFloat(style.fontSize) * 100;
+        pen.font = `${style.fontWeight} ${String(size)}px ${style.fontFamily}`;
+        const widest = pen.measureText(text).width / 100 + text.length / 2;
         const room =
           select.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
-        // Linux can round each letter to a whole pixel, which adds up to half of one.
-        const widest = pen.measureText(text).width + text.length / 2;
-        return widest > room ? [text] : [];
+        return widest > room ? [`${text}: ${widest.toFixed(1)} of ${room.toFixed(1)}`] : [];
       });
     });
     expect(cut, `${String(width)} px`).toEqual([]);
