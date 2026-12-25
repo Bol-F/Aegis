@@ -32,7 +32,7 @@ A policy can still name a tool together with an integration of another connector
 
 A misspelled connector in a target no longer stops the start. It closes the integrations of that target, with a warning, and `admin apply` refuses it.
 
-Only the names of the result fields are checked, not their values. A connector that copies free text of a target into a declared field hands it to the agent.
+The names of the result fields are checked, and that the values have a JSON form, but not what they say. A connector that copies free text of a target into a declared field hands it to the agent.
 
 A connector gets the status, and with 200 also a body of up to 64 KiB of JSON. It cannot see the body of any other answer or the headers of an answer, send several requests or use another way to authenticate. A connector that needs this needs a change of the contract and a review of the sender.
 
