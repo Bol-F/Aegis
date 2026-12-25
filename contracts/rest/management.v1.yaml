@@ -580,8 +580,8 @@ components:
         mcp:
           description: >
             How an MCP client connects. The MCP endpoint serves exactly one
-            integration, so every other one has null here. tools holds the tools of
-            this integration that the endpoint can offer.
+            integration, so every other one has null here. tools holds the reads that
+            the endpoint can offer. It is empty while the integration can send none.
           type: [object, "null"]
           properties: { url: { type: string }, issuer: { type: string }, scope: { type: string }, protocol_version: { type: string }, tools: { type: array, items: { type: string } } }
     Verdict: { type: object, properties: { decision: { enum: [deny, allow, require_approval] }, reason: { type: string }, rule: { type: [string, "null"] } } }

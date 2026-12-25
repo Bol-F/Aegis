@@ -157,7 +157,7 @@ func build(ctx context.Context, c Config, log *slog.Logger) (*app, error) {
 	}
 	if c.MCP != nil && !slices.ContainsFunc(found, func(i ports.IntegrationRecord) bool {
 		return i.Slug == c.MCP.Integration && slices.ContainsFunc(status(i.Integration).Tools, func(t ports.ToolStatus) bool {
-			return i.Connector != connectors.DisabledKind && mcp.Exposed(t.Tool)
+			return t.DispatchEnabled && mcp.Exposed(t.Tool)
 		})
 	}) {
 		log.Warn("the MCP endpoint serves exactly one integration, and this one offers it no tool", "integration", c.MCP.Integration)

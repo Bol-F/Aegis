@@ -243,6 +243,7 @@ function McpGuide({ mcp }: { mcp: McpProfile }) {
           <Code>{mcp.protocol_version}</Code>
         </Fact>
         <Fact label="Tools">
+          {mcp.tools.length === 0 ? 'None. This integration can send no read now.' : null}
           {mcp.tools.map((tool) => (
             <span key={tool} className="listed">
               <Code>{tool}</Code>

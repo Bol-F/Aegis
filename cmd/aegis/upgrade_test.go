@@ -239,10 +239,36 @@ func TestMCPServesOneIntegration(t *testing.T) {
 	if got := p.offered(); got != "[]" {
 		t.Errorf("the page lists %s", got)
 	}
-	p.apply(`{"people":[],"integrations":` + strings.Replace(ticketsIntegration, "tickets@1", "disabled@1", 1) + `}`)
-	p.config.connectors = nil
-	if got := started("lab-tickets"); !strings.Contains(got, nothing) {
-		t.Errorf("a disabled integration: %s", got)
+
+	reviewed := tickets.Tools()
+	for i := range reviewed {
+		reviewed[i].MinimumDecision = model.RequireApproval
+	}
+	changed := tickets.Tools()
+	changed[0].Title, changed[0].OutputSchema = "Changed", []byte(`{"type":"object","properties":{"status":{"type":"string"}}}`)
+	for _, x := range []struct {
+		name, integration string
+		connector         spec.Connector
+	}{
+		{"every read needs a review", ticketsIntegration, ticketsWith(reviewed)},
+		{"changed tool", "", ticketsWith(changed)}, // still applied with the tools of the case before
+		{"no credential for reads", strings.Replace(ticketsIntegration, `"read_credential":"reader",`, "", 1), tickets.Connector},
+		{"disabled", strings.Replace(ticketsIntegration, "tickets@1", "disabled@1", 1), tickets.Connector},
+	} {
+		p.config.connectors = []spec.Connector{x.connector, changes()}
+		if x.integration != "" {
+			p.apply(`{"people":[],"integrations":` + x.integration + `}`)
+		}
+		if got := started("lab-tickets"); !strings.Contains(got, nothing) {
+			t.Errorf("%s: %s", x.name, got)
+		}
+		// The page says what the endpoint offers.
+		if got := p.offered(); got != "[]" {
+			t.Errorf("%s: the page lists %s", x.name, got)
+		}
+		if r := p.post(p.token(), "tools/list", rpc("tools/list", "")); fmt.Sprint(at(r, "result", "tools")) != "[]" {
+			t.Errorf("%s: %d %s", x.name, r.status, r.body)
+		}
 	}
 }
 
