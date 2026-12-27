@@ -180,7 +180,9 @@ func TestHangingProvider(t *testing.T) {
 		}
 	}))
 	t.Cleanup(hanging.Close)
-	c := newConnected(t, func(c *Config) { c.OIDC.Issuer = hanging.URL })
+	c := newConnected(t)
+	c.config.OIDC.Issuer = hanging.URL
+	c.start()
 	reader := c.signIn()
 	var wait sync.WaitGroup
 	var refused atomic.Int32
