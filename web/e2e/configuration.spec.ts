@@ -110,12 +110,24 @@ test('reads the agent again after someone else changed it', async ({ page, expec
 test('shows an integration, its tools and how to connect a client', async ({ page }) => {
   await open(page, 'demo-developer', '/integrations');
   await expect(page.getByRole('heading', { name: 'Lab ticket service' })).toBeVisible();
-  await expect(page.getByText('Only after a review')).toBeVisible();
-  // The archive is switched off, so nothing needs the credential that it lacks.
-  await expect(page.getByText('not used while dispatch is disabled')).toBeVisible();
+  await expect(page.getByText('Only after a review').first()).toBeVisible();
   await expect(page.locator('.reference[data-value="missing"]')).toHaveCount(0);
   await page.getByText('Connect an MCP client').click();
   await expect(page.getByText('https://aegis.example.test/mcp')).toBeVisible();
+});
+
+test('does not call a missing credential a fault while nothing needs it', async ({ page }) => {
+  await page.route('**/api/v1/integrations', async (route) => {
+    const response = await route.fetch();
+    const { items } = (await response.json()) as { items: Integration[] };
+    const [first] = items;
+    if (first) Object.assign(first, { dispatch_enabled: false, read_credential: 'missing' });
+    for (const tool of first?.tools ?? []) tool.dispatch_enabled = false;
+    await route.fulfill({ response, json: { items } });
+  });
+  await open(page, 'demo-developer', '/integrations');
+  await expect(page.getByText('not used while dispatch is disabled')).toBeVisible();
+  await expect(page.locator('.reference[data-value="missing"]')).toHaveCount(0);
 });
 
 test('says that the MCP endpoint offers nothing', async ({ page }) => {
@@ -514,7 +526,11 @@ test('explains in words what an agent may do', async ({ page }) => {
   await expect(rows.filter({ hasText: 'Denied' }).first()).toContainText(
     'A rule forbids this agent to close incidents.',
   );
-  await expect(rows.filter({ hasText: 'no_grant' })).toContainText('No rule allows this');
+  // Both tools of the other integration.
+  await expect(rows.filter({ hasText: 'no_grant' })).toHaveText([
+    /No rule allows this/,
+    /No rule allows this/,
+  ]);
   await expect(rows.filter({ hasText: 'triage-read' })).toContainText('says so.');
 });
 
@@ -848,7 +864,11 @@ test('keeps the wall shut for what is switched off', async ({ page }) => {
   );
   const archive = entry('archive-tickets');
   await expect(archive).toContainText('Dispatch disabled on the server. Aegis sends nothing here.');
-  await expect(wall(archive.locator('tbody tr'))).toHaveAttribute('data-track', 'stopped');
+  await expect(archive.locator('tbody tr')).toHaveCount(2);
+  for (const tool of ['incident.close', 'incident.get']) {
+    const row = archive.locator('tbody tr', { hasText: tool });
+    await expect(wall(row)).toHaveAttribute('data-track', 'stopped');
+  }
 });
 
 test('shows the first rules in force and leads to all of them', async ({ page }) => {
@@ -1271,6 +1291,60 @@ test('says when a rule applies, and claims nothing that depends on the request',
   await expect(page.getByText('At most this.')).toHaveCount(1);
 });
 
+/** Changes a stored policy on its way to the page. */
+async function rewrite(page: Page, revision: string, change: (policy: Policy) => void) {
+  await page.route(`**/api/v1/policies/${revision}`, async (route) => {
+    const response = await route.fetch();
+    const policy = (await response.json()) as Policy;
+    change(policy);
+    await route.fulfill({ response, json: policy });
+  });
+}
+
+test('claims nothing about a policy that a later release wrote', async ({ page }) => {
+  await open(page, 'demo-operator', '/policies');
+  await world(page, '/policy/publish');
+  const unknown = page.getByText('This console does not know this version of the policy');
+  // Both list the same rules, but the older one says more, in a way that only its release knows.
+  await rewrite(page, 'p4', (policy) => {
+    Object.assign(policy.document, { schema: 'policy/v3', always_allow: ['triage-bot'] });
+    policy.digest = 'f'.repeat(64);
+  });
+  await page.goto('/policies/p5');
+  await expect(unknown).toHaveCount(1);
+  await expect(page.getByText('Both revisions have the same rules')).toHaveCount(0);
+  await page.unroute('**/api/v1/policies/p4');
+  await rewrite(page, 'p5', (policy) => {
+    Object.assign(policy.document, {
+      schema: 'policy/v3',
+      rules: [],
+      groups: { crew: { members: 'all' } },
+    });
+    policy.digest = 'f'.repeat(64);
+  });
+  await page.reload();
+  // The comparison and the rules both say it.
+  await expect(unknown).toHaveCount(2);
+  await expect(page.getByText('It lists no rules, but it can say more')).toBeVisible();
+  await expect(page.getByText('Aegis denies every request while it is active')).toHaveCount(0);
+});
+
+test('opens the members of a long group in their place', async ({ page }) => {
+  await open(page, 'demo-operator', '/policies');
+  await world(page, '/policy/conditions');
+  await rewrite(page, 'p5', ({ document, labels }) => {
+    document.groups = { triage: Object.keys(labels.agents) };
+  });
+  await page.goto('/policies/p5');
+  const row = page.locator('.rules tbody tr').filter({ hasText: 'hourly-reads' });
+  const short = row.getByText(/ and \d+ more$/);
+  await expect(short).toBeVisible();
+  await expect(row.getByText('triage-bot')).toBeHidden();
+  await short.click();
+  await expect(row.getByText('triage-bot')).toBeVisible();
+  await expect(short).toBeHidden();
+});
+
 test('writes the first conditions in the console and publishes them', async ({ page }) => {
   await open(page, 'demo-operator', '/policies/p4?mode=edit');
   await page.getByRole('button', { name: 'Add conditions or limits as text' }).click();
@@ -1369,6 +1443,23 @@ test('names the rule and the part of it that has a problem', async ({ page, expe
   await expect(alert).toHaveCount(0);
   await previewButton(page).click();
   await expect(alert).toContainText('A name is unknown or occurs twice');
+  await expect(publishButton(page)).toBeDisabled();
+});
+
+test('names the place where a document has a name instead of an ID', async ({ page, expected }) => {
+  const { area, text } = await openText(page);
+  expected.refusals(400);
+  const document = JSON.parse(text) as PolicyDocument;
+  const [first] = document.rules;
+  if (first) first.integration_id = 'INTEGRATION_ID';
+  document.groups = { triage: ['triage-bot'] };
+  await area.fill(JSON.stringify(document));
+  await previewButton(page).click();
+  const alert = page.getByRole('alert');
+  await expect(alert.getByRole('listitem')).toHaveText([
+    /^groups\.triage: This is a name, not an ID\./,
+    /^Rule 1 \(.+\), integration: This is a name, not an ID\./,
+  ]);
   await expect(publishButton(page)).toBeDisabled();
 });
 

@@ -2,11 +2,18 @@ import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import type { Approval, CallDetail, EventPage, Me, PolicyPreview } from '../src/api/types.ts';
+import type {
+  Approval,
+  CallDetail,
+  EventPage,
+  Me,
+  Policy,
+  PolicyPreview,
+} from '../src/api/types.ts';
 import { reasonText } from '../src/labels.ts';
 import { reasonsFor } from '../src/screens/approvals/vote.ts';
 import { createMock } from './server.ts';
-import { idOf } from './world.ts';
+import { idOf, personas, World } from './world.ts';
 
 // The browser tests believe this mock, so it must refuse what the server does.
 
@@ -97,6 +104,59 @@ describe('mock server', () => {
     expect(preview).toMatchObject({ status: 200, body: { valid: false, problems, changes: [] } });
     const publish = await send('/api/v1/policies', { document }, { 'If-Match': '"p4"' });
     expect(publish).toEqual({ status: 422, body: { reason: 'policy_invalid', problems } });
+  });
+
+  it('compares every tool of every integration as the server does', async () => {
+    const send = await signIn('demo-operator');
+    const policy = (await send('/api/v1/policies/p4')).body as Policy;
+    const [first] = policy.document.rules;
+    const preview = async (change: object) => {
+      const rules = [{ ...first, id: 'new-rule', tool: 'incident.close', ...change }];
+      const document = { schema: 'policy/v1', id: 'lab-default', rules };
+      return send('/api/v1/policies/preview', { document });
+    };
+    const archive = idOf('integration:archive-tickets');
+    const close = { integration_id: archive, effect: 'require_approval' };
+    const { changes } = (await preview(close)).body as PolicyPreview;
+    expect(changes).toContainEqual(
+      expect.objectContaining({ integration: 'archive-tickets', tool: 'incident.close' }),
+    );
+    // An ID is read as a UUID, whatever its letters look like. A name is not.
+    const capitals = await preview({ ...close, integration_id: archive.toUpperCase() });
+    expect(capitals.body).toMatchObject({ valid: true });
+    expect((await preview({ integration_id: 'archive-tickets' })).status).toBe(400);
+    expect((await preview({ agent_id: 'triage-bot' })).status).toBe(400);
+  });
+
+  it('counts an ended review for the calls that were made while it was open', () => {
+    const operator = personas['demo-operator'];
+    if (!operator) throw new Error('Nobody operates this world.');
+    const stricter = (closedAfter: number) => {
+      const world = new World(operator, 'token', Date.now());
+      const ended = world.calls.get(idOf('call:invalidated'));
+      if (!ended) throw new Error('The world has no ended review.');
+      const made = Date.parse(ended.created_at);
+      const at = (seconds: number) => new Date(made + seconds * 1000).toISOString();
+      world.calls.clear();
+      world.calls.set('ended', { ...ended, completed_at: at(closedAfter) });
+      world.calls.set('next', { ...ended, call_id: 'next', state: 'pending', created_at: at(60) });
+      const { document } = world.active;
+      const [close] = document.rules.filter(
+        (rule) => rule.agent_id === ended.agent_id && rule.tool === ended.tool,
+      );
+      if (!close) throw new Error('No rule names this call.');
+      const limit = {
+        ...close,
+        id: 'one-an-hour',
+        kind: 'limit@1',
+        effect: 'deny' as const,
+        params: { calls: 1, per: 'hour' as const },
+      };
+      const rules = [...document.rules, limit];
+      return world.dryRun({ ...document, schema: 'policy/v2', rules }).stricter;
+    };
+    expect(stricter(130)).toBe(1);
+    expect(stricter(30)).toBe(0);
   });
 
   it('confirms no event whose signature is no longer valid', async () => {
