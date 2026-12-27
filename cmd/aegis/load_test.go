@@ -25,7 +25,12 @@ func TestLoad(t *testing.T) {
 		t.Skip("AEGIS_LOAD is not set")
 	}
 	period := 15 * time.Second
-	c := newReviewed(t, func(c *Config) { c.Limits.AgentPerSecond, c.Limits.AgentBurst = 100, 200 })
+	c := newReviewed(t, func(c *Config) {
+		// Everything else is the default, also the deadline of a decision, which
+		// other tests raise.
+		c.Limits = LimitsConfig{AgentPerSecond: 100, AgentBurst: 200}
+		c.defaults()
+	})
 	var tokens, rules []string
 	for i := range 12 {
 		r := c.otto.do("POST", "/api/v1/agents", fmt.Sprintf(`{"name":"load-%02d","owner_id":%q}`, i, c.personID("oona")))
