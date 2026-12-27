@@ -196,16 +196,21 @@ aegis export --config /etc/aegis/aegis.json --out /var/backups/aegis/events.json
 
 ### Practice the restore
 
-A dump that was never restored is only a hope. Do this every month, while Aegis runs. It needs the space of a second database. Copy `/etc/aegis/aegis.json` to `/etc/aegis/drill.json` once and change the `name` of the database to `aegis_drill`. Copy the newest `head.json` from the verifier to `/var/backups/aegis/head.json`. Then load the dump beside the real database, check the copy and remove it:
+A dump that was never restored is only a hope. Do this every month, while Aegis runs. It needs the space of a second database. Copy `/etc/aegis/aegis.json` to `/etc/aegis/drill.json` once and change the `name` of the database to `aegis_drill`. Copy the newest `head.json` from the verifier to `/var/backups/aegis/head.json`. Then load the dump beside the real database and check the copy:
 
 ```sh drill
 docker compose -f deploy/compose.pilot.yaml exec -T db createdb -U postgres --template template0 --owner aegis_owner aegis_drill
 docker compose -f deploy/compose.pilot.yaml exec -T db pg_restore -U postgres --dbname aegis_drill --single-transaction --exit-on-error < /var/backups/aegis/aegis.dump
 aegis admin recover --config /etc/aegis/drill.json --head /var/backups/aegis/head.json
+```
+
+The third command checks every signature of the copy, says whether later events are lost and what a restore would withdraw, and changes nothing. Never give it `--confirm` here. If it fails, find out why before you go on. Then remove the copy:
+
+```sh drill-end
 docker compose -f deploy/compose.pilot.yaml exec -T db dropdb -U postgres aegis_drill
 ```
 
-The third command checks every signature of the copy, says how many events it lacks and what a restore would withdraw, and changes nothing. Never give it `--confirm` here. If it fails, find out why before you remove the copy. Once a year, do the whole restore on another machine, with the copy of `/etc/aegis`.
+ Once a year, do the whole restore on another machine, with the copy of `/etc/aegis`.
 
 ## Restore
 
@@ -436,7 +441,7 @@ aegis verify --in /var/backups/aegis/archive-END.jsonl --in /var/backups/aegis/r
 
 Name each public key that signed one of these events with its own `--key`.
 
-PostgreSQL uses the freed space again but does not give it back to the disk. So the size that the console shows stays the same, and only grows more slowly. A copy of `head.json` from before the removal no longer works. Keep the newest.
+PostgreSQL uses the freed space again but does not give it back to the disk. So the size that the console shows stays the same until the freed space is full again, and so does its warning. A copy of `head.json` from before the removal no longer works, and freezes dispatch if you changed the audit key since then. Keep only the newest.
 
 ## Alerts
 
@@ -454,7 +459,7 @@ The gateway writes one JSON line for each message to its error output.
 | `this binary does not fit the database schema` | A migration is missing or too new | Run `migrate` or start the other release |
 | `storage unavailable`, repeated | The database does not answer in time | Check the database |
 | `commit outcome uncertain` | The connection broke during a commit | Nothing if it is rare. Aegis does not repeat a write |
-| `the database needs more space soon` | It takes 80 percent of `space_gb` | Remove old events, or enlarge the disk and the setting. A full disk stops every decision |
+| `the database needs more space soon` | It takes 80, 90, 95 or 100 percent of `space_gb`, one message for each | Remove old events early, so that new ones use their space. The size does not shrink, so if the next message comes, enlarge the disk and the setting. A full disk stops every decision |
 | `connector panic`, `handler panic`, `unexpected enforcement failure`, `policy permitted a call that cannot be dispatched` | A defect in Aegis | Report it with the request ID |
 
 | `a notification did not arrive` with its `reason` | Reviewers were not told yet. Aegis tries again until the review ends | If the reason names the token, the bot or the chat, correct it and restart the gateway. Otherwise wait |

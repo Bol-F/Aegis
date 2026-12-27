@@ -300,11 +300,23 @@ func TestRetiredKeyAfterRemoval(t *testing.T) {
 		by   *Signer
 		want Status
 	}{"the present key": {next, Verified}, "the retired key": {old, Mismatch}} {
-		rest := &memory{head: m.head}
-		add(c.by, rest, model.Event{ActorType: model.ActorOffline, Kind: model.KindLedgerTrimmed, SafeSummary: map[string]any{model.SummaryRemovedSeq: head.Seq, model.SummaryRemovedTag: head.Tag}})
-		add(c.by, rest, sampleEvent(4))
-		if got := Walk(trust(t, old, next), head).Next(strings.NewReader(export(t, rest.rows, 3, m.head.Tag))); got.Status != c.want {
-			t.Errorf("%s: %+v", name, got)
+		// The removal ends at the saved head, or claims to go beyond it.
+		for _, beyond := range []int64{0, 5} {
+			rest := &memory{head: m.head}
+			if beyond > 0 {
+				rest.head.Seq, rest.head.Tag = rest.head.Seq+beyond, bytes.Repeat([]byte{7}, TagSize)
+				if c.want == Verified {
+					c.want = Incomplete // The saved head is an old copy.
+				}
+			}
+			start := position(tenant, rest.head.Seq, rest.head.Tag, "")
+			add(c.by, rest, model.Event{ActorType: model.ActorOffline, Kind: model.KindLedgerTrimmed, SafeSummary: map[string]any{model.SummaryRemovedSeq: start.Seq, model.SummaryRemovedTag: start.Tag}})
+			add(c.by, rest, sampleEvent(4))
+			first, _ := parseSeq(start.Seq)
+			tag, _ := hex.DecodeString(start.Tag)
+			if got := Walk(trust(t, old, next), head).Next(strings.NewReader(export(t, rest.rows, first+1, tag))); got.Status != c.want {
+				t.Errorf("%s, %d beyond: %+v", name, beyond, got)
+			}
 		}
 	}
 }

@@ -81,6 +81,8 @@ func undisputed(ctx context.Context, tx pgx.Tx, confirmed bool) (checked int64, 
 	return checked, nil
 }
 
+const tooYoung = "the next event is not old enough"
+
 func removable(ctx context.Context, tx pgx.Tx, age time.Duration, confirmed bool) (out Removable, err error) {
 	if out.Start, out.StartTag, err = startOf(ctx, tx); err != nil {
 		return out, err
@@ -104,9 +106,18 @@ func removable(ctx context.Context, tx pgx.Tx, age time.Duration, confirmed bool
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return out, err
 	}
-	out.Why = "the next event is not old enough"
+	out.Why = tooYoung
 	if out.Through > out.Start+trimMost {
 		out.Through, out.Why = out.Start+trimMost, fmt.Sprintf("one removal takes at most %d events", trimMost)
+	}
+	// The clock may have been wrong for a while, so a young event can come before
+	// an old one.
+	var young *int64
+	if err := tx.QueryRow(ctx, `SELECT min(seq) FROM aegis.events WHERE seq <= $1 AND at >= $2`, out.Through, cutoff.UTC().Format(model.TimeFormat)).Scan(&young); err != nil {
+		return out, err
+	}
+	if young != nil {
+		out.Through, out.Why = *young-1, tooYoung
 	}
 	if confirmed && checked < out.Through {
 		out.Through, out.Why = checked, "the verifier has not confirmed the next event"
@@ -136,7 +147,7 @@ type Trim struct {
 	Confirmed bool
 	// Version is the schema version that a binary needs afterwards.
 	Version int
-	// Commit stores the result. Without it everything is undone and only counted.
+	// Commit removes the events. Without it they are only compared and counted.
 	Commit bool
 }
 
@@ -171,6 +182,12 @@ func (s OwnerStore) Trim(ctx context.Context, in Trim, record Append) (removed i
 		if !same {
 			return fmt.Errorf("the ledger does not hold the same events through %d as the archive, so find out why before anything is removed", in.Through)
 		}
+		if !in.Commit {
+			// Nothing is signed for a look: the signature of a removal that did not
+			// happen could be stolen.
+			removed = in.Through - start
+			return errLook
+		}
 		var at string // the database takes it from the event
 		if err := tx.QueryRow(ctx, `SELECT at FROM aegis.events WHERE seq = $1`, in.Through).Scan(&at); err != nil {
 			return err
@@ -201,9 +218,6 @@ func (s OwnerStore) Trim(ctx context.Context, in Trim, record Append) (removed i
 		if err := record(ctx, ledger{tx}, offline(model.KindLedgerTrimmed, map[string]any{model.SummaryRemovedSeq: strconv.FormatInt(in.Through, 10),
 			model.SummaryRemovedTag: hex.EncodeToString(in.Tag), "archive_sha256": in.Digest})); err != nil {
 			return err
-		}
-		if !in.Commit {
-			return errLook
 		}
 		return nil
 	})

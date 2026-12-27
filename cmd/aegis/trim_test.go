@@ -368,13 +368,65 @@ func TestTrimLostCommit(t *testing.T) {
 		t.Errorf("%q %v", lines, err)
 	}
 	finished(t, done)
+	// The answer comes also if somebody closed dispatch meanwhile.
+	w.rewrite(`UPDATE aegis.tenants SET frozen_at = now(), frozen_reason = 'evidence_mismatch'`)
+	defer w.verified(false)
 	if lines, err := trimLedger(t.Context(), w.config, trim{archive: path, confirm: through}); err != nil || !strings.Contains(lines[0], "removed already") {
 		t.Errorf("a repeat: %q %v", lines, err)
 	}
 	if n := w.kinds("ledger.trimmed"); n != 1 {
 		t.Errorf("%d removals", n)
 	}
+}
+
+// M5: a command that only looks signs nothing. Whoever can read what the
+// database gets could otherwise store a removal or a recovery that nobody
+// confirmed.
+func TestLookSignsNothing(t *testing.T) {
+	w := newWatched(t)
+	w.verified(true)
+	want(t, w.call(getBody), 200, "completed")
 	w.verified(false)
+	path := w.archive(0, w.end())
+	// A sequence keeps its value when a transaction is undone.
+	w.exec(`CREATE SEQUENCE public.signed`)
+	w.exec(`CREATE FUNCTION public.count_signed() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER AS $$ BEGIN PERFORM nextval('public.signed'); RETURN NEW; END $$`)
+	w.exec(`CREATE TRIGGER count_signed AFTER INSERT ON aegis.events FOR EACH ROW EXECUTE FUNCTION public.count_signed()`)
+	signed := func() int { return w.count(`SELECT CASE WHEN is_called THEN last_value ELSE 0 END FROM public.signed`) }
+	w.app.close()
+	if lines, err := trimLedger(t.Context(), w.config, trim{archive: path}); err != nil || !strings.Contains(lines[0], "is complete") || signed() != 0 {
+		t.Errorf("a removal: %d events signed, %q %v", signed(), lines, err)
+	}
+	if lines, err := recoverCopy(t.Context(), w.config, recovery{head: w.head}); err != nil || !strings.Contains(strings.Join(lines, " "), "1 agents and") || signed() != 0 {
+		t.Errorf("a recovery: %d events signed, %q %v", signed(), lines, err)
+	}
+	if _, err := trimLedger(t.Context(), w.config, trim{archive: path, confirm: w.end()}); err != nil || signed() != 1 {
+		t.Errorf("a real removal: %d events signed, %v", signed(), err)
+	}
+}
+
+// M5: one event with a wrong old time takes no young events with it.
+func TestTrimAfterWrongClock(t *testing.T) {
+	w := newWatched(t)
+	w.verified(true)
+	clock := func(offset string) {
+		w.exec(`CREATE OR REPLACE FUNCTION aegis.lock_head() RETURNS TABLE (seq bigint, tag bytea, key_id text, database_time timestamptz)
+			LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$ BEGIN
+			PERFORM 1 FROM aegis.audit_heads h WHERE h.tenant_id = aegis.current_tenant() FOR UPDATE;
+			RETURN QUERY SELECT h.seq, h.tag, h.key_id, clock_timestamp() - interval '` + offset + `' FROM aegis.audit_heads h WHERE h.tenant_id = aegis.current_tenant(); END $$`)
+	}
+	clock("400 days")
+	want(t, w.call(getBody), 200, "completed")
+	clock("0")
+	want(t, w.call(getBody), 200, "completed")
+	w.verified(false)
+	if n := w.count(`SELECT count(*) FROM aegis.events WHERE at < '2026-06'`); n != 2 {
+		t.Fatalf("%d old events", n)
+	}
+	lines, err := trimLedger(t.Context(), w.config, trim{age: 90 * 24 * time.Hour})
+	if err != nil || lines[0] != "no event may be removed now, because the next event is not old enough" {
+		t.Errorf("%q %v", lines, err)
+	}
 }
 
 // M5: decisions go on while events are removed, and none is lost.
@@ -529,14 +581,17 @@ func TestSpaceWarning(t *testing.T) {
 	c.app.space.look(t.Context())
 	size, real := int64(900<<20), c.app.space.size
 	c.app.space.size = func(context.Context) (int64, error) { return size, nil }
-	c.app.space.look(t.Context())
-	c.app.space.look(t.Context())
+	// A removal of events does not make the files smaller, so each step counts.
+	for _, mb := range []int64{900, 900, 930, 890, 980, 980, 1100} {
+		size = mb << 20
+		c.app.space.look(t.Context())
+	}
 	c.app.space.size = real
 	c.app.space.look(t.Context())
 	c.app.space.look(t.Context())
-	for _, text := range []string{"the database needs more space soon", "the database has enough space again"} {
-		if n := strings.Count(c.logs.String(), text); n != 1 {
-			t.Errorf("%q is %d times in the log", text, n)
+	for text, times := range map[string]int{"the database needs more space soon": 4, "the database has enough space again": 1} {
+		if n := strings.Count(c.logs.String(), text); n != times {
+			t.Errorf("%q is %d times in the log, want %d", text, n, times)
 		}
 	}
 	c.config.Database.SpaceGB = 0

@@ -83,6 +83,10 @@ func (s OwnerStore) Recover(ctx context.Context, in Recovery, record Append) (ou
 
 func recoverAll(ctx context.Context, l ledger, in Recovery, out Recovered, record Append) (Recovered, error) {
 	a := applier{tx: l, record: func(e model.Event) error {
+		if !in.Commit {
+			// A signature of something that did not happen could be stolen.
+			return nil
+		}
 		e.ActorType = model.ActorOffline
 		return record(ctx, l, e)
 	}}

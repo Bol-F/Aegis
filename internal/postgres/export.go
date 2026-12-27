@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"context"
+	"math"
 
 	"github.com/jackc/pgx/v5"
 
@@ -45,7 +46,8 @@ func (s ExportStore) Range(ctx context.Context, after, through int64, emit func(
 			return err
 		}
 		if through == 0 {
-			through = head.Seq
+			// Not the head: events beyond it must show up as a mismatch.
+			through = math.MaxInt64
 		}
 		rows, err := tx.Query(ctx, `SELECT payload::text, tag FROM aegis.events WHERE seq > $1 AND seq <= $2 ORDER BY seq`, after, through)
 		if err != nil {

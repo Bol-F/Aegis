@@ -13,6 +13,8 @@ import (
 	"io"
 	"iter"
 	"os"
+	"path/filepath"
+	"runtime"
 	"time"
 
 	"github.com/Bol-F/Aegis/internal/evidence"
@@ -86,7 +88,10 @@ func trimLedger(ctx context.Context, c Config, in trim) ([]string, error) {
 	ctx, cancel := context.WithTimeout(ctx, trimTimeout)
 	defer cancel()
 	may, err := store.Removable(ctx, in.age, c.CheckpointsRequired)
-	if err != nil {
+	// Whoever repeats a removal must learn whether it happened, also while
+	// dispatch is frozen.
+	repeated := in.confirm != 0 && in.confirm == may.Start
+	if err != nil && !repeated {
 		return nil, err
 	}
 	if in.archive == "" {
@@ -105,7 +110,7 @@ func trimLedger(ctx context.Context, c Config, in trim) ([]string, error) {
 	defer func() { _ = f.Close() }()
 	digest, events := sha256.New(), &body{Hash: sha256.New()}
 	start, startTag := may.Start, may.StartTag
-	if in.confirm != 0 && in.confirm == may.Start {
+	if repeated {
 		// Perhaps the answer of the first attempt was lost.
 		start, startTag = may.Before, may.BeforeTag
 	}
@@ -173,5 +178,13 @@ func exported(path string, write func(io.Writer) error) error {
 	if err != nil {
 		return err
 	}
-	return cmp.Or(write(f), errors.Join(f.Sync(), f.Close()))
+	if err := cmp.Or(write(f), errors.Join(f.Sync(), f.Close())); err != nil || runtime.GOOS == "windows" {
+		return err // Windows cannot sync a directory.
+	}
+	// The name of the file must survive too.
+	dir, err := os.Open(filepath.Dir(path))
+	if err != nil {
+		return err
+	}
+	return errors.Join(dir.Sync(), dir.Close())
 }

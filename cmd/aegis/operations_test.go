@@ -616,6 +616,7 @@ func TestOperations(t *testing.T) {
 	if out := h.step("drill"); !strings.Contains(out, "is lost") || !strings.Contains(out, "nothing was changed") {
 		t.Errorf("the drill: %s", out)
 	}
+	h.step("drill-end")
 	want(t, h.call(token, getBody), 200, "completed")
 	h.step("verifier-first", second...)
 
