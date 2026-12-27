@@ -57,10 +57,15 @@ func rotateSigningKey(ctx context.Context, c Config, path string) ([]string, err
 	if err != nil {
 		return nil, err
 	}
+	ring, err := evidence.NewKeyring(old.Public())
+	if err != nil {
+		return nil, err
+	}
+	genuine := func(r ports.LedgerRecord, seq int64) bool { return evidence.HandedOver(r, seq, ring, next.KeyID()) }
 	var after []string
 	return c.rotate(ctx, "audit key", next.KeyID(), &after, func(store postgres.OwnerStore, writer *evidence.Writer) (bool, error) {
-		changed, through, err := store.RotateAuditKey(ctx, postgres.Rotation{Old: writer.KeyID(), New: next.KeyID()}, writer.Append)
-		if writer.KeyID() != next.KeyID() {
+		changed, through, err := store.RotateAuditKey(ctx, postgres.Rotation{Old: writer.KeyID(), New: next.KeyID()}, writer.Append, genuine)
+		if err == nil && writer.KeyID() != next.KeyID() {
 			// Also after a repeat: the first answer may be lost.
 			after = []string{
 				fmt.Sprintf("add this line to %s, it stays there forever: %s %d", fileRetiredKeys, hex.EncodeToString(old.Public()), through),

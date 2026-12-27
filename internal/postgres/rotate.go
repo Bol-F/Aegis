@@ -8,6 +8,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/Bol-F/Aegis/internal/model"
+	"github.com/Bol-F/Aegis/internal/ports"
 )
 
 // errUnchanged ends a transaction that has nothing to do.
@@ -24,19 +25,32 @@ type Rotation struct {
 
 // RotateAuditKey records the key that signs every later event. The old key signs
 // that record, and through is its number. It returns false if the new key is in
-// use already.
-func (s OwnerStore) RotateAuditKey(ctx context.Context, in Rotation, record Append) (changed bool, through int64, err error) {
+// use already. The number then comes from the stored event, and genuine decides
+// whether to believe it.
+func (s OwnerStore) RotateAuditKey(ctx context.Context, in Rotation, record Append, genuine func(ports.LedgerRecord, int64) bool) (changed bool, through int64, err error) {
 	changed, err = s.rotate(ctx, in, `SELECT key_id FROM aegis.audit_heads`, func(ctx context.Context, l ledger) error {
 		// append_event moves the head to the new key.
-		return record(ctx, l, offline(model.KindAuditKeyRotated, map[string]any{"new_key_id": in.New}))
+		if err := record(ctx, l, offline(model.KindAuditKeyRotated, map[string]any{"new_key_id": in.New})); err != nil {
+			return err
+		}
+		head, err := l.LockHead(ctx)
+		through = head.Seq
+		return err
 	})
 	if err != nil {
 		return false, 0, err
 	}
+	if changed || in.Old == in.New {
+		return changed, through, nil
+	}
+	var r ports.LedgerRecord
 	err = s.tx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		return tx.QueryRow(ctx, `SELECT coalesce(max(seq), 0) FROM aegis.events WHERE kind = $1`, model.KindAuditKeyRotated).Scan(&through)
+		return tx.QueryRow(ctx, `SELECT seq, payload, tag FROM aegis.events WHERE kind = $1 ORDER BY seq DESC LIMIT 1`, model.KindAuditKeyRotated).Scan(&through, &r.Payload, &r.Tag)
 	})
-	return changed, through, err
+	if errors.Is(err, pgx.ErrNoRows) || err == nil && !genuine(r, through) {
+		return false, 0, errors.New("the new key is in use, but the configured key signed no event that gave the ledger to it")
+	}
+	return false, through, err
 }
 
 // RotateBindingKey replaces the key of request digests and approvals. Open

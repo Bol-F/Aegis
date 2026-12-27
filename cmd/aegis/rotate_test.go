@@ -89,6 +89,16 @@ func TestRotateSigningKey(t *testing.T) {
 	}
 	lines, err = rotateSigningKey(t.Context(), w.config, filepath.Join(newKeys(t), fileSigningKey))
 	w.refused("a third key", "neither the configured nor the new key", lines, err)
+	// A repeat believes only an event that the configured key signed.
+	first := filepath.Join(w.config.SecretsDir, fileSigningKey)
+	write(t, first, content(t, filepath.Join(newKeys(t), fileSigningKey)))
+	lines, err = rotateSigningKey(t.Context(), w.config, next)
+	w.refused("a repeat with another old key", "signed no event that gave the ledger to it", lines, err)
+	w.put(oldSet, fileSigningKey)
+	w.rewrite(`UPDATE aegis.events SET tag = set_byte(tag, 0, get_byte(tag, 0) # 1) WHERE kind = 'audit.key_rotated'`)
+	lines, err = rotateSigningKey(t.Context(), w.config, next)
+	w.refused("a repeat with a changed event", "signed no event that gave the ledger to it", lines, err)
+	w.rewrite(`UPDATE aegis.events SET tag = set_byte(tag, 0, get_byte(tag, 0) # 1) WHERE kind = 'audit.key_rotated'`)
 	if n := w.kinds("audit.key_rotated"); n != 1 {
 		t.Errorf("%d rotations", n)
 	}
@@ -181,6 +191,17 @@ func TestRotateSigningKey(t *testing.T) {
 		t.Fatalf("%q %v", lines, err)
 	}
 	_, retired, _ = strings.Cut(lines[1], "forever: ")
+	// Each key counts only at its place, also for the recovery that comes next.
+	key, last, _ = strings.Cut(retired, " ")
+	through, err := strconv.Atoi(last)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for moved, want := range map[int]string{through - 1: "not in use at this place", through + 1: "a retired key signs event"} {
+		use(newSet, key+" "+strconv.Itoa(moved))
+		lines, err = recoverCopy(t.Context(), w.config, recovery{head: w.head})
+		w.refused("a retired key at another place", want, lines, err)
+	}
 	use(newSet, retired)
 	code = w.recovered(w.head)
 	w.start()

@@ -190,8 +190,8 @@ func NewKeyring(current []byte, retired ...Retired) (Keyring, error) {
 	return Keyring{Trusted: trusted, current: KeyID(current), retired: periods}, nil
 }
 
-// at returns the ID of the key that signed this event.
-func (k Keyring) at(seq int64) string {
+// At returns the ID of the key that signs the event with this number.
+func (k Keyring) At(seq int64) string {
 	for _, p := range k.retired {
 		if seq <= p.through {
 			return p.id
@@ -230,10 +230,24 @@ func (k Keyring) check(canonical []byte, p payload, tag []byte, seq int64) Authe
 	switch {
 	case !known:
 		return Foreign
-	case p.KeyID != k.at(seq), p.Seq != strconv.FormatInt(seq, 10), !ed25519.Verify(key, message(canonical), tag):
+	case p.KeyID != k.At(seq), p.Seq != strconv.FormatInt(seq, 10), !ed25519.Verify(key, message(canonical), tag):
 		return Forged
 	}
 	return Authentic
+}
+
+// HandedOver reports whether this event is the one with which the current key of
+// the ring gave the ledger to the next one.
+func HandedOver(r Record, seq int64, keys Keyring, next string) bool {
+	if Check(r, seq, keys) != Authentic {
+		return false
+	}
+	var p payload
+	if json.Unmarshal(r.Payload, &p) != nil || p.KeyID != keys.current || p.Kind != model.KindAuditKeyRotated {
+		return false
+	}
+	named, _ := p.SafeSummary["new_key_id"].(string)
+	return named == next
 }
 
 // Find returns one event of an export if its signature is valid. The rest of
@@ -324,7 +338,9 @@ type Walker struct {
 	frozen   bool
 	changed  bool
 	// restored accepts that another event took the place of the saved head.
-	restored  bool
+	restored bool
+	// ring limits each key to its place, if the caller knows it.
+	ring      *Keyring
 	keys      []string
 	recovered *Recovery
 }
@@ -354,6 +370,13 @@ func Walk(trusted Trusted, head *SavedHead) *Walker { return &Walker{trusted: tr
 // because the caller decides with Recovered.
 func WalkRestored(trusted Trusted, head *SavedHead) *Walker {
 	return &Walker{trusted: trusted, head: head, restored: true}
+}
+
+// Under also requires that each key signed only the events that the ring gives
+// it. Without a ring the walk believes each signed rotation.
+func (w *Walker) Under(ring Keyring) *Walker {
+	w.ring = &ring
+	return w
 }
 
 // Recovered is the newest recovery in the ranges read so far, or nil.
@@ -474,6 +497,9 @@ func (w *Walker) check(s span) Report {
 		}
 		if p.KeyID != currentKey {
 			return bad("the event names an unannounced key")
+		}
+		if w.ring != nil && w.ring.At(seq) != currentKey {
+			return bad("the event names a key that was not in use at this place")
 		}
 		key, ok := w.trusted[currentKey]
 		if !ok {

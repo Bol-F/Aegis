@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -165,7 +166,7 @@ func (c *Config) intact(ctx context.Context, saved *evidence.SavedHead) (end *ev
 		failed = export(ctx, *c, 0, out)
 		_ = out.CloseWithError(failed)
 	}()
-	report := evidence.WalkRestored(keys.Trusted, saved).Next(in)
+	report := evidence.WalkRestored(keys.Trusted, saved).Under(keys).Next(in)
 	_ = in.Close() // Ends the export after a mismatch.
 	<-exported
 	switch {
@@ -175,6 +176,12 @@ func (c *Config) intact(ctx context.Context, saved *evidence.SavedHead) (end *ev
 		return nil, false, fmt.Errorf("the copy is not intact at event %d: %s; check that the key files are from the time of this backup, otherwise use another one", report.BadSeq, report.Detail)
 	case report.Last == nil:
 		return nil, false, errors.New(report.Detail)
+	}
+	// The recovery itself is the next event. Under a wrong list it would look forged.
+	if seq, _, err := position(*report.Last); err != nil {
+		return nil, false, err
+	} else if report.Last.KeyID == keys.At(math.MaxInt64) && keys.At(seq+1) != report.Last.KeyID {
+		return nil, false, fmt.Errorf("secret file %s says that a retired key signs event %d, but the copy gave the ledger to the next key before", fileRetiredKeys, seq+1)
 	}
 	return report.Last, report.Status == evidence.Verified, nil
 }
