@@ -2,7 +2,7 @@
 
 Aegis is a self-hosted gateway that authorizes tool calls from registered AI agents. It refuses a call, allows it, or holds it until a person approves that exact change. Every decision and outcome is recorded in a signed ledger that an independent verifier can check.
 
-The current version implements phases P1 to P4 of the [roadmap](docs/ROADMAP.md): deny rules, an operations console, human approval of one conditional write, and authenticated MCP reads. It has been tested with synthetic data only. The [check registers](docs/ROADMAP.md#p1-check-register) list what is still open.
+The current version implements phases P1 to P4 and the milestones M1 to M5 of the [roadmap](docs/ROADMAP.md): deny rules, conditions and limits, an operations console, human approval of one conditional write, authenticated MCP reads, reading GitHub issues, messages about reviews, tokens that agents renew, and recovery and archiving of the ledger. It has been tested with synthetic data only. The [check registers](docs/ROADMAP.md#p1-check-register) list what is still open.
 
 ## Try the lab
 

@@ -495,6 +495,26 @@ async function changeHealth(page: Page, change: (health: Health) => void) {
   });
 }
 
+test('says when the database needs more space, and only then', async ({ page }) => {
+  let full = true;
+  await changeHealth(page, (health) => {
+    if (full) {
+      health.database = {
+        size_bytes: 17 * 1024 ** 3,
+        space_bytes: 20 * 1024 ** 3,
+        needs_space: true,
+      };
+    }
+  });
+  await open(page, 'demo-quiet', '/overview');
+  const need = page.getByRole('link', { name: /See the health/ });
+  await expect(page.getByText('It takes 85 percent of its space.')).toBeVisible();
+  await need.click();
+  await expect(page.getByText('It takes 17.0 of 20.0 GB.')).toBeVisible();
+  full = false;
+  await expect(page.getByText('The database needs more space')).toBeHidden({ timeout: 8000 });
+});
+
 test('shows a dispatch status that it does not know', async ({ page }) => {
   await changeHealth(page, (health) => {
     health.outdated_integrations = [
