@@ -95,8 +95,15 @@ func (t *enforceTx) CredentialUsable(ctx context.Context, id, agentID uuid.UUID)
 }
 
 func (t *enforceTx) RenewCredential(ctx context.Context, old, id uuid.UUID, keyID string, digest []byte) (expires, until time.Time, err error) {
-	err = t.QueryRow(ctx, `SELECT expires_at, renewable_until FROM aegis.renew_credential($1, $2, $3, $4)`, old, id, keyID, digest).Scan(&expires, &until)
-	return expires, until, classify(err)
+	var end, last *time.Time
+	err = t.QueryRow(ctx, `SELECT expires_at, renewable_until FROM aegis.renew_credential($1, $2, $3, $4)`, old, id, keyID, digest).Scan(&end, &last)
+	if err != nil {
+		return expires, until, classify(err)
+	}
+	if end == nil || last == nil {
+		return expires, until, ports.ErrTooSoon
+	}
+	return *end, *last, nil
 }
 
 func (t *enforceTx) Integration(ctx context.Context, slug string) (ports.Integration, error) {

@@ -175,7 +175,7 @@ A token of an agent lives for 24 hours at most. When an operator registers an ag
 
 The agent sends `POST /v1/token` with its present token and no body, best when half of the time is over. It stores the new token first and then uses it. If no answer came, it repeats the request with the old token, which works for five more minutes.
 
-Look at the agent when it reports 401 although its days are not over, or when the ledger shows more `agent.renewed` events than it made. Someone else may have its token. Rotate the credential, which ends every token at once. Disabling the agent also ends all of them. After enabling it again, rotate the credential, because the agent can no longer renew it.
+Look at the agent when it reports 401 although its days are not over, or when the ledger shows more `agent.renewed` events than it made. Someone else may have its token. Rotate the credential, which ends every token at once. Disabling the agent ends its chain too, and enabling it does not bring that back. So rotate the credential of a disabled agent first and then enable it.
 
 ## Back up
 

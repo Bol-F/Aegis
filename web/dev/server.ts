@@ -218,6 +218,10 @@ async function serve(
       const { status, owner_id: ownerId } = await readBody(req, ['status', 'owner_id']);
       if (status === 'active' || status === 'disabled') {
         agent.status = status satisfies AgentStatus;
+        if (status === 'disabled') {
+          // The server ends the chain in the database.
+          for (const c of agent.credentials) c.renewable_until = null;
+        }
         world.recordAdmin(status === 'active' ? 'agent.enabled' : 'agent.disabled', {
           agent: agent.name,
         });

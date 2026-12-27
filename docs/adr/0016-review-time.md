@@ -18,6 +18,8 @@ A review and the use of its approval shared five minutes. A database constraint 
 
 An approval can be up to an hour old when it is used, and a review up to nine. The write still needs the version of the object that the reviewer saw, so a changed object is refused by the target.
 
+A limit of a policy counts a request when it is made, not when its approval is used. With long reviews an agent can collect up to five approvals over hours and then use them within minutes, also with a limit of one an hour.
+
 Open reviews hold their resource: a second request for the same object is refused with `review_pending` until the first one ends. With eight hours that can be a working day. An agent has at most five open reviews, as before.
 
 A release from before M4 does not know the key `reviews` and does not start with it. Take it out first. That release then keeps the deadlines that are stored.

@@ -77,7 +77,7 @@ func ends(t *testing.T, r reply, name string) time.Time {
 
 func near(t *testing.T, what string, got time.Time, want time.Duration) {
 	t.Helper()
-	if d := time.Until(got) - want; d > time.Second || d < -time.Minute {
+	if d := time.Until(got) - want; d > time.Second || d < -2*time.Minute {
 		t.Errorf("%s ends in %v, want %v", what, time.Until(got), want)
 	}
 }
@@ -125,6 +125,7 @@ func TestRenewalNeedsAnOperator(t *testing.T) {
 		t.Fatalf("create: %d %s", made.status, made.body)
 	}
 	first := made.json["token"].(string)
+	c.ages(time.Minute)
 	r := c.renew(bearer(first))
 	near(t, "the token", ends(t, r, "expires_at"), time.Hour)
 	near(t, "the chain", ends(t, r, "renewable_until"), 90*24*time.Hour)
@@ -154,6 +155,7 @@ func TestRenewalKeepsReviews(t *testing.T) {
 	old := c.issue(`{"renewable_days":7}`)
 	open, approved := c.ask(closeBody), c.ask(closing("INC-1043", 3))
 	c.approve(approved)
+	c.ages(time.Minute)
 	c.takes(c.renew())
 	if err := c.app.core.SweepReviews(t.Context()); err != nil {
 		t.Fatal(err)
@@ -172,14 +174,17 @@ func TestRenewalKeepsReviews(t *testing.T) {
 func TestStolenTokenDoesNotLiveOn(t *testing.T) {
 	c := newReviewed(t)
 	shared := c.issue(`{"renewable_days":7}`)
+	c.ages(time.Minute)
 	thief := c.renew(bearer(shared)).json["token"].(string)
 	want(t, c.call(getBody, bearer(thief)), 200, "completed")
 	// The owner renews within the five minutes and wins.
+	c.ages(time.Minute)
 	owner := c.renew(bearer(shared)).json["token"].(string)
 	want(t, c.call(getBody, bearer(thief)), 401, "unauthenticated")
 	want(t, c.renew(bearer(thief)), 401, "unauthenticated")
 	want(t, c.call(getBody, bearer(owner)), 200, "completed")
 	// Another renewal of the owner also ends the first token before its time.
+	c.ages(time.Minute)
 	last := c.renew(bearer(owner)).json["token"].(string)
 	want(t, c.renew(bearer(shared)), 401, "unauthenticated")
 	want(t, c.call(getBody, bearer(last)), 200, "completed")
@@ -194,6 +199,7 @@ func TestStolenTokenDoesNotLiveOn(t *testing.T) {
 func TestEndOfEveryRenewedToken(t *testing.T) {
 	c := newReviewed(t)
 	old := c.issue(`{"renewable_days":7}`)
+	c.ages(time.Minute)
 	next := c.takes(c.renew())
 	path := "/api/v1/agents/" + c.agentID("triage-bot")
 	change := func(method, path, body string) {
@@ -210,11 +216,23 @@ func TestEndOfEveryRenewedToken(t *testing.T) {
 		}
 	}
 	change("PATCH", path, `{"status":"active"}`)
+	c.ages(time.Minute)
 	want(t, c.renew(bearer(next)), 403, "not_renewable")
+	if r := c.otto.do("GET", path, ""); !strings.Contains(r.body, `"renewable_until":null`) || strings.Contains(r.body, `"renewable_until":"`) {
+		t.Errorf("the console still promises a renewal: %s", r.body)
+	}
 	c.ages(24 * time.Hour)
 	want(t, c.call(getBody, bearer(next)), 401, "unauthenticated")
 
+	// A token from while the agent was disabled starts a new chain.
+	change("PATCH", path, `{"status":"disabled"}`)
 	next = c.issue(`{"renewable_days":7}`)
+	change("PATCH", path, `{"status":"active"}`)
+	c.ages(time.Minute)
+	c.takes(c.renew())
+
+	next = c.issue(`{"renewable_days":7}`)
+	c.ages(time.Minute)
 	var wg sync.WaitGroup
 	var got reply
 	wg.Go(func() { got = c.renew(bearer(next)) })
@@ -228,27 +246,36 @@ func TestEndOfEveryRenewedToken(t *testing.T) {
 	c.checkLedger()
 }
 
-// M4: many renewals of one token at once leave one new token.
+// M4: many renewals of one token at once make one new token. A loop gets no more
+// than one in a minute and leaves nothing else in the ledger.
 func TestConcurrentRenewals(t *testing.T) {
 	c := newReviewed(t)
 	shared := c.issue(`{"renewable_days":7}`)
+	want(t, c.renew(bearer(shared)), 429, "rate_limited")
+	c.ages(time.Minute)
+	events := c.count(`SELECT count(*) FROM aegis.events`)
 	got := make([]reply, 8)
 	var wg sync.WaitGroup
 	for i := range got {
 		wg.Go(func() { got[i] = c.renew(bearer(shared)) })
 	}
 	wg.Wait()
-	valid := 0
+	made := 0
 	for _, r := range got {
-		if r.status != 200 {
-			t.Fatalf("%d %s", r.status, r.body)
+		if r.status == 200 {
+			made++
+			want(t, c.call(getBody, bearer(r.json["token"].(string))), 200, "completed")
+			want(t, c.renew(bearer(r.json["token"].(string))), 429, "rate_limited")
+			continue
 		}
-		if c.call(getBody, bearer(r.json["token"].(string))).status == 200 {
-			valid++
+		want(t, r, 429, "rate_limited")
+		if r.header.Get("Retry-After") != "60" {
+			t.Errorf("wait %q seconds", r.header.Get("Retry-After"))
 		}
 	}
-	if valid != 1 || c.kinds("agent.renewed") != len(got) {
-		t.Errorf("%d new tokens are valid, %d events", valid, c.kinds("agent.renewed"))
+	// The renewal, and the permit and the result of the call.
+	if n := c.count(`SELECT count(*) FROM aegis.events`) - events; made != 1 || n != 3 {
+		t.Errorf("%d new tokens and %d new events", made, n)
 	}
 	c.checkLedger()
 }
@@ -262,6 +289,7 @@ func TestRenewalWithoutAConfirmation(t *testing.T) {
 		cut.user = "aegis_enforce"
 	})
 	shared := c.issue(`{"renewable_days":7}`)
+	c.ages(time.Minute)
 	c.app.close()
 	c.config.Database.Port = cut.port
 	c.start()
@@ -271,6 +299,7 @@ func TestRenewalWithoutAConfirmation(t *testing.T) {
 	if n := c.kinds("agent.renewed"); n != 1 {
 		t.Fatalf("%d renewals are stored", n)
 	}
+	c.ages(time.Minute)
 	want(t, c.call(getBody, bearer(c.renew(bearer(shared)).json["token"].(string))), 200, "completed")
 	if n := c.kinds("agent.renewed"); n != 2 {
 		t.Errorf("%d renewals are stored", n)
@@ -323,6 +352,7 @@ func TestRollbackBeforeRenewal(t *testing.T) {
 	var old *previous
 	c := newReviewed(t, func(config *Config) { old = newPrevious(t, binary, *config) })
 	c.issue(`{"renewable_days":7}`)
+	c.ages(time.Minute)
 	next := c.takes(c.renew())
 	c.app.close()
 	old.run("migrate")
@@ -333,6 +363,7 @@ func TestRollbackBeforeRenewal(t *testing.T) {
 	}
 	stop()
 	c.start()
+	c.ages(time.Minute)
 	want(t, c.call(getBody, bearer(c.takes(c.renew()))), 200, "completed")
 	c.checkLedger()
 }

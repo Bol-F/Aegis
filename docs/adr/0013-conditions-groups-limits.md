@@ -39,7 +39,7 @@ Checked on 25 December 2026 in the source: Cedar for Go at its tag 1.9.5, OPA at
 
 `TestPolicyOfTheMilestone` runs the sentence above from publication to the target. `TestDenyNeverWidens` adds random denials to random policies and never finds a request that gets more. That holds for one request with the same counts. Over a sequence it does not have to: a call that a new rule denies takes no place in a limit, so a later one can pass that would have been denied before.
 
-A limit counts requests, not effects. Up to five reviews of an agent can be open, so up to five approved writes can follow shortly after the limit was reached.
+A limit counts requests, not effects. Up to five reviews of an agent can be open, so up to five approved writes can follow after the limit was reached, and at the same time if they were asked for over hours ([ADR 0016](0016-review-time.md)).
 
 A publication ends open reviews within some seconds, and until then they still take a place. So an agent that asks again at once can be denied by a limit that the ended review had filled. The dry run cannot know that such a review counted, and may then show that call as allowed.
 

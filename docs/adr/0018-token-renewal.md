@@ -10,10 +10,10 @@ A REST token lives for 24 hours at most, and only an operator could replace it. 
 
 1. An operator can allow it when they issue a token, with `renewable_days` from 1 to 90. The default is 0. The first token of `seed` is never renewable.
 2. `POST /v1/token` on the agent listener replaces the token that the request presents. The request has no body. The new token has the same agent, the same epoch and the same lifetime of at most 24 hours. It never outlives `renewable_until`, and no renewal moves that end.
-3. The old token works for five more minutes. An agent that did not get the answer repeats the request with it.
+3. The old token works for five more minutes. An agent that did not get the answer repeats the request with it. It gets at most one token in a minute and otherwise 429, so a loop cannot fill the database.
 4. Each renewal ends every other token of the agent at once. If two parties hold the same token and both renew it, the later one wins, and the other gets 401. So a stolen token cannot go on for long beside its owner unnoticed.
 5. Open reviews, retry keys and limits belong to the agent and its epoch, so they go on.
-6. Disabling the agent and issuing a token as an operator end the whole chain at once, as before. A token from before the agent was last disabled can never be renewed. Without this rule, enabling the agent again would bring the chain back.
+6. Disabling the agent and issuing a token as an operator end the whole chain at once, as before. Disabling clears the end of the chain in the database, so enabling the agent does not bring it back. A token that an operator issues while the agent is disabled can be renewed once it is enabled.
 7. The enforcement role gets no right to write credentials. One database function does the exchange, checks everything again under a lock on the agent, and keeps the bounds. The configuration lock orders it against every change of an operator.
 8. Each renewal is an event, `agent.renewed`, with the public key ID, both ends and never the token. A refused one is `request.rejected` with `not_renewable`.
 
@@ -23,7 +23,7 @@ The most that a thief gets from a renewable token grows from 24 hours to the end
 
 An agent must store the new token before it forgets the old one. If it loses both, an operator has to issue a new one.
 
-After an agent was disabled and enabled again, its last token still works until it ends, at most 24 hours later, as before M4. Rotate it if the reason for the disabling was a leak.
+After an agent was disabled and enabled again, its last token still works until it ends, at most 24 hours later, as before M4. Rotate it if the reason for the disabling was a leak, best before enabling.
 
 MCP clients are not affected. Their tokens come from the identity provider.
 

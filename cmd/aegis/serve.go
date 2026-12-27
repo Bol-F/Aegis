@@ -180,7 +180,14 @@ func build(ctx context.Context, c Config, log *slog.Logger) (*app, error) {
 	if bot, err := c.bot(); err != nil {
 		return nil, err
 	} else if bot != nil {
-		a.sender = notify.New(enforceStore, bot, c.Notifications.ConsoleURL, metrics, log)
+		// The sender may wait for the database, and must not take a connection
+		// from the decisions meanwhile.
+		db, err := c.open(ctx, roleEnforce, fileEnforcePassword, 1, c.deadline())
+		if err != nil {
+			return nil, err
+		}
+		a.closers = append(a.closers, db.Close)
+		a.sender = notify.New(postgres.EnforceStore{DB: db}, bot, c.Notifications.ConsoleURL, metrics, log)
 	}
 	gw := gateway.New(identity.NewAgents(enforceStore, time.Now), core, catalog, gateway.Limits{Concurrent: c.Limits.Concurrent,
 		PerSecond: c.Limits.AgentPerSecond, Burst: c.Limits.AgentBurst, AuthDeadline: c.deadline()}, metrics)

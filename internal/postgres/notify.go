@@ -37,7 +37,7 @@ func (s EnforceStore) EndNotices(ctx context.Context) ([]uuid.UUID, error) {
 	}, `UPDATE aegis.notifications n SET state = 'dropped', closed_at = clock_timestamp()
 		FROM aegis.approvals a
 		WHERE n.state = 'waiting' AND a.tenant_id = n.tenant_id AND a.id = n.approval_id AND (a.state <> 'pending' OR a.expires_at <= clock_timestamp())
-		RETURNING n.approval_id, a.state IN ('pending', 'expired')`)
+		RETURNING n.approval_id, a.reviewer_id IS NULL AND a.state IN ('pending', 'expired')`)
 	return missed, err
 }
 

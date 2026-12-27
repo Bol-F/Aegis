@@ -11,6 +11,12 @@ import (
 	"github.com/Bol-F/Aegis/internal/ports"
 )
 
+var errTooSoon = errors.New("renewed too soon")
+
+// RenewalPause is how long an agent waits between two tokens. The database
+// demands it.
+const RenewalPause = time.Minute
+
 // Renewal is a new token of an agent.
 type Renewal struct {
 	Token string
@@ -45,6 +51,9 @@ func (s *Service) Renew(ctx context.Context, caller model.Caller, request uuid.U
 			return refuse(model.ReasonAgentInactive)
 		}
 		out.ExpiresAt, out.Until, err = tx.RenewCredential(ctx, caller.CredentialID, id, token.KeyID, token.Digest)
+		if errors.Is(err, ports.ErrTooSoon) {
+			return errTooSoon
+		}
 		if errors.Is(err, ports.ErrNotFound) {
 			return refuse(model.ReasonNotRenewable)
 		}
@@ -58,6 +67,10 @@ func (s *Service) Renew(ctx context.Context, caller model.Caller, request uuid.U
 	})
 	if err == nil {
 		return out, ""
+	}
+	if errors.Is(err, errTooSoon) {
+		// An agent that repeats this in a loop must not fill the ledger with it.
+		return Renewal{}, model.ReasonRateLimited
 	}
 	return Renewal{}, s.fail(ctx, caller, Request{RequestID: request}, err).Reason
 }

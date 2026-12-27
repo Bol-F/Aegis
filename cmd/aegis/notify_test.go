@@ -126,6 +126,17 @@ func TestFailedNoticeChangesNothing(t *testing.T) {
 			t.Errorf("%q is %d times in the log, want %d", text, got, n)
 		}
 	}
+	// A person decided this one in the console before the message could be sent.
+	v := c.ask(closing("INC-1044", 12))
+	c.approve(v)
+	c.passed(v, 60)
+	if err := c.app.core.SweepReviews(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	c.app.sender.Step(t.Context())
+	if strings.Contains(c.logs.String(), v.approval) {
+		t.Error("a review that somebody decided counts as one that nobody was told about")
+	}
 	counters := c.otto.do("GET", "/api/v1/health", "").json["counters"].(map[string]any)
 	if counters["notification_failed"] != 6.0 || counters["notification_missed"] != 1.0 {
 		t.Errorf("%v", counters)

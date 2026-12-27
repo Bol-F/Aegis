@@ -8,6 +8,7 @@ import (
 	"errors"
 	"net/http"
 	"regexp"
+	"strconv"
 	"sync"
 	"time"
 	"uuid"
@@ -192,6 +193,9 @@ func (g *Gateway) postToken(w http.ResponseWriter, r *http.Request) {
 	defer release()
 	renewed, reason := g.enforce.Renew(r.Context(), caller, wire.RequestID(r.Context()))
 	if reason != "" {
+		if reason == model.ReasonRateLimited {
+			w.Header().Set("Retry-After", strconv.Itoa(int(enforce.RenewalPause.Seconds())))
+		}
 		g.answer(w, enforce.Result{Reason: reason})
 		return
 	}

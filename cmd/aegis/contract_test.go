@@ -17,6 +17,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 	"unicode"
 	"uuid"
 
@@ -692,6 +693,7 @@ func walkAgent(t *testing.T, c *reviewed) {
 	want(t, c.renew(header("Authorization", "Bearer x")), 401, "unauthenticated")
 	want(t, c.renew(), 403, "not_renewable")
 	c.issue(`{"renewable_days":1}`)
+	c.ages(time.Minute)
 	c.takes(c.renew())
 	set("disabled")
 	want(t, c.call(getBody, key), 403, "agent_inactive")

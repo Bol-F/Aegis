@@ -127,8 +127,9 @@ paths:
         The old token works for five more minutes, so repeat the request with it
         when no answer came. Each renewal ends every other token of the agent at
         once, also one from an earlier answer. Open reviews and retry keys stay
-        valid. After a 401, and after the agent was disabled for a while, only an
-        operator can issue a renewable token again.
+        valid. An agent gets at most one new token in a minute. After a 401, and
+        after the agent was disabled for a while, only an operator can issue a
+        renewable token again.
       responses:
         "200":
           description: The new token. It appears once, in this answer.
@@ -136,7 +137,7 @@ paths:
         "400": { $ref: "#/components/responses/Error", description: invalid_host. }
         "401": { $ref: "#/components/responses/Error", description: unauthenticated. }
         "403": { $ref: "#/components/responses/Error", description: "agent_inactive, or not_renewable if no operator allowed it or the agent was disabled since then." }
-        "429": { $ref: "#/components/responses/Error", description: rate_limited with Retry-After. }
+        "429": { $ref: "#/components/responses/Error", description: "rate_limited with Retry-After, also if the last token is less than a minute old." }
         "500": { $ref: "#/components/responses/Error", description: internal. }
         "503": { $ref: "#/components/responses/Error", description: overloaded or storage_unavailable. }
 components:
