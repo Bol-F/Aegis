@@ -122,7 +122,7 @@ function Show-Demo {
 }
 
 function Request-Close {
-    Write-Host '   Open http://127.0.0.1:8081/approvals as "Lab Reviewer" within five minutes.'
+    Write-Host '   Open http://127.0.0.1:8081/approvals as "Lab Reviewer" before the review ends.'
     Invoke-Agent resolver --tool incident.close --incident $Incident --version $Version
 }
 

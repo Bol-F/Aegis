@@ -32,6 +32,7 @@
     "client_name": "aegis-verifier"
   },
   "checkpoints_required": true,
+  "reviews": { "minutes": 30, "use_minutes": 10 },
   "targets": {
     "tickets": {
       "connector": "tickets@1",

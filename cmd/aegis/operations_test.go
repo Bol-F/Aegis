@@ -396,7 +396,8 @@ func (h *host) publish(operator func(method, path, body, etag string) reply, age
 func TestOperations(t *testing.T) {
 	t.Parallel()
 	h := newHost(t)
-	h.used["build"] = true // It builds the image that the pipeline tests.
+	h.used["build"] = true  // It builds the image that the pipeline tests.
+	h.used["notify"] = true // TestNotifyCommand runs it against a synthetic service.
 
 	// Install.
 	h.step("secrets")
@@ -616,7 +617,7 @@ func TestAlertMessages(t *testing.T) {
 		t.Fatal("no alerts")
 	}
 	var code strings.Builder
-	for _, dir := range []string{"../../internal/enforce", "../../internal/manage", "../../internal/connectors", "../../internal/wire", "../../internal/model", "."} {
+	for _, dir := range []string{"../../internal/enforce", "../../internal/manage", "../../internal/connectors", "../../internal/wire", "../../internal/model", "../../internal/notify", "."} {
 		files, _ := filepath.Glob(filepath.Join(dir, "*.go"))
 		files = slices.DeleteFunc(files, func(f string) bool { return strings.HasSuffix(f, "_test.go") })
 		for _, f := range files {

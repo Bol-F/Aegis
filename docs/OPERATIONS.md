@@ -140,6 +140,43 @@ Run `aegis admin apply` as in step 5 of the installation and restart the gateway
 
 The end of the token stops the calls without a warning, so note its date.
 
+## Tell reviewers in Telegram
+
+This is optional. Aegis then writes one message to one chat for each new review: the agent, the tool, the resource, the time left and a link to the console. Everybody in the chat can read that, and so can Telegram. Nobody can approve there.
+
+**1. Create the bot.** Ask [@BotFather](https://t.me/BotFather) for a new bot and save its token as `/etc/aegis/secrets/telegram_bot.token`. Add the bot to the chat of the reviewers. The ID of a group is a negative number.
+
+**2. Add this** to `/etc/aegis/aegis.json`. `console_url` must be one of the `origins` of `management_listener`:
+
+```json notifications
+{
+  "notifications": {
+    "console_url": "https://aegis.example.com:8444",
+    "telegram": { "chat_id": "-1001234567890", "token_file": "telegram_bot.token" }
+  }
+}
+```
+
+**3. Try it,** then restart the gateway:
+
+```sh notify
+aegis notify --config /etc/aegis/aegis.json
+```
+
+(Not tested with Telegram itself. `TestNotifyCommand` runs it against a synthetic service.)
+
+If a message does not arrive, the review stays open and is decided in the console as before. The log says so, see [Alerts](#alerts).
+
+`reviews` in the same file sets how many `minutes` a review lasts, up to 480, and how many `use_minutes` the agent then has, up to 60. The example has 30 and 10. Without `reviews` both are 5.
+
+## Tokens of agents
+
+A token of an agent lives for 24 hours at most. When an operator registers an agent or rotates its credential in the console, "Days the agent may renew it" sets for how long the agent may replace its token itself. With 0 an operator has to do it every day.
+
+The agent sends `POST /v1/token` with its present token and no body, best when half of the time is over. It stores the new token first and then uses it. If no answer came, it repeats the request with the old token, which works for five more minutes.
+
+Look at the agent when it reports 401 although its days are not over, or when the ledger shows more `agent.renewed` events than it made. Someone else may have its token. Rotate the credential, which ends every token at once. Disabling the agent also ends all of them. After enabling it again, rotate the credential, because the agent can no longer renew it.
+
 ## Back up
 
 A dump holds everything up to its start. An export holds the signed events only. Take the dump as often as you can bear to lose approvals and settings, and the export more often.
@@ -242,6 +279,8 @@ An older release does not know newer rules, and does not start while the active 
 
 A release from before 2.7 does not know the file `audit_retired.pub`. It then shows events from before a key change as not verified in the console. The ledger itself is not touched. A release from before M3 does not start with a target that has `public`. Take such a target out of the configuration first. The other integrations keep working.
 
+A release from before M4 does not start with `reviews` or `notifications` in the configuration. Remove both first. Open reviews keep the times that they have. Its own reviews last five minutes and are never announced, not even after the next upgrade. Tokens that an agent renewed keep working until they end, and nobody can renew them there.
+
 ## Change a secret
 
 Aegis reads each file once, at its start. After every change below restart what uses the file. A restart of the gateway closes dispatch until the next check, and approvals that nobody used yet end.
@@ -254,6 +293,7 @@ Aegis reads each file once, at its start. After every change below restart what 
 | `action_binding.key` | "Action binding key" below |
 | `oidc_client.secret` | Add a second secret at the identity provider, replace the file, restart the gateway, sign in once, delete the old one |
 | `tickets_read.token`, `tickets_write.token` | Create the new credential at the target, replace the file, restart the gateway, make one call, delete the old one |
+| `telegram_bot.token` | Ask @BotFather to revoke the token, which ends the old one at once. Replace the file, run `aegis notify`, restart the gateway |
 | `github_read.token` | Create a new token with the same repositories, replace the file, restart the gateway, read one issue, revoke the old one |
 | Certificates of the gateway and the database | Replace both files, restart the gateway or the database |
 | Certificate of the verifier | Replace both files with the same common name, restart the verifier. There is no revocation list. To lock out a stolen one, change the name and `client_name` |
@@ -356,7 +396,11 @@ The gateway writes one JSON line for each message to its error output.
 | `commit outcome uncertain` | The connection broke during a commit | Nothing if it is rare. Aegis does not repeat a write |
 | `connector panic`, `handler panic`, `unexpected enforcement failure`, `policy permitted a call that cannot be dispatched` | A defect in Aegis | Report it with the request ID |
 
-`dispatch is open` is the message that the first two rows are over.
+| `a notification did not arrive` with its `reason` | Reviewers were not told yet. Aegis tries again until the review ends | If the reason names the token, the bot or the chat, correct it and restart the gateway. Otherwise wait |
+| `a review ran out and nobody was told` | The review expired without a message | Check the row above. The agent has to ask again |
+| `the outbox of notifications is not available` | The database does not answer the sender | Check the database |
+
+`notifications arrive again` and `the outbox of notifications is available again` end the messages above. `dispatch is open` is the message that the first two rows are over.
 
 Alert also on these, because the gateway cannot report them:
 

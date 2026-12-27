@@ -1,6 +1,7 @@
 package main
 
 import (
+	json "encoding/json/v2"
 	"encoding/pem"
 	"io"
 	"log"
@@ -11,6 +12,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"uuid"
 
 	"github.com/Bol-F/Aegis/internal/ports"
 	"github.com/Bol-F/Aegis/internal/postgres"
@@ -297,6 +299,19 @@ func TestNotifyCommand(t *testing.T) {
 	}
 	if err := bot.Test(t.Context()); err != nil || len(chat.Messages()) != 1 {
 		t.Fatalf("%v, %d messages", err, len(chat.Messages()))
+	}
+	path := filepath.Join(t.TempDir(), "aegis.json")
+	write(t, path, string(must(json.Marshal(l.config, json.OmitZeroStructFields(true)))))
+	if err := runNotify(t.Context(), []string{"--config", path}); err != nil || len(chat.Messages()) != 2 {
+		t.Errorf("the command: %v, %d messages", err, len(chat.Messages()))
+	}
+	// The guide shows settings that work beside the example of a pilot.
+	_, block, _ := strings.Cut(content(t, runbook), "```json notifications\n")
+	block, _, _ = strings.Cut(block, "\n}\n```")
+	pilot := strings.Replace(content(t, "../../deploy/config/pilot.json"), uuid.Nil().String(), uuid.New().String(), 1)
+	write(t, path, strings.TrimSuffix(strings.TrimSpace(pilot), "}")+","+strings.TrimPrefix(block, "{")+"}")
+	if c, err := loadConfig(path); err != nil || c.Notifications == nil || c.Notifications.Telegram.ChatID == "" || c.Reviews.Minutes != 30 {
+		t.Errorf("the settings of the guide: %v", err)
 	}
 	for name, change := range map[string]func(*NotificationsConfig){
 		"another console":        func(n *NotificationsConfig) { n.ConsoleURL = "https://evil.example" },
