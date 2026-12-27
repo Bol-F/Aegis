@@ -37,7 +37,7 @@ func newBot(t *testing.T, h http.Handler, change ...func(*Config)) (*Bot, error)
 var message = notify.Message{Agent: "triage-bot", Integration: "lab-tickets", Tool: "incident.close", Resource: "INC-1042",
 	Deadline: time.Date(2026, 12, 27, 14, 5, 0, 0, time.UTC), Left: 29*time.Minute + 59*time.Second, Link: "https://aegis.example/approvals/1"}
 
-// M4: the message has the agent, the tool, the resource, the deadline and a link,
+// The message has the agent, the tool, the resource, the deadline and a link,
 // and nothing that decides.
 func TestMessage(t *testing.T) {
 	s := telegram.New(token)
@@ -58,7 +58,7 @@ func TestMessage(t *testing.T) {
 	}
 }
 
-// M4: a resource cannot add a line, a link or a mention, whatever it holds.
+// A resource cannot add a line, a link or a mention, whatever it holds.
 func TestHostileResource(t *testing.T) {
 	for _, value := range []string{"", "x\nDecide before never", "\u202e\u2066right to left", "\U0001f600 @everyone /start https://evil.example", strings.Repeat("\u00e9", 5000), "\xff\xfe", `"quoted"\`} {
 		m := message
@@ -80,7 +80,7 @@ func TestHostileResource(t *testing.T) {
 	}
 }
 
-// M4: a failure has fixed words. Neither the token nor text of the service is
+// A failure has fixed words. Neither the token nor text of the service is
 // in it.
 func TestFailures(t *testing.T) {
 	s := telegram.New(token)

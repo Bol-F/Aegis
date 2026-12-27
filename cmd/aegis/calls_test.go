@@ -48,7 +48,7 @@ func (b *browser) finds(query string, want ...string) {
 	}
 }
 
-// U1: the calls that are in a state now, for everyone who may see them.
+// The calls that are in a state now, for everyone who may see them.
 func TestCallsByState(t *testing.T) {
 	c := newReviewed(t)
 	ana, oona := c.as("lab-analyst"), c.as("lab-owner")
@@ -148,7 +148,7 @@ func TestCallsByState(t *testing.T) {
 	})
 }
 
-// U1: calls with the same time are neither lost nor repeated between pages.
+// Calls with the same time are neither lost nor repeated between pages.
 func TestCallPagesWithEqualTimes(t *testing.T) {
 	l := newLab(t)
 	for range 7 {
@@ -174,7 +174,7 @@ func TestCallPagesWithEqualTimes(t *testing.T) {
 	}
 }
 
-// U1: a second tenant sees none of the calls and refuses a cursor of the first.
+// A second tenant sees none of the calls and refuses a cursor of the first.
 func TestCallsOfAnotherTenant(t *testing.T) {
 	l := newLab(t)
 	l.call(closeBody)
@@ -192,7 +192,7 @@ func TestCallsOfAnotherTenant(t *testing.T) {
 	}
 }
 
-// U1: a developer whose agents have few calls does not make one request read
+// A developer whose agents have few calls does not make one request read
 // the whole history, and still finds every call by going on.
 func TestCallsOfAnOwnerInALongHistory(t *testing.T) {
 	c := newReviewed(t)

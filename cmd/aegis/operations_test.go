@@ -391,7 +391,7 @@ func (h *host) publish(operator func(method, path, body, etag string) reply, age
 	}
 }
 
-// M2.7: a pilot is installed from nothing, backed up, loses its database, comes
+// A pilot is installed from nothing, backed up, loses its database, comes
 // back and is maintained with the commands of docs/OPERATIONS.md and no others.
 func TestOperations(t *testing.T) {
 	t.Parallel()
@@ -685,7 +685,7 @@ func TestAlertMessages(t *testing.T) {
 	}
 }
 
-// M2.7: the example configuration is complete, except for the tenant.
+// The example configuration is complete, except for the tenant.
 func TestPilotExample(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "aegis.json")
 	example := content(t, "../../deploy/config/pilot.json")

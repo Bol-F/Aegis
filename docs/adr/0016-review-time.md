@@ -1,6 +1,6 @@
 # ADR 0016 — Reviews get a configurable time, and their use a time of its own
 
-Accepted · 2026-12-27 · with the approved milestone order · amends [ADR 0005](0005-dispatch.md) and [ADR 0008](0008-mvp-contracts.md)
+Accepted · 2026-12-27 · amends [ADR 0005](0005-dispatch.md) and [ADR 0008](0008-mvp-contracts.md)
 
 ## Context
 

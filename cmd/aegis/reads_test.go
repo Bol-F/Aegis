@@ -182,7 +182,7 @@ const (
 	allowRead = "triage-bot incident.get allow"
 )
 
-// P2: one permitted read with the read credential, then revocation.
+// One permitted read with the read credential, then revocation.
 func TestControlledRead(t *testing.T) {
 	c := newConnected(t)
 	otto := c.as("lab-operator")
@@ -259,7 +259,7 @@ func TestControlledRead(t *testing.T) {
 	}
 }
 
-// P2: no answer of the target can become a success, a second request or a leak.
+// No answer of the target can become a success, a second request or a leak.
 func TestHostileTarget(t *testing.T) {
 	c := newConnected(t)
 	c.grant(c.as("lab-operator"), allowRead)
@@ -310,7 +310,7 @@ func TestTargetTimeout(t *testing.T) {
 	}
 }
 
-// P2: configuration that does not match cannot be contacted.
+// Configuration that does not match cannot be contacted.
 func TestMismatchedRoute(t *testing.T) {
 	c := newConnected(t)
 	c.grant(c.as("lab-operator"), allowRead)
@@ -339,7 +339,7 @@ func TestMismatchedRoute(t *testing.T) {
 	}
 }
 
-// P2: a crash after the permit is closed by recovery and never sent again.
+// A crash after the permit is closed by recovery and never sent again.
 func TestInterruptedRead(t *testing.T) {
 	c := newConnected(t)
 	otto := c.as("lab-operator")
@@ -388,7 +388,7 @@ func TestInterruptedRead(t *testing.T) {
 	}
 }
 
-// P2: a permit and a concurrent revocation cannot interleave.
+// A permit and a concurrent revocation cannot interleave.
 func TestRevocationRace(t *testing.T) {
 	c := newConnected(t)
 	otto := c.as("lab-operator")
@@ -419,7 +419,7 @@ func TestRevocationRace(t *testing.T) {
 	want(t, c.call(getBody), 403, "no_grant")
 }
 
-// P2: who may change what, and stale changes.
+// Who may change what, and stale changes.
 func TestConfigurationChanges(t *testing.T) {
 	c := newConnected(t)
 	otto, ana, rita, oona := c.as("lab-operator"), c.as("lab-analyst"), c.as("lab-reviewer"), c.as("lab-owner")
@@ -540,7 +540,7 @@ func TestConfigurationChanges(t *testing.T) {
 	}
 }
 
-// P2: sign-in through the provider.
+// Sign-in through the provider.
 func TestProviderSignIn(t *testing.T) {
 	c := newConnected(t)
 	if r := c.manage("GET", "/api/v1/session", ""); !strings.Contains(r.body, `"oidc"`) {
@@ -663,7 +663,7 @@ func TestAdminApply(t *testing.T) {
 	}
 }
 
-// P2: pilot mode refuses lab shortcuts.
+// Pilot mode refuses lab shortcuts.
 func TestPilotConfig(t *testing.T) {
 	c := newConnected(t)
 	valid := c.config

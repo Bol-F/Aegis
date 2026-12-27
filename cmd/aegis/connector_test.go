@@ -90,7 +90,7 @@ func (s *shelved) sent(tickets int, notes ...string) {
 	}
 }
 
-// M2: two connectors side by side, from the denial to a reviewed write.
+// Two connectors side by side, from the denial to a reviewed write.
 func TestSecondConnector(t *testing.T) {
 	s := &shelved{}
 	s.reviewed = newReviewed(t, withNotes(t, &s.notes))
@@ -165,7 +165,7 @@ func TestSecondConnector(t *testing.T) {
 	s.checkLedger()
 }
 
-// M2: an integration takes only the tools of its own connector. A rule can
+// An integration takes only the tools of its own connector. A rule can
 // name the wrong pair, and then the call is refused before a permit.
 func TestToolOfAnotherConnector(t *testing.T) {
 	s := newShelved(t)
@@ -184,7 +184,7 @@ func TestToolOfAnotherConnector(t *testing.T) {
 	s.sent(0)
 }
 
-// M2: the MCP endpoint serves the ticket integration and nothing of the other
+// The MCP endpoint serves the ticket integration and nothing of the other
 // one, whatever a client asks for.
 func TestSecondConnectorMCP(t *testing.T) {
 	var shelf *service.Service
@@ -216,7 +216,7 @@ func TestSecondConnectorMCP(t *testing.T) {
 	p.checkLedger()
 }
 
-// M2: a lost answer of the second connector is unknown until a person settles
+// A lost answer of the second connector is unknown until a person settles
 // it, and only the same note waits.
 func TestSecondConnectorLostAnswer(t *testing.T) {
 	for name, fault := range map[string]service.Fault{"after": service.After, "before": service.Before} {
@@ -252,7 +252,7 @@ func TestSecondConnectorLostAnswer(t *testing.T) {
 	}
 }
 
-// M2: a changed row cannot pair a connector with the target and the
+// A changed row cannot pair a connector with the target and the
 // credentials of another one, and admin apply refuses the pair.
 func TestConnectorTargetMismatch(t *testing.T) {
 	s := newShelved(t)
@@ -281,7 +281,7 @@ func TestConnectorTargetMismatch(t *testing.T) {
 	s.sent(0)
 }
 
-// M2: a crash and equal requests at the same time send a write of the second
+// A crash and equal requests at the same time send a write of the second
 // connector at most once.
 func TestSecondConnectorSendsOnce(t *testing.T) {
 	body := noteBody(notes.WriteTool, "blue/7")
@@ -332,7 +332,7 @@ func TestSecondConnectorSendsOnce(t *testing.T) {
 	})
 }
 
-// M2: a release with another version of the connector, or without it, sends
+// A release with another version of the connector, or without it, sends
 // nothing for a review that was approved before. The tickets keep working.
 func TestConnectorChangedDuringReview(t *testing.T) {
 	body := noteBody(notes.WriteTool, "blue/7")
@@ -462,7 +462,7 @@ func wholeMove(id, team string) (_, _ map[string]any) {
 	return m, m
 }
 
-// M2: a request that no event could hold is refused with an event, also if the
+// A request that no event could hold is refused with an event, also if the
 // policy has no rule for it.
 func TestRequestThatNoEventHolds(t *testing.T) {
 	c := newReviewed(t)
@@ -477,7 +477,7 @@ func TestRequestThatNoEventHolds(t *testing.T) {
 	}
 }
 
-// M2: an approval covers the whole request, also if the author of a connector
+// An approval covers the whole request, also if the author of a connector
 // forgot an argument.
 func TestDecisionCoversTheRequest(t *testing.T) {
 	c := newReviewed(t)

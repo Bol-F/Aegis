@@ -16,4 +16,4 @@ A fixed catalog and closed fields make policy decisions and review reproducible.
 
 ## Revisit
 
-Add a protocol adapter only after proving identical decisions and effects on shared fixtures. New operation shapes that cannot fit the existing contract need a versioned migration. See the [wire profile](../ARCHITECTURE.md#mcp-profile-in-p4).
+Add a protocol adapter only after proving identical decisions and effects on shared fixtures. New operation shapes that cannot fit the existing contract need a versioned migration. See the [wire profile](../REFERENCE.md#mcp-profile).

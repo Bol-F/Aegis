@@ -77,7 +77,7 @@ func (l *lab) settled() int {
 	return l.readyz()
 }
 
-// M1: a binary goes on after a migration that says it may, and can start again.
+// A binary goes on after a migration that says it may, and can start again.
 func TestAdditiveMigration(t *testing.T) {
 	c := newReviewed(t)
 	p := c.ask(closeBody)
@@ -97,7 +97,7 @@ func TestAdditiveMigration(t *testing.T) {
 	c.checkLedger()
 }
 
-// M1: a binary that does not fit decides nothing, changes nothing and says why.
+// A binary that does not fit decides nothing, changes nothing and says why.
 func TestIncompatibleSchema(t *testing.T) {
 	insert := func(n int, name, compatible string) string {
 		return fmt.Sprintf(`INSERT INTO aegis.schema_migrations (version, name, checksum, compatible_from) VALUES (%d, '%s', 'x', %s);`, known()+n, future(n, name), compatible)
@@ -154,7 +154,7 @@ func TestIncompatibleSchema(t *testing.T) {
 	}
 }
 
-// M1: no permit follows the commit of a migration that excludes this binary,
+// No permit follows the commit of a migration that excludes this binary,
 // even if calls already wait for the configuration lock. The second one after it
 // needs only the first, so its own number is not the requirement.
 func TestMigrationUnderLoad(t *testing.T) {

@@ -1,6 +1,6 @@
 # ADR 0015 — Read GitHub issues, and settle what an open service changes
 
-Accepted · 2026-12-27 · with the approved milestone order · amends [ADR 0012](0012-connectors.md)
+Accepted · 2026-12-27 · amends [ADR 0012](0012-connectors.md)
 
 ## Context
 

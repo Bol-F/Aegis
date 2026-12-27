@@ -1,6 +1,6 @@
 # ADR 0014 — End all authority after a restore, and hand keys over in the ledger
 
-Accepted · 2026-12-27 · with the approved milestone order · amends [ADR 0008](0008-mvp-contracts.md) item 7 and [ADR 0009](0009-verifier-and-gate.md)
+Accepted · 2026-12-27 · amends [ADR 0008](0008-mvp-contracts.md) item 7 and [ADR 0009](0009-verifier-and-gate.md)
 
 ## Context
 

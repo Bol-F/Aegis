@@ -15,7 +15,7 @@ import (
 	"github.com/Bol-F/Aegis/tests/integration/pgtest"
 )
 
-// M5: a measurement, not a check. AEGIS_LOAD names the rates in calls per
+// A measurement, not a check. AEGIS_LOAD names the rates in calls per
 // second, for example 10,50,100. Four of five calls are reads and one is a
 // denial, from twelve agents. The database is on a disk then, and shows every
 // 20 ms what the connections of the gateway wait for.

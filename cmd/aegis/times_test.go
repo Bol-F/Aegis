@@ -31,7 +31,7 @@ func (l *lab) left(p pending, minutes int) {
 	}
 }
 
-// M4: people have one time to decide, and the agent has its own time to use the
+// People have one time to decide, and the agent has its own time to use the
 // approval, which starts with the vote.
 func TestReviewTimes(t *testing.T) {
 	c := newReviewed(t, lasting)
@@ -66,7 +66,7 @@ func TestReviewTimes(t *testing.T) {
 	c.checkLedger()
 }
 
-// M4: the times are bounded in the configuration and in the database. Nobody
+// The times are bounded in the configuration and in the database. Nobody
 // but the database sets the deadline of an approval.
 func TestReviewTimesAreBounded(t *testing.T) {
 	for _, x := range []struct {
@@ -105,7 +105,7 @@ func TestReviewTimesAreBounded(t *testing.T) {
 	c.left(p, 60)
 }
 
-// M4: many long reviews do not hide one that lost its basis from the sweep.
+// Many long reviews do not hide one that lost its basis from the sweep.
 func TestSweepSeesEveryReview(t *testing.T) {
 	c := newReviewed(t, lasting)
 	p := c.ask(closeBody)
@@ -125,7 +125,7 @@ func TestSweepSeesEveryReview(t *testing.T) {
 	}
 }
 
-// M4: the release before M4 keeps and uses the longer times, although it knows
+// The release before M4 keeps and uses the longer times, although it knows
 // only five minutes, and its own reviews keep their old meaning.
 func TestRollbackBeforeReviewTimes(t *testing.T) {
 	binary := buildPrevious(t, beforeDailyUse)

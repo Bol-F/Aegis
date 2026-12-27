@@ -82,7 +82,7 @@ func near(t *testing.T, what string, got time.Time, want time.Duration) {
 	}
 }
 
-// M4: an agent works for three days and more without an operator, and its token
+// An agent works for three days and more without an operator, and its token
 // never lives for longer than a day. At the end that the operator set, it stops.
 func TestThreeDaysWithoutAnOperator(t *testing.T) {
 	c := newReviewed(t)
@@ -107,7 +107,7 @@ func TestThreeDaysWithoutAnOperator(t *testing.T) {
 	c.checkLedger()
 }
 
-// M4: only an operator can allow it, within bounds, and a token without it
+// Only an operator can allow it, within bounds, and a token without it
 // stays as it was.
 func TestRenewalNeedsAnOperator(t *testing.T) {
 	c := newReviewed(t)
@@ -149,7 +149,7 @@ func TestRenewalNeedsAnOperator(t *testing.T) {
 	c.checkLedger()
 }
 
-// M4: a renewal ends no review, and the old token works for a few minutes only.
+// A renewal ends no review, and the old token works for a few minutes only.
 func TestRenewalKeepsReviews(t *testing.T) {
 	c := newReviewed(t)
 	old := c.issue(`{"renewable_days":7}`)
@@ -169,7 +169,7 @@ func TestRenewalKeepsReviews(t *testing.T) {
 	c.checkLedger()
 }
 
-// M4: who renews a token last has the only one. A stolen token cannot go on
+// Who renews a token last has the only one. A stolen token cannot go on
 // beside its owner without one of them noticing.
 func TestStolenTokenDoesNotLiveOn(t *testing.T) {
 	c := newReviewed(t)
@@ -193,7 +193,7 @@ func TestStolenTokenDoesNotLiveOn(t *testing.T) {
 	}
 }
 
-// M4: disabling an agent and issuing a token as an operator still end every
+// Disabling an agent and issuing a token as an operator still end every
 // token of a chain at once, also against a renewal at the same moment. Enabling
 // the agent again does not bring the chain back.
 func TestEndOfEveryRenewedToken(t *testing.T) {
@@ -246,7 +246,7 @@ func TestEndOfEveryRenewedToken(t *testing.T) {
 	c.checkLedger()
 }
 
-// M4: many renewals of one token at once make one new token. A loop gets no more
+// Many renewals of one token at once make one new token. A loop gets no more
 // than one in a minute and leaves nothing else in the ledger.
 func TestConcurrentRenewals(t *testing.T) {
 	c := newReviewed(t)
@@ -280,7 +280,7 @@ func TestConcurrentRenewals(t *testing.T) {
 	c.checkLedger()
 }
 
-// M4: when the confirmation of a renewal is lost, the agent repeats it with the
+// When the confirmation of a renewal is lost, the agent repeats it with the
 // token that it still has.
 func TestRenewalWithoutAConfirmation(t *testing.T) {
 	var cut *cutter
@@ -307,7 +307,7 @@ func TestRenewalWithoutAConfirmation(t *testing.T) {
 	c.checkLedger()
 }
 
-// M4: the bounds of a chain hold in the database, and no tenant renews the token
+// The bounds of a chain hold in the database, and no tenant renews the token
 // of another one. TestDatabaseRoles shows what the enforcement role cannot do itself.
 func TestDatabaseGuardsRenewal(t *testing.T) {
 	c := newReviewed(t)
@@ -345,7 +345,7 @@ func TestDatabaseGuardsRenewal(t *testing.T) {
 	}
 }
 
-// M4: the release before M4 keeps the tokens of a chain, offers no renewal and
+// The release before M4 keeps the tokens of a chain, offers no renewal and
 // can still end them. Afterwards the chain goes on.
 func TestRollbackBeforeRenewal(t *testing.T) {
 	binary := buildPrevious(t, beforeDailyUse)

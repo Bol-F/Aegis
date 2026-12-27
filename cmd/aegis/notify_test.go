@@ -48,7 +48,7 @@ func (l *lab) notices(state string) int {
 	return l.count(`SELECT count(*) FROM aegis.notifications WHERE state = $1`, state)
 }
 
-// M4, acceptance: a review is noticed, decided and used without anyone watching
+// A review is noticed, decided and used without anyone watching
 // the console.
 func TestReviewIsAnnounced(t *testing.T) {
 	var chat *telegram.Service
@@ -85,7 +85,7 @@ func TestReviewIsAnnounced(t *testing.T) {
 	c.checkLedger()
 }
 
-// M4: whatever happens to the message, the review stays as it is.
+// Whatever happens to the message, the review stays as it is.
 func TestFailedNoticeChangesNothing(t *testing.T) {
 	var chat *telegram.Service
 	c := newReviewed(t, lasting, withChat(t, &chat))
@@ -144,7 +144,7 @@ func TestFailedNoticeChangesNothing(t *testing.T) {
 	c.checkLedger()
 }
 
-// M4: a review and its notice are written together or not at all.
+// A review and its notice are written together or not at all.
 func TestNoticeSharesTheTransaction(t *testing.T) {
 	var chat *telegram.Service
 	c := newReviewed(t, withChat(t, &chat))
@@ -172,7 +172,7 @@ func TestNoticeSharesTheTransaction(t *testing.T) {
 	}
 }
 
-// M4: a crash and a lost record of a delivery neither lose a message nor repeat
+// A crash and a lost record of a delivery neither lose a message nor repeat
 // it more than needed.
 func TestNoticeAfterCrash(t *testing.T) {
 	var chat *telegram.Service
@@ -229,7 +229,7 @@ func TestNoticeAfterCrash(t *testing.T) {
 	}
 }
 
-// M4: several senders share the outbox, and the soonest deadline comes first.
+// Several senders share the outbox, and the soonest deadline comes first.
 func TestSendersShareTheOutbox(t *testing.T) {
 	var chat *telegram.Service
 	c := newReviewed(t, lasting, withChat(t, &chat))
@@ -284,7 +284,7 @@ func TestSendersShareTheOutbox(t *testing.T) {
 	}
 }
 
-// M4: another tenant's notices stay out of reach.
+// Another tenant's notices stay out of reach.
 func TestNoticesKeepTenantsApart(t *testing.T) {
 	var chat *telegram.Service
 	c := newReviewed(t, withChat(t, &chat))
@@ -300,7 +300,7 @@ func TestNoticesKeepTenantsApart(t *testing.T) {
 	}
 }
 
-// M4: an operator can try the channel, and a wrong configuration is refused.
+// An operator can try the channel, and a wrong configuration is refused.
 func TestNotifyCommand(t *testing.T) {
 	var chat *telegram.Service
 	l := newLab(t, withChat(t, &chat))

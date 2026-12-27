@@ -53,7 +53,7 @@ func (w *watched) trimmed(through int64) string {
 	return path
 }
 
-// M5: the owner archives the oldest events and removes them while Aegis works.
+// The owner archives the oldest events and removes them while Aegis works.
 // The rest verifies alone and together with the archives, online and offline,
 // and a retry key from that time still sends nothing again.
 func TestTrim(t *testing.T) {
@@ -182,7 +182,7 @@ func TestTrim(t *testing.T) {
 	}
 }
 
-// M5: nothing is removed that is young, open, unconfirmed or not archived.
+// Nothing is removed that is young, open, unconfirmed or not archived.
 func TestTrimIsRefused(t *testing.T) {
 	w := newWatched(t)
 	w.verified(true)
@@ -253,7 +253,7 @@ func TestTrimIsRefused(t *testing.T) {
 	w.trimmed(through)
 }
 
-// M5: whoever can write to the database but not sign cannot pass off deleted
+// Whoever can write to the database but not sign cannot pass off deleted
 // events as removed ones.
 func TestDeletedStartIsNoRemoval(t *testing.T) {
 	for name, claim := range map[string]string{
@@ -295,7 +295,7 @@ func TestDeletedStartIsNoRemoval(t *testing.T) {
 	}
 }
 
-// M5: a position from before the removal is refused, but does not freeze
+// A position from before the removal is refused, but does not freeze
 // dispatch: the owner removed those events, and nobody forged anything.
 func TestPositionBeforeRemoval(t *testing.T) {
 	w := newWatched(t)
@@ -320,7 +320,7 @@ func TestPositionBeforeRemoval(t *testing.T) {
 	w.verified(false)
 }
 
-// M5: the owner removes events while the verifier reads the whole ledger.
+// The owner removes events while the verifier reads the whole ledger.
 func TestTrimDuringWholeCheck(t *testing.T) {
 	w := newWatched(t)
 	w.fill(1200)
@@ -351,7 +351,7 @@ func TestTrimDuringWholeCheck(t *testing.T) {
 	want(t, w.call(getBody), 200, "completed")
 }
 
-// M5: when the answer of the removal is lost, a repeat tells what happened.
+// When the answer of the removal is lost, a repeat tells what happened.
 func TestTrimLostCommit(t *testing.T) {
 	w := newWatched(t)
 	w.verified(true)
@@ -379,7 +379,7 @@ func TestTrimLostCommit(t *testing.T) {
 	}
 }
 
-// M5: a command that only looks signs nothing. Whoever can read what the
+// A command that only looks signs nothing. Whoever can read what the
 // database gets could otherwise store a removal or a recovery that nobody
 // confirmed.
 func TestLookSignsNothing(t *testing.T) {
@@ -405,7 +405,7 @@ func TestLookSignsNothing(t *testing.T) {
 	}
 }
 
-// M5: one event with a wrong old time takes no young events with it.
+// One event with a wrong old time takes no young events with it.
 func TestTrimAfterWrongClock(t *testing.T) {
 	w := newWatched(t)
 	w.verified(true)
@@ -429,7 +429,7 @@ func TestTrimAfterWrongClock(t *testing.T) {
 	}
 }
 
-// M5: decisions go on while events are removed, and none is lost.
+// Decisions go on while events are removed, and none is lost.
 func TestTrimWhileAgentsWork(t *testing.T) {
 	w := newWatched(t)
 	w.verified(true)
@@ -460,7 +460,7 @@ func TestTrimWhileAgentsWork(t *testing.T) {
 	w.verified(false)
 }
 
-// M5: a backup from before the removal still holds the old events. After its
+// A backup from before the removal still holds the old events. After its
 // recovery the same archive removes them again.
 func TestRestoreFromBeforeRemoval(t *testing.T) {
 	w := newWatched(t)
@@ -498,7 +498,7 @@ func TestRestoreFromBeforeRemoval(t *testing.T) {
 	}
 }
 
-// M5: a key whose events were all removed still cannot come back.
+// A key whose events were all removed still cannot come back.
 func TestRemovedKeyStaysRetired(t *testing.T) {
 	w := newWatched(t)
 	w.verified(true)
@@ -543,7 +543,7 @@ func TestRemovedKeyStaysRetired(t *testing.T) {
 	}
 }
 
-// M5: the release before M5 serves until the first removal and refuses the
+// The release before M5 serves until the first removal and refuses the
 // database afterwards, because it would call the ledger damaged.
 func TestRollbackBeforeRetention(t *testing.T) {
 	binary := buildPrevious(t, beforeMonths)
@@ -568,7 +568,7 @@ func TestRollbackBeforeRetention(t *testing.T) {
 	}
 }
 
-// M5: a database that fills its space is reported once, and once more when it
+// A database that fills its space is reported once, and once more when it
 // has room again.
 func TestSpaceWarning(t *testing.T) {
 	c := newReviewed(t, func(c *Config) { c.Database.SpaceGB = 1 })

@@ -526,7 +526,7 @@ var unreached = map[string]string{
 	"GET /auth/callback with 503":  "sends the browser back instead, so only a full server answers 503",
 }
 
-// M1.5: both documents describe what the listeners answer. The walk causes every
+// Both documents describe what the listeners answer. The walk causes every
 // declared answer. The helpers compare each one with its document. Then the test
 // renames each field of these answers, and the comparison has to notice.
 func TestContracts(t *testing.T) {

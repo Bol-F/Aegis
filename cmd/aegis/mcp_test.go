@@ -324,7 +324,7 @@ func TestProtocolAuthentication(t *testing.T) {
 	}
 }
 
-// P4: the same decisions and evidence as over REST.
+// The same decisions and evidence as over REST.
 func TestProtocolDecisions(t *testing.T) {
 	p := newProtocol(t)
 	r := p.read(p.token())
@@ -435,7 +435,7 @@ func TestProtocolIssuerDown(t *testing.T) {
 	}
 }
 
-// P4: every way to end a client's access takes effect at once.
+// Every way to end a client's access takes effect at once.
 func TestProtocolRevocation(t *testing.T) {
 	p := newProtocol(t)
 	path := "/api/v1/agents/" + p.agentID("triage-bot")
@@ -578,7 +578,7 @@ func TestProtocolConfig(t *testing.T) {
 	}
 }
 
-// P4: the official SDK finds the issuer, gets a token and uses the tool.
+// The official SDK finds the issuer, gets a token and uses the tool.
 func TestOfficialClient(t *testing.T) {
 	p := newProtocol(t)
 	server := httptest.NewServer(p.app.agent)

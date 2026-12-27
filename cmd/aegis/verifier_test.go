@@ -97,7 +97,7 @@ func (w *watched) damage(seq int) (repair func()) {
 	}
 }
 
-// M1: with a saved position the first report reads the newer events only, and
+// With a saved position the first report reads the newer events only, and
 // the whole ledger is still checked afterwards.
 func TestFirstReport(t *testing.T) {
 	w := newWatched(t)
@@ -123,7 +123,7 @@ func TestFirstReport(t *testing.T) {
 	}
 }
 
-// M1: old tampering freezes dispatch, and neither a restart of the job nor
+// Old tampering freezes dispatch, and neither a restart of the job nor
 // newer valid events end that. A repaired ledger does.
 func TestOldTampering(t *testing.T) {
 	w := newWatched(t)
@@ -346,7 +346,7 @@ func (l *lab) pg(args ...string) {
 	}
 }
 
-// M1: a real dump is restored under a running gateway. The agent was disabled
+// A real dump is restored under a running gateway. The agent was disabled
 // and the approval was used after the dump.
 func TestRestoreUnderGateway(t *testing.T) {
 	w := newWatched(t)

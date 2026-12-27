@@ -99,7 +99,7 @@ func (l *lab) hours(n int) {
 	l.rewrite(`UPDATE aegis.calls SET created_at = created_at - $1 * interval '1 hour' - interval '1 minute'`, n)
 }
 
-// M2.5: "this agent may read only these incidents, at most 20 an hour, and
+// "This agent may read only these incidents, at most 20 an hour, and
 // closing always needs review".
 func TestPolicyOfTheMilestone(t *testing.T) {
 	c := newReviewed(t, roomy)
@@ -143,7 +143,7 @@ func TestPolicyOfTheMilestone(t *testing.T) {
 	c.checkLedger()
 }
 
-// M2.5: parallel calls do not pass a limit together, whichever key they use.
+// Parallel calls do not pass a limit together, whichever key they use.
 func TestLimitUnderParallelCalls(t *testing.T) {
 	c := newReviewed(t, roomy)
 	c.publishes(c.promised(20))
@@ -183,7 +183,7 @@ func TestLimitUnderParallelCalls(t *testing.T) {
 	c.checkLedger()
 }
 
-// M2.5: a reviewed call takes its place once, when it is asked for.
+// A reviewed call takes its place once, when it is asked for.
 func TestLimitOnReviewedCalls(t *testing.T) {
 	c := newReviewed(t, roomy)
 	document := c.promised(20, c.rule("one-close", "limit@1", "incident.close", "deny", `{"calls":1,"per":"hour"}`))
@@ -209,7 +209,7 @@ func TestLimitOnReviewedCalls(t *testing.T) {
 	c.checkLedger()
 }
 
-// M2.5: a limit counts one tool of one integration within one window, and a
+// A limit counts one tool of one integration within one window, and a
 // review that nobody decided keeps its place.
 func TestWhatALimitCounts(t *testing.T) {
 	c := newReviewed(t, roomy)
@@ -298,7 +298,7 @@ func TestWhatALimitCounts(t *testing.T) {
 	c.checkLedger()
 }
 
-// M2.5: each agent and each tenant has its own count.
+// Each agent and each tenant has its own count.
 func TestLimitsAreSeparate(t *testing.T) {
 	c := newReviewed(t, roomy)
 	created := c.otto.do("POST", "/api/v1/agents", `{"name":"night-bot","owner_id":"`+c.personID("oona")+`"}`)
@@ -372,7 +372,7 @@ func (c *reviewed) inquires() {
 	c.apply(`{"people":[],"integrations":` + ticketsIntegration + `}`)
 }
 
-// M2.5: a condition that a request does not answer never allows.
+// A condition that a request does not answer never allows.
 func TestUnclearConditionsDeny(t *testing.T) {
 	c := newReviewed(t, roomy)
 	c.inquires()
@@ -408,7 +408,7 @@ func TestUnclearConditionsDeny(t *testing.T) {
 	c.checkLedger()
 }
 
-// M2.5: discovery shows a tool that some request may use and says nothing about
+// Discovery shows a tool that some request may use and says nothing about
 // conditions and limits.
 func TestDiscoveryWithConditions(t *testing.T) {
 	p := newProtocol(t, roomy)
@@ -453,7 +453,7 @@ func numbered(value string, n int) string {
 	return out.String()
 }
 
-// M2.5: a document at the bounds for its size and for the number of rules can be
+// A document at the bounds for its size and for the number of rules can be
 // compared, tried, published and evaluated within the normal deadline.
 func TestLargestPolicy(t *testing.T) {
 	c := newReviewed(t, func(c *Config) { c.Limits.AgentPerSecond, c.Limits.AgentBurst = 1000, 1000 })
@@ -510,7 +510,7 @@ func TestLargestPolicy(t *testing.T) {
 	}
 }
 
-// M2.5: a call whose admission got no answer counts once if it was stored, and
+// A call whose admission got no answer counts once if it was stored, and
 // not at all otherwise.
 func TestLimitAfterInterruptedCommit(t *testing.T) {
 	for name, x := range map[string]struct {
@@ -539,7 +539,7 @@ func TestLimitAfterInterruptedCommit(t *testing.T) {
 	}
 }
 
-// M2.5: a limit counts what was allowed before the process ended, also a call
+// A limit counts what was allowed before the process ended, also a call
 // whose outcome was never stored.
 func TestLimitAfterCrash(t *testing.T) {
 	c := newReviewed(t, roomy)
@@ -567,7 +567,7 @@ func TestLimitAfterCrash(t *testing.T) {
 	c.checkLedger()
 }
 
-// M2.5: counting stays within the normal deadline if the agent made as many
+// Counting stays within the normal deadline if the agent made as many
 // calls in the last hour as its rate allows.
 func TestLimitInALongHistory(t *testing.T) {
 	c := newReviewed(t, func(c *Config) { c.Limits.AgentPerSecond, c.Limits.AgentBurst = 1000, 1000 })
@@ -620,7 +620,7 @@ func inShort(r reply) []string {
 	return out
 }
 
-// M2.5: the preview names every way in which some request is decided
+// The preview names every way in which some request is decided
 // differently, and an example for each.
 func TestPreviewOfConditions(t *testing.T) {
 	c := newReviewed(t, roomy)
@@ -686,7 +686,7 @@ func examined(r reply) string {
 	return strings.Join(out, ", ")
 }
 
-// M2.5: a dry run repeats what the policy decided about stored calls, names what
+// A dry run repeats what the policy decided about stored calls, names what
 // a draft would change, and leaves everything as it is.
 func TestDryRun(t *testing.T) {
 	c := newReviewed(t, roomy)
@@ -779,7 +779,7 @@ func TestDryRun(t *testing.T) {
 	c.checkLedger()
 }
 
-// M2.5: a dry run lists 100 calls and counts the others. It never reads the calls
+// A dry run lists 100 calls and counts the others. It never reads the calls
 // of another tenant.
 func TestDryRunIsBounded(t *testing.T) {
 	c := newReviewed(t, roomy)
@@ -822,7 +822,7 @@ func TestDryRunIsBounded(t *testing.T) {
 	}
 }
 
-// M2.5: a dry run sees one moment, although calls arrive and reviews end while it
+// A dry run sees one moment, although calls arrive and reviews end while it
 // reads. Waiting ones leave connections to everybody else.
 func TestDryRunSeesOneMoment(t *testing.T) {
 	c := newReviewed(t, roomy)
@@ -889,7 +889,7 @@ func TestDryRunSeesOneMoment(t *testing.T) {
 	}
 }
 
-// M2.5: nobody waits for a review over MCP, so a dry run shows such a call as
+// Nobody waits for a review over MCP, so a dry run shows such a call as
 // denied, as the gateway decides it.
 func TestDryRunOfProtocolCall(t *testing.T) {
 	p := newProtocol(t)
@@ -921,7 +921,7 @@ func (l *lab) active() string {
 	return model.RevisionLabel(l.count(`SELECT active_policy_revision FROM aegis.tenants WHERE id = $1`, l.config.TenantID))
 }
 
-// M2.5: a stored revision becomes active again without the console. The same
+// A stored revision becomes active again without the console. The same
 // checks apply as online, the change is recorded and open reviews end.
 func TestStoredRevisionAgain(t *testing.T) {
 	c := newReviewed(t, roomy)
@@ -1033,7 +1033,7 @@ func TestStoredRevisionAgain(t *testing.T) {
 	c.checkLedger()
 }
 
-// M2.5: somebody publishes between the look at the difference and the
+// Somebody publishes between the look at the difference and the
 // publication, or both at the same time. The newer policy stays.
 func TestStoredRevisionIsNotForced(t *testing.T) {
 	c := newReviewed(t, roomy)
@@ -1093,7 +1093,7 @@ func TestStoredRevisionIsNotForced(t *testing.T) {
 	c.checkLedger()
 }
 
-// M2.5: the active policy is a damaged copy of the revision that shall come
+// The active policy is a damaged copy of the revision that shall come
 // back. The digests are equal, but only one of the two can be used.
 func TestWayBackFromDamagedPolicy(t *testing.T) {
 	c := newReviewed(t, roomy)
@@ -1116,7 +1116,7 @@ func TestWayBackFromDamagedPolicy(t *testing.T) {
 	c.checkLedger()
 }
 
-// M2.5: the connection ends at a COMMIT. Only a publication can be in doubt, not
+// The connection ends at a COMMIT. Only a publication can be in doubt, not
 // a look at the difference.
 func TestStoredRevisionLostCommit(t *testing.T) {
 	c, cut := withCutter(t, roomy)
@@ -1151,7 +1151,7 @@ func TestStoredRevisionLostCommit(t *testing.T) {
 	c.checkLedger()
 }
 
-// M2.5: a policy from a later release that this one cannot evaluate. The command
+// A policy from a later release that this one cannot evaluate. The command
 // still leads back.
 func TestWayBackFromUnknownPolicy(t *testing.T) {
 	c := newReviewed(t, roomy)

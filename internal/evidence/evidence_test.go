@@ -282,7 +282,7 @@ func TestVerifyKeyRotation(t *testing.T) {
 	}
 }
 
-// M5: a ledger that starts right after the saved head goes on with the key of
+// A ledger that starts right after the saved head goes on with the key of
 // that head. Whoever holds a retired key could otherwise replace the rest.
 func TestRetiredKeyAfterRemoval(t *testing.T) {
 	old, next := signer(t, testSeed), signer(t, otherSeed)
@@ -330,7 +330,7 @@ func keyring(t *testing.T, s *Signer, retired ...Retired) Keyring {
 	return out
 }
 
-// M2.7: a retired key proves only the events from before its replacement, and
+// A retired key proves only the events from before its replacement, and
 // an event proves itself only at its own place.
 func TestRetiredKey(t *testing.T) {
 	old, next := signer(t, testSeed), signer(t, otherSeed)

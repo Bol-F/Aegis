@@ -1,6 +1,6 @@
 # ADR 0010 — Upgrade and roll back without an outage
 
-Accepted · 2026-12-23 · with the approved M1 plan
+Accepted · 2026-12-23
 
 ## Context
 
@@ -31,4 +31,4 @@ The alternative of one digest per connector without sets would still close the i
 
 ## Revisit
 
-Reconsider the stored digest when a rollback across a new tool set must keep open reviews. See the [tool catalog](../ARCHITECTURE.md#tool-catalog) and [compatibility](../ARCHITECTURE.md#compatibility-and-migration).
+Reconsider the stored digest when a rollback across a new tool set must keep open reviews. See the [tool catalog](../REFERENCE.md#tool-catalog) and [compatibility](../DEVELOPMENT.md#compatibility-and-migration).

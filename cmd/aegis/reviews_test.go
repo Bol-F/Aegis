@@ -121,7 +121,7 @@ func closing(incident string, version int) string {
 	return fmt.Sprintf(`{"integration_id":"lab-tickets","tool":"incident.close","arguments":{"incident_id":"%s","expected_version":%d,"resolution":"resolved"}}`, incident, version)
 }
 
-// P3: the whole path of one reviewed write.
+// The whole path of one reviewed write.
 func TestReviewedWrite(t *testing.T) {
 	c := newReviewed(t)
 	p := c.ask(closeBody)
@@ -191,7 +191,7 @@ func TestReviewedWrite(t *testing.T) {
 	c.checkLedger()
 }
 
-// P3: a reviewer reads the call behind a review and no other.
+// A reviewer reads the call behind a review and no other.
 func TestReviewerEvidence(t *testing.T) {
 	c := newReviewed(t)
 	// This person is a reviewer and nothing else.
@@ -256,7 +256,7 @@ func (l *lab) checkLedger() {
 	}
 }
 
-// P3: a grant works once, whatever the timing.
+// A grant works once, whatever the timing.
 func TestConcurrentResume(t *testing.T) {
 	c := newReviewed(t)
 	for round := range 3 {
@@ -284,7 +284,7 @@ func TestConcurrentResume(t *testing.T) {
 	}
 }
 
-// P3: who may decide, and when.
+// Who may decide, and when.
 func TestVotes(t *testing.T) {
 	c := newReviewed(t)
 	c.apply(`{"people":[{"slug":"triage-owner","display_name":"Triage Owner","issuer":"` + c.config.OIDC.Issuer + `","subject":"lab-stranger","status":"active","roles":["reviewer"]}],"integrations":[]}`)
@@ -353,7 +353,7 @@ func TestVotes(t *testing.T) {
 	}
 }
 
-// P3: a grant dies with anything it relied on.
+// A grant dies with anything it relied on.
 func TestGrantLapses(t *testing.T) {
 	agentChange := func(body string) func(*reviewed, pending) {
 		return func(c *reviewed, _ pending) {
@@ -469,7 +469,7 @@ func TestGrantLapses(t *testing.T) {
 	})
 }
 
-// P3: the sweep closes what nobody uses.
+// The sweep closes what nobody uses.
 func TestReviewSweep(t *testing.T) {
 	c := newReviewed(t)
 	p, open := c.ask(closeBody), c.ask(closing("INC-1043", 3))
@@ -503,7 +503,7 @@ func TestReviewSweep(t *testing.T) {
 	}
 }
 
-// P3: reviewers are not flooded.
+// Reviewers are not flooded.
 func TestReviewLimits(t *testing.T) {
 	c := newReviewed(t)
 	c.ask(closeBody)
@@ -538,7 +538,7 @@ func TestReviewLimits(t *testing.T) {
 	})
 }
 
-// P3: parallel requests cannot open two reviews for one resource.
+// Parallel requests cannot open two reviews for one resource.
 func TestParallelRequests(t *testing.T) {
 	c := newReviewed(t)
 	var group sync.WaitGroup
@@ -593,7 +593,7 @@ func TestEqualRequests(t *testing.T) {
 	}
 }
 
-// P3: the target refuses a version that the reviewer did not see.
+// The target refuses a version that the reviewer did not see.
 func TestChangedTarget(t *testing.T) {
 	c := newReviewed(t)
 	body := closing("INC-1042", 6)
@@ -612,7 +612,7 @@ func TestChangedTarget(t *testing.T) {
 	}
 }
 
-// P3: a lost response is never guessed and never resent.
+// A lost response is never guessed and never resent.
 func TestLostWrite(t *testing.T) {
 	for _, fault := range []tickets.FaultMode{tickets.FaultDropAfter, tickets.FaultDropBefore, tickets.FaultHTTP500, tickets.FaultHTTP500After, tickets.FaultMalformed, tickets.FaultWrongID, tickets.FaultOversize, tickets.FaultRedirect} {
 		t.Run(string(fault), func(t *testing.T) {
@@ -736,7 +736,7 @@ func TestLostWrite(t *testing.T) {
 	})
 }
 
-// P3: neither listener's database role can bypass the review.
+// Neither listener's database role can bypass the review.
 func TestReviewBypassInDatabase(t *testing.T) {
 	c := newReviewed(t)
 	p, granted := c.ask(closeBody), c.ask(closing("INC-1043", 3))
@@ -925,7 +925,7 @@ func (w *watched) dispatch() string {
 	return w.otto.do("GET", "/api/v1/health", "").json["dispatch"].(map[string]any)["status"].(string)
 }
 
-// P3: nothing is dispatched until the ledger is confirmed, and never after a
+// Nothing is dispatched until the ledger is confirmed, and never after a
 // mismatch.
 func TestCheckpoints(t *testing.T) {
 	w := newWatched(t)
@@ -992,7 +992,7 @@ func TestCheckpoints(t *testing.T) {
 	want(t, w.call(closeBody), 403, "test_rule_0")
 }
 
-// P3: a restored backup cannot revive a used grant.
+// A restored backup cannot revive a used grant.
 func TestRestoredBackup(t *testing.T) {
 	w := newWatched(t)
 	w.verified(true)
@@ -1022,7 +1022,7 @@ func TestRestoredBackup(t *testing.T) {
 	}
 }
 
-// P3: only the named verifier reaches the evidence listener.
+// Only the named verifier reaches the evidence listener.
 func TestVerifierListener(t *testing.T) {
 	w := newWatched(t)
 	roots, err := pool(filepath.Join(w.dir, "ca.crt"))

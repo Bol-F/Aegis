@@ -1,6 +1,6 @@
 # Aegis threat model
 
-**Updated 23 December 2026, after an independent review of the implementation.** Controls marked P1 to P4 are implemented. A phase is not evidence that a control works in a customer's network. The [check registers](ROADMAP.md#p1-check-register) name the test behind each control and what is still open. See the [trust boundaries and flow](ARCHITECTURE.md#system-context) and [demo gates](ROADMAP.md). Use synthetic records for verification.
+**Updated 23 December 2026, after an independent review of the implementation.** Controls marked P1 to P4 are implemented. A phase is not evidence that a control works in a customer's network. The [check registers](TESTING.md#p1-check-register) name the test behind each control and what is still open. See the [trust boundaries and flow](ARCHITECTURE.md#system-context) and [demo gates](TESTING.md). Use synthetic records for verification.
 
 ## What must remain true
 

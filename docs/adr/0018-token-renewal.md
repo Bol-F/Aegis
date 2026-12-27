@@ -1,6 +1,6 @@
 # ADR 0018 — An agent renews its own token until an end that an operator set
 
-Accepted · 2026-12-27 · with the approved milestone order · amends [ADR 0004](0004-identity.md)
+Accepted · 2026-12-27 · amends [ADR 0004](0004-identity.md)
 
 ## Context
 

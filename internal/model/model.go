@@ -46,7 +46,7 @@ const (
 )
 
 // CallState is the lifecycle position of a call. The allowed transitions are in
-// docs/ARCHITECTURE.md and are also enforced by the database.
+// docs/REFERENCE.md and are also enforced by the database.
 type CallState string
 
 const (

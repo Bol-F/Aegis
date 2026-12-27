@@ -1,6 +1,6 @@
 # ADR 0019 — Remove old events after they were archived, and keep the calls
 
-Accepted · 2026-12-27 · with the approved milestone order · carries out item 5 of the [evidence procedure](../ARCHITECTURE.md#evidence-procedure) · amends [ADR 0006](0006-evidence.md) and [ADR 0009](0009-verifier-and-gate.md)
+Accepted · 2026-12-27 · carries out item 5 of the [evidence procedure](../ARCHITECTURE.md#evidence-procedure) · amends [ADR 0006](0006-evidence.md) and [ADR 0009](0009-verifier-and-gate.md)
 
 ## Context
 

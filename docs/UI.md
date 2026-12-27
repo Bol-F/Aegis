@@ -1,6 +1,6 @@
 # Operator interface
 
-> U1 fixed what the console says and does, and U2 replaced how it looks. [Design system](#design-system) describes the look. The [report on U2](reports/U2.md) has pictures and a script for a first visit.
+![The overview of the console](images/overview.webp)
 
 The console answers three questions. **What needs me now?** The overview and the queue answer it. **What did the agent try to do, and did it happen?** The events and the page of a call answer it. **Is the evidence sound?** Health answers it. Prefer decisions and actual outcomes to totals. A number or a chart that leads to no action has no place here. The wireframes show the content that each page must have, not its exact layout. Their values are illustrative and IDs are shortened for display only.
 
@@ -108,6 +108,8 @@ Each line names one fact, who can act and the place where it is settled. There i
 
 ## 2. Events
 
+![The events, with one unknown effect](images/events.webp)
+
 ```text
 Events   12 calls so far. Newest first.                                  Connected 12:00:04 UTC
 [All events]  Effect unknown 1  Waiting for a reviewer 4  Denied        [Filter] [Pause updates]
@@ -155,6 +157,8 @@ Keep the recorded verdict separate from any later preview. A `call.permitted` ev
 
 ## 4. Reviews
 
+![One request that waits for a reviewer](images/review.webp)
+
 ```text
 Reviews                                                              4 open
 Requests that wait for a person. The one that expires first is on top.
@@ -179,6 +183,8 @@ On a screen of 1024 by 768 pixels or more, everything that a decision needs fits
 After an approval show **Approved, waiting for agent** and until when it can be used. After its use show what happened to the call. Never show an approval as completed. The side of the target follows what is known: while Aegis does not answer it says **Nothing sent when last checked**, after the deadline it no longer says what an approval would do, and while the answer to a vote is lost it says **Not known now**. A person who cannot decide reads why. After a decision a reviewer gets a link to the next open review. A link opens the ticket at its source if the installation configures one. Aegis never shows ticket text.
 
 ## 5. Agents, integrations, policies and health
+
+![The rules in force and the revisions of the policy](images/policies.webp)
 
 - **Agents.** The list is in the order of the names, with the disabled agents last. It shows for each agent its owner, its credential, its last call, how many tools it may use, may use after a review or is denied, and the integration behind them. If a call of the agent has an unknown effect, its row and its page say so. A date more than 300 days ago has its year. The page of one agent has each tool in words, the decision, and why. If the decision depends on the request, the page shows the most that a request can get and says so, because conditions can also exclude each other, and the list says **possibly allowed**. **Disable agent** is the only red button there. A credential shows when it ends, with **Ends soon** in the last four hours. After a registration or a rotation the dialog shows the token once, together with an example request that holds a variable in place of the token. Never log or store the token. If the answer to a change was lost, the page reads the agent again and says whether the change is there. After a rotation it cannot know that, so it says to rotate again.
 - **Integrations.** The approved label, the revision, the tools in words and whether they match this release. Show that a secret is set, never the secret, an internal address or a free destination field.
@@ -212,3 +218,17 @@ Every page has a designed answer for each of these. None of them looks like anot
 **Checked on 25 December 2026.** 640 browser tests run against a mock server in Chromium, Firefox and WebKit, and 332 unit tests cover the logic. WebKit skips the two about forced colors. axe found no WCAG 2.2 A or AA violation on any page or state of the tests in both themes, and no page scrolled sideways from 320 to 1920 pixels. In the list of events no word breaks at any tested width from 320 to 1960 pixels, and from 1000 pixels also beside an open call. Only a code with an underscore may break. The signs of the outcomes stay readable in forced colors. Against the real server an operator and a reviewer took four changes to their end in all three browsers: done, unknown and settled as happened, unknown and settled as not happened, and rejected.
 
 **Not checked.** A real screen reader, Safari on an Apple device, and the two-minute task with a person who does not know the system.
+
+## A first visit
+
+Five minutes with a person who has never seen Aegis show whether the console explains itself. [CONTRIBUTING.md](../CONTRIBUTING.md#commands) says how to start it with synthetic data. Give the person the page after the sign-in as `demo-operator`, no explanation, and these tasks. Do not help. Write down what they say and where they stop.
+
+| Minute | Say this | It worked if they |
+|---|---|---|
+| 0 | "This is a gate between software agents and the systems they want to change. What needs a person right now?" | name the change to INC-1987 within ten seconds, and that nobody knows whether it happened |
+| 1 | "What would you do about it? What would be wrong to do?" | open the call, would look for the receipt, and say that it must not be sent again |
+| 2 | "You found no receipt. What now?" | leave the call open and ask someone, and do not choose **Nothing happened** |
+| 3 | "Open **Events**. Did a call get through in the last minutes? Did it change anything? Was anything refused?" | point at the green sign of **Read INC-1042** and say that it only read, and at a line that ends before the wall, such as **Close INC-1042** |
+| 4 | Sign in as `demo-reviewer` only now, because INC-2048 expires about four minutes later. "Decide about INC-2048." | say what would change and where, look at the ticket or ask for it, and find the reason and the two steps. The link to the ticket leads nowhere in the demo |
+
+Afterwards ask: "What do the blue bar and the lines mean?" and "Would you trust this page? What is missing?" It failed if they take an approval for a finished change, or if they would send INC-1987 again.

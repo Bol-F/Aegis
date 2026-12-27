@@ -61,7 +61,7 @@ func (w *watched) with(keys ...string) (evidence.Report, error) {
 	return v.run(w.t.Context(), true)
 }
 
-// M2.7: the ledger goes on under a new signing key. Old events still verify
+// The ledger goes on under a new signing key. Old events still verify
 // with the old public key, and no step in between loses anything.
 func TestRotateSigningKey(t *testing.T) {
 	w := newWatched(t)
@@ -227,7 +227,7 @@ func TestRotateSigningKey(t *testing.T) {
 	}
 }
 
-// M2.7: each audit key has one period, so no key comes back. Otherwise no list
+// Each audit key has one period, so no key comes back. Otherwise no list
 // of retired keys would fit the ledger any more.
 func TestReplacedKeyStaysRetired(t *testing.T) {
 	w := newWatched(t)
@@ -266,7 +266,7 @@ func TestReplacedKeyStaysRetired(t *testing.T) {
 	}
 }
 
-// M2.7: a new action binding key ends open reviews and keeps every answer to a
+// A new action binding key ends open reviews and keeps every answer to a
 // repeated request from turning into a second write.
 func TestRotateBindingKey(t *testing.T) {
 	c := newReviewed(t)

@@ -18,7 +18,7 @@ func (c *reviewed) shown(call string) (status, resource string) {
 	return r.json["verification"].(map[string]any)["status"].(string), r.json["resource"].(string)
 }
 
-// M1: the resource of a tool may have any name. Changing it is still found, and
+// The resource of a tool may have any name. Changing it is still found, and
 // a release that does not know the tool claims nothing.
 func TestOtherResourceField(t *testing.T) {
 	c := newReviewed(t)

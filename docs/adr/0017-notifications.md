@@ -1,6 +1,6 @@
 # ADR 0017 — Tell reviewers from an outbox, over Telegram first
 
-Accepted · 2026-12-27 · with the approved milestone order
+Accepted · 2026-12-27
 
 ## Context
 

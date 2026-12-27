@@ -1,6 +1,6 @@
 # ADR 0011 — Order sign-ins with changes of people, and end stalled transactions
 
-Accepted · 2026-12-23 · with the approved M1.5 plan
+Accepted · 2026-12-23
 
 ## Context
 
@@ -28,4 +28,4 @@ The export role has no limit, because an export writes its file inside the trans
 
 ## Revisit
 
-Reconsider the shared lock if sign-ins ever delay a revocation measurably, and the limit if an administration command needs a longer pause. See the [transaction rules](../ARCHITECTURE.md#transaction-rules).
+Reconsider the shared lock if sign-ins ever delay a revocation measurably, and the limit if an administration command needs a longer pause. See the [transaction rules](../REFERENCE.md#transaction-rules).

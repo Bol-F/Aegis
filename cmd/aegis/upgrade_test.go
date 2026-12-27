@@ -95,7 +95,7 @@ func (c *reviewed) toolSet() (set string, tools map[string]bool, health string) 
 	return item["tool_set"].(string), tools, fmt.Sprint(c.otto.do("GET", "/api/v1/health", "").json["outdated_integrations"])
 }
 
-// M1: a tool of another connector changes nothing for an integration, not even
+// A tool of another connector changes nothing for an integration, not even
 // for a write that was approved before the upgrade.
 func TestNewConnector(t *testing.T) {
 	c := newReviewed(t)
@@ -116,7 +116,7 @@ func TestNewConnector(t *testing.T) {
 	want(t, c.call(changeBody), 503, "dispatch_disabled")
 }
 
-// M1: a new tool of the same connector waits for the operator, and the tools
+// A new tool of the same connector waits for the operator, and the tools
 // that were applied go on.
 func TestNewTool(t *testing.T) {
 	c := newReviewed(t)
@@ -153,7 +153,7 @@ func TestNewTool(t *testing.T) {
 	want(t, c.call(getBody), 200, "completed")
 }
 
-// M1: a changed tool closes its own integration, and an operator can see why.
+// A changed tool closes its own integration, and an operator can see why.
 func TestChangedTool(t *testing.T) {
 	c := newReviewed(t)
 	changed := tickets.Tools()
@@ -187,7 +187,7 @@ func TestDisabledIntegration(t *testing.T) {
 	want(t, c.call(getBody), 503, "dispatch_disabled")
 }
 
-// M1: discovery does not offer a tool that a call would refuse.
+// Discovery does not offer a tool that a call would refuse.
 func TestDiscoveryAfterChange(t *testing.T) {
 	p := newProtocol(t)
 	list := func() string { return p.post(p.token(), "tools/list", rpc("tools/list", "")).body }
@@ -202,7 +202,7 @@ func TestDiscoveryAfterChange(t *testing.T) {
 	}
 }
 
-// M2: the endpoint serves exactly one integration. The start says so when that
+// The endpoint serves exactly one integration. The start says so when that
 // one has nothing to offer, and the integrations page lists no tool of another
 // connector.
 func TestMCPServesOneIntegration(t *testing.T) {
@@ -283,7 +283,7 @@ func (p *protocol) offered() string {
 	return fmt.Sprint(p.otto.integration("lab-tickets")["mcp"].(map[string]any)["tools"])
 }
 
-// M2: an integration that no target serves starts and says why it sends nothing.
+// An integration that no target serves starts and says why it sends nothing.
 func TestIntegrationWithoutTarget(t *testing.T) {
 	const missing = "integration has no target that speaks its connector, so nothing is sent"
 	c := newReviewed(t)

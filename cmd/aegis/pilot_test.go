@@ -46,7 +46,7 @@ func everything(t *testing.T, db *pgtest.Database) map[string][]string {
 	return out
 }
 
-// M2.7-1: a pilot begins with its tenant, the key IDs, the ledger head and a
+// A pilot begins with its tenant, the key IDs, the ledger head and a
 // policy without rules. Nothing of the lab is in any table.
 func TestPilotBootstrap(t *testing.T) {
 	t.Parallel()

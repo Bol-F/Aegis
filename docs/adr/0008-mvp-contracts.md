@@ -1,6 +1,6 @@
 # ADR 0008 — Settle the open P2 to P4 contracts
 
-Accepted · 2026-12-23 · under the owner's approval to complete the MVP · item 3 amended with the approved M1.5 plan
+Accepted · 2026-12-23 · item 3 amended in M1.5
 
 ## Context
 
@@ -29,4 +29,4 @@ A verifier outage at restart keeps tools unavailable until it recovers. Operator
 
 ## Revisit
 
-Reconsider the gate if restarts become frequent, and the hand-written adapter if a second MCP revision or streaming is needed. See the [call states](../ARCHITECTURE.md#call-states) and [threat model](../THREAT_MODEL.md).
+Reconsider the gate if restarts become frequent, and the hand-written adapter if a second MCP revision or streaming is needed. See the [call states](../REFERENCE.md#call-states) and [threat model](../THREAT_MODEL.md).

@@ -295,7 +295,7 @@ Start the old binary. It works as long as each newer migration says that this ve
 
 An older release does not know newer rules, and does not start while the active policy holds one. Before you go back, publish a policy that the old release knows. `aegis admin publish` shows and activates an earlier revision without the console.
 
-A release from before 2.7 does not know the file `audit_retired.pub`. It then shows events from before a key change as not verified in the console. The ledger itself is not touched. A release from before M3 does not start with a target that has `public`. Take such a target out of the configuration first. The other integrations keep working.
+A release from before M2.7 does not know the file `audit_retired.pub`. It then shows events from before a key change as not verified in the console. The ledger itself is not touched. A release from before M3 does not start with a target that has `public`. Take such a target out of the configuration first. The other integrations keep working.
 
 The first release, from before M1, accepts only schema version 5. After the upgrade to M4 or later there is no way back to it.
 

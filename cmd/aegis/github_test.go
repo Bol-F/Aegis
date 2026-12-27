@@ -68,7 +68,7 @@ func (l *lab) relist(settings string) {
 	l.start()
 }
 
-// M3: an agent reads one issue over REST and over MCP. Another repository is
+// An agent reads one issue over REST and over MCP. Another repository is
 // refused before a permit, nothing leaves for it, and the ledger explains both.
 func TestIssueOverBothProtocols(t *testing.T) {
 	var hub *github.Service
@@ -153,7 +153,7 @@ func TestIssueOverBothProtocols(t *testing.T) {
 	}
 }
 
-// M3: an approval does not outlive the list. The review ends with its own cause,
+// An approval does not outlive the list. The review ends with its own cause,
 // and nothing is sent.
 func TestApprovedIssueLeavesTheList(t *testing.T) {
 	var hub *github.Service
@@ -187,7 +187,7 @@ func TestApprovedIssueLeavesTheList(t *testing.T) {
 	c.checkLedger()
 }
 
-// M3: a service on the internet needs no list of networks. The rule for every
+// A service on the internet needs no list of networks. The rule for every
 // other target stays, and a public one never reaches this machine.
 func TestPublicTarget(t *testing.T) {
 	var hub *github.Service
@@ -265,7 +265,7 @@ func TestPublicTarget(t *testing.T) {
 	}
 }
 
-// M3: a release without the connector serves the other integrations and sends
+// A release without the connector serves the other integrations and sends
 // nothing to GitHub. It refuses the key public, so the guide says to take that
 // target out first.
 func TestRollbackBeforeGitHub(t *testing.T) {

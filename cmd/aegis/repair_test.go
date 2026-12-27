@@ -12,7 +12,7 @@ import (
 	"github.com/Bol-F/Aegis/internal/evidence"
 )
 
-// M2.7: one damaged event comes back from an export. Nothing is signed again,
+// One damaged event comes back from an export. Nothing is signed again,
 // and nothing else than the original is accepted.
 func TestRepair(t *testing.T) {
 	w := newWatched(t)

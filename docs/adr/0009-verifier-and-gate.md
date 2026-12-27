@@ -1,6 +1,6 @@
 # ADR 0009 — Report the newer events first, then check the whole ledger
 
-Accepted · 2026-12-23 · with the approved M1 plan · amends item 7 of [ADR 0008](0008-mvp-contracts.md) · amended by [ADR 0014](0014-recovery-and-keys.md)
+Accepted · 2026-12-23 · amends item 7 of [ADR 0008](0008-mvp-contracts.md) · amended by [ADR 0014](0014-recovery-and-keys.md)
 
 ## Context
 

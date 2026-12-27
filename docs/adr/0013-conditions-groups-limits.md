@@ -1,6 +1,6 @@
 # ADR 0013 — Conditions, groups and limits extend the own engine
 
-Accepted · 2026-12-25 · with the approved M2.5 plan
+Accepted · 2026-12-25
 
 ## Context
 
@@ -68,4 +68,4 @@ The console of the release before this one shows the rules of a stored `policy/v
 
 ## Revisit
 
-Reconsider the engine if a customer brings existing Cedar or Rego policies, or if a real rule needs a relation between two arguments. Reconsider the limits if one must be shared by a group, last a day or count something else than calls. See the [policy contract](../ARCHITECTURE.md#input-and-policy-contract).
+Reconsider the engine if a customer brings existing Cedar or Rego policies, or if a real rule needs a relation between two arguments. Reconsider the limits if one must be shared by a group, last a day or count something else than calls. See the [policy contract](../REFERENCE.md#input-and-policy-contract).

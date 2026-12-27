@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-// M2.7: a database that was restored without its owners or privileges does not
+// A database that was restored without its owners or privileges does not
 // serve, because any role could then read or change what it must not.
 func TestStartRefusesExposedDatabase(t *testing.T) {
 	c := newConnected(t)

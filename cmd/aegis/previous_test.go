@@ -179,7 +179,7 @@ func (p *previous) call(body string, change ...func(*http.Request)) reply {
 		header("Authorization", "Bearer "+p.token), header("Idempotency-Key", uuid.New().String())}, change...)...)
 }
 
-// M1: from the schema and data of the release before M1 to this one. The way
+// From the schema and data of the release before M1 to this one. The way
 // back ended with migration 6 of M4, because that release accepts only schema
 // version 5. It must say so and change nothing.
 func TestPreviousRelease(t *testing.T) {
@@ -195,7 +195,7 @@ func TestPreviousRelease(t *testing.T) {
 	})
 }
 
-// M2: from the last commit before the connectors to this release, back to it,
+// From the last commit before the connectors to this release, back to it,
 // and forward again. A review that is open meanwhile survives each step.
 func TestReleaseBeforeConnectors(t *testing.T) {
 	upgradeAndBack(t, beforeM2, serveAgain)
@@ -250,7 +250,7 @@ func upgradeAndBack(t *testing.T, commit string, back func(*reviewed, *previous)
 	c.checkLedger()
 }
 
-// M2: the installation got a second connector, with a finished call, an open
+// The installation got a second connector, with a finished call, an open
 // review and rules, and then goes back to the release before the connectors.
 // That one refuses the tools it does not know and serves the tickets.
 func TestRollbackWithSecondConnector(t *testing.T) {
@@ -295,10 +295,10 @@ func (p *previous) as(b *browser, path string) reply {
 	return p.send("GET", p.page, path, managementHost, "", func(r *http.Request) { r.AddCookie(b.cookie) })
 }
 
-// M2.5: the same from the last commit before conditions, groups and limits.
+// The same from the last commit before conditions, groups and limits.
 func TestReleaseBeforeConditions(t *testing.T) { upgradeAndBack(t, beforePolicies, serveAgain) }
 
-// M2.5: a release that does not know policy/v2 decides nothing while such a
+// A release that does not know policy/v2 decides nothing while such a
 // policy is active, and sends nothing. The way back is a stored revision that it
 // knows, published online or offline before it starts.
 func TestRollbackWithConditions(t *testing.T) {

@@ -61,7 +61,7 @@ func (w *watched) saved() string {
 	return string(data)
 }
 
-// M2.7: everything that was revoked, used or withdrawn after the backup stays
+// Everything that was revoked, used or withdrawn after the backup stays
 // dead, whether the verifier can see the loss or not.
 func TestRecovery(t *testing.T) {
 	for name, noticed := range map[string]bool{"the loss is noticed": true, "the backup is newer than the saved position": false} {
@@ -317,7 +317,7 @@ func TestRecoveryLostCommit(t *testing.T) {
 	}
 }
 
-// M2.7: a report in the copy can carry a time that has not come yet, because
+// A report in the copy can carry a time that has not come yet, because
 // the clock of the lost server was ahead.
 func TestRecoveryWithReportFromTheFuture(t *testing.T) {
 	w := newWatched(t)

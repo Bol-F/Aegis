@@ -1,6 +1,6 @@
 # ADR 0012 — Connectors describe and judge, one package sends
 
-Accepted · 2026-12-25 · with the approved M2 plan · amended by [ADR 0015](0015-github-issues.md)
+Accepted · 2026-12-25 · amended by [ADR 0015](0015-github-issues.md)
 
 ## Context
 
@@ -50,4 +50,4 @@ A connector gets the status, and with 200 also a body of up to 64 KiB that the t
 
 ## Revisit
 
-Reconsider the contract with the first real integration, above all the values in a result, long texts as arguments, a query, the body of a 201, the headers of an answer, renewed credentials and the refusal before the permit. Reconsider the MCP limit when a second integration has reads. See the [connector contract](../ARCHITECTURE.md#connector-contract) and the [recipe](../ARCHITECTURE.md#three-extension-recipes).
+Reconsider the contract with the first real integration, above all the values in a result, long texts as arguments, a query, the body of a 201, the headers of an answer, renewed credentials and the refusal before the permit. Reconsider the MCP limit when a second integration has reads. See the [connector contract](../REFERENCE.md#connector-contract) and the [recipe](../DEVELOPMENT.md#three-extension-recipes).
