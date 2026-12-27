@@ -1,8 +1,8 @@
 # Delivery gates
 
-Each phase ends in a runnable demonstration. Phases P1 to P4, the milestones M1, M1.5, M2 and M2.5, the behavior of U1 and the design of U2 are implemented. P5 and P6 need approval before they start. [Architecture](ARCHITECTURE.md) owns contracts and [threat IDs](THREAT_MODEL.md) identify the risks to verify.
+Each phase ends in a runnable demonstration. Phases P1 to P4, the milestones M1, M1.5, M2, M2.5 and M2.7, the behavior of U1 and the design of U2 are implemented. P5 and P6 need approval before they start. [Architecture](ARCHITECTURE.md) owns contracts and [threat IDs](THREAT_MODEL.md) identify the risks to verify.
 
-**How to read the registers.** Results up to M1.5 are from 23 December 2026, those of U1 from 24 December and those of U2 and M2 from 25 December, and those of M2.5 from 27 December, on one Windows machine with Docker Desktop. **Passed** names the automated test or command that shows it. **Open** says what is missing. All tests use synthetic services, so none of them replaces a test in a customer's network. The CI workflow runs the same tests on a pull request, except the browser tests in Firefox and WebKit.
+**How to read the registers.** Results up to M1.5 are from 23 December 2026, those of U1 from 24 December and those of U2 and M2 from 25 December, and those of M2.5 and M2.7 from 27 December, on one Windows machine with Docker Desktop. **Passed** names the automated test or command that shows it. **Open** says what is missing. All tests use synthetic services, so none of them replaces a test in a customer's network. The CI workflow runs the same tests on a pull request, except the browser tests in Firefox and WebKit.
 
 ## P1 — One live denial
 
@@ -232,6 +232,22 @@ Left for M3, before the first connector with a list of allowed objects ships: re
 | M25-UPG-01 | The last commit before M2.5 can be upgraded. While a `policy/v2` document is active it sends nothing, answers 503 on `/readyz` and does not start. After a `policy/v1` document was published, online or offline, it serves the installation again. | Passed: TestReleaseBeforeConditions, TestRollbackWithConditions, TestWayBackFromUnknownPolicy, TestWayBackFromDamagedPolicy |
 | M25-OFF-01 | Publishing a stored revision offline shows the difference first, changes nothing without the revision that it replaces, and names its publisher in the ledger. | Passed: TestStoredRevisionAgain, TestStoredRevisionIsNotForced, TestStoredRevisionLostCommit |
 | M25-CON-01 | The console shows when a rule applies, sends a document as it was previewed, and claims nothing that depends on the request. Its mock refuses and compares policies as the server does. | Passed: `configuration.spec.ts`, `quality.spec.ts`, `rules.test.ts`, `diff.test.ts`, `text.test.ts`, `client.test.ts`, and `check.test.ts` with TestSharedPolicyProblems and TestSharedPolicyChanges |
+
+## M2.7 — Installation and recovery
+
+**Built.** A pilot starts empty, with TLS on every connection. A restored backup loses all authority before it can serve again, and the verifier accepts it only with a code that a person hands over. Every secret can be changed. [ADR 0014](adr/0014-recovery-and-keys.md) holds the decisions, [OPERATIONS.md](OPERATIONS.md) the steps, and the [report](reports/M2.7.md) says what was tested.
+
+| Check | Pass condition | Result |
+|---|---|---|
+| M27-OPS-01 | An installation from nothing, a real dump, lost events, a restore and the way back to open dispatch work with only the documented steps. | Passed: TestOperations runs the named commands of OPERATIONS.md |
+| M27-BOO-01 | The bootstrap of a pilot writes no person, agent, integration or name of the lab. The lab keeps working. | Passed: TestPilotBootstrap, TestPilotOfAnEarlierRelease, TestInitForPilot |
+| M27-TLS-01 | The pilot example is valid, has TLS on both listeners and checks the certificate of the database. The health check trusts a given CA. | Passed: TestPilotExample, TestOperations, TestHealthcheck |
+| M27-REC-01 | A recovery revives no agent, person, session, approval or used grant, and refuses a broken chain. The verifier moves only with the code of the right event. | Passed: TestRecovery, TestRecoveryIsRefused, TestRecoveryWithoutPosition |
+| M27-CRA-01 | A lost confirmation of a recovery is told apart from one that did not happen, and it can be repeated. | Passed: TestRecoveryLostCommit |
+| M27-KEY-01 | Old events verify with the old key and new ones with the new key. An old key signs nothing after its end. | Passed: TestRotateSigningKey, TestRetiredKey, TestRotateBindingKey |
+| M27-REP-01 | A damaged event is put back only from a genuine copy that fits, and the repair is an event. | Passed: TestRepair |
+| M27-LOG-01 | A write that becomes unknown and every opening and closing of dispatch leave one line. The guide names the messages to alert on, and they exist. | Passed: TestUnknownWriteLog, TestDispatchLog, TestAlertMessages |
+| M27-DBP-01 | The gateway does not start on a database that a restore left without its owners, privileges or row security. | Passed: TestStartRefusesExposedDatabase |
 
 ## P5 — Optional integrations and signals
 
