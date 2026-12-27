@@ -572,7 +572,7 @@ On 27 December 2026 TestLoad sent calls at fixed rates for 15 seconds each: four
 
 **The first bottleneck is the row of `aegis.audit_heads`.** It gives each event its place in the chain, and a transaction holds it until its commit is on the disk. So only one decision of a tenant commits at a time. A permitted read needs two such commits and a denial one. At 150 calls/s the queue for this row is the largest wait, and decisions pass their deadline of 100 ms. The gateway then answers `storage_unavailable`, or `overloaded` if no connection was free. A larger pool would only move the queue. Nothing was sent without its events, and the ledger verified after the test. Nothing was optimized.
 
-Above the limit fewer calls succeed than at it: 1,804 of 2,250 at 150 calls/s, but only 1,097 of 2,625 at 175. The gateway starts work that it gives up at the deadline. The limits for each agent keep an installation below this point, so do not raise them without a measurement.
+Above the limit fewer calls succeed than at it: 1,804 of 2,250 at 150 calls/s, but only 1,097 of 2,625 at 175. The gateway starts work that it gives up at the deadline. The limit of each agent holds for that agent alone, so many busy agents together can still reach this point. Do not raise that limit without a measurement.
 
 100 calls/s work on this computer, with little room above. A disk with slower commits lowers the limit. The numbers hold for a short test with an almost empty database, and say nothing about hours at this load, about the feeds of the console at the same time or about another computer.
 
