@@ -558,19 +558,21 @@ A first visit to the console transfers 666 KB since U2, and about 450 KB before 
 
 ### Measured above the design load
 
-On 27 December 2026 TestLoad sent calls at fixed rates for 15 seconds each: four permitted reads and one denial out of five, from twelve agents with a raised limit for each agent. Gateway, database and target ran on the same computer as before, with the database on a disk and not in memory. The times are end to end, with the target. Every 20 ms the test looked what the connections of enforcement did.
+On 27 December 2026 TestLoad sent calls at fixed rates for 15 seconds each: four permitted reads and one denial out of five, from twelve agents with a raised limit for each agent. Every other limit was the default. Gateway, database and target ran on the same computer as before, with the database on a disk and not in memory. The times are end to end, with the target. Every 20 ms the test looked what the connections of enforcement did.
 
-| Calls/s | Reads, ms p50 / p95 / p99 | Denials, ms p50 / p95 / p99 | Refused as `overloaded` | Connections in use, of 8 | Of these waiting for the ledger head |
+| Calls/s | Reads, ms p50 / p95 / p99 | Denials, ms p50 / p95 / p99 | Refused with 503 | Connections in use, of 8 | Of these waiting for the ledger head |
 |---:|---:|---:|---:|---:|---:|
-| 10 | 19 / 24 / 25 | 12 / 14 / 14 | 0 | 0.2 | 0% |
-| 50 | 18 / 22 / 25 | 10 / 12 / 12 | 0 | 1.0 | 0% |
-| 100 | 20 / 27 / 34 | 12 / 15 / 18 | 0 | 1.6 | 0% |
-| 125 | 22 / 27 / 37 | 11 / 16 / 21 | 0 | 2.2 | 11% |
-| 150 | 29 / 72 / 114 | 16 / 45 / 77 | 0 | 3.9 | 48% |
-| 175 | 282 / 389 / 451 | 183 / 278 / 348 | 443 of 2,625 | 7.7 | 70% |
-| 200 | 268 / 343 / 402 | 174 / 231 / 285 | 642 of 3,000 | 7.7 | 69% |
+| 10 | 18 / 22 / 29 | 10 / 13 / 21 | 0 | 0.1 | 0% |
+| 50 | 18 / 23 / 24 | 10 / 13 / 15 | 0 | 1.0 | 0% |
+| 100 | 19 / 25 / 28 | 11 / 14 / 17 | 0 | 1.7 | 17% |
+| 125 | 22 / 26 / 34 | 11 / 15 / 19 | 0 | 2.1 | 12% |
+| 150 | 136 / 257 / 278 | 81 / 157 / 172 | 446 of 2,250 | 7.0 | 57% |
+| 175 | 250 / 285 / 299 | 158 / 183 / 194 | 1,528 of 2,625 | 6.6 | 27% |
+| 200 | 267 / 304 / 323 | 166 / 187 / 195 | 2,118 of 3,000 | 6.4 | 21% |
 
-**The first bottleneck is the row of `aegis.audit_heads`.** It gives each event its place in the chain, and a transaction holds it until its commit is on the disk. So only one decision of a tenant commits at a time. A permitted read needs two such commits and a denial one. At about 270 events a second, which 150 calls make here, the row is almost always taken. Above that the eight connections fill with waiters, and the gateway refuses the rest. A larger pool would only move the queue. Nothing was sent without its events, and the ledger verified after the test. Nothing was optimized.
+**The first bottleneck is the row of `aegis.audit_heads`.** It gives each event its place in the chain, and a transaction holds it until its commit is on the disk. So only one decision of a tenant commits at a time. A permitted read needs two such commits and a denial one. At 150 calls/s the queue for this row is the largest wait, and decisions pass their deadline of 100 ms. The gateway then answers `storage_unavailable`, or `overloaded` if no connection was free. A larger pool would only move the queue. Nothing was sent without its events, and the ledger verified after the test. Nothing was optimized.
+
+Above the limit fewer calls succeed than at it: 1,804 of 2,250 at 150 calls/s, but only 1,097 of 2,625 at 175. The gateway starts work that it gives up at the deadline. The limits for each agent keep an installation below this point, so do not raise them without a measurement.
 
 100 calls/s work on this computer, with little room above. A disk with slower commits lowers the limit. The numbers hold for a short test with an almost empty database, and say nothing about hours at this load, about the feeds of the console at the same time or about another computer.
 
