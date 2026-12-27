@@ -279,6 +279,8 @@ An older release does not know newer rules, and does not start while the active 
 
 A release from before 2.7 does not know the file `audit_retired.pub`. It then shows events from before a key change as not verified in the console. The ledger itself is not touched. A release from before M3 does not start with a target that has `public`. Take such a target out of the configuration first. The other integrations keep working.
 
+The first release, from before M1, accepts only schema version 5. After the upgrade to M4 or later there is no way back to it.
+
 A release from before M4 does not start with `reviews` or `notifications` in the configuration. Remove both first. Open reviews keep the times that they have. Its own reviews last five minutes and are never announced, not even after the next upgrade. Tokens that an agent renewed keep working until they end, and nobody can renew them there.
 
 ## Change a secret

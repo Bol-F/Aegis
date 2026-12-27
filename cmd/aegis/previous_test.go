@@ -178,14 +178,42 @@ func (p *previous) call(body string, change ...func(*http.Request)) reply {
 		header("Authorization", "Bearer "+p.token), header("Idempotency-Key", uuid.New().String())}, change...)...)
 }
 
-// M1: from the schema and data of a previous release to this one, back to it,
+// M1: from the schema and data of the release before M1 to this one. The way
+// back ended with migration 6 of M4, because that release accepts only schema
+// version 5. It must say so and change nothing.
+func TestPreviousRelease(t *testing.T) {
+	upgradeAndBack(t, beforeM1, func(c *reviewed, old *previous) {
+		for _, args := range [][]string{{"migrate"}, {"serve"}} {
+			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+			out, err := exec.CommandContext(ctx, old.binary, append(args, "--config", old.config)...).CombinedOutput()
+			cancel()
+			if text := string(out); err == nil || !strings.Contains(text, "which this binary does not know") && !strings.Contains(text, "this binary needs") {
+				t.Errorf("previous %v: %v %s", args, err, text)
+			}
+		}
+	})
+}
+
+// M2: from the last commit before the connectors to this release, back to it,
 // and forward again. A review that is open meanwhile survives each step.
-func TestPreviousRelease(t *testing.T) { upgradeAndBack(t, beforeM1) }
+func TestReleaseBeforeConnectors(t *testing.T) {
+	upgradeAndBack(t, beforeM2, serveAgain)
+}
 
-// M2: the same from the last commit before the connectors.
-func TestReleaseBeforeConnectors(t *testing.T) { upgradeAndBack(t, beforeM2) }
+func serveAgain(c *reviewed, old *previous) {
+	t := c.t
+	t.Helper()
+	p := c.ask(closing("INC-1044", 12))
+	c.approve(p)
+	c.app.close()
+	old.run("migrate")
+	stop := old.serve()
+	want(t, old.call(getBody), 200, "completed")
+	want(t, old.call(closing("INC-1044", 12), p.key, header("Aegis-Approval-ID", p.approval)), 200, "completed")
+	stop()
+}
 
-func upgradeAndBack(t *testing.T, commit string) {
+func upgradeAndBack(t *testing.T, commit string, back func(*reviewed, *previous)) {
 	binary := buildPrevious(t, commit)
 	var old *previous
 	c := newReviewed(t, func(config *Config) {
@@ -207,16 +235,10 @@ func upgradeAndBack(t *testing.T, commit string) {
 		t.Errorf("the upgrade wrote revision %d", n)
 	}
 	want(t, c.call(getBody), 200, "completed")
-	p, q := c.ask(closeBody), c.ask(closing("INC-1043", 3))
-	c.approve(p)
+	q := c.ask(closing("INC-1043", 3))
 	c.approve(q)
-
+	back(c, old)
 	c.app.close()
-	old.run("migrate")
-	stop := old.serve()
-	want(t, old.call(getBody), 200, "completed")
-	want(t, old.call(closeBody, p.key, header("Aegis-Approval-ID", p.approval)), 200, "completed")
-	stop()
 
 	if done, err := migrate(t.Context(), c.config); err != nil || len(done) != 0 {
 		t.Errorf("migrate again: %v %v", done, err)
@@ -273,7 +295,7 @@ func (p *previous) as(b *browser, path string) reply {
 }
 
 // M2.5: the same from the last commit before conditions, groups and limits.
-func TestReleaseBeforeConditions(t *testing.T) { upgradeAndBack(t, beforePolicies) }
+func TestReleaseBeforeConditions(t *testing.T) { upgradeAndBack(t, beforePolicies, serveAgain) }
 
 // M2.5: a release that does not know policy/v2 decides nothing while such a
 // policy is active, and sends nothing. The way back is a stored revision that it

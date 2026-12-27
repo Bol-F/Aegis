@@ -23,7 +23,7 @@ After `admin apply` has stored the digest of a newer set, an older release does 
 
 Every admission reads the statement in the same round trip as the configuration lock. The first `migrate` of this release needs a short exclusive lock on the migration table. During a backup it gives up after three seconds and says why.
 
-The release before this one ignores the statement and accepts only schema version 5. A rollback to it ends with migration 6.
+The release before this one ignores the statement and accepts only schema version 5. A rollback to it ends with migration 6, which came with M4.
 
 Since M2.5 the active policy can also be too new for an older release. That needs no migration and has its own way back ([ADR 0013](0013-conditions-groups-limits.md)).
 
