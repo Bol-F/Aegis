@@ -25,6 +25,10 @@ func build(settings []byte) (spec.Exchange, error) {
 	return exchange{}, nil
 }
 
+// Lists implements spec.Exchange. A ticket service has no settings that could
+// leave out an incident.
+func (exchange) Lists(string, model.Arguments) bool { return true }
+
 var errArguments = errors.New("the arguments belong to another tool")
 
 // Request implements spec.Exchange. The path is built from a validated

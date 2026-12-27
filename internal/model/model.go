@@ -136,7 +136,10 @@ const (
 	// ReasonConditionUnclear denies a request because a stricter rule could not
 	// be evaluated for it.
 	ReasonConditionUnclear Reason = "condition_unclear"
-	ReasonInternal         Reason = "internal"
+	// ReasonResourceNotListed denies a request for an object that the operator did
+	// not list for the target. A policy allowed it.
+	ReasonResourceNotListed Reason = "resource_not_listed"
+	ReasonInternal          Reason = "internal"
 )
 
 // Window is a span of time over which a policy may limit calls.
@@ -174,7 +177,8 @@ func ReservedReasons() map[Reason]bool {
 		ReasonTargetNotFound, ReasonTargetConflict, ReasonTargetInvalid, ReasonOutcomeUnknown,
 		ReasonInterrupted, ReasonApprovalRequired, ReasonApprovalRejected,
 		ReasonApprovalExpired, ReasonApprovalInvalidated, ReasonApprovalMismatch, ReasonReviewPending,
-		ReasonTooManyPending, ReasonWriteUnresolved, ReasonEffectConfirmed, ReasonNoEffect, ReasonReviewUnsupported, ReasonConditionUnclear, ReasonInternal,
+		ReasonTooManyPending, ReasonWriteUnresolved, ReasonEffectConfirmed, ReasonNoEffect, ReasonReviewUnsupported, ReasonConditionUnclear,
+		ReasonResourceNotListed, ReasonInternal,
 	} {
 		out[r] = true
 	}

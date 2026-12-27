@@ -34,6 +34,7 @@ type unwritable struct{}
 
 func (unwritable) MarshalJSON() ([]byte, error) { panic("canary-4711 of a value") }
 
+func (c careless) Lists(string, model.Arguments) bool                 { return true }
 func (c careless) Request(ports.Invocation) (spec.Request, error)     { return c.request() }
 func (c careless) Outcome(ports.Invocation, spec.Reply) ports.Outcome { return c.outcome() }
 
@@ -225,6 +226,8 @@ func (r *reuses) fill(text string) {
 	r.header["If-Match"], r.labels[0], r.result["id"] = text, text, text
 }
 
+func (r *reuses) Lists(string, model.Arguments) bool { return true }
+
 func (r *reuses) Request(in ports.Invocation) (spec.Request, error) {
 	if in.Action.Tool == "x.get" {
 		return spec.Request{Method: "GET", Path: "/a"}, nil
@@ -287,6 +290,8 @@ func (a alone) step() {
 }
 
 func (a alone) MarshalJSON() ([]byte, error) { a.step(); return []byte(`"x"`), nil }
+
+func (a alone) Lists(string, model.Arguments) bool { return true }
 
 func (a alone) Request(ports.Invocation) (spec.Request, error) {
 	a.step()

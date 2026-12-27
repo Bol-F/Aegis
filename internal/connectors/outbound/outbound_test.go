@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -135,7 +136,7 @@ func TestDestination(t *testing.T) {
 		t.Error("an unapproved destination was contacted")
 	}
 	for _, ip := range []string{"169.254.169.254", "::ffff:169.254.169.254", "fe80::1", "224.0.0.1", "0.0.0.0", "::"} {
-		if approved([]netip.Prefix{netip.MustParsePrefix("0.0.0.0/1"), netip.MustParsePrefix("128.0.0.0/1"), netip.MustParsePrefix("::/0")}, netip.MustParseAddr(ip)) {
+		if approved([]netip.Prefix{netip.MustParsePrefix("0.0.0.0/1"), netip.MustParsePrefix("128.0.0.0/1"), netip.MustParsePrefix("::/0")}, false, netip.MustParseAddr(ip)) {
 			t.Errorf("%s is approved", ip)
 		}
 	}
@@ -146,7 +147,8 @@ func TestDestination(t *testing.T) {
 			t.Errorf("origin %q is accepted", origin)
 		}
 	}
-	for name, change := range map[string]func(*Address){"no trusted issuer": func(a *Address) { a.RootCAs = nil }, "no network": func(a *Address) { a.Networks = nil }} {
+	for name, change := range map[string]func(*Address){"no trusted issuer": func(a *Address) { a.RootCAs = nil }, "no network": func(a *Address) { a.Networks = nil }, "public beside a network": func(a *Address) { a.Public = true },
+		"answers without a limit": func(a *Address) { a.ReplyLimit = spec.MaxReply + 1 }, "negative limit": func(a *Address) { a.ReplyLimit = -1 }} {
 		x := address(s)
 		change(&x)
 		if _, err := New(x); err == nil {
@@ -208,6 +210,73 @@ func TestTargetWithHTTP2(t *testing.T) {
 		requests.Store(0)
 		if _, failure := send(t, address(s), effect, r); failure != nil || requests.Load() != 1 {
 			t.Errorf("%s: %d requests, %+v", effect, requests.Load(), failure)
+		}
+	}
+}
+
+// A public target reaches every address of the internet and no other, also none
+// that carries a private one inside.
+func TestPublicDestination(t *testing.T) {
+	for ip, want := range map[string]bool{
+		"140.82.121.6": true, "20.201.28.148": true, "2a0a:a440::1": true, "2606:50c0::1": true, "::ffff:140.82.121.6": true,
+		"127.0.0.1": false, "::1": false, "::ffff:127.0.0.1": false, "10.1.2.3": false, "172.16.0.1": false, "172.31.255.255": false, "192.168.1.1": false, "::ffff:192.168.1.1": false,
+		"169.254.169.254": false, "fd00:ec2::254": false, "fe80::1": false, "fc00::1": false, "100.64.0.1": false, "198.18.0.7": false, "192.0.0.170": false, "192.0.2.1": false,
+		"0.0.0.0": false, "0.1.2.3": false, "224.0.0.1": false, "240.0.0.1": false, "255.255.255.255": false, "::": false, "ff02::1": false,
+		"64:ff9b::a01:203": false, "64:ff9b:1::1": false, "2002:a01:203::1": false, "2001:0:a01:203::1": false, "2001:db8::1": false, "3fff::1": false, "5f00::1": false, "::a01:203": false, "::ffff:0:10.1.2.3": false,
+	} {
+		if got := approved(nil, true, netip.MustParseAddr(ip)); got != want {
+			t.Errorf("%s: approved %v", ip, got)
+		}
+	}
+	var reached atomic.Int32
+	s := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { reached.Add(1) }))
+	defer s.Close()
+	x := address(s)
+	x.Networks, x.Public = nil, true
+	if _, failure := send(t, x, model.Read, read); failure == nil || failure.Reason != model.ReasonTargetUnavailable || reached.Load() != 0 {
+		t.Errorf("a target on this machine: %+v after %d requests", failure, reached.Load())
+	}
+}
+
+// A 403 is a refusal unless the target says that it only wants fewer requests.
+func TestThrottled(t *testing.T) {
+	for _, x := range []struct {
+		status            int
+		header, value     string
+		throttled, handed bool
+	}{
+		{429, "", "", true, false}, {403, "Retry-After", "1", true, false}, {403, "X-RateLimit-Remaining", "0", true, false},
+		{403, "X-RateLimit-Remaining", "1", false, false}, {403, "", "", false, false}, {404, "Retry-After", "1", false, false}, {200, "X-RateLimit-Remaining", "0", false, true},
+	} {
+		s := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			if x.header != "" {
+				w.Header().Set(x.header, x.value)
+			}
+			w.WriteHeader(x.status)
+			_, _ = io.WriteString(w, "{}")
+		}))
+		reply, failure := send(t, address(s), model.Read, read)
+		s.Close()
+		if failure != nil || reply.Status != x.status || reply.Throttled != x.throttled || (reply.Body != nil) != x.handed {
+			t.Errorf("%+v: %+v %+v", x, reply, failure)
+		}
+	}
+}
+
+// A connector may ask for larger answers. The others keep their limit.
+func TestReplyLimit(t *testing.T) {
+	for size, handed := range map[int]bool{100 << 10: true, 100<<10 + 1: false} {
+		s := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, strings.Repeat(" ", size))
+		}))
+		x := address(s)
+		x.ReplyLimit = 100 << 10
+		reply, failure := send(t, x, model.Read, read)
+		s.Close()
+		if failure != nil || (reply.Body != nil) != handed {
+			t.Errorf("%d bytes: %d handed, %+v", size, len(reply.Body), failure)
 		}
 	}
 }

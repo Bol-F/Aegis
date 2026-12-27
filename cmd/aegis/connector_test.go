@@ -148,12 +148,12 @@ func TestSecondConnector(t *testing.T) {
 	want(t, s.resume(q, body), 409, "target_conflict")
 	s.sent(1, "GET /shelves/blue/notes/7 read", "PUT /shelves/blue/notes/7/read write", "PUT /shelves/blue/notes/7/read write")
 
-	// The settings of the target do not list this shelf. The permit is on
-	// record, but nothing is sent.
+	// The settings of the target do not list this shelf. So the call is denied,
+	// there is no permit and nothing is sent.
 	before := s.kinds("call.permitted")
 	r = s.call(noteBody(notes.ReadTool, "red/7"))
-	want(t, r, 502, "dispatch_disabled")
-	if r.json["state"] != "failed" || s.kinds("call.permitted") != before+1 {
+	want(t, r, 403, "resource_not_listed")
+	if r.json["state"] != "denied" || s.kinds("call.permitted") != before {
 		t.Errorf("a shelf that is not listed: %s", r.body)
 	}
 	if n := len(s.notes.Requests()); n != 3 {
@@ -415,6 +415,8 @@ func (m move) Fields() map[string]any  { return m.fields }
 func (m move) Summary() map[string]any { return m.summary }
 
 type mover struct{ asked *[]string }
+
+func (m mover) Lists(string, model.Arguments) bool { return true }
 
 func (m mover) Request(in ports.Invocation) (spec.Request, error) {
 	args := in.Action.Args.(move)

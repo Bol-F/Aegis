@@ -211,6 +211,9 @@ func (s *Service) admit(ctx context.Context, tx ports.EnforceTx, caller model.Ca
 	if verdict.Decision == model.RequireApproval && req.NoReview {
 		verdict.Decision, verdict.Reason = model.Deny, model.ReasonReviewUnsupported
 	}
+	if verdict.Decision != model.Deny && s.excluded(integration, req) {
+		verdict.Decision, verdict.Reason = model.Deny, model.ReasonResourceNotListed
+	}
 	state, kind := model.StateDenied, model.KindCallDenied
 	var ready *permit
 	switch verdict.Decision {
@@ -284,6 +287,12 @@ func (s *Service) admit(ctx context.Context, tx ports.EnforceTx, caller model.Ca
 		out.permit = ready
 	}
 	return out, nil
+}
+
+// excluded reports whether the operator's list for the target leaves out the
+// object of a request. A target that cannot be reached at all has its own answer.
+func (s *Service) excluded(integration ports.Integration, req Request) bool {
+	return s.connectors.Enabled(integration, req.Tool.Name) && !s.connectors.Lists(integration, req.Tool.Name, req.Args)
 }
 
 // active loads the active policy.

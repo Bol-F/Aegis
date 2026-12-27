@@ -54,6 +54,9 @@ type Tool struct {
 	// ResourceField is the required text argument that identifies the object. A
 	// released tool never changes it, because old evidence is read with it.
 	ResourceField string
+	// OpenWorld says that an answer can hold what people outside the company
+	// wrote. Clients of the MCP endpoint are told.
+	OpenWorld bool
 }
 
 // Resource names the single object that the operation acts on.
@@ -164,6 +167,9 @@ type Connector interface {
 type Connectors interface {
 	// Enabled reports whether the tool can be dispatched on this revision.
 	Enabled(in Integration, tool string) bool
+	// Lists reports whether the settings of the target include the object of a
+	// request. It sends nothing.
+	Lists(in Integration, tool string, args model.Arguments) bool
 	For(in Integration) (Connector, error)
 }
 

@@ -199,7 +199,7 @@ func build(ctx context.Context, c Config, log *slog.Logger) (*app, error) {
 		return nil, err
 	}
 	deps := manage.Deps{Sessions: identity.NewSessions(store, writer), Store: store, Ledger: writer, AuditKeys: auditKeys, Catalog: catalog, Registry: registry,
-		Status: status, TicketURL: c.ticketLink, Ready: (&readiness{check: ready}).get, Assets: assets, Metrics: metrics, Log: log}
+		Status: status, Excluded: excluded(catalog, targets), TicketURL: c.ticketLink, Ready: (&readiness{check: ready}).get, Assets: assets, Metrics: metrics, Log: log}
 	if provider, err := c.provider(); err != nil {
 		return nil, err
 	} else if provider != nil {

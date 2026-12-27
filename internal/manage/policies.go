@@ -175,6 +175,7 @@ type candidate struct {
 	body         candidateBody
 	active, next *policy.Compiled
 	names        map[uuid.UUID]string
+	integrations map[uuid.UUID]ports.Integration
 	changes      []policy.Change
 }
 
@@ -197,13 +198,13 @@ func (s *Server) compare(w http.ResponseWriter, r *http.Request) (out candidate,
 	}
 	refs := policy.References{Agents: map[uuid.UUID]bool{}, Integrations: map[uuid.UUID]bool{}, Tools: s.tools}
 	var who, where []uuid.UUID
-	out.active, out.names = active.policy, map[uuid.UUID]string{}
+	out.active, out.names, out.integrations = active.policy, map[uuid.UUID]string{}, map[uuid.UUID]ports.Integration{}
 	for _, a := range agents {
 		refs.Agents[a.ID], out.names[a.ID] = true, a.Slug
 		who = append(who, a.ID)
 	}
 	for _, i := range integrations {
-		refs.Integrations[i.ID], out.names[i.ID] = true, i.Slug
+		refs.Integrations[i.ID], out.names[i.ID], out.integrations[i.ID] = true, i.Slug, i.Integration
 		where = append(where, i.ID)
 	}
 	label := model.RevisionLabel(active.revision)
@@ -380,6 +381,9 @@ func (s *Server) dryRun(w http.ResponseWriter, r *http.Request, _ identity.Princ
 			v, _ := p.Decide(in, tool.Minimum, used)
 			if v.Decision == model.RequireApproval && c.Workload {
 				v.Decision, v.Reason = model.Deny, model.ReasonReviewUnsupported
+			}
+			if v.Decision != model.Deny && s.excluded(found.integrations[c.IntegrationID], c.Tool, c.SafeSummary) {
+				v.Decision, v.Reason = model.Deny, model.ReasonResourceNotListed
 			}
 			return v
 		}

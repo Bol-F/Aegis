@@ -49,6 +49,7 @@ export const RESERVED = [
   'overloaded',
   'policy_unavailable',
   'rate_limited',
+  'resource_not_listed',
   'retry_window_elapsed',
   'review_pending',
   'review_unsupported',

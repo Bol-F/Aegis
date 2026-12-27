@@ -26,12 +26,23 @@ type Connector struct {
 	// resource of a request names its object completely, because a setting is in
 	// no event and no approval.
 	Build func(settings []byte) (Exchange, error)
+	// ReplyLimit is the largest answer that the tools need, in bytes. Zero means
+	// 64 KiB, and more than MaxReply is refused at the start.
+	ReplyLimit int
 }
+
+// MaxReply is the most that a connector may ask for as its ReplyLimit.
+const MaxReply = 512 << 10
 
 // Exchange is the connector's part of a call to one target. It sees neither an
 // address nor a credential. Aegis runs one of these functions at a time for each
 // connector and copies what it returns, so they may use their storage again.
 type Exchange interface {
+	// Lists reports whether the settings of this target include the object of a
+	// request. Aegis asks before it decides, so a request for another object is
+	// denied with an event and gets no permit. A connector without settings says
+	// yes.
+	Lists(tool string, args model.Arguments) bool
 	// Request describes the single request of a call and has no other effect. It
 	// says exactly what the arguments say, because only these were approved.
 	// An error means that this target does not take the object.
@@ -41,8 +52,9 @@ type Exchange interface {
 	// nothing. A result has only fields of the output schema and every required
 	// one, and a finished write needs a receipt. Aegis checks the names of the
 	// fields and that the values have a JSON form. It does not judge the values,
-	// so never copy free text of the target. The zero outcome means that the
-	// effect is unknown.
+	// so never copy free text of the target, except into a field whose name
+	// starts with untrusted_, cut to a fixed length. The zero outcome means that
+	// the effect is unknown.
 	Outcome(in ports.Invocation, reply Reply) ports.Outcome
 }
 
@@ -62,8 +74,10 @@ type Request struct {
 type Reply struct {
 	Status int
 	// Body is nil unless the status is 200 and the target calls the body JSON.
-	// It is at most 64 KiB and can be anything, so expect an error.
+	// It is at most the ReplyLimit and can be anything, so expect an error.
 	Body []byte
+	// Throttled means that the target takes no more requests at the moment.
+	Throttled bool
 }
 
 // Failed says that nothing was changed.

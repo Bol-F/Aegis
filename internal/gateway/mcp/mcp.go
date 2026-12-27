@@ -123,7 +123,7 @@ func New(cfg Config, auth Authenticator, enforcer Enforcer, limits Limiter, cata
 		Scopes    []string `json:"scopes_supported"`
 		Methods   []string `json:"bearer_methods_supported"`
 		ShownName string   `json:"resource_name"`
-	}{cfg.Resource, []string{cfg.Issuer}, []string{Scope}, []string{"header"}, "Aegis incident reads"})
+	}{cfg.Resource, []string{cfg.Issuer}, []string{Scope}, []string{"header"}, "Aegis tools"})
 	s.challenge = fmt.Sprintf(`Bearer resource_metadata=%q, scope=%q`, u.Scheme+"://"+u.Host+MetadataPath, Scope)
 	return s, err
 }
@@ -583,7 +583,7 @@ func (s *Server) list(w http.ResponseWriter, r *http.Request, caller model.Calle
 	}
 	tools := []toolBody{}
 	for _, t := range allowed {
-		tools = append(tools, toolBody{t.Name, t.Title, t.Description, t.InputSchema, t.OutputSchema, map[string]bool{"readOnlyHint": true, "openWorldHint": false}})
+		tools = append(tools, toolBody{t.Name, t.Title, t.Description, t.InputSchema, t.OutputSchema, map[string]bool{"readOnlyHint": true, "openWorldHint": t.OpenWorld}})
 	}
 	// A list must not outlive a change of permissions, so clients keep none.
 	reply(w, http.StatusOK, response{ID: id, Result: struct {
@@ -646,9 +646,11 @@ func (s *Server) call(w http.ResponseWriter, r *http.Request, caller model.Calle
 			return
 		}
 		s.answer(w, id, string(content), res.Output)
+	case c.State == model.StateDenied && c.Reason == model.ReasonResourceNotListed:
+		s.answer(w, id, string(c.Reason)+": The operator did not list this object.", nil)
 	case c.State == model.StateDenied:
 		s.answer(w, id, string(c.Reason)+": Denied by policy.", nil)
 	default:
-		s.answer(w, id, string(c.Reason)+": The ticket service gave no usable answer.", nil)
+		s.answer(w, id, string(c.Reason)+": The target gave no usable answer.", nil)
 	}
 }

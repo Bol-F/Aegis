@@ -28,7 +28,10 @@ type Target struct {
 	Settings []byte
 	Origin   string
 	RootCAs  *x509.CertPool
+	// Networks are the approved addresses. Public stands for every address on the
+	// internet instead.
 	Networks []netip.Prefix
+	Public   bool
 	// Credentials maps the names used by integration revisions to values.
 	Credentials map[string]string
 }
@@ -64,14 +67,14 @@ func NewRegistry(catalog *Catalog, targets map[string]Target, log *slog.Logger) 
 	steps := map[string]*sync.Mutex{}
 	for name, t := range targets {
 		fail := func(err error) (*Registry, error) { return nil, fmt.Errorf("target %s: %w", name, err) }
-		client, err := outbound.New(outbound.Address{Origin: t.Origin, RootCAs: t.RootCAs, Networks: t.Networks})
-		if err != nil {
-			return fail(err)
-		}
 		kind, exchange, err := catalog.speak(t.Connector, t.Settings)
 		if errors.Is(err, errUnknown) && kindPattern.MatchString(kind) {
 			log.Warn("target names a connector that this release does not have, so nothing is sent to it", "target", name, "connector", kind)
 		} else if err != nil {
+			return fail(err)
+		}
+		client, err := outbound.New(outbound.Address{Origin: t.Origin, RootCAs: t.RootCAs, Networks: t.Networks, Public: t.Public, ReplyLimit: catalog.replies[kind]})
+		if err != nil {
 			return fail(err)
 		}
 		for credential, value := range t.Credentials {
@@ -143,6 +146,24 @@ func (r *Registry) Enabled(in ports.Integration, tool string) bool {
 	// A changed or a new tool needs a new integration revision.
 	applied, _ := r.catalog.Applied(in)
 	return known && r.Reaches(in) && slices.Contains(applied, tool) && r.Credential(in.TargetRef, credential(in, t.Effect))
+}
+
+// Lists reports whether the target of a revision takes the object of a request.
+// It sends nothing. A connector that panics lists nothing.
+func (r *Registry) Lists(in ports.Integration, tool string, args model.Arguments) (listed bool) {
+	if !r.Reaches(in) {
+		return false
+	}
+	t := r.targets[in.TargetRef]
+	defer func() {
+		if recover() != nil {
+			r.log.Error("connector panic", "connector", t.kind, "tool", tool, "step", "lists")
+			listed = false
+		}
+	}()
+	t.step.Lock()
+	defer t.step.Unlock()
+	return t.exchange.Lists(tool, args)
 }
 
 // For returns the connector of a revision. A revision that reaches nothing

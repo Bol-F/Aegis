@@ -32,7 +32,9 @@ type Catalog struct {
 	tools  []ports.Tool
 	sets   map[string][]toolSet // by kind, oldest first
 	builds map[string]func([]byte) (spec.Exchange, error)
-	output map[string]fields // by tool
+	// replies are the limits of an answer by kind. Zero means the usual one.
+	replies map[string]int
+	output  map[string]fields // by tool
 }
 
 var _ ports.Catalog = (*Catalog)(nil)
@@ -46,7 +48,7 @@ var (
 // NewCatalog registers the connector that refuses everything and the given
 // ones.
 func NewCatalog(list []spec.Connector) (*Catalog, error) {
-	c := &Catalog{sets: map[string][]toolSet{}, builds: map[string]func([]byte) (spec.Exchange, error){}, output: map[string]fields{}}
+	c := &Catalog{sets: map[string][]toolSet{}, builds: map[string]func([]byte) (spec.Exchange, error){}, replies: map[string]int{}, output: map[string]fields{}}
 	for _, f := range append([]spec.Connector{{Kind: DisabledKind}}, list...) {
 		if _, taken := c.sets[f.Kind]; taken || !kindPattern.MatchString(f.Kind) {
 			return nil, fmt.Errorf("connector %q has no valid kind or is registered twice", f.Kind)
@@ -54,7 +56,10 @@ func NewCatalog(list []spec.Connector) (*Catalog, error) {
 		if (f.Build == nil || len(f.Tools) == 0) && f.Kind != DisabledKind {
 			return nil, fmt.Errorf("connector %s has no tools or cannot be built", f.Kind)
 		}
-		c.builds[f.Kind] = f.Build
+		if f.ReplyLimit < 0 || f.ReplyLimit > spec.MaxReply {
+			return nil, fmt.Errorf("connector %s asks for too large answers", f.Kind)
+		}
+		c.builds[f.Kind], c.replies[f.Kind] = f.Build, f.ReplyLimit
 		tools := slices.Clone(f.Tools)
 		slices.SortFunc(tools, byName)
 		newest := 1
@@ -105,16 +110,19 @@ func outputOf(t ports.Tool) (fields, bool) {
 	return out, !slices.ContainsFunc(out.required, func(name string) bool { return !slices.Contains(out.known, name) })
 }
 
+// maxResult bounds what an agent gets of an answer.
+const maxResult = 32 << 10
+
 // copy returns a result as the JSON that the agent gets, so nothing can change
 // it any more. It returns nothing if a required field is missing, if a field is
-// unknown and so could be any text of the target, or if a value has no JSON. It
-// does not judge the values.
+// unknown and so could be any text of the target, if a value has no JSON or if
+// all of it is too large. It does not judge the values.
 func (f fields) copy(result map[string]any) map[string]any {
 	if result == nil {
 		return nil
 	}
 	data, err := json.Marshal(result, json.Deterministic(true))
-	if err != nil {
+	if err != nil || len(data) > maxResult {
 		return nil
 	}
 	var values map[string]jsontext.Value // Not any, which rounds a large number.

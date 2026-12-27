@@ -5,6 +5,7 @@ package outbound
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
@@ -27,7 +28,8 @@ import (
 )
 
 const (
-	// ResponseLimit is the largest accepted target response.
+	// ResponseLimit is the largest accepted target response of a connector that
+	// asks for no other limit.
 	ResponseLimit = 64 << 10
 	// Timeout covers the whole exchange with the target.
 	Timeout = 5 * time.Second
@@ -41,12 +43,18 @@ type Address struct {
 	RootCAs *x509.CertPool
 	// Networks are the only addresses that may be dialed.
 	Networks []netip.Prefix
+	// Public takes the place of Networks for a service on the internet whose
+	// addresses change. Then every public address may be dialed and no other.
+	Public bool
+	// ReplyLimit replaces ResponseLimit unless it is zero.
+	ReplyLimit int
 }
 
 // Client sends requests to one address.
 type Client struct {
 	origin *url.URL
 	http   *http.Client
+	limit  int
 }
 
 // errDestination means that the target resolved outside its approved networks.
@@ -58,8 +66,11 @@ func New(a Address) (*Client, error) {
 	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" {
 		return nil, errors.New("the target origin must be exactly https://host[:port]")
 	}
-	if len(a.Networks) == 0 || a.RootCAs == nil {
-		return nil, errors.New("the target needs approved networks and trusted roots")
+	if (len(a.Networks) == 0) != a.Public || a.RootCAs == nil {
+		return nil, errors.New("the target needs trusted roots, and either approved networks or public")
+	}
+	if a.ReplyLimit < 0 || a.ReplyLimit > spec.MaxReply {
+		return nil, errors.New("the limit of an answer is too high")
 	}
 	networks := slices.Clone(a.Networks)
 	dialer := &net.Dialer{Timeout: 2 * time.Second}
@@ -84,7 +95,7 @@ func New(a Address) (*Client, error) {
 			// Every answer must be approved. The checked address is dialed
 			// directly, so a second lookup cannot change it.
 			for _, ip := range found {
-				if !approved(networks, ip) {
+				if !approved(networks, a.Public, ip) {
 					return nil, errDestination
 				}
 			}
@@ -103,19 +114,40 @@ func New(a Address) (*Client, error) {
 		MaxResponseHeaderBytes: 16 << 10,
 		DisableCompression:     true,
 	}
-	return &Client{origin: u, http: &http.Client{
+	return &Client{origin: u, limit: cmp.Or(a.ReplyLimit, ResponseLimit), http: &http.Client{
 		Transport:     transport,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}}, nil
 }
 
-func approved(networks []netip.Prefix, ip netip.Addr) bool {
+func approved(networks []netip.Prefix, public bool, ip netip.Addr) bool {
 	ip = ip.Unmap()
 	if ip.IsUnspecified() || ip.IsMulticast() || ip.IsLinkLocalUnicast() {
 		return false // Link-local also covers cloud metadata services.
 	}
-	return slices.ContainsFunc(networks, func(p netip.Prefix) bool { return p.Contains(ip) })
+	contains := func(p netip.Prefix) bool { return p.Contains(ip) }
+	if public {
+		return (ip.Is4() || internet.Contains(ip)) && !slices.ContainsFunc(special, contains)
+	}
+	return slices.ContainsFunc(networks, contains)
 }
+
+// internet is the part of IPv6 that is assigned to hosts on the internet.
+var internet = netip.MustParsePrefix("2000::/3")
+
+// special lists what is not the internet: the entries of the IANA registries of
+// special-purpose addresses, and every range that carries another address inside,
+// because a gateway could take it to a private one. Read on 2026-12-27.
+var special = func() (out []netip.Prefix) {
+	for _, p := range []string{
+		"0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16", "172.16.0.0/12", "192.0.0.0/24", "192.0.2.0/24",
+		"192.31.196.0/24", "192.52.193.0/24", "192.88.99.0/24", "192.168.0.0/16", "192.175.48.0/24", "198.18.0.0/15", "198.51.100.0/24", "203.0.113.0/24", "224.0.0.0/3",
+		"2001::/23", "2001:db8::/32", "2002::/16", "2620:4f:8000::/48", "3fff::/20",
+	} {
+		out = append(out, netip.MustParsePrefix(p))
+	}
+	return out
+}()
 
 // once notes when the transport starts to read a body, which it does after it
 // has sent the headers. It has no way to rewind, so the transport can never
@@ -205,19 +237,26 @@ func (c *Client) exchange(ctx context.Context, credential string, r spec.Request
 		return spec.Reply{}, err
 	}
 	defer func() { _ = res.Body.Close() }()
-	reply := spec.Reply{Status: res.StatusCode}
+	reply := spec.Reply{Status: res.StatusCode, Throttled: throttled(res)}
 	if res.StatusCode != http.StatusOK {
 		return reply, nil
 	}
 	if kind, _, err := mime.ParseMediaType(res.Header.Get("Content-Type")); err != nil || kind != "application/json" {
 		return reply, nil
 	}
-	data, err := io.ReadAll(io.LimitReader(res.Body, ResponseLimit+1))
+	data, err := io.ReadAll(io.LimitReader(res.Body, int64(c.limit)+1))
 	if err != nil {
 		return spec.Reply{}, err
 	}
-	if len(data) <= ResponseLimit { // An oversized reply is withheld.
+	if len(data) <= c.limit { // An oversized reply is withheld.
 		reply.Body = data
 	}
 	return reply, nil
+}
+
+// throttled reports whether the target takes no more requests now. Some say so
+// with a 403, and then only a header tells it from a refusal.
+func throttled(res *http.Response) bool {
+	return res.StatusCode == http.StatusTooManyRequests ||
+		res.StatusCode == http.StatusForbidden && (res.Header.Get("Retry-After") != "" || res.Header.Get("X-RateLimit-Remaining") == "0")
 }

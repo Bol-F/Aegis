@@ -158,6 +158,9 @@ func (s *Service) usable(ctx context.Context, tx ports.EnforceTx, in admitted, c
 	if verdict.Decision != model.RequireApproval {
 		return "", review.PolicyChanged, nil
 	}
+	if s.excluded(in.integration, in.req) {
+		return "", review.ResourceNotListed, nil
+	}
 	if r.ReviewerID != nil {
 		active, roles, err := tx.Standing(ctx, *r.ReviewerID)
 		if err != nil {

@@ -3,6 +3,7 @@ package main
 import (
 	"crypto/x509"
 	"encoding/json/jsontext"
+	json "encoding/json/v2"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -33,6 +34,10 @@ type TargetConfig struct {
 	RootCA string `json:"root_ca"`
 	// Networks are the only address ranges that may be dialed.
 	Networks []string `json:"networks"`
+	// Public takes the place of Networks for a service on the internet whose
+	// addresses change. Without root_ca such a target trusts the public roots of
+	// this machine.
+	Public bool `json:"public"`
 	// Credentials maps names to files in secrets_dir.
 	Credentials map[string]string `json:"credentials"`
 	// TicketURL is an optional link for reviewers. It must contain one
@@ -220,6 +225,9 @@ func (c *Config) registry(catalog *connectors.Catalog, log *slog.Logger) (*conne
 			return nil, err
 		}
 		roots, err := pool(t.RootCA)
+		if err == nil && roots == nil && t.Public {
+			roots, err = x509.SystemCertPool()
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -232,7 +240,7 @@ func (c *Config) registry(catalog *connectors.Catalog, log *slog.Logger) (*conne
 				return nil, err
 			}
 		}
-		targets[name] = connectors.Target{Connector: t.Connector, Settings: t.Settings, Origin: t.Origin, RootCAs: roots, Networks: networks, Credentials: credentials}
+		targets[name] = connectors.Target{Connector: t.Connector, Settings: t.Settings, Origin: t.Origin, RootCAs: roots, Networks: networks, Public: t.Public, Credentials: credentials}
 	}
 	return connectors.NewRegistry(catalog, targets, log)
 }
@@ -254,6 +262,24 @@ func (c *Config) provider() (*identity.Provider, error) {
 	}
 	return identity.NewProvider(identity.ProviderConfig{Issuer: c.OIDC.Issuer, ClientID: c.OIDC.ClientID, ClientSecret: secret,
 		RedirectURL: c.OIDC.RedirectURL, Algorithms: c.OIDC.Algorithms, HTTP: identity.HTTPConfig{RootCAs: roots, ConnectTo: c.OIDC.ConnectTo}})
+}
+
+// excluded reports whether the operator's list for a target leaves out the object
+// of a stored call. It sends nothing. A call that this release cannot read is not
+// left out, so the policy alone answers for it.
+func excluded(catalog *connectors.Catalog, registry *connectors.Registry) func(ports.Integration, string, map[string]any) bool {
+	return func(in ports.Integration, name string, summary map[string]any) bool {
+		tool, known := catalog.Tool(name)
+		if !known || !registry.Enabled(in, name) {
+			return false
+		}
+		raw, err := json.Marshal(summary)
+		if err != nil {
+			return false
+		}
+		args, err := tool.Decode(raw)
+		return err == nil && !registry.Lists(in, name, args)
+	}
 }
 
 // connectorStatus describes an integration without giving access to it.

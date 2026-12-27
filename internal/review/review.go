@@ -38,6 +38,9 @@ const (
 	// Restored is a review in a restored copy. Its grant may have been used after
 	// the copy was made.
 	Restored Cause = "restored"
+	// ResourceNotListed means that the operator took the object off the list of
+	// the target.
+	ResourceNotListed Cause = "resource_not_listed"
 )
 
 // Lapse returns why an open review can no longer be used, or an empty Cause.

@@ -81,6 +81,9 @@ type Deps struct {
 	Registry  *rules.Registry
 	// Status reports connector configuration without exposing the connector.
 	Status func(ports.Integration) ports.ConnectorStatus
+	// Excluded reports whether the operator's list for the target leaves out the
+	// object of a stored call.
+	Excluded func(in ports.Integration, tool string, summary map[string]any) bool
 	// TicketURL returns the operator-configured link to a resource, or nil.
 	TicketURL func(in ports.Integration, resource string) *string
 	Ready     func(context.Context) error
@@ -103,6 +106,7 @@ type Server struct {
 	tools     map[string]policy.Tool
 	registry  *rules.Registry
 	status    func(ports.Integration) ports.ConnectorStatus
+	excluded  func(ports.Integration, string, map[string]any) bool
 	ticket    func(ports.Integration, string) *string
 	ready     func(context.Context) error
 	assets    fs.FS
@@ -127,7 +131,7 @@ func New(cfg Config, d Deps) (*Server, error) {
 		return nil, err
 	}
 	return &Server{cfg: cfg, sessions: d.Sessions, provider: d.Provider, store: d.Store, config: d.Store, evidence: d.Store, ledger: d.Ledger, auditKeys: d.AuditKeys,
-		catalog: d.Catalog, tools: tools, registry: d.Registry, status: d.Status, ticket: d.TicketURL, ready: d.Ready, assets: d.Assets, metrics: d.Metrics, log: d.Log,
+		catalog: d.Catalog, tools: tools, registry: d.Registry, status: d.Status, excluded: d.Excluded, ticket: d.TicketURL, ready: d.Ready, assets: d.Assets, metrics: d.Metrics, log: d.Log,
 		signIns: rate.NewLimiter(1, 10), cursors: cursors, started: time.Now().UTC(),
 		comparing: make(chan struct{}, 1), repeating: make(chan struct{}, 1)}, nil
 }

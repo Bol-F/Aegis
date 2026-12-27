@@ -73,6 +73,16 @@ func build(settings []byte) (spec.Exchange, error) {
 	return exchange{in.Shelves}, nil
 }
 
+// Lists implements spec.Exchange.
+func (e exchange) Lists(_ string, args model.Arguments) bool {
+	a, ok := args.(arguments)
+	if !ok {
+		return false
+	}
+	parts := note.FindStringSubmatch(a.Note)
+	return parts != nil && slices.Contains(e.shelves, parts[1])
+}
+
 func (e exchange) Request(in ports.Invocation) (spec.Request, error) {
 	args, ok := in.Action.Args.(arguments)
 	if !ok {

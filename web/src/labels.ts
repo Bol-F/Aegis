@@ -213,6 +213,7 @@ const shortReasons: Record<string, string> = {
   agent_inactive: 'The agent is disabled',
   below_minimum_decision: 'The rule checks too little',
   condition_unclear: 'A condition could not be checked',
+  resource_not_listed: 'Not on the list of the operator',
   approval_mismatch: 'It came back changed',
   write_unresolved: 'An earlier change is unresolved',
   too_many_pending: 'Too many open reviews',
@@ -341,6 +342,8 @@ const reasons: Record<string, string> = {
   below_minimum_decision: 'The policy allowed less checking than this tool requires.',
   condition_unclear:
     'A stricter rule depends on an argument that the request did not give in a usable form.',
+  resource_not_listed:
+    'The operator did not list this resource for the destination, so Aegis sent nothing.',
   approval_required: 'A person must review this first.',
   approval_not_granted: 'The review was not approved.',
   approval_rejected: 'A reviewer rejected it.',
