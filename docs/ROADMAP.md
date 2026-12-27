@@ -1,8 +1,8 @@
 # Delivery gates
 
-Each phase ends in a runnable demonstration. Phases P1 to P4, the milestones M1 and M1.5, the behavior of U1 and the design of U2 are implemented. P5 and P6 need approval before they start. [Architecture](ARCHITECTURE.md) owns contracts and [threat IDs](THREAT_MODEL.md) identify the risks to verify.
+Each phase ends in a runnable demonstration. Phases P1 to P4, the milestones M1, M1.5, M2 and M2.5, the behavior of U1 and the design of U2 are implemented. P5 and P6 need approval before they start. [Architecture](ARCHITECTURE.md) owns contracts and [threat IDs](THREAT_MODEL.md) identify the risks to verify.
 
-**How to read the registers.** Results up to M1.5 are from 23 December 2026, those of U1 from 24 December and those of U2 from 25 December, on one Windows machine with Docker Desktop. **Passed** names the automated test or command that shows it. **Open** says what is missing. All tests use synthetic services, so none of them replaces a test in a customer's network. The CI workflow runs the same tests on a pull request, except the browser tests in Firefox and WebKit.
+**How to read the registers.** Results up to M1.5 are from 23 December 2026, those of U1 from 24 December and those of U2 and M2 from 25 December, and those of M2.5 from 27 December, on one Windows machine with Docker Desktop. **Passed** names the automated test or command that shows it. **Open** says what is missing. All tests use synthetic services, so none of them replaces a test in a customer's network. The CI workflow runs the same tests on a pull request, except the browser tests in Firefox and WebKit.
 
 ## P1 — One live denial
 
@@ -211,6 +211,27 @@ All P1 to P3 tests ran again with P4 in place. Covers C3–C5, G3–G4. **MVP st
 | M2-UPG-01 | The last commits before M1 and before M2 can be upgraded and serve the installation again, also after a second connector was used. A release without a connector keeps serving the others with the same configuration file. | Passed: TestPreviousRelease, TestReleaseBeforeConnectors, TestRollbackWithSecondConnector, TestOlderReleaseRefusesConnectorKey, TestTargetOfUnknownConnector, TestConnectorChangedDuringReview |
 
 Left for M3, before the first connector with a list of allowed objects ships: refuse an object outside the list before the permit, warn when a policy names a tool of another connector, and take the ticket service out of the texts of the MCP endpoint.
+
+## M2.5 — Policies that express real rules
+
+**Built.** A policy can name objects and argument values, groups of agents and limits. "This agent may read only these incidents, at most 20 an hour, and closing always needs review" works from the publication to the target. [ADR 0013](adr/0013-conditions-groups-limits.md) holds the decisions and the [report](reports/M2.5.md) says what was tested.
+
+| Check | Pass condition | Result |
+|---|---|---|
+| M25-E2E-01 | The sentence above works end to end, over REST and MCP. | Passed: TestPolicyOfTheMilestone, TestDiscoveryWithConditions |
+| M25-DOC-01 | A document is checked as a whole. A condition that does not fit the tool is refused. `policy/v1` keeps its bytes and digests, and the kinds of a released version never change. | Passed: TestDocumentVersionTwoIsChecked, TestCheckReportsEveryProblem, TestCompileRefusesWhatItCannotEvaluate, TestVersionOneKeepsItsBytes, TestKindsOfReleasedVersions |
+| M25-ORD-01 | Deny stays over review over allow, and no match denies. Adding a denial never widens access, for random policies and requests. | Passed: TestDenyNeverWidens, TestConditionsDecide |
+| M25-UNC-01 | A condition that cannot be evaluated never allows. | Passed: TestUnclearConditionsDeny, TestUnclearRuleIsNamed, TestConditionsDecide |
+| M25-GRP-01 | A group stands for its members only. A changed membership is a new revision in the ledger. | Passed: TestGroupsNameTheirMembers, TestPolicyOfTheMilestone |
+| M25-LIM-01 | A limit counts inside the admission. Parallel calls cannot pass it, replays and denied calls do not count, each agent has its own count, and a review counts once. | Passed: TestWhatALimitCounts, TestLimitUnderParallelCalls, TestLimitOnReviewedCalls, TestLimitsAreSeparate, TestLimitsAreCountedOnlyIfTheyMatter, TestLimitsCoverEveryCount |
+| M25-CRA-01 | A crash and a lost confirmation neither lose a count nor count twice. | Passed: TestLimitAfterCrash, TestLimitAfterInterruptedCommit |
+| M25-DIS-01 | Discovery never hides a tool that some request may use, and never promises less than a request gets. It is an upper bound. | Passed: TestDiscoveryWithConditions, TestOutlook, TestOutlookPromisesTheMost |
+| M25-PRE-01 | The preview finds every request that is decided differently, or says that it cannot and counts the change as wider. | Passed: TestCompareIsExact, TestCompareExplainsTheDifference, TestCompareSaysWhatItLeavesOut, TestCompareGivesUpOnTheSafeSide, TestCompareStaysFast, TestCompareReadsEverySchema, TestAlikeCountsEveryValue, TestPreviewOfConditions |
+| M25-DRY-01 | A dry run decides stored calls again, within bounds, and changes and sends nothing. | Passed: TestDryRun, TestDryRunIsBounded, TestDryRunSeesOneMoment, TestDryRunOfProtocolCall |
+| M25-BND-01 | The largest document and a long history stay within the bounds. | Passed: TestLargestPolicy, TestLimitInALongHistory |
+| M25-UPG-01 | The last commit before M2.5 can be upgraded. While a `policy/v2` document is active it sends nothing, answers 503 on `/readyz` and does not start. After a `policy/v1` document was published, online or offline, it serves the installation again. | Passed: TestReleaseBeforeConditions, TestRollbackWithConditions, TestWayBackFromUnknownPolicy, TestWayBackFromDamagedPolicy |
+| M25-OFF-01 | Publishing a stored revision offline shows the difference first, changes nothing without the revision that it replaces, and names its publisher in the ledger. | Passed: TestStoredRevisionAgain, TestStoredRevisionIsNotForced, TestStoredRevisionLostCommit |
+| M25-CON-01 | The console shows when a rule applies, sends a document as it was previewed, and claims nothing that depends on the request. Its mock refuses and compares policies as the server does. | Passed: `configuration.spec.ts`, `quality.spec.ts`, `rules.test.ts`, `diff.test.ts`, `text.test.ts`, `client.test.ts`, and `check.test.ts` with TestSharedPolicyProblems and TestSharedPolicyChanges |
 
 ## P5 — Optional integrations and signals
 
