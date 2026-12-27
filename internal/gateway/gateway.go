@@ -34,6 +34,7 @@ type Enforcer interface {
 	Submit(ctx context.Context, caller model.Caller, req enforce.Request) enforce.Result
 	Reject(ctx context.Context, caller model.Caller, request uuid.UUID, code string)
 	Status(ctx context.Context, caller model.Caller, id uuid.UUID) (model.Call, error)
+	Renew(ctx context.Context, caller model.Caller, request uuid.UUID) (enforce.Renewal, model.Reason)
 }
 
 // Authenticator verifies agent tokens.
@@ -75,6 +76,11 @@ func (g *Gateway) Register(mux *http.ServeMux) {
 		wire.Fail(w, http.StatusMethodNotAllowed, model.ReasonMethodNotAllowed)
 	})
 	mux.HandleFunc("GET /v1/calls/{call_id}", g.getCall)
+	mux.HandleFunc("POST /v1/token", g.postToken)
+	mux.HandleFunc("/v1/token", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Allow", http.MethodPost)
+		wire.Fail(w, http.StatusMethodNotAllowed, model.ReasonMethodNotAllowed)
+	})
 	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
 		wire.Fail(w, http.StatusNotFound, model.ReasonNotFound)
 	})
@@ -170,6 +176,30 @@ func (g *Gateway) getCall(w http.ResponseWriter, r *http.Request) {
 	default:
 		wire.JSON(w, http.StatusOK, describe(call))
 	}
+}
+
+// postToken gives the caller a new token for the one it presents. The request has
+// no body, so nothing in it can ask for more.
+func (g *Gateway) postToken(w http.ResponseWriter, r *http.Request) {
+	caller, ok := g.authenticate(w, r)
+	if !ok {
+		return
+	}
+	release, ok := g.slot(w)
+	if !ok {
+		return
+	}
+	defer release()
+	renewed, reason := g.enforce.Renew(r.Context(), caller, wire.RequestID(r.Context()))
+	if reason != "" {
+		g.answer(w, enforce.Result{Reason: reason})
+		return
+	}
+	wire.JSON(w, http.StatusOK, struct {
+		Token          string `json:"token"`
+		ExpiresAt      string `json:"expires_at"`
+		RenewableUntil string `json:"renewable_until"`
+	}{renewed.Token, renewed.ExpiresAt.UTC().Format(model.TimeFormat), renewed.Until.UTC().Format(model.TimeFormat)})
 }
 
 func (g *Gateway) postCall(w http.ResponseWriter, r *http.Request) {
@@ -316,7 +346,7 @@ func RefusalStatus(reason model.Reason) int {
 		return http.StatusBadRequest
 	case model.ReasonUnauthenticated:
 		return http.StatusUnauthorized
-	case model.ReasonAgentInactive:
+	case model.ReasonAgentInactive, model.ReasonNotRenewable:
 		return http.StatusForbidden
 	case model.ReasonIdempotencyMismatch, model.ReasonRetryWindowElapsed, model.ReasonApprovalMismatch, model.ReasonReviewPending, model.ReasonWriteUnresolved:
 		return http.StatusConflict

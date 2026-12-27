@@ -11,7 +11,7 @@ info:
 
     Requests are strict. Clients must tolerate new response fields and treat an
     unknown state as unavailable. A path below /v1 that is not listed here is 404
-    not_found, another method on /v1/calls is 405 method_not_allowed.
+    not_found, another method on /v1/calls or /v1/token is 405 method_not_allowed.
 
     An answer with a call_id is a CallResult, whatever its status. The call is
     recorded, and its state can still change while it is pending, approved,
@@ -115,6 +115,30 @@ paths:
         "429": { $ref: "#/components/responses/Error", description: rate_limited with Retry-After. }
         "500": { $ref: "#/components/responses/Error", description: internal. }
         "503": { $ref: "#/components/responses/Error", description: overloaded or storage_unavailable. }
+  /v1/token:
+    post:
+      operationId: renewToken
+      description: |
+        Replaces the token of this request by a new one, if an operator allowed it
+        when they issued it. The request has no body. The new token is for the same
+        agent and gives the same access. It ends after the same number of hours, but
+        never after renewable_until, which stays the same for every later token.
+
+        The old token works for five more minutes, so repeat the request with it
+        when no answer came. Each renewal ends every other token of the agent at
+        once, also one from an earlier answer. Open reviews and retry keys stay
+        valid. After a 401, and after the agent was disabled for a while, only an
+        operator can issue a renewable token again.
+      responses:
+        "200":
+          description: The new token. It appears once, in this answer.
+          content: { application/json: { schema: { $ref: "#/components/schemas/RenewedToken" } } }
+        "400": { $ref: "#/components/responses/Error", description: invalid_host. }
+        "401": { $ref: "#/components/responses/Error", description: unauthenticated. }
+        "403": { $ref: "#/components/responses/Error", description: "agent_inactive, or not_renewable if no operator allowed it or the agent was disabled since then." }
+        "429": { $ref: "#/components/responses/Error", description: rate_limited with Retry-After. }
+        "500": { $ref: "#/components/responses/Error", description: internal. }
+        "503": { $ref: "#/components/responses/Error", description: overloaded or storage_unavailable. }
 components:
   securitySchemes:
     agentToken: { type: http, scheme: bearer }
@@ -202,6 +226,13 @@ components:
         status_url: { type: string }
       if: { properties: { state: { enum: [pending, approved] } } }
       then: { required: [approval_id, expires_at, status_url] }
+    RenewedToken:
+      type: object
+      required: [token, expires_at, renewable_until]
+      properties:
+        token: { type: string, description: Shown once. Never logged. }
+        expires_at: { type: string, format: date-time }
+        renewable_until: { type: string, format: date-time }
     Error:
       type: object
       required: [reason]

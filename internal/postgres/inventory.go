@@ -86,10 +86,10 @@ func (s ManageStore) attachCredentials(ctx context.Context, agents []ports.Agent
 	}
 	// Show the current credential and a few earlier ones.
 	found, err := list(ctx, s.DB, func(c *ports.CredentialRecord) []any {
-		return []any{&c.ID, &c.AgentID, &c.Kind, &c.Hint, &c.ExpiresAt, &c.State}
-	}, `SELECT id, agent_id, 'mcp_client', client_id, NULL::timestamptz, status FROM aegis.workload_bindings WHERE agent_id = ANY ($1::text[]::uuid[])
+		return []any{&c.ID, &c.AgentID, &c.Kind, &c.Hint, &c.ExpiresAt, &c.RenewableUntil, &c.State}
+	}, `SELECT id, agent_id, 'mcp_client', client_id, NULL::timestamptz, NULL::timestamptz, status FROM aegis.workload_bindings WHERE agent_id = ANY ($1::text[]::uuid[])
 		UNION ALL
-		SELECT id, agent_id, 'rest_token', key_id, expires_at, state FROM (
+		SELECT id, agent_id, 'rest_token', key_id, expires_at, renewable_until, state FROM (
 			SELECT c.*, CASE WHEN c.revoked_at IS NOT NULL OR c.epoch <> a.epoch THEN 'revoked'
 					WHEN c.expires_at <= clock_timestamp() THEN 'expired' ELSE 'active' END AS state,
 				row_number() OVER (PARTITION BY c.agent_id ORDER BY c.created_at DESC) AS position
@@ -219,15 +219,20 @@ func (t *configTx) UpdateAgent(ctx context.Context, a ports.Agent) error {
 	return classify(err)
 }
 
-func (t *configTx) InsertAgentCredential(ctx context.Context, id, agent uuid.UUID, epoch int, keyID string, digest []byte, lifetime time.Duration) (time.Time, error) {
+func (t *configTx) InsertAgentCredential(ctx context.Context, id, agent uuid.UUID, epoch int, keyID string, digest []byte, lifetime, renewable time.Duration) (time.Time, error) {
 	// RETURNING would need read access to the credential row, which this role
 	// does not have. Ask for the time first instead.
 	var expires time.Time
-	if err := t.QueryRow(ctx, `SELECT clock_timestamp() + $1::interval`, lifetime).Scan(&expires); err != nil {
+	var until *time.Time
+	var again *time.Duration
+	if renewable > 0 {
+		again = &lifetime
+	}
+	if err := t.QueryRow(ctx, `SELECT n.now + $1::interval, CASE WHEN $2::interval > interval '0' THEN n.now + $2::interval END FROM (SELECT clock_timestamp() AS now) n`, lifetime, renewable).Scan(&expires, &until); err != nil {
 		return expires, classify(err)
 	}
-	_, err := t.Exec(ctx, `INSERT INTO aegis.credentials (tenant_id, id, principal_type, agent_id, key_id, digest, epoch, expires_at)
-		VALUES (aegis.current_tenant(), $1, 'agent', $2, $3, $4, $5, $6)`, id, agent, keyID, digest, epoch, expires)
+	_, err := t.Exec(ctx, `INSERT INTO aegis.credentials (tenant_id, id, principal_type, agent_id, key_id, digest, epoch, expires_at, renewable_until, lifetime)
+		VALUES (aegis.current_tenant(), $1, 'agent', $2, $3, $4, $5, $6, $7, $8)`, id, agent, keyID, digest, epoch, expires, until, again)
 	return expires, classify(err)
 }
 

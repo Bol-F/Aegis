@@ -185,6 +185,9 @@ type EnforceTx interface {
 	// CredentialUsable rechecks revocation, expiry and the agent behind a
 	// credential using database time.
 	CredentialUsable(ctx context.Context, id, agentID uuid.UUID) (bool, error)
+	// RenewCredential replaces a credential by a new one of the same agent and
+	// epoch. It returns ErrNotFound if that one cannot be renewed.
+	RenewCredential(ctx context.Context, old, id uuid.UUID, keyID string, digest []byte) (expiresAt, until time.Time, err error)
 	Integration(ctx context.Context, slug string) (Integration, error)
 	Policy(ctx context.Context, revision int) (model.PolicyRevision, error)
 	CallByRetryKey(ctx context.Context, agentID uuid.UUID, digest []byte) (model.Call, error)

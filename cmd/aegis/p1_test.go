@@ -595,11 +595,11 @@ func TestDatabaseRoles(t *testing.T) {
 	refused := map[string][]string{
 		"enforce": {`SELECT * FROM aegis.sessions`, `SELECT * FROM aegis.people`, `SELECT * FROM aegis.events`, `UPDATE aegis.tenants SET generation = 9`, `SELECT 1 FROM aegis.tenants FOR SHARE`,
 			`INSERT INTO aegis.policies SELECT * FROM aegis.policies`, `SELECT * FROM aegis.lock_config_exclusive()`, `SELECT aegis.activate_policy(1)`,
-			`UPDATE aegis.calls SET resource = 'x'`, `UPDATE aegis.agents SET status = 'active'`,
+			`UPDATE aegis.calls SET resource = 'x'`, `UPDATE aegis.agents SET status = 'active'`, `INSERT INTO aegis.credentials SELECT * FROM aegis.credentials`, `UPDATE aegis.credentials SET expires_at = NULL`,
 			`SELECT * FROM aegis.checkpoints`, `UPDATE aegis.approvals SET reviewer_id = owner_id`, `SELECT aegis.freeze_dispatch('x')`, `SELECT frozen_at FROM aegis.tenants`},
 		"manage": {`UPDATE aegis.agents SET slug = 'x'`, `UPDATE aegis.calls SET decision = 'allow'`, `UPDATE aegis.tenants SET active_policy_revision = 1`,
 			`INSERT INTO aegis.approvals SELECT * FROM aegis.approvals`, `UPDATE aegis.checkpoints SET status = 'verified'`, `UPDATE aegis.tenants SET frozen_at = NULL`,
-			`SELECT * FROM aegis.reviewer_standing(gen_random_uuid())`, `UPDATE aegis.people SET status = 'active'`, `INSERT INTO aegis.memberships SELECT * FROM aegis.memberships`,
+			`SELECT * FROM aegis.reviewer_standing(gen_random_uuid())`, `SELECT * FROM aegis.renew_credential(gen_random_uuid(), gen_random_uuid(), 'x', 'x')`, `UPDATE aegis.people SET status = 'active'`, `INSERT INTO aegis.memberships SELECT * FROM aegis.memberships`,
 			`INSERT INTO aegis.integration_revisions SELECT * FROM aegis.integration_revisions`, `UPDATE aegis.integrations SET active_revision = 1`,
 			`INSERT INTO aegis.credentials (tenant_id, id, principal_type, person_id, key_id, digest)
 				SELECT tenant_id, gen_random_uuid(), 'reader', id, repeat('a', 16), decode(repeat('00', 32), 'hex') FROM aegis.people`},

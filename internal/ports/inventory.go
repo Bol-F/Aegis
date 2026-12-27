@@ -29,7 +29,9 @@ type CredentialRecord struct {
 	Kind      string // rest_token or mcp_client
 	Hint      string
 	ExpiresAt *time.Time
-	State     string // active, expired or revoked
+	// RenewableUntil is nil if only an operator can replace the token.
+	RenewableUntil *time.Time
+	State          string // active, expired or revoked
 }
 
 // IntegrationRecord is the active revision of an integration with its label.
@@ -70,7 +72,9 @@ type ConfigTx interface {
 	InsertAgent(ctx context.Context, id uuid.UUID, slug string, owner uuid.UUID) error
 	// UpdateAgent stores status, owner and epoch and advances the version.
 	UpdateAgent(ctx context.Context, a Agent) error
-	InsertAgentCredential(ctx context.Context, id, agent uuid.UUID, epoch int, keyID string, digest []byte, lifetime time.Duration) (expiresAt time.Time, err error)
+	// InsertAgentCredential issues a token. If the agent may renew it, no later one
+	// is valid after the renewable time.
+	InsertAgentCredential(ctx context.Context, id, agent uuid.UUID, epoch int, keyID string, digest []byte, lifetime, renewable time.Duration) (expiresAt time.Time, err error)
 	ActivePerson(ctx context.Context, id uuid.UUID) (bool, error)
 	References(ctx context.Context) (agents, integrations []uuid.UUID, err error)
 	InsertPolicy(ctx context.Context, p model.PolicyRevision, id, schema string, rules int) error

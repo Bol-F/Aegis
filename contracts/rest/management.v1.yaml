@@ -175,7 +175,7 @@ paths:
         "503": { $ref: "#/components/responses/Error" }
     post:
       description: Operator only. The credential appears once, in this response.
-      requestBody: { content: { application/json: { schema: { type: object, additionalProperties: false, required: [name, owner_id], properties: { name: { type: string, pattern: "^[a-z][a-z0-9-]{1,62}$" }, owner_id: { type: string, format: uuid }, ttl_hours: { type: integer, minimum: 1, maximum: 24, default: 24 } } } } } }
+      requestBody: { content: { application/json: { schema: { type: object, additionalProperties: false, required: [name, owner_id], properties: { name: { type: string, pattern: "^[a-z][a-z0-9-]{1,62}$" }, owner_id: { type: string, format: uuid }, ttl_hours: { type: integer, minimum: 1, maximum: 24, default: 24 }, renewable_days: { type: integer, minimum: 0, maximum: 90, default: 0, description: "How long the agent may replace its own token. 0 means that only an operator can." } } } } } }
       responses:
         "201": { content: { application/json: { schema: { $ref: "#/components/schemas/IssuedCredential" } } } }
         "400": { $ref: "#/components/responses/Error" }
@@ -216,7 +216,7 @@ paths:
   /api/v1/agents/{agent_id}/rotate:
     post:
       description: Operator only. Needs If-Match. Invalidates every earlier credential and MCP token.
-      requestBody: { content: { application/json: { schema: { type: object, additionalProperties: false, properties: { ttl_hours: { type: integer, minimum: 1, maximum: 24, default: 24 } } } } } }
+      requestBody: { content: { application/json: { schema: { type: object, additionalProperties: false, properties: { ttl_hours: { type: integer, minimum: 1, maximum: 24, default: 24 }, renewable_days: { type: integer, minimum: 0, maximum: 90, default: 0, description: "How long the agent may replace its own token. 0 means that only an operator can." } } } } } }
       responses:
         "200": { content: { application/json: { schema: { $ref: "#/components/schemas/IssuedCredential" } } } }
         "400": { $ref: "#/components/responses/Error" }
@@ -623,6 +623,7 @@ components:
               kind: { enum: [rest_token, mcp_client] }
               hint: { type: string, description: Public key ID or OAuth client ID }
               expires_at: { type: [string, "null"] }
+              renewable_until: { type: [string, "null"], description: No token that the agent gets for this one is valid later. Null means that only an operator can replace it. }
               state: { enum: [active, expired, revoked] }
         access:
           type: array

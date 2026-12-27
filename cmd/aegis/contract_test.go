@@ -688,6 +688,11 @@ func walkAgent(t *testing.T, c *reviewed) {
 			t.Fatalf("set the agent %s: %d %s", status, r.status, r.body)
 		}
 	}
+	want(t, c.renew(otherHost), 400, "invalid_host")
+	want(t, c.renew(header("Authorization", "Bearer x")), 401, "unauthenticated")
+	want(t, c.renew(), 403, "not_renewable")
+	c.issue(`{"renewable_days":1}`)
+	c.takes(c.renew())
 	set("disabled")
 	want(t, c.call(getBody, key), 403, "agent_inactive")
 	want(t, c.status(q.call), 403, "agent_inactive")
@@ -766,7 +771,7 @@ func walkManagement(t *testing.T, c *reviewed) {
 	person, agent := c.personID("oona"), "/api/v1/agents/"+known["{agent_id}"]
 	create := `{"name":"second-bot","owner_id":"` + person + `","ttl_hours":1}`
 	second := do(c.otto, "POST", "/api/v1/agents", create, 201).json["agent"].(map[string]any)
-	do(c.otto, "POST", "/api/v1/agents/"+second["id"].(string)+"/rotate", `{"ttl_hours":2}`, 200, tagged(second["etag"].(string)))
+	do(c.otto, "POST", "/api/v1/agents/"+second["id"].(string)+"/rotate", `{"ttl_hours":2,"renewable_days":1}`, 200, tagged(second["etag"].(string)))
 	want(t, do(c.otto, "POST", "/api/v1/agents", create, 409), 409, "name_taken")
 	stranger := `"owner_id":"` + uuid.New().String() + `"`
 	want(t, c.otto.do("POST", "/api/v1/agents", `{"name":"third-bot",`+stranger+`}`), 422, "unknown_owner")
@@ -823,12 +828,14 @@ func walkManagement(t *testing.T, c *reviewed) {
 	c.status(uuid.New().String())
 	want(t, c.status(uuid.New().String()), 429, "rate_limited")
 	want(t, c.call(getBody), 429, "rate_limited")
+	want(t, c.renew(), 429, "rate_limited")
 	c.config.Limits = limits
 
 	// The database is gone.
 	c.start()
 	c.app.close()
 	want(t, c.call(getBody), 503, "storage_unavailable")
+	want(t, c.renew(), 503, "storage_unavailable")
 	want(t, c.status(uuid.New().String()), 503, "storage_unavailable")
 	for _, to := range manageContract.routes {
 		if unreached[to.name()+" with 503"] == "" {

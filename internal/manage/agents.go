@@ -19,6 +19,10 @@ import (
 // MaxAgentToken is the longest lifetime of a REST agent credential.
 const MaxAgentToken = 24 * time.Hour
 
+// MaxRenewableDays is the longest time for which an agent may replace its own
+// token. The database has the same bound.
+const MaxRenewableDays = 90
+
 var agentName = regexp.MustCompile(`^[a-z][a-z0-9-]{1,62}$`)
 
 type agentBody struct {
@@ -40,7 +44,10 @@ type credentialBody struct {
 	Kind      string    `json:"kind"`
 	Hint      string    `json:"hint"`
 	ExpiresAt *string   `json:"expires_at"`
-	State     string    `json:"state"`
+	// RenewableUntil is the last moment of every token that the agent gets for
+	// this one. Without it only an operator can replace it.
+	RenewableUntil *string `json:"renewable_until"`
+	State          string  `json:"state"`
 }
 
 type accessBody struct {
@@ -94,7 +101,7 @@ func (s *Server) describeAgent(a ports.AgentRecord, inv inventory) agentBody {
 		out.Status = "disabled"
 	}
 	for _, c := range a.Credentials {
-		out.Credentials = append(out.Credentials, credentialBody{ID: c.ID, Kind: c.Kind, Hint: c.Hint, ExpiresAt: stampPtr(c.ExpiresAt), State: c.State})
+		out.Credentials = append(out.Credentials, credentialBody{ID: c.ID, Kind: c.Kind, Hint: c.Hint, ExpiresAt: stampPtr(c.ExpiresAt), RenewableUntil: stampPtr(c.RenewableUntil), State: c.State})
 	}
 	for _, i := range inv.integrations {
 		for _, t := range s.catalog.Tools() {
@@ -196,6 +203,20 @@ func lifetime(hours *int) (time.Duration, bool) {
 	return time.Duration(*hours) * time.Hour, *hours >= 1 && *hours <= int(MaxAgentToken/time.Hour)
 }
 
+// renewable turns the requested days into a duration. Zero means that only an
+// operator can replace the token.
+func renewable(days int) (time.Duration, bool) {
+	return time.Duration(days) * 24 * time.Hour, days >= 0 && days <= MaxRenewableDays
+}
+
+// issued describes a new token in the ledger.
+func issued(summary map[string]any, days int) map[string]any {
+	if days > 0 {
+		summary["renewable_days"] = days
+	}
+	return summary
+}
+
 type issuedBody struct {
 	Agent     agentBody `json:"agent"`
 	Token     string    `json:"token"`
@@ -220,12 +241,14 @@ func (s *Server) createAgent(w http.ResponseWriter, r *http.Request, p identity.
 		Name     *string    `json:"name"`
 		OwnerID  *uuid.UUID `json:"owner_id"`
 		TTLHours *int       `json:"ttl_hours"`
+		Days     int        `json:"renewable_days"`
 	}
 	if !readInto(w, r, &in) {
 		return
 	}
 	ttl, ok := lifetime(in.TTLHours)
-	if !ok || in.Name == nil || !agentName.MatchString(*in.Name) || in.OwnerID == nil {
+	again, allowed := renewable(in.Days)
+	if !ok || !allowed || in.Name == nil || !agentName.MatchString(*in.Name) || in.OwnerID == nil {
 		wire.Fail(w, http.StatusBadRequest, model.ReasonInvalidRequest)
 		return
 	}
@@ -242,11 +265,11 @@ func (s *Server) createAgent(w http.ResponseWriter, r *http.Request, p identity.
 			return err
 		}
 		var err error
-		if expires, err = tx.InsertAgentCredential(ctx, uuid.New(), id, 1, token.KeyID, token.Digest, ttl); err != nil {
+		if expires, err = tx.InsertAgentCredential(ctx, uuid.New(), id, 1, token.KeyID, token.Digest, ttl, again); err != nil {
 			return err
 		}
 		return s.record(ctx, tx, p, model.Event{Kind: model.KindAgentCreated, AgentID: &id,
-			SafeSummary: map[string]any{"owner_id": in.OwnerID.String(), "epoch": 1, "key_id": token.KeyID}})
+			SafeSummary: issued(map[string]any{"owner_id": in.OwnerID.String(), "epoch": 1, "key_id": token.KeyID}, in.Days)})
 	})
 	if err != nil {
 		s.answerError(w, r, err)
@@ -285,12 +308,14 @@ func (s *Server) rotateAgent(w http.ResponseWriter, r *http.Request, p identity.
 	}
 	var in struct {
 		TTLHours *int `json:"ttl_hours"`
+		Days     int  `json:"renewable_days"`
 	}
 	if !readInto(w, r, &in) {
 		return
 	}
 	ttl, ok := lifetime(in.TTLHours)
-	if !ok {
+	again, allowed := renewable(in.Days)
+	if !ok || !allowed {
 		wire.Fail(w, http.StatusBadRequest, model.ReasonInvalidRequest)
 		return
 	}
@@ -305,11 +330,11 @@ func (s *Server) rotateAgent(w http.ResponseWriter, r *http.Request, p identity.
 		if err := tx.UpdateAgent(ctx, a); err != nil {
 			return err
 		}
-		if expires, err = tx.InsertAgentCredential(ctx, uuid.New(), id, a.Epoch, token.KeyID, token.Digest, ttl); err != nil {
+		if expires, err = tx.InsertAgentCredential(ctx, uuid.New(), id, a.Epoch, token.KeyID, token.Digest, ttl, again); err != nil {
 			return err
 		}
 		return s.record(ctx, tx, p, model.Event{Kind: model.KindAgentRotated, AgentID: &id,
-			SafeSummary: map[string]any{"epoch": a.Epoch, "key_id": token.KeyID}})
+			SafeSummary: issued(map[string]any{"epoch": a.Epoch, "key_id": token.KeyID}, in.Days)})
 	})
 	if err != nil {
 		s.answerError(w, r, err)
