@@ -296,7 +296,7 @@ const (
 	// dryRunWithin bounds the calls of one agent among which they are looked for,
 	// and dryRunRead those of all agents.
 	dryRunWithin = 20_000
-	dryRunRead   = 500_000
+	dryRunRead   = 200_000
 )
 
 // dryRunAccess says which calls were decided again.
@@ -345,11 +345,13 @@ func (s *Server) dryRun(w http.ResponseWriter, r *http.Request, _ identity.Princ
 	}{candidateBody: found.body, Examined: []dryRunAccess{}, Calls: []dryRunCall{}}
 	var of []ports.Access
 	at := map[ports.Access]int{}
+	asked, counted := map[uuid.UUID]bool{}, map[ports.Access]bool{}
 	for _, c := range found.changes {
 		for _, id := range c.Agents {
 			a := ports.Access{Agent: id, Integration: c.Integration, Tool: c.Tool}
 			if _, known := at[a]; !known {
-				at[a] = len(of)
+				at[a], asked[id] = len(of), true
+				counted[a] = found.active.Limits(id, c.Integration, c.Tool) || found.next.Limits(id, c.Integration, c.Tool)
 				of = append(of, a)
 				out.Examined = append(out.Examined, dryRunAccess{Agent: found.names[id], Integration: found.names[c.Integration], Tool: c.Tool})
 			}
@@ -359,7 +361,7 @@ func (s *Server) dryRun(w http.ResponseWriter, r *http.Request, _ identity.Princ
 		wire.JSON(w, http.StatusOK, out)
 		return
 	}
-	calls, older, err := s.store.RecentCalls(r.Context(), of, max(1, min(dryRunEach, dryRunTotal/len(of))), max(1, min(dryRunWithin, dryRunRead/len(of))))
+	calls, older, err := s.store.RecentCalls(r.Context(), of, counted, max(1, min(dryRunEach, dryRunTotal/len(of))), max(1, min(dryRunWithin, dryRunRead/len(asked))))
 	if err != nil {
 		s.fail(w, r, err)
 		return
@@ -374,8 +376,14 @@ func (s *Server) dryRun(w http.ResponseWriter, r *http.Request, _ identity.Princ
 		access.Since = model.Ptr(stamp(c.CreatedAt))
 		in := rules.Input{AgentID: c.AgentID, IntegrationID: c.IntegrationID, Tool: c.Tool, Resource: c.Resource, Arguments: c.SafeSummary}
 		used := func(map[model.Window]int) (map[model.Window]int, error) { return c.Used, nil }
-		before, _ := found.active.Decide(in, tool.Minimum, used)
-		after, _ := found.next.Decide(in, tool.Minimum, used)
+		decide := func(p *policy.Compiled) policy.Verdict {
+			v, _ := p.Decide(in, tool.Minimum, used)
+			if v.Decision == model.RequireApproval && c.Workload {
+				v.Decision, v.Reason = model.Deny, model.ReasonReviewUnsupported
+			}
+			return v
+		}
+		before, after := decide(found.active), decide(found.next)
 		wider := after.Decision.Strictness() < before.Decision.Strictness()
 		switch {
 		case before.Decision == after.Decision:

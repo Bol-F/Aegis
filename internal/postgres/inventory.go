@@ -19,17 +19,33 @@ var (
 
 func list[T any](ctx context.Context, d *DB, fields func(*T) []any, sql string, args ...any) ([]T, error) {
 	out := []T{}
-	err := d.query(ctx, func(rows pgx.Rows) error {
-		for rows.Next() {
-			var v T
-			if err := rows.Scan(fields(&v)...); err != nil {
-				return err
-			}
-			out = append(out, v)
-		}
-		return nil
+	err := d.query(ctx, func(rows pgx.Rows) (err error) {
+		out, err = all(rows, fields)
+		return err
 	}, sql, args...)
 	return out, err
+}
+
+func all[T any](rows pgx.Rows, fields func(*T) []any) ([]T, error) {
+	out := []T{}
+	for rows.Next() {
+		var v T
+		if err := rows.Scan(fields(&v)...); err != nil {
+			return nil, err
+		}
+		out = append(out, v)
+	}
+	return out, rows.Err()
+}
+
+// listIn reads one list inside a transaction.
+func listIn[T any](ctx context.Context, tx pgx.Tx, fields func(*T) []any, sql string, args ...any) ([]T, error) {
+	rows, err := tx.Query(ctx, sql, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	return all(rows, fields)
 }
 
 const agentSelect = `SELECT a.id, a.slug, a.status = 'active', a.owner_id, p.display_name, a.epoch, a.version, a.created_at,

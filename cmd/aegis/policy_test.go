@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -819,6 +820,91 @@ func TestDryRunIsBounded(t *testing.T) {
 		if got := examined(r); got != x.looked {
 			t.Errorf("%s: %s, want %s", x.name, got, x.looked)
 		}
+	}
+}
+
+// M2.5: a dry run sees one moment, although calls arrive and reviews end while it
+// reads. Waiting ones leave connections to everybody else.
+func TestDryRunSeesOneMoment(t *testing.T) {
+	c := newReviewed(t, roomy)
+	closes := c.rule("closes", "exact", "incident.close", "require_approval")
+	draft := c.triage("triage-bot", closes, c.rule("two-closes", "limit@1", "incident.close", "deny", `{"calls":2,"per":"hour"}`))
+	c.publishes(c.triage("triage-bot", closes, c.rule("reads", "exact", "incident.get", "allow")))
+	want(t, c.call(getBody), 200, "completed")
+	const another = `INSERT INTO aegis.calls SELECT r.* FROM aegis.calls c CROSS JOIN generate_series(1, $1::int) n
+		CROSS JOIN LATERAL jsonb_populate_record(c, jsonb_build_object('id', gen_random_uuid(), 'retry_digest', '\x' || encode(sha256((random() || n::text)::bytea), 'hex'), 'created_at', clock_timestamp())) r
+		WHERE c.id = (SELECT id FROM aegis.calls WHERE tool = 'incident.get' ORDER BY created_at LIMIT 1)`
+	c.rewrite(another, 199)
+	first := c.ask(closeBody)
+	c.ask(closing("INC-1043", 3))
+	c.publishes(c.triage("triage-bot", closes)) // The next sweep ends both reviews.
+	c.publishes(c.triage("triage-bot", closes, c.rule("reads", "exact", "incident.get", "allow")))
+
+	tx, err := c.db.Admin(t).Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	change := func(sql string, args ...any) {
+		t.Helper()
+		if _, err := tx.Exec(t.Context(), sql, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	change(`LOCK TABLE aegis.approvals IN ACCESS EXCLUSIVE MODE`)
+	const waiting = 4
+	answers := make(chan reply, waiting)
+	for range waiting {
+		go func() { answers <- c.otto.do("POST", "/api/v1/policies/dry-run", `{"document":`+draft+`}`) }()
+	}
+	c.waiting(1)
+	if r := c.otto.do("GET", "/api/v1/agents", ""); r.status != 200 {
+		t.Errorf("beside %d dry runs: %d %s", waiting, r.status, r.body)
+	}
+	change(`UPDATE aegis.approvals SET state = 'invalidated', version = version + 1, closed_at = clock_timestamp() WHERE call_id = $1`, first.call)
+	change(`UPDATE aegis.calls SET state = 'invalidated', reason = 'approval_invalidated', completed_at = clock_timestamp() WHERE id = $1`, first.call)
+	change(`ALTER TABLE aegis.calls DISABLE TRIGGER USER`)
+	change(another, 1)
+	change(`ALTER TABLE aegis.calls ENABLE TRIGGER USER`)
+	if err := tx.Commit(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]int{}
+	for range waiting {
+		r := <-answers
+		if r.status != 200 {
+			t.Fatalf("%d %s", r.status, r.body)
+		}
+		seen[fmt.Sprint(r.json["same"], r.json["stricter"], r.json["wider"], " ", examined(r))]++
+	}
+	// The first one began before the change. Its last call and its first review
+	// are as they were then.
+	want := map[string]int{
+		"2 200 0 triage-bot lab-tickets incident.close 2 all, triage-bot lab-tickets incident.get 200 all":        1,
+		"2 200 0 triage-bot lab-tickets incident.close 2 all, triage-bot lab-tickets incident.get 200 older left": waiting - 1,
+	}
+	if !maps.Equal(seen, want) {
+		t.Errorf("%v, want %v", seen, want)
+	}
+}
+
+// M2.5: nobody waits for a review over MCP, so a dry run shows such a call as
+// denied, as the gateway decides it.
+func TestDryRunOfProtocolCall(t *testing.T) {
+	p := newProtocol(t)
+	p.settle()
+	if r := p.grant(p.otto, allowRead); r.status != 201 {
+		t.Fatalf("%d %s", r.status, r.body)
+	}
+	if r := p.read(p.token()); r.status != 200 || at(r, "result", "isError") == true {
+		t.Fatalf("%d %s", r.status, r.body)
+	}
+	draft := fmt.Sprintf(`{"document":{"schema":"policy/v2","id":"draft","rules":[{"id":"reads","kind":"exact","agent_id":"%s","integration_id":"%s","tool":"incident.get","effect":"require_approval","reason":"needs_review"}]}}`,
+		p.agentID("triage-bot"), p.integrationID("lab-tickets"))
+	r := p.otto.do("POST", "/api/v1/policies/dry-run", draft)
+	calls, _ := r.json["calls"].([]any)
+	if r.status != 200 || len(calls) != 1 || at(reply{json: calls[0].(map[string]any)}, "after", "decision") != "deny" ||
+		at(reply{json: calls[0].(map[string]any)}, "after", "reason") != "review_unsupported" {
+		t.Errorf("%d %s", r.status, r.body)
 	}
 }
 

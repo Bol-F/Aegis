@@ -112,6 +112,9 @@ type Server struct {
 	signIns  *rate.Limiter
 	cursors  callCursors
 	started  time.Time
+	// One comparison and one dry run at a time. Votes and revocations then always
+	// find a free connection, and their answers need memory only once.
+	comparing, repeating chan struct{}
 }
 
 // New returns a Server.
@@ -126,7 +129,8 @@ func New(cfg Config, d Deps) (*Server, error) {
 	}
 	return &Server{cfg: cfg, sessions: d.Sessions, provider: d.Provider, store: d.Store, config: d.Store, evidence: d.Store, ledger: d.Ledger, auditKey: d.AuditKey,
 		catalog: d.Catalog, tools: tools, registry: d.Registry, status: d.Status, ticket: d.TicketURL, ready: d.Ready, assets: d.Assets, metrics: d.Metrics, log: d.Log,
-		signIns: rate.NewLimiter(1, 10), cursors: cursors, started: time.Now().UTC()}, nil
+		signIns: rate.NewLimiter(1, 10), cursors: cursors, started: time.Now().UTC(),
+		comparing: make(chan struct{}, 1), repeating: make(chan struct{}, 1)}, nil
 }
 
 // Routes returns the complete handler without the shared Guard.
@@ -156,8 +160,8 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("POST /api/v1/policies", s.signedIn(s.publish, Operator))
 	mux.HandleFunc("GET /api/v1/policies/active", s.signedIn(s.policy, Analyst, Operator))
 	mux.HandleFunc("GET /api/v1/policies/{revision}", s.signedIn(s.policy, Analyst, Operator))
-	mux.HandleFunc("POST /api/v1/policies/preview", s.signedIn(s.preview, Operator))
-	mux.HandleFunc("POST /api/v1/policies/dry-run", s.signedIn(s.dryRun, Operator))
+	mux.HandleFunc("POST /api/v1/policies/preview", s.signedIn(s.inTurn(s.comparing, s.preview), Operator))
+	mux.HandleFunc("POST /api/v1/policies/dry-run", s.signedIn(s.inTurn(s.repeating, s.dryRun), Operator))
 	mux.HandleFunc("GET /api/v1/health", s.signedIn(s.health, Analyst, Operator))
 	if s.provider != nil {
 		mux.HandleFunc("GET /auth/login", s.login)
@@ -220,6 +224,22 @@ func (s *Server) signedIn(next handler, roles ...string) http.HandlerFunc {
 			return
 		}
 		next(w, r, p)
+	}
+}
+
+// inTurn lets one request at a time through. The others wait for a third of their
+// time, so that enough of it is left for the work.
+func (s *Server) inTurn(turn chan struct{}, next handler) handler {
+	return func(w http.ResponseWriter, r *http.Request, p identity.Principal) {
+		patience, cancel := context.WithTimeout(r.Context(), s.cfg.Deadline/3)
+		defer cancel()
+		select {
+		case turn <- struct{}{}:
+			defer func() { <-turn }()
+			next(w, r, p)
+		case <-patience.Done():
+			s.fail(w, r, ports.ErrBusy)
+		}
 	}
 }
 

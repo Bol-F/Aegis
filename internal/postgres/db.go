@@ -113,12 +113,21 @@ func (d *DB) patience(ctx context.Context) string {
 // Read Committed is required: each statement after the configuration lock must
 // see everything committed before the lock was granted.
 func (d *DB) tx(ctx context.Context, fn func(context.Context, pgx.Tx) error) error {
+	return d.begin(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, fn)
+}
+
+// snapshot runs reads that must all see the same moment.
+func (d *DB) snapshot(ctx context.Context, fn func(context.Context, pgx.Tx) error) error {
+	return d.begin(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, fn)
+}
+
+func (d *DB) begin(ctx context.Context, options pgx.TxOptions, fn func(context.Context, pgx.Tx) error) error {
 	conn, err := d.acquire(ctx)
 	if err != nil {
 		return err
 	}
 	defer conn.Release()
-	tx, err := conn.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
+	tx, err := conn.BeginTx(ctx, options)
 	if err != nil {
 		return unavailable(err)
 	}

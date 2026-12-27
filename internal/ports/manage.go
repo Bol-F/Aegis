@@ -116,6 +116,9 @@ type CallRecord struct {
 	ApprovalID          *uuid.UUID
 	// Overdue means that the review has run out and the sweep has not stored it.
 	Overdue bool
+	// Workload means that the client called over MCP, which cannot wait for a
+	// review.
+	Workload bool
 }
 
 // Current returns the state that counts now and its reason.
@@ -170,7 +173,8 @@ type Investigation interface {
 	Calls(ctx context.Context, f CallFilter) (CallPage, error)
 	// RecentCalls returns the newest calls of each kind of access, newest first.
 	// It looks for them only among the newest calls of the agent. older says
-	// where calls may be left that it did not return.
-	RecentCalls(ctx context.Context, of []Access, each, within int) (found []RecentCall, older []bool, err error)
+	// where calls may be left that it did not return. Only calls of a counted
+	// access come with a count.
+	RecentCalls(ctx context.Context, of []Access, counted map[Access]bool, each, within int) (found []RecentCall, older []bool, err error)
 	TenantLabel(ctx context.Context) (string, error)
 }

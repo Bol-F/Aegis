@@ -350,7 +350,12 @@ paths:
         Operator only. Decides stored calls again with the active policy and with
         a candidate. It reads the newest calls that the candidate can affect.
         Limits count the calls that were really made before each one, so a call
-        that would have been allowed adds nothing. Changes and sends nothing.
+        that would have been allowed adds nothing. A review that a configuration
+        change ended may count for some seconds longer in one of the two. Nobody
+        waits for a review over MCP, so such a call is denied with
+        review_unsupported instead. One dry run and one preview run at a time.
+        Another one waits for a short time and then answers 503 overloaded.
+        Changes and sends nothing.
       requestBody: { content: { application/json: { schema: { type: object, additionalProperties: false, required: [document], properties: { document: { $ref: "#/components/schemas/PolicyDocument" } } } } } }
       responses:
         "200":
@@ -367,7 +372,7 @@ paths:
                           What the candidate can affect, each with the number of calls that
                           were decided again. That are the newest 200 at most, looked for
                           among the newest 20000 calls of the agent. Both are fewer if the
-                          candidate affects many agents.
+                          candidate affects many agents, integrations or tools.
                         items:
                           type: object
                           properties:

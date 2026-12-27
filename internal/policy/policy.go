@@ -327,6 +327,11 @@ func (c *Compiled) applying(in rules.Input) []*ready {
 	return out
 }
 
+// Limits says whether a limit can apply to an agent, integration and tool.
+func (c *Compiled) Limits(agent, integration uuid.UUID, tool string) bool {
+	return slices.ContainsFunc(c.applying(rules.Input{AgentID: agent, IntegrationID: integration, Tool: tool}), func(r *ready) bool { return r.clause.Limit != nil })
+}
+
 // Count returns how many calls the agent of a request made in each window. It
 // may stop at the given number.
 type Count func(most map[model.Window]int) (map[model.Window]int, error)
