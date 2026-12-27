@@ -94,6 +94,51 @@ After each start of the gateway or the database, dispatch stays closed until the
 
 **8. Open the console** at `https://aegis.example.com:8444`. The operator registers the first agent and publishes the first policy. The active policy has no rule until then, so every call is denied.
 
+## Read GitHub issues
+
+This is optional. An agent can then read single issues of the repositories that you list. Aegis never writes to GitHub.
+
+**1. Create the credential.** Make a [fine-grained personal access token](https://github.com/settings/personal-access-tokens) with an account that can read the repositories. Choose "Only select repositories", the repository permission "Issues: Read-only", no other permission and an end date. Save it as `/etc/aegis/secrets/github_read.token`.
+
+**2. Add the target** to `targets` in `/etc/aegis/aegis.json`:
+
+```json github-target
+{
+  "github": {
+    "connector": "github@1",
+    "settings": { "repositories": ["example/app"], "text": false },
+    "origin": "https://api.github.com",
+    "public": true,
+    "credentials": { "reader": "github_read.token" }
+  }
+}
+```
+
+An agent can read no other repository. With `"text": true` the answers also hold the title and the start of the body. Anyone who can open an issue can write there, so read [what that means](THREAT_MODEL.md#c1--instructions-hidden-in-evidence--high) first. `public` allows every address on the internet. The gateway trusts the certificate authorities of the machine, unless `root_ca` names a file.
+
+**3. Add the integration** to `integrations` in `/etc/aegis/records.json`:
+
+```json github-integration
+{
+  "slug": "github",
+  "connector": "github@1",
+  "target_ref": "github",
+  "target_label": "GitHub",
+  "read_credential": "reader"
+}
+```
+
+Run `aegis admin apply` as in step 5 of the installation and restart the gateway. Then allow `issue.get` in a policy. GitHub takes 5,000 requests an hour for one token, so give each agent a limit there.
+
+| The agent gets | Meaning |
+|---|---|
+| `resource_not_listed` | The repository is not in `repositories` |
+| `target_not_found` | No such issue, a pull request, a moved issue, or a repository that the token may not read |
+| `target_rejected` | The token has expired, was revoked or lacks the permission |
+| `target_unavailable` | GitHub is down, or the token has no requests left. Try again later |
+
+The end of the token stops the calls without a warning, so note its date.
+
 ## Back up
 
 A dump holds everything up to its start. An export holds the signed events only. Take the dump as often as you can bear to lose approvals and settings, and the export more often.
@@ -194,7 +239,7 @@ Start the old binary. It works as long as each newer migration says that this ve
 
 An older release does not know newer rules, and does not start while the active policy holds one. Before you go back, publish a policy that the old release knows. `aegis admin publish` shows and activates an earlier revision without the console.
 
-A release from before 2.7 does not know the file `audit_retired.pub`. It then shows events from before a key change as not verified in the console. The ledger itself is not touched.
+A release from before 2.7 does not know the file `audit_retired.pub`. It then shows events from before a key change as not verified in the console. The ledger itself is not touched. A release from before M3 does not start with a target that has `public`. Take such a target out of the configuration first. The other integrations keep working.
 
 ## Change a secret
 
@@ -208,6 +253,7 @@ Aegis reads each file once, at its start. After every change below restart what 
 | `action_binding.key` | "Action binding key" below |
 | `oidc_client.secret` | Add a second secret at the identity provider, replace the file, restart the gateway, sign in once, delete the old one |
 | `tickets_read.token`, `tickets_write.token` | Create the new credential at the target, replace the file, restart the gateway, make one call, delete the old one |
+| `github_read.token` | Create a new token with the same repositories, replace the file, restart the gateway, read one issue, revoke the old one |
 | Certificates of the gateway and the database | Replace both files, restart the gateway or the database |
 | Certificate of the verifier | Replace both files with the same common name, restart the verifier. There is no revocation list. To lock out a stolen one, change the name and `client_name` |
 | Certificate authority | Put the old and the new one into every `ca.crt`, restart. Replace the certificates, restart. Remove the old one, restart |

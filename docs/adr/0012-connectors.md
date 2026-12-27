@@ -1,6 +1,6 @@
 # ADR 0012 — Connectors describe and judge, one package sends
 
-Accepted · 2026-12-25 · with the approved M2 plan
+Accepted · 2026-12-25 · with the approved M2 plan · amended by [ADR 0015](0015-github-issues.md)
 
 ## Context
 

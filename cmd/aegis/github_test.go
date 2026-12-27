@@ -227,6 +227,31 @@ func TestPublicTarget(t *testing.T) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
+	// The guide shows a target and an integration that work as they stand there.
+	guide, err := os.ReadFile(runbook)
+	if err != nil {
+		t.Fatal(err)
+	}
+	block := func(name string, into any) {
+		t.Helper()
+		_, text, _ := strings.Cut(string(guide), "```json "+name+"\n")
+		text, _, ended := strings.Cut(text, "```")
+		if err := json.Unmarshal([]byte(text), into, json.RejectUnknownMembers(true)); !ended || err != nil {
+			t.Fatalf("the guide has no usable block %s: %v", name, err)
+		}
+	}
+	var targets map[string]TargetConfig
+	block("github-target", &targets)
+	write(t, filepath.Join(c.config.SecretsDir, "github_read.token"), "synthetic")
+	if err := open(func(x *TargetConfig) { *x = targets["github"] }); err != nil {
+		t.Errorf("the target of the guide: %v", err)
+	}
+	var integration map[string]string
+	block("github-integration", &integration)
+	if integration["connector"] != targets["github"].Connector || targets[integration["target_ref"]].Credentials[integration["read_credential"]] == "" {
+		t.Errorf("the integration of the guide does not fit its target: %v", integration)
+	}
+
 	c.app.close()
 	target.Networks, target.Public = nil, true
 	c.config.Targets["hub"] = target

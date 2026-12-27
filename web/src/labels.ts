@@ -329,6 +329,7 @@ interface ToolWords {
 const tools: Record<string, ToolWords> = {
   'incident.close': { verb: 'close', past: 'closed', operation: 'Close one incident' },
   'incident.get': { verb: 'read', past: 'read', operation: 'Read one incident' },
+  'issue.get': { verb: 'read', past: 'read', operation: 'Read one issue' },
 };
 
 export function toolWords(tool: string): ToolWords | null {
@@ -718,7 +719,9 @@ export function reviewEndText(approval: Approval): string {
 /** Describes the exact change in words a reviewer can check. */
 export function changeText(approval: Approval): string {
   if (approval.tool === 'incident.close') return 'Status to closed';
-  if (approval.tool === 'incident.get') return 'None. This only reads';
+  if (approval.tool === 'incident.get' || approval.tool === 'issue.get') {
+    return 'None. This only reads';
+  }
   return `Run ${approval.tool}`;
 }
 
