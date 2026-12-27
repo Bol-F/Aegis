@@ -24,14 +24,14 @@ Every target so far was a private service with known addresses, and its answers 
 | 401, another 403, another 4xx | `target_rejected` |
 | 200 about something else, or not readable | `target_response_invalid` |
 
-7. **Size.** A connector can ask for answers of up to 512 KiB. GitHub needs 400 KiB, because a body can have 65,536 characters. The others keep 64 KiB. A result for the agent stays below 32 KiB.
+7. **Size.** A connector can ask for answers of up to 512 KiB. GitHub needs all of it, because a body can have 65,536 characters and each can take six bytes or more. The others keep 64 KiB. A result for the agent stays below 32 KiB.
 8. **A rule without effect.** The preview and the dry run warn if a rule names a tool that its integration does not offer. The policy stays valid, because an old one must still compile after an integration moved to another connector.
 
 ## Consequences
 
 The denial tells an agent that the operator did not list a repository. It does not tell whether the repository exists. The policy speaks first, so an agent without a grant learns only `no_grant`.
 
-All agents of one integration share its list and its token. Groups that may read different repositories get a policy with conditions, or an integration, a target and a token each.
+All agents of one integration share its list and its token. A condition of a policy can name single issues, but not a repository. So groups that may read different repositories need an integration, a target and a token each.
 
 A name that resolves to a public address of someone else gets a connection, but no request, because the certificate does not fit. Networks that reach the internet only through a proxy or through translated addresses such as `198.18.0.0/15` do not work with `public`.
 

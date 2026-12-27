@@ -138,7 +138,7 @@ func TestAnswers(t *testing.T) {
 // Without the setting no text leaves GitHub. With it the text is cut, cleaned
 // and carries its warning in the name of the field.
 func TestText(t *testing.T) {
-	const hidden = "\u200b\u202e\u2066\ufeff\u00ad\U000e0041\U000e0100\ufe0f\ue000\u2028\x1b\r\x00"
+	const hidden = "\u200b\u202e\u2066\ufeff\u00ad\U000e0041\U000e0100\ufe0f\ue000\u2028\u2800\U0001d159\U000e0fff\u0378\x1b\r\x00"
 	quiet, loud := newLab(t, `{"repositories":["acme/app"]}`), newLab(t, `{"repositories":["acme/app"],"text":true}`)
 	for _, l := range []*lab{quiet, loud} {
 		l.service.Set("/repos/acme/app/issues/7", fake.Answer{Status: 200, Body: fake.Issue("acme/app", 7, map[string]any{"state": "closed", "state_reason": "not_planned", "locked": true,
@@ -160,6 +160,12 @@ func TestText(t *testing.T) {
 	}
 	if err := json.Unmarshal([]byte(shown(t, loud.read("acme/app#8"))), &long); err != nil || !long.Cut || len(long.Body) > 8<<10 || len(long.Body) < 8<<10-3 || !utf8.ValidString(long.Body) || len(long.Title) != 1<<10 {
 		t.Errorf("%v: a body of %d bytes, cut %v, a title of %d bytes", err, len(long.Body), long.Cut, len(long.Title))
+	}
+	// GitHub may escape every character of the longest body.
+	escaped := strings.Replace(string(fake.Issue("acme/app", 10, map[string]any{"body": "BODY"})), "BODY", strings.Repeat(`\u00e9`, 65_536), 1)
+	loud.service.Set("/repos/acme/app/issues/10", fake.Answer{Status: 200, Body: escaped})
+	if got := shown(t, loud.read("acme/app#10")); !strings.Contains(got, `"untrusted_body_cut":true`) {
+		t.Errorf("the longest body: %.200s", got)
 	}
 	if got := shown(t, loud.read("acme/app#9")); !strings.Contains(got, `"untrusted_body":"","untrusted_body_cut":false`) {
 		t.Errorf("no body: %s", got)

@@ -29,6 +29,10 @@ type Connector struct {
 	// ReplyLimit is the largest answer that the tools need, in bytes. Zero means
 	// 64 KiB, and more than MaxReply is refused at the start.
 	ReplyLimit int
+	// Page turns the resource of a request into the path of the page that shows
+	// the object to a person, below the address that the operator configured. Nil
+	// means that the resource is the path.
+	Page func(resource string) string
 }
 
 // MaxReply is the most that a connector may ask for as its ReplyLimit.

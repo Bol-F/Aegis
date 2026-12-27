@@ -270,10 +270,10 @@ Evaluate in this order and stop at the first match. Every JSON error body has `r
 | New request, agent disabled | 403 `agent_inactive` | `denied` | `call.denied` |
 | New request, deny rule matches | 403 with the rule's reason, here `close_forbidden` | `denied` | `call.denied` |
 | New request, no rule matches | 403 `no_grant` | `denied` | `call.denied` |
-| New request that the policy does not deny, the operator did not list its object | 403 `resource_not_listed` | `denied` | `call.denied` |
 | New request, a limit is used up | 403 with the reason of the limit | `denied` | `call.denied` |
 | New request, a stricter rule cannot be evaluated for it | 403 `condition_unclear` | `denied` | `call.denied` |
 | New request, review needed over MCP | Denied with `review_unsupported` | `denied` | `call.denied` |
+| New request that the policy does not deny, the operator did not list its object | 403 `resource_not_listed` | `denied` | `call.denied` |
 | Permit or review while dispatch is closed | 503 `awaiting_checkpoint` or `dispatch_frozen` | None | None, counter |
 | Permit or review for an integration that cannot dispatch | 503 `dispatch_disabled`, transaction rolled back | None | None, counter and error log |
 | Permit, no free dispatch slot | 503 `overloaded`, transaction rolled back | None | None, counter |

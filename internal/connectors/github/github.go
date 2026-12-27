@@ -20,15 +20,18 @@ const (
 	// apiVersion is the version whose fields and statuses this package knows.
 	apiVersion = "2026-03-10"
 	// replyLimit has room for a body of 65,536 characters, the most that GitHub
-	// takes, and for everything around it.
-	replyLimit = 400 << 10
+	// takes, and for everything around it. Escaped, one takes six bytes or more.
+	replyLimit = spec.MaxReply
 	maxListed  = 100
 	maxTitle   = 1 << 10
 	maxBody    = 8 << 10
 )
 
 // Connector describes the issues of GitHub.
-var Connector = spec.Connector{Kind: "github@1", Tools: Tools(), Build: build, ReplyLimit: replyLimit}
+var Connector = spec.Connector{Kind: "github@1", Tools: Tools(), Build: build, ReplyLimit: replyLimit, Page: page}
+
+// page is the path of an issue on the site of GitHub.
+func page(issue string) string { return strings.Replace(issue, "#", "/issues/", 1) }
 
 // exchange reads the issues of the listed repositories.
 type exchange struct {
@@ -140,14 +143,17 @@ func (e exchange) read(want Get, data []byte) ports.Outcome {
 
 // invisible are the characters that a person does not see on the page. Text in
 // them can speak to a program behind the back of every reader.
-var invisible = []*unicode.RangeTable{unicode.Cc, unicode.Cf, unicode.Co, unicode.Zl, unicode.Zp, unicode.Variation_Selector, unicode.Other_Default_Ignorable_Code_Point}
+// The categories that unicode.IsGraphic leaves out are not listed, among them
+// characters that no version of Unicode has assigned yet.
+var invisible = []*unicode.RangeTable{unicode.Variation_Selector, unicode.Other_Default_Ignorable_Code_Point,
+	{R16: []unicode.Range16{{Lo: 0x2800, Hi: 0x2800, Stride: 1}}, R32: []unicode.Range32{{Lo: 0x1D159, Hi: 0x1D159, Stride: 1}}}} // An empty Braille pattern and a note without a head.
 
 // plain returns the start of a text without invisible characters, and whether
 // the end is missing.
 func plain(text string, limit int) (string, bool) {
 	var out strings.Builder
 	for _, r := range text {
-		if r != '\n' && r != '\t' && unicode.In(r, invisible...) {
+		if r != '\n' && r != '\t' && (!unicode.IsGraphic(r) || unicode.In(r, invisible...)) {
 			continue
 		}
 		if out.Len()+utf8.RuneLen(r) > limit {

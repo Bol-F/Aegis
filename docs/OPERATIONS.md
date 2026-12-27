@@ -109,12 +109,13 @@ This is optional. An agent can then read single issues of the repositories that 
     "settings": { "repositories": ["example/app"], "text": false },
     "origin": "https://api.github.com",
     "public": true,
+    "ticket_url": "https://github.com/{resource}",
     "credentials": { "reader": "github_read.token" }
   }
 }
 ```
 
-An agent can read no other repository. With `"text": true` the answers also hold the title and the start of the body. Anyone who can open an issue can write there, so read [what that means](THREAT_MODEL.md#c1--instructions-hidden-in-evidence--high) first. `public` allows every address on the internet. The gateway trusts the certificate authorities of the machine, unless `root_ca` names a file.
+An agent can read no other repository. With `"text": true` the answers also hold the title and the start of the body. Anyone who can open an issue can write there, so read [what that means](THREAT_MODEL.md#c1--instructions-hidden-in-evidence--high) first. `public` allows every address on the internet. The gateway trusts the certificate authorities of the machine, unless `root_ca` names a file. `ticket_url` gives a reviewer a link to the issue.
 
 **3. Add the integration** to `integrations` in `/etc/aegis/records.json`:
 

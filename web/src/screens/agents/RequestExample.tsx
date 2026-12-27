@@ -7,16 +7,26 @@ import { useApi } from '../../session.tsx';
 /** Where an installation on one computer listens for agents. The console cannot see another. */
 const GATEWAY = 'http://127.0.0.1:8080/v1/calls';
 
+/** The tools that only read, with an example for the object. */
+const READS = [
+  { tool: 'incident.get', argument: 'incident_id', value: 'INC-1042' },
+  { tool: 'issue.get', argument: 'issue', value: 'acme/app#12' },
+] as const;
+
 /** One request that reads something. The token never becomes a part of it. */
 export function exampleRequest(integrations: Integration[]): string {
-  const offers = (each: Integration) => each.tools.some((tool) => tool.name === 'incident.get');
-  const integration =
-    integrations.find((each) => each.dispatch_enabled && offers(each)) ?? integrations.find(offers);
+  const found = READS.flatMap((read) =>
+    integrations
+      .filter((each) => each.tools.some((tool) => tool.name === read.tool))
+      .map((integration) => ({ integration, read })),
+  );
+  const { integration, read } = found.find((each) => each.integration.dispatch_enabled) ??
+    found[0] ?? { integration: undefined, read: READS[0] };
   const body = [
     '{',
     `    "integration_id": ${JSON.stringify(integration?.id ?? 'INTEGRATION_ID')},`,
-    '    "tool": "incident.get",',
-    '    "arguments": { "incident_id": "INC-1042" }',
+    `    "tool": "${read.tool}",`,
+    `    "arguments": { "${read.argument}": "${read.value}" }`,
     '  }',
   ].join('\n');
   return [

@@ -42,7 +42,8 @@ type TargetConfig struct {
 	Credentials map[string]string `json:"credentials"`
 	// TicketURL is an optional link for reviewers. It must contain one
 	// "{resource}". It lives here and not in the database, so a changed row
-	// cannot send a reviewer to another site.
+	// cannot send a reviewer to another site. For github@1 it is
+	// "https://github.com/{resource}".
 	TicketURL string `json:"ticket_url"`
 }
 
@@ -61,12 +62,12 @@ func (c *Config) validateTicketURL(name, link string) error {
 }
 
 // ticketLink builds the reviewer's link for one resource.
-func (c *Config) ticketLink(in ports.Integration, resource string) *string {
+func (c *Config) ticketLink(page func(kind, resource string) string, in ports.Integration, resource string) *string {
 	link := c.Targets[in.TargetRef].TicketURL
 	if link == "" {
 		return nil
 	}
-	link = strings.Replace(link, resourcePlaceholder, url.PathEscape(resource), 1)
+	link = strings.Replace(link, resourcePlaceholder, page(in.Connector, resource), 1)
 	return &link
 }
 

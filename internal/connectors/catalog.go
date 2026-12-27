@@ -10,6 +10,7 @@ import (
 	json "encoding/json/v2"
 	"fmt"
 	"maps"
+	"net/url"
 	"regexp"
 	"slices"
 	"strings"
@@ -34,6 +35,7 @@ type Catalog struct {
 	builds map[string]func([]byte) (spec.Exchange, error)
 	// replies are the limits of an answer by kind. Zero means the usual one.
 	replies map[string]int
+	pages   map[string]func(string) string
 	output  map[string]fields // by tool
 }
 
@@ -48,7 +50,7 @@ var (
 // NewCatalog registers the connector that refuses everything and the given
 // ones.
 func NewCatalog(list []spec.Connector) (*Catalog, error) {
-	c := &Catalog{sets: map[string][]toolSet{}, builds: map[string]func([]byte) (spec.Exchange, error){}, replies: map[string]int{}, output: map[string]fields{}}
+	c := &Catalog{sets: map[string][]toolSet{}, builds: map[string]func([]byte) (spec.Exchange, error){}, replies: map[string]int{}, pages: map[string]func(string) string{}, output: map[string]fields{}}
 	for _, f := range append([]spec.Connector{{Kind: DisabledKind}}, list...) {
 		if _, taken := c.sets[f.Kind]; taken || !kindPattern.MatchString(f.Kind) {
 			return nil, fmt.Errorf("connector %q has no valid kind or is registered twice", f.Kind)
@@ -59,7 +61,7 @@ func NewCatalog(list []spec.Connector) (*Catalog, error) {
 		if f.ReplyLimit < 0 || f.ReplyLimit > spec.MaxReply {
 			return nil, fmt.Errorf("connector %s asks for too large answers", f.Kind)
 		}
-		c.builds[f.Kind], c.replies[f.Kind] = f.Build, f.ReplyLimit
+		c.builds[f.Kind], c.replies[f.Kind], c.pages[f.Kind] = f.Build, f.ReplyLimit, f.Page
 		tools := slices.Clone(f.Tools)
 		slices.SortFunc(tools, byName)
 		newest := 1
@@ -268,6 +270,19 @@ func (c *Catalog) Digest(kind string) string { return c.newest(kind).digest }
 
 // Offers lists the tools of a connector kind.
 func (c *Catalog) Offers(kind string) []string { return slices.Clone(c.newest(kind).names) }
+
+// Page returns the escaped path of the page that shows an object to a person.
+func (c *Catalog) Page(kind, resource string) string {
+	page := c.pages[kind]
+	if page == nil {
+		return url.PathEscape(resource)
+	}
+	parts := strings.Split(page(resource), "/")
+	for i, p := range parts {
+		parts[i] = url.PathEscape(p)
+	}
+	return strings.Join(parts, "/")
+}
 
 func (c *Catalog) newest(kind string) toolSet {
 	if sets := c.sets[kind]; len(sets) > 0 {

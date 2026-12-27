@@ -12,6 +12,14 @@ it('names an integration that this installation has', () => {
   expect(exampleRequest([integration('other', true, 'something')])).toContain('INTEGRATION_ID');
 });
 
+it('reads an issue if no integration has incidents', () => {
+  const hub = integration('hub', true, 'issue.get');
+  expect(exampleRequest([hub])).toContain('"integration_id": "hub"');
+  expect(exampleRequest([hub])).toContain('"arguments": { "issue": "acme/app#12" }');
+  expect(exampleRequest([integration('tickets', false), hub])).toContain('"tool": "issue.get"');
+  expect(exampleRequest([hub, integration('tickets', true)])).toContain('"tool": "incident.get"');
+});
+
 it('leaves the token out', () => {
   expect(exampleRequest([])).toContain('Bearer $AEGIS_TOKEN');
 });

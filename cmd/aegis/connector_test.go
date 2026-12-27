@@ -338,9 +338,10 @@ func TestConnectorChangedDuringReview(t *testing.T) {
 	body := noteBody(notes.WriteTool, "blue/7")
 	for name, x := range map[string]struct {
 		status int
+		reason string
 		change func(*Config)
 	}{
-		"changed tool": {503, func(c *Config) {
+		"changed tool": {503, "dispatch_disabled", func(c *Config) {
 			changed := notes.Connector
 			changed.Tools = slices.Clone(changed.Tools)
 			for i := range changed.Tools {
@@ -348,13 +349,13 @@ func TestConnectorChangedDuringReview(t *testing.T) {
 			}
 			c.connectors = append(connectors.BuiltIn(), changed)
 		}},
-		"target of another name": {503, func(c *Config) {
+		"target of another name": {503, "dispatch_disabled", func(c *Config) {
 			c.Targets = maps.Clone(c.Targets)
 			c.Targets["shelf-2"] = c.Targets["shelf"]
 			delete(c.Targets, "shelf")
 		}},
-		// Aegis learns this from the connector after the permit, so the call fails.
-		"shelf not listed any more": {502, func(c *Config) {
+		// Aegis asks the connector before the permit, so the approval ends.
+		"shelf not listed any more": {409, "approval_invalidated", func(c *Config) {
 			c.Targets = maps.Clone(c.Targets)
 			target := c.Targets["shelf"]
 			target.Settings = []byte(`{"shelves":["green"]}`)
@@ -367,7 +368,7 @@ func TestConnectorChangedDuringReview(t *testing.T) {
 			s.approve(p)
 			x.change(&s.config)
 			s.start()
-			want(t, s.resume(p, body), x.status, "dispatch_disabled")
+			want(t, s.resume(p, body), x.status, x.reason)
 			want(t, s.call(getBody), 200, "completed")
 			s.sent(1)
 			s.checkLedger()

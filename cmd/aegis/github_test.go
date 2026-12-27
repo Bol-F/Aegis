@@ -47,7 +47,7 @@ func withGitHub(t *testing.T, to **github.Service, settings string) func(*Config
 		write(t, root, string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: s.Certificate().Raw})))
 		c.Targets = maps.Clone(c.Targets)
 		c.Targets["hub"] = TargetConfig{Connector: "github@1", Settings: []byte(settings), Origin: s.URL, RootCA: root, Networks: []string{"127.0.0.0/8"},
-			Credentials: map[string]string{"reader": "github_read"}}
+			TicketURL: "https://github.example/{resource}", Credentials: map[string]string{"reader": "github_read"}}
 		if c.MCP != nil {
 			c.MCP.Integration = "lab-issues"
 		}
@@ -163,6 +163,9 @@ func TestApprovedIssueLeavesTheList(t *testing.T) {
 		t.Fatalf("publish: %d %s", r.status, r.body)
 	}
 	kept, removed := c.ask(issueBody("acme/app#7")), c.ask(issueBody("acme/secrets#1"))
+	if r := c.rita.do("GET", "/api/v1/approvals/"+kept.approval, ""); r.json["ticket_url"] != "https://github.example/acme/app/issues/7" {
+		t.Errorf("the link for the reviewer: %v", r.json["ticket_url"])
+	}
 	c.relist(`{"repositories":["acme/app"]}`)
 	// A vote after the start counts, so only the list is left as a reason.
 	c.approve(kept)
