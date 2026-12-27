@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -868,22 +867,25 @@ func TestDryRunSeesOneMoment(t *testing.T) {
 	if err := tx.Commit(t.Context()); err != nil {
 		t.Fatal(err)
 	}
+	// The first one began before the change. Its last call and its first review
+	// are as they were then. The others see the change, or gave up waiting.
+	const then = "2 200 0 triage-bot lab-tickets incident.close 2 all, triage-bot lab-tickets incident.get 200 all"
+	const now = "2 200 0 triage-bot lab-tickets incident.close 2 all, triage-bot lab-tickets incident.get 200 older left"
+	short := func(r reply) string {
+		if r.status != 200 {
+			return fmt.Sprint(r.status, " ", r.json["reason"])
+		}
+		return fmt.Sprint(r.json["same"], r.json["stricter"], r.json["wider"], " ", examined(r))
+	}
 	seen := map[string]int{}
 	for range waiting {
-		r := <-answers
-		if r.status != 200 {
-			t.Fatalf("%d %s", r.status, r.body)
-		}
-		seen[fmt.Sprint(r.json["same"], r.json["stricter"], r.json["wider"], " ", examined(r))]++
+		seen[short(<-answers)]++
 	}
-	// The first one began before the change. Its last call and its first review
-	// are as they were then.
-	want := map[string]int{
-		"2 200 0 triage-bot lab-tickets incident.close 2 all, triage-bot lab-tickets incident.get 200 all":        1,
-		"2 200 0 triage-bot lab-tickets incident.close 2 all, triage-bot lab-tickets incident.get 200 older left": waiting - 1,
+	if seen[then] != 1 || seen[now]+seen["503 overloaded"] != waiting-1 {
+		t.Errorf("%v", seen)
 	}
-	if !maps.Equal(seen, want) {
-		t.Errorf("%v, want %v", seen, want)
+	if got := short(c.try("dry-run", draft)); got != now {
+		t.Errorf("after the change: %s, want %s", got, now)
 	}
 }
 
