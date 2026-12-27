@@ -460,6 +460,8 @@ export interface Health {
     last_event_at: string | null;
     verification: Verification;
   };
+  /** space_bytes is null if no operator said how much the database may take. */
+  database: { size_bytes: number; space_bytes: number | null; needs_space: boolean };
   calls: { unknown: number; dispatching: number; pending_review: number };
   latency_ms: { samples: number; gateway: Percentiles; target: Percentiles };
   counters: Record<string, number>;

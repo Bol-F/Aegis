@@ -93,6 +93,11 @@ type healthBody struct {
 		LastEventAt  *string          `json:"last_event_at"`
 		Verification verificationBody `json:"verification"`
 	} `json:"evidence"`
+	Database struct {
+		SizeBytes  int64  `json:"size_bytes"`
+		SpaceBytes *int64 `json:"space_bytes"`
+		NeedsSpace bool   `json:"needs_space"`
+	} `json:"database"`
 	Calls struct {
 		Unknown       int `json:"unknown"`
 		Dispatching   int `json:"dispatching"`
@@ -105,6 +110,10 @@ type healthBody struct {
 	} `json:"latency_ms"`
 	Counters map[string]int64 `json:"counters"`
 }
+
+// NeedsSpace says whether a database takes so much of its space that a person
+// must act now. A full disk stops every decision.
+func NeedsSpace(size, space int64) bool { return size >= space/100*80 }
 
 func (s *Server) health(w http.ResponseWriter, r *http.Request, _ identity.Principal) {
 	out := healthBody{Ready: s.ready(r.Context()) == nil, StartedAt: stamp(s.started)}
@@ -122,6 +131,13 @@ func (s *Server) health(w http.ResponseWriter, r *http.Request, _ identity.Princ
 	if err != nil {
 		s.fail(w, r, err)
 		return
+	}
+	if out.Database.SizeBytes, err = s.store.DatabaseSize(r.Context()); err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	if s.cfg.Space != 0 {
+		out.Database.SpaceBytes, out.Database.NeedsSpace = &s.cfg.Space, NeedsSpace(out.Database.SizeBytes, s.cfg.Space)
 	}
 	found, err := s.store.Integrations(r.Context())
 	if err != nil {

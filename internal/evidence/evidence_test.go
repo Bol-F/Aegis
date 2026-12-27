@@ -178,7 +178,7 @@ func TestVerify(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			got := Verify(strings.NewReader(c.in), c.keys, c.head)
+			got := Verify(c.keys, c.head, strings.NewReader(c.in))
 			if got.Status != c.status || got.BadSeq != c.bad {
 				t.Fatalf("got %+v, want %s at %d", got, c.status, c.bad)
 			}
@@ -204,7 +204,7 @@ func TestImpossibleRecords(t *testing.T) {
 		m := chain(t, 3)
 		head := headAt(m, 3, s.KeyID())
 		change(&m.rows[1])
-		if got := Verify(strings.NewReader(export(t, m.rows, 1, GenesisTag())), trust(t, s), head); got.Status != Mismatch || got.BadSeq != 2 {
+		if got := Verify(trust(t, s), head, strings.NewReader(export(t, m.rows, 1, GenesisTag()))); got.Status != Mismatch || got.BadSeq != 2 {
 			t.Errorf("%s: %+v", name, got)
 		}
 		if got := Check(m.rows[1], 2, keyring(t, s)); got != Forged {
@@ -216,7 +216,7 @@ func TestImpossibleRecords(t *testing.T) {
 	}
 	good := chain(t, 1)
 	long := export(t, good.rows, 1, GenesisTag()) + strings.Repeat("x", 1<<20) + "\n"
-	if got := Verify(strings.NewReader(long), trust(t, s), headAt(good, 1, s.KeyID())); got.Status != Mismatch || got.BadSeq != 2 {
+	if got := Verify(trust(t, s), headAt(good, 1, s.KeyID()), strings.NewReader(long)); got.Status != Mismatch || got.BadSeq != 2 {
 		t.Errorf("an endless line: %+v", got)
 	}
 	if got := Check(good.rows[0], 1, keyring(t, signer(t, otherSeed))); got != Foreign {
@@ -274,10 +274,10 @@ func TestVerifyKeyRotation(t *testing.T) {
 		t.Fatal(err)
 	}
 	text, head := export(t, m.rows, 1, GenesisTag()), headAt(m, 2, old.KeyID())
-	if got := Verify(strings.NewReader(text), trust(t, old, next), head); got.Status != Verified || got.Last.KeyID != next.KeyID() {
+	if got := Verify(trust(t, old, next), head, strings.NewReader(text)); got.Status != Verified || got.Last.KeyID != next.KeyID() {
 		t.Fatalf("with both keys: %+v", got)
 	}
-	if got := Verify(strings.NewReader(text), trust(t, old), head); got.Status != Incomplete || got.BadSeq != 4 {
+	if got := Verify(trust(t, old), head, strings.NewReader(text)); got.Status != Incomplete || got.BadSeq != 4 {
 		t.Fatalf("without the new key: %+v", got)
 	}
 }

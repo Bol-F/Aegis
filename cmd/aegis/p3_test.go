@@ -240,18 +240,18 @@ func (l *lab) checkLedger() {
 		before = "&before_seq=" + page.json["next_before_seq"].(string)
 	}
 	var out bytes.Buffer
-	if err := export(l.t.Context(), l.config, 0, &out); err != nil {
+	if err := export(l.t.Context(), l.config, 0, 0, &out); err != nil {
 		l.t.Fatal(err)
 	}
 	trusted, err := loadPublicKeys([]string{l.publicKey()})
 	if err != nil {
 		l.t.Fatal(err)
 	}
-	first := evidence.Verify(bytes.NewReader(out.Bytes()), trusted, nil)
+	first := evidence.Verify(trusted, nil, bytes.NewReader(out.Bytes()))
 	if first.Last == nil || first.Last.Seq != fmt.Sprint(l.count(`SELECT max(seq) FROM aegis.events`)) {
 		l.t.Fatalf("the ledger does not verify: %+v", first)
 	}
-	if report := evidence.Verify(bytes.NewReader(out.Bytes()), trusted, first.Last); report.Status != evidence.Verified {
+	if report := evidence.Verify(trusted, first.Last, bytes.NewReader(out.Bytes())); report.Status != evidence.Verified {
 		l.t.Errorf("the ledger does not verify: %+v", report)
 	}
 }

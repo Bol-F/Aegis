@@ -73,6 +73,9 @@ type DatabaseConfig struct {
 	Name     string `json:"name"`
 	SSLMode  string `json:"sslmode"`
 	RootCert string `json:"root_cert"`
+	// SpaceGB is what the database may take on its disk. Aegis cannot see the
+	// disk, so it warns before the database reaches this size.
+	SpaceGB int `json:"space_gb"`
 }
 
 // ListenerConfig describes one HTTP listener.
@@ -161,6 +164,8 @@ func (c *Config) validate() error {
 		return errors.New("configuration needs secrets_dir")
 	case c.Database.Host == "" || c.Database.Name == "" || c.Database.Port < 1 || c.Database.Port > 65535:
 		return errors.New("configuration needs database host, port and name")
+	case c.Database.SpaceGB < 0 || c.Database.SpaceGB > 1<<20:
+		return errors.New("database space_gb must be between 1 and 1048576, or absent")
 	case !slices.Contains([]string{"disable", "require", "verify-ca", "verify-full"}, c.Database.SSLMode):
 		return errors.New("database sslmode must be disable, require, verify-ca or verify-full")
 	case c.Mode == modePilot && c.Database.SSLMode != "verify-full":
@@ -256,6 +261,8 @@ func (c *Config) validateListener(name string, l ListenerConfig) error {
 	}
 	return nil
 }
+
+func (c *Config) spaceBytes() int64 { return int64(c.Database.SpaceGB) << 30 }
 
 func (c *Config) deadline() time.Duration {
 	return time.Duration(c.Limits.AdmissionDeadlineMS) * time.Millisecond

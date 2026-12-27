@@ -62,6 +62,9 @@ func runServe(ctx context.Context, args []string) error {
 	if app.sender != nil {
 		go app.sender.Run(ctx)
 	}
+	if app.space != nil {
+		go app.space.run(ctx)
+	}
 	return app.serve(ctx)
 }
 
@@ -74,6 +77,7 @@ type app struct {
 	evidence   http.Handler // nil without a verifier listener
 	core       *enforce.Service
 	sender     *notify.Sender // nil without a channel
+	space      *space         // nil without a configured size
 	closers    []func()
 }
 
@@ -169,6 +173,9 @@ func build(ctx context.Context, c Config, log *slog.Logger) (*app, error) {
 		log.Warn("the MCP endpoint serves exactly one integration, and this one offers it no tool", "integration", c.MCP.Integration)
 	}
 
+	if limit := c.spaceBytes(); limit != 0 {
+		a.space = &space{size: store.DatabaseSize, limit: limit, log: log}
+	}
 	metrics := telemetry.New()
 	writer := evidence.NewWriter(c.TenantID, signer)
 	enforceStore := postgres.EnforceStore{DB: enforceDB}
@@ -224,7 +231,7 @@ func build(ctx context.Context, c Config, log *slog.Logger) (*app, error) {
 		deps.Provider = provider
 	}
 	settings := manage.Config{Demo: c.Mode == modeDemo, Secure: c.Management.TLSCert != "", Origins: c.Management.Origins,
-		Deadline: 3 * time.Second, Tenant: c.TenantSlug, TenantID: c.TenantID, Gate: gate}
+		Deadline: 3 * time.Second, Tenant: c.TenantSlug, TenantID: c.TenantID, Gate: gate, Space: c.spaceBytes()}
 	if c.Verifier != nil {
 		settings.Verifier = c.Verifier.ClientName
 	}

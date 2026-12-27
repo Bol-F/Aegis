@@ -434,10 +434,11 @@ function control(world: World, path: string, body: Json, endSession: () => void)
       return [204];
     }
     case '/health': {
-      const { ready, dispatch, outdated_integrations: outdated } = body as Partial<Health>;
+      const { ready, dispatch, outdated_integrations: outdated, database } = body as Partial<Health>;
       if (ready !== undefined) world.ready = ready;
       if (dispatch) world.dispatch = dispatch;
       if (outdated) world.outdated = outdated;
+      if (database) world.database = database;
       return [204];
     }
     case '/verification':

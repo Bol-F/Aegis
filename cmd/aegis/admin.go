@@ -32,6 +32,7 @@ const adminUsage = `usage: aegis admin apply --file <changes.json> [--config <ae
        aegis admin recover (--head <head.json> | --without-head) [--confirm <event>] [--config <aegis.json>]
        aegis admin unfreeze [--config <aegis.json>]
        aegis admin repair --seq <event> --from <export> --keep <new file> [--config <aegis.json>]
+       aegis admin trim [--keep-days <days>] [--archive <export> [--confirm <event>]] [--config <aegis.json>]
        aegis admin rotate (--signing-key <file> | --binding-key <file>) [--config <aegis.json>]
 
   apply     bring people, roles, integrations and OAuth clients to the state in the file
@@ -39,6 +40,7 @@ const adminUsage = `usage: aegis admin apply --file <changes.json> [--config <ae
   recover   after every restore from a backup: show, and with --confirm end, all authority in the copy
   unfreeze  reopen dispatch after the verifier has confirmed the ledger again
   repair    put the signed original of one damaged event back, from an earlier export
+  trim      show which old events may go, check their archive, and with --confirm remove them from the database
   rotate    hand over to a new audit signing key or action binding key while every gateway is stopped
 
 These changes need the database owner and the signing key, and apply also needs
@@ -57,6 +59,8 @@ func runAdmin(ctx context.Context, args []string) error {
 		return runRecover(ctx, args[1:])
 	case "repair":
 		return runRepair(ctx, args[1:])
+	case "trim":
+		return runTrim(ctx, args[1:])
 	case "rotate":
 		return runRotate(ctx, args[1:])
 	case "unfreeze":

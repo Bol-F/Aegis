@@ -110,16 +110,21 @@ func (s ManageStore) LedgerPage(ctx context.Context, after int64, limit int) (po
 		for rows.Next() {
 			var payload *string
 			var tag []byte
-			if err := rows.Scan(&out.Head, &out.Now, &out.Previous, &payload, &tag); err != nil {
+			var start int64
+			if err := rows.Scan(&start, &out.Head, &out.Now, &out.After, &out.Previous, &payload, &tag); err != nil {
 				return err
+			}
+			if after != 0 && after < start {
+				return ports.ErrRemoved
 			}
 			if payload != nil {
 				out.Records = append(out.Records, ports.LedgerRecord{Payload: []byte(*payload), Tag: tag})
 			}
 		}
 		return nil
-	}, `SELECT coalesce((SELECT max(seq) FROM aegis.events), 0), clock_timestamp(), (SELECT tag FROM aegis.events WHERE seq = $1), e.payload, e.tag
-		FROM (SELECT 1) one_row LEFT JOIN LATERAL (SELECT seq, left(payload::text, $3) AS payload, tag FROM aegis.events WHERE seq > $1 ORDER BY seq LIMIT $2) e ON true ORDER BY e.seq`, after, limit, model.MaxEvent+1)
+	}, `SELECT s.seq, coalesce((SELECT max(seq) FROM aegis.events), 0), clock_timestamp(), greatest($1, s.seq),
+			coalesce((SELECT tag FROM aegis.events WHERE seq = greatest($1, s.seq)), CASE WHEN s.seq >= $1 THEN s.tag END), e.payload, e.tag
+		FROM `+ledgerStart+` s LEFT JOIN LATERAL (SELECT seq, left(payload::text, $3) AS payload, tag FROM aegis.events WHERE seq > greatest($1, s.seq) ORDER BY seq LIMIT $2) e ON true ORDER BY e.seq`, after, limit, model.MaxEvent+1)
 	return out, err
 }
 

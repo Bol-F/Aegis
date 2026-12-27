@@ -284,7 +284,10 @@ func (s *Server) call(w http.ResponseWriter, r *http.Request, p identity.Princip
 // Without its descriptor nobody can say which fact of a tool is the resource,
 // or whether the tool reads or writes. The resource must then at least be one of
 // the signed facts.
-func (s *Server) matches(c ports.CallRecord, events []ports.StoredEvent) bool {
+//
+// removed means that the owner may have removed the first events, or all of
+// them. The rest must still fit.
+func (s *Server) matches(c ports.CallRecord, events []ports.StoredEvent, removed bool) bool {
 	var first, last *recorded
 	var lastRow eventRow
 	var receipt string
@@ -307,7 +310,7 @@ func (s *Server) matches(c ports.CallRecord, events []ports.StoredEvent) bool {
 		}
 	}
 	if last == nil {
-		return false
+		return removed
 	}
 	for name, value := range c.SafeSummary {
 		// A vote and a lapse add their cause to the event.
@@ -323,12 +326,12 @@ func (s *Server) matches(c ports.CallRecord, events []ports.StoredEvent) bool {
 		return false
 	}
 	return text(last.State) == c.State && text(last.Decision) == c.Decision && text(last.Reason) == c.Reason &&
-		text(first.RequestID) == c.RequestID.String() && text(first.CredentialID) == c.CredentialID.String() &&
+		(removed || text(first.RequestID) == c.RequestID.String() && text(first.CredentialID) == c.CredentialID.String()) &&
 		text(last.AgentID) == c.AgentID.String() && text(last.Tool) == c.Tool &&
 		text(last.IntegrationID) == c.IntegrationID.String() && number(last.IntegrationRevision) == c.IntegrationRevision &&
 		number(last.PolicyRevision) == c.PolicyRevision && slices.Equal(last.MatchedRules, c.MatchedRules) &&
 		(c.ApprovalID == nil) == (last.ApprovalID == nil) && (c.ApprovalID == nil || *last.ApprovalID == c.ApprovalID.String()) &&
-		permitted == (c.DispatchedAt != nil) && receipt == text(c.ReceiptRef)
+		(removed || permitted == (c.DispatchedAt != nil)) && receipt == text(c.ReceiptRef)
 }
 
 func number(v *int) int {
@@ -355,14 +358,25 @@ func (s *Server) callDetail(r *http.Request, p identity.Principal, id uuid.UUID)
 	if err != nil {
 		return callDetail{}, err
 	}
-	consistent := s.matches(c, page.Items)
+	consistent, removed := s.matches(c, page.Items, false), false
 	if !consistent {
 		// The call may have moved between the two reads.
 		now, err := s.evidence.Call(r.Context(), id)
 		if err != nil {
 			return callDetail{}, err
 		}
-		consistent, c = s.matches(now, page.Items) || now.State != c.State, now
+		consistent, c = s.matches(now, page.Items, false) || now.State != c.State, now
+	}
+	if !consistent {
+		through, err := s.store.Removed(r.Context())
+		if err != nil {
+			return callDetail{}, err
+		}
+		// Its first event is as old as the call. Nothing proves that time, so such
+		// a call never counts as verified.
+		if through != nil && !c.CreatedAt.After(*through) {
+			removed = s.matches(c, page.Items, true)
+		}
 	}
 	c.State, c.Reason = c.Current()
 	var last int64
@@ -392,11 +406,11 @@ func (s *Server) callDetail(r *http.Request, p identity.Principal, id uuid.UUID)
 	out.Verification = verification(assurance, last)
 	_, known := s.catalog.Tool(c.Tool)
 	switch {
-	case proven == evidence.Forged, !consistent:
+	case proven == evidence.Forged, !consistent && !removed:
 		out.Verification.Status = "mismatch"
 	case !known && out.Verification.Status != "mismatch":
 		out.Verification.Status = "unavailable"
-	case proven == evidence.Foreign && out.Verification.Status == "verified":
+	case (removed || proven == evidence.Foreign) && out.Verification.Status == "verified":
 		out.Verification.Status = "partial"
 	}
 	return out, nil

@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"encoding/hex"
 	json "encoding/json/v2"
@@ -22,11 +23,12 @@ import (
 
 func runExport(ctx context.Context, args []string) error {
 	var path, out string
-	var after int64
+	var after, through int64
 	if err := flags("export", args, func(fs *flag.FlagSet) {
 		fs.StringVar(&path, "config", "/etc/aegis/aegis.json", "configuration file")
 		fs.StringVar(&out, "out", "", "output file, standard output if empty")
 		fs.Int64Var(&after, "after", 0, "export only events after this sequence")
+		fs.Int64Var(&through, "through", 0, "export only events up to this sequence")
 	}); err != nil {
 		return err
 	}
@@ -34,36 +36,31 @@ func runExport(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	if after < 0 {
-		return errors.New("--after must not be negative")
+	if after < 0 || through < 0 || through != 0 && through <= after {
+		return errors.New("--after must not be negative, and --through must be greater")
 	}
-	var w io.Writer = os.Stdout
+	write := func(w io.Writer) error { return export(ctx, c, after, through, w) }
 	if out != "" {
-		// Never overwrite evidence.
-		f, err := os.OpenFile(out, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
-		if err != nil {
-			return err
-		}
-		defer func() { _ = f.Close() }()
-		w = f
+		return exported(out, write)
 	}
-	return export(ctx, c, after, w)
+	return write(os.Stdout)
 }
 
-func export(ctx context.Context, c Config, after int64, w io.Writer) error {
+func export(ctx context.Context, c Config, after, through int64, w io.Writer) error {
 	db, err := c.open(ctx, roleExport, fileExportPassword, 1, maintenanceTimeout)
 	if err != nil {
 		return err
 	}
 	defer db.Close()
 	buffered := bufio.NewWriter(w)
-	err = postgres.ExportStore{DB: db}.Range(ctx, after,
+	err = postgres.ExportStore{DB: db}.Range(ctx, after, through,
 		func(r ports.LedgerRecord) error { return evidence.WriteLine(buffered, r) },
-		func(head model.Head, previous []byte) error {
-			if after > head.Seq {
-				return errors.New("the ledger ends before that sequence")
+		func(head model.Head, after int64, previous []byte) error {
+			last := cmp.Or(through, head.Seq)
+			if after > last || last > head.Seq {
+				return errors.New("the ledger does not hold this range")
 			}
-			line, err := json.Marshal(evidence.ManifestFor(c.TenantID, after+1, head.Seq, previous, head.Now))
+			line, err := json.Marshal(evidence.ManifestFor(c.TenantID, after+1, last, previous, head.Now))
 			if err != nil {
 				return err
 			}
@@ -85,10 +82,10 @@ func (l *stringList) Set(v string) error { *l = append(*l, v); return nil }
 // runVerify needs only an export, a saved head and public keys. It opens no
 // database and no private key.
 func runVerify(args []string) error {
-	var in, headPath, save string
-	var keys stringList
+	var headPath, save string
+	var in, keys stringList
 	if err := flags("verify", args, func(fs *flag.FlagSet) {
-		fs.StringVar(&in, "in", "", "export file")
+		fs.Var(&in, "in", "export file, repeatable in the order of the events, for example archives and an export of the rest")
 		fs.StringVar(&headPath, "head", "", "saved head file")
 		fs.StringVar(&save, "save-head", "", "write the last valid position to this file")
 		fs.Var(&keys, "key", "audit public key file, repeatable")
@@ -128,7 +125,7 @@ func runVerify(args []string) error {
 	return nil
 }
 
-func verify(in, headPath string, keys []string) (evidence.Report, error) {
+func verify(in []string, headPath string, keys []string) (evidence.Report, error) {
 	trusted, err := loadPublicKeys(keys)
 	if err != nil {
 		return evidence.Report{}, err
@@ -139,12 +136,16 @@ func verify(in, headPath string, keys []string) (evidence.Report, error) {
 			return evidence.Report{}, err
 		}
 	}
-	f, err := os.Open(in)
-	if err != nil {
-		return evidence.Report{}, errors.New("the export is not readable")
+	var exports []io.Reader
+	for _, path := range in {
+		f, err := os.Open(path)
+		if err != nil {
+			return evidence.Report{}, errors.New("the export is not readable")
+		}
+		defer func() { _ = f.Close() }()
+		exports = append(exports, f)
 	}
-	defer func() { _ = f.Close() }()
-	return evidence.Verify(f, trusted, head), nil
+	return evidence.Verify(trusted, head, exports...), nil
 }
 
 func loadPublicKeys(paths []string) (evidence.Trusted, error) {

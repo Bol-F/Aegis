@@ -57,10 +57,15 @@ func (s *Server) evidencePage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	page, err := s.store.LedgerPage(r.Context(), after, evidencePage)
+	if errors.Is(err, ports.ErrRemoved) {
+		wire.Fail(w, http.StatusGone, model.ReasonNotFound)
+		return
+	}
 	if err != nil {
 		s.fail(w, r, err)
 		return
 	}
+	after = page.After
 	last := page.Head
 	if after < last {
 		last = after + int64(len(page.Records))

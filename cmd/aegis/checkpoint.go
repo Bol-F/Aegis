@@ -170,6 +170,12 @@ func (w *watch) piece(ctx context.Context) (evidence.Report, error) {
 		// The job ends. That says nothing about the ledger.
 		return report, ctx.Err()
 	}
+	if errors.Is(err, errRemoved) && w.whole.At() != nil {
+		// The owner removed events during this check. Only the signed event about
+		// it can explain the new start, so nothing read so far counts.
+		w.whole = w.whole.Again()
+		return report, nil
+	}
 	if err != nil && !w.reachable(ctx) {
 		// Aegis is down, not this range. The certificate stays for the next start.
 		w.stuck = true
@@ -359,6 +365,10 @@ func (v *verifier) run(ctx context.Context, full bool) (evidence.Report, error) 
 	frozen := false // as far as the replaced walker knew
 	for {
 		page, end, err := v.fetch(ctx, walk.At())
+		if errors.Is(err, errRemoved) && !whole {
+			// Only the ledger from its start can say whether the owner did that.
+			return v.run(ctx, true)
+		}
 		if err != nil {
 			return incomplete, err
 		}
@@ -383,6 +393,8 @@ func (v *verifier) run(ctx context.Context, full bool) (evidence.Report, error) 
 		case at < target && empty:
 			return incomplete, errors.New("the evidence listener withholds a part of the ledger")
 		case at < target:
+		case !walk.Whole():
+			// The range after the end is empty and shows what is missing.
 		case head == nil:
 			// Without a saved position the first pass only establishes one. The
 			// next, possibly empty range is then checked against it.
@@ -416,6 +428,8 @@ func (v *verifier) run(ctx context.Context, full bool) (evidence.Report, error) 
 		// next, which is a mismatch.
 	}
 }
+
+var errRemoved = errors.New("the evidence listener says that the events after this position were removed")
 
 var recoveryCode = regexp.MustCompile(`^[0-9a-f]{32}$`)
 
@@ -451,6 +465,9 @@ func (v *verifier) accept(ctx context.Context, code string) (evidence.Report, er
 		if at < target && at == before {
 			return incomplete, errors.New("the evidence listener withholds a part of the ledger")
 		}
+	}
+	if !walk.Whole() {
+		return walk.Unexplained(), v.mismatch(ctx)
 	}
 	// The saved position can still be there, for example after a run that was
 	// interrupted. Then nothing has to be given up.
@@ -504,6 +521,9 @@ func (v *verifier) fetch(ctx context.Context, from *evidence.SavedHead) (page []
 		return nil, 0, errors.New("the evidence listener is not reachable")
 	}
 	defer func() { _ = res.Body.Close() }()
+	if res.StatusCode == http.StatusGone {
+		return nil, 0, errRemoved
+	}
 	if res.StatusCode != http.StatusOK {
 		return nil, 0, fmt.Errorf("the evidence listener answered %d", res.StatusCode)
 	}

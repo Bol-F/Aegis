@@ -430,6 +430,7 @@ const events: Record<string, string> = {
   'binding.key_rotated': 'Approval key changed',
   'ledger.recovered': 'Database restored from a backup, all access withdrawn',
   'ledger.repaired': 'A damaged event was put back',
+  'ledger.trimmed': 'Old events were archived and removed',
 };
 
 export function eventText(kind: string): string | null {

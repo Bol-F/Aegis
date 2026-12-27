@@ -91,6 +91,9 @@ type LedgerPage struct {
 	// Head is the newest sequence and Now the database time of the read.
 	Head int64
 	Now  time.Time
+	// After is the position before the range. It lies behind the one that was
+	// asked for if a read from the start finds that events were removed.
+	After int64
 	// Previous is the tag before the range. It is nil at the start of the
 	// ledger and if no such event exists.
 	Previous []byte
@@ -105,6 +108,10 @@ type ReviewStore interface {
 	Review(ctx context.Context, id uuid.UUID) (ReviewRecord, error)
 	Assurance(ctx context.Context) (LedgerAssurance, error)
 	LedgerPage(ctx context.Context, after int64, limit int) (LedgerPage, error)
+	// Removed is the time of the newest event that the owner removed, or nil.
+	Removed(ctx context.Context) (*time.Time, error)
+	// DatabaseSize is in bytes.
+	DatabaseSize(ctx context.Context) (int64, error)
 	InReviewTx(ctx context.Context, fn func(context.Context, ReviewTx) error) error
 }
 

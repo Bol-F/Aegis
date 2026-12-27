@@ -200,6 +200,12 @@ const (
 	SummaryConfirmedTag = "confirmed_tag"
 )
 
+// Fields of a removal. They name the last event that is no longer stored.
+const (
+	SummaryRemovedSeq = "removed_through_seq"
+	SummaryRemovedTag = "removed_through_tag"
+)
+
 // Arguments are validated, typed tool arguments. Implementations live with
 // their connector. Both functions return the same, on every call: each argument
 // of the request as it was sent, and what the connector adds of the input
@@ -402,6 +408,9 @@ const (
 	KindLedgerRecovered = "ledger.recovered"
 	// KindLedgerRepaired names an event whose signed original was put back.
 	KindLedgerRepaired = "ledger.repaired"
+	// KindLedgerTrimmed says that the owner removed the oldest events after they
+	// were archived. The ledger starts after the event that it names.
+	KindLedgerTrimmed = "ledger.trimmed"
 	// KindBindingKeyRotated marks where digests of requests and identities stop
 	// being comparable with later ones.
 	KindBindingKeyRotated = "binding.key_rotated"

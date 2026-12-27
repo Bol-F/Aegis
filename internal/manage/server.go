@@ -58,6 +58,8 @@ type Config struct {
 	Gate *evidence.Gate
 	// Verifier is the certificate name that may use the evidence listener.
 	Verifier string
+	// Space is how many bytes the database may take, or zero if nobody said it.
+	Space int64
 }
 
 // Store is the storage behind the management API.

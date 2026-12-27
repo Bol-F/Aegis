@@ -32,7 +32,8 @@ func (s OwnerStore) RotateAuditKey(ctx context.Context, in Rotation, record Appe
 		// Each key has one period. Every key but the first came with a rotation.
 		var used bool
 		if err := l.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM (SELECT payload FROM aegis.events ORDER BY seq LIMIT 1) e WHERE payload ->> 'key_id' = $1)
-			OR EXISTS (SELECT 1 FROM aegis.events WHERE kind = $2 AND payload -> 'safe_summary' ->> 'new_key_id' = $1)`, in.New, model.KindAuditKeyRotated).Scan(&used); err != nil {
+			OR EXISTS (SELECT 1 FROM aegis.events WHERE kind = $2 AND payload -> 'safe_summary' ->> 'new_key_id' = $1)
+			OR EXISTS (SELECT 1 FROM aegis.removals WHERE $1 = ANY(key_ids))`, in.New, model.KindAuditKeyRotated).Scan(&used); err != nil {
 			return err
 		}
 		if used {

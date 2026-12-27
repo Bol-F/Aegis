@@ -23,7 +23,7 @@ func TestRepair(t *testing.T) {
 	save := func(name string) string {
 		t.Helper()
 		var out bytes.Buffer
-		if err := export(t.Context(), w.config, 0, &out); err != nil {
+		if err := export(t.Context(), w.config, 0, 0, &out); err != nil {
 			t.Fatal(err)
 		}
 		write(t, file(name), strings.TrimSpace(out.String()))

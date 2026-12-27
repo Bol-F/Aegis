@@ -27,6 +27,7 @@ function health(change: Partial<Health> = {}, verification: object = {}): Health
         ...verification,
       },
     },
+    database: { size_bytes: 1024 ** 3, space_bytes: null, needs_space: false },
     calls: { unknown: 0, dispatching: 0, pending_review: 0 },
     latency_ms: {
       samples: 0,
@@ -192,6 +193,14 @@ describe('findNeeds', () => {
       'agent:id-report-bot',
       'integration:lab-tickets',
     ]);
+  });
+
+  it('says when the database needs more space', () => {
+    const full = { size_bytes: 17 * 1024 ** 3, space_bytes: 20 * 1024 ** 3, needs_space: true };
+    const { needs } = find({ health: health({ database: full }) });
+    expect(needs.map((need) => need.key)).toEqual(['space']);
+    expect(needs[0]?.text).toContain('85 percent');
+    expect(keys({ health: health({ database: { ...full, needs_space: false } }) })).toEqual([]);
   });
 
   it('says once that a mismatch froze dispatch', () => {

@@ -45,6 +45,13 @@ func (s OwnerStore) Repair(ctx context.Context, in Repair, record Append) (bool,
 		if in.Seq < 1 || in.Seq > head.Seq {
 			return fmt.Errorf("the ledger has no event %d", in.Seq)
 		}
+		start, _, err := startOf(ctx, tx)
+		if err != nil {
+			return err
+		}
+		if in.Seq <= start {
+			return fmt.Errorf("event %d was removed from the ledger after it was archived, so there is nothing to repair", in.Seq)
+		}
 		stored, found, err := event(ctx, tx, in.Seq)
 		if err != nil {
 			return err

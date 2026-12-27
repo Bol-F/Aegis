@@ -734,13 +734,13 @@ func TestExportAndVerify(t *testing.T) {
 	}
 
 	var out bytes.Buffer
-	if err := export(t.Context(), l.config, 0, &out); err != nil {
+	if err := export(t.Context(), l.config, 0, 0, &out); err != nil {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
 	file, public := filepath.Join(dir, "ledger.jsonl"), filepath.Join(l.config.SecretsDir, fileVerifyKey)
 	write(t, file, strings.TrimSpace(out.String()))
-	report, err := verify(file, "", []string{public})
+	report, err := verify([]string{file}, "", []string{public})
 	if err != nil || report.Status != evidence.Incomplete || report.Last == nil {
 		t.Fatalf("without a head: %+v %v", report, err)
 	}
@@ -750,22 +750,22 @@ func TestExportAndVerify(t *testing.T) {
 	}
 	l.call(closeBody)
 	out.Reset()
-	if err := export(t.Context(), l.config, 0, &out); err != nil {
+	if err := export(t.Context(), l.config, 0, 0, &out); err != nil {
 		t.Fatal(err)
 	}
 	write(t, file, strings.TrimSpace(out.String()))
-	if report, err = verify(file, headFile, []string{public}); err != nil || report.Status != evidence.Verified || report.Unanchored != 1 {
+	if report, err = verify([]string{file}, headFile, []string{public}); err != nil || report.Status != evidence.Verified || report.Unanchored != 1 {
 		t.Fatalf("with a head: %+v %v", report, err)
 	}
 
 	// Edit the database itself, as an administrator could.
 	l.exec(`UPDATE aegis.events SET payload = jsonb_set(payload, '{reason}', '"no_grant"') WHERE kind = 'call.denied'`)
 	out.Reset()
-	if err := export(t.Context(), l.config, 0, &out); err != nil {
+	if err := export(t.Context(), l.config, 0, 0, &out); err != nil {
 		t.Fatal(err)
 	}
 	write(t, file, strings.TrimSpace(out.String()))
-	if report, _ = verify(file, headFile, []string{public}); report.Status != evidence.Mismatch || report.BadSeq == 0 {
+	if report, _ = verify([]string{file}, headFile, []string{public}); report.Status != evidence.Mismatch || report.BadSeq == 0 {
 		t.Fatalf("edited ledger: %+v", report)
 	}
 

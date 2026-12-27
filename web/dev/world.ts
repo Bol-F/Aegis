@@ -615,6 +615,11 @@ export class World {
   /** Only a closed dispatch has a time and a reason. */
   dispatch: Health['dispatch'] = { status: 'open', since: null, reason: null };
   outdated: Health['outdated_integrations'] = [];
+  database: Health['database'] = {
+    size_bytes: 412_000_000,
+    space_bytes: 20 * 1024 ** 3,
+    needs_space: false,
+  };
   ready = true;
   /** How many events one page of the feed examines, as in internal/postgres/feed.go. */
   feedWindow = 50_000;
@@ -1386,6 +1391,7 @@ export class World {
         last_event_at: last?.at ?? null,
         verification: this.verification,
       },
+      database: this.database,
       calls: {
         unknown: count('unknown'),
         dispatching: count('dispatching'),

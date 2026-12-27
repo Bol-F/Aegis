@@ -54,6 +54,10 @@ export function HealthScreen() {
   );
 }
 
+function gigabytes(bytes: number): string {
+  return (bytes / 1024 ** 3).toFixed(1);
+}
+
 function Standing({ bad = false, children }: { bad?: boolean; children: string }) {
   return (
     <span className="reference" data-value={bad ? 'missing' : 'configured'}>
@@ -113,6 +117,16 @@ function HealthDetail({ health, source }: { health: Health; source: ResourceStat
             {health.calls.unknown === 1 ? 'Show this call' : 'Show these calls'}
           </Link>
         </div>
+      ) : null}
+      {health.database.needs_space && health.database.space_bytes !== null ? (
+        <Notice tone="warn" title="The database needs more space">
+          <p>
+            It takes {gigabytes(health.database.size_bytes)} of{' '}
+            {gigabytes(health.database.space_bytes)} GB. When the disk is full, Aegis refuses every
+            call. Archive and remove old events, or enlarge the disk and its value in the
+            configuration.
+          </p>
+        </Notice>
       ) : null}
       {health.outdated_integrations.length > 0 ? (
         <Notice tone="warn" title="Some integrations need attention">

@@ -136,6 +136,7 @@ export function findNeeds(sources: Sources, me: Person, now: number): Overview {
     ...waiting,
     ...tokens,
     ...(health ? verifier(health, setup, now) : []),
+    ...(health ? space(health) : []),
     ...(health ? tools(health) : []),
   ];
   const clear: (Clear | null)[] = [
@@ -492,6 +493,22 @@ function verifier(health: Health, setup: Setup | null, now: number): Need[] {
         : 'It has not reported in time, so nobody checks the newer events.',
       who: SERVER,
       action: 'See the evidence',
+      to: paths.health(),
+    },
+  ];
+}
+
+function space({ database }: Health): Need[] {
+  if (!database.needs_space || database.space_bytes === null) return [];
+  return [
+    {
+      key: 'space',
+      tone: 'plain',
+      time: null,
+      title: 'Give the database more space',
+      text: `It takes ${String(Math.round((100 * database.size_bytes) / database.space_bytes))} percent of its space. When the disk is full, Aegis refuses every call.`,
+      who: SERVER,
+      action: 'See the health',
       to: paths.health(),
     },
   ];

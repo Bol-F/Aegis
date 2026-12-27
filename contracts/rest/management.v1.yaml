@@ -897,6 +897,10 @@ components:
         evidence:
           type: object
           properties: { last_seq: { type: string }, last_event_at: { type: [string, "null"] }, verification: { $ref: "#/components/schemas/Verification" } }
+        database:
+          type: object
+          description: Size of the tables and indexes without the write-ahead log. space_bytes is what the operator configured, and needs_space turns true at 80 percent of it.
+          properties: { size_bytes: { type: integer }, space_bytes: { type: [integer, "null"] }, needs_space: { type: boolean } }
         calls: { type: object, properties: { unknown: { type: integer }, dispatching: { type: integer }, pending_review: { type: integer } } }
         latency_ms:
           type: object

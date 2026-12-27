@@ -343,6 +343,10 @@ type Walker struct {
 	ring      *Keyring
 	keys      []string
 	recovered *Recovery
+	// start is the event before a ledger that does not start at the first one.
+	// It counts only if a signed event says that the owner removed the rest.
+	start     *SavedHead
+	explained bool
 }
 
 // Recovery is an event that records a restore from a backup.
@@ -372,6 +376,9 @@ func WalkRestored(trusted Trusted, head *SavedHead) *Walker {
 	return &Walker{trusted: trusted, head: head, restored: true}
 }
 
+// Again starts over with the first event.
+func (w *Walker) Again() *Walker { return Walk(w.trusted, w.head) }
+
 // Under also requires that each key signed only the events that the ring gives
 // it. Without a ring the walk believes each signed rotation.
 func (w *Walker) Under(ring Keyring) *Walker {
@@ -391,6 +398,17 @@ func Resume(trusted Trusted, head *SavedHead) *Walker {
 // far is still open, and whether they contain a change of it at all.
 func (w *Walker) Freeze() (open, seen bool) { return w.frozen, w.changed }
 
+// Whole reports whether nothing is missing before the ranges read so far. That
+// is so if they start at the first event, or if one of their signed events says
+// that the owner removed exactly the events before them.
+func (w *Walker) Whole() bool { return w.start == nil || w.explained }
+
+// Unexplained says what is wrong if a ledger ends and is not whole.
+func (w *Walker) Unexplained() Report {
+	seq, _ := parseSeq(w.start.Seq)
+	return Report{Status: Mismatch, BadSeq: seq, Detail: "the ledger starts after event " + w.start.Seq + ", and no signed event says that the events before it were removed"}
+}
+
 // At is the last valid position, or nil at the start.
 func (w *Walker) At() *SavedHead { return w.at }
 
@@ -409,26 +427,59 @@ func (w *Walker) Next(r io.Reader) Report {
 
 // Verify checks an export offline. It never consults a database. A nil head or
 // an empty key set yields Incomplete, never Verified.
-func Verify(r io.Reader, trusted Trusted, head *SavedHead) Report {
-	if len(trusted) == 0 {
-		return Report{Status: Incomplete, Detail: "no public key was supplied"}
-	}
-	s, failed := open(r)
-	if failed != nil {
-		return *failed
+//
+// Several exports must continue each other. An archive of removed events and an
+// export of the rest are checked as one ledger that way.
+func Verify(trusted Trusted, head *SavedHead, exports ...io.Reader) (report Report) {
+	if len(trusted) == 0 || len(exports) == 0 {
+		return Report{Status: Incomplete, Detail: "no public key or no export was supplied"}
 	}
 	w := Walk(trusted, head)
-	if s.first > 1 {
-		if head == nil || head.Seq != strconv.FormatInt(s.first-1, 10) {
-			return Report{Status: Incomplete, Detail: "the export does not start at the first event or right after the saved head"}
+	for i, r := range exports {
+		s, failed := open(r)
+		if failed != nil {
+			return *failed
 		}
-		w = Resume(trusted, head)
+		if i == 0 && s.first > 1 && head != nil && head.Seq == strconv.FormatInt(s.first-1, 10) {
+			w = Resume(trusted, head)
+		}
+		if report = w.check(s); report.Status == Mismatch || report.Last == nil {
+			return report
+		}
 	}
-	report := w.check(s)
-	if report.Status == Incomplete && report.Last != nil && head != nil {
+	switch {
+	case !w.Whole():
+		return Report{Status: Incomplete, Detail: "the export does not start at the first event or right after the saved head, and it does not say that the events before it were removed"}
+	case report.Status == Incomplete && head != nil && report.Last != nil:
 		return missing(head, report.Last)
 	}
 	return report
+}
+
+// Sealed checks an archive of the events after one position and returns its
+// last event. The tag of the position is nil before the first event.
+func Sealed(r io.Reader, keys Keyring, tenant uuid.UUID, after int64, tag []byte) (last SavedHead, used []string, err error) {
+	s, failed := open(r)
+	if failed != nil {
+		return last, nil, errors.New(failed.Detail)
+	}
+	if s.tenant != tenant || s.first != after+1 || s.last < s.first || !bytes.Equal(s.previous, orGenesis(tag)) {
+		return last, nil, fmt.Errorf("the archive does not start with event %d of this ledger", after+1)
+	}
+	w := Walk(keys.Trusted, nil).Under(keys)
+	if after > 0 {
+		w.at = position(tenant, after, tag, keys.At(after+1))
+	}
+	report := w.check(s)
+	if report.Status == Mismatch || report.Last == nil {
+		return last, nil, fmt.Errorf("the archive is not valid at event %d: %s", report.BadSeq, report.Detail)
+	}
+	return *report.Last, w.keys, nil
+}
+
+func before(seq int64, start *SavedHead) bool {
+	first, err := parseSeq(start.Seq)
+	return err == nil && seq < first
 }
 
 func missing(head, last *SavedHead) Report {
@@ -454,9 +505,17 @@ func (w *Walker) check(s span) Report {
 	// The first event needs a trusted starting point.
 	currentKey := ""
 	switch {
-	case w.at == nil:
-		if s.first != 1 || !bytes.Equal(s.previous, GenesisTag()) {
+	case w.at == nil && s.first == 1:
+		if !bytes.Equal(s.previous, GenesisTag()) {
 			return Report{Status: Mismatch, BadSeq: 1, Detail: "the first event does not start the chain"}
+		}
+	case w.at == nil:
+		// Only a later event can say that the owner removed what is missing.
+		w.start = position(s.tenant, s.first-1, s.previous, "")
+		if w.head != nil && headSeq == s.first-1 {
+			if w.anchored = bytes.Equal(s.previous, headTag); !w.anchored && !w.restored {
+				return Report{Status: Mismatch, BadSeq: headSeq, Detail: "the ledger does not start after the saved head"}
+			}
 		}
 	default:
 		if w.at.Seq != strconv.FormatInt(s.first-1, 10) || w.at.Tag != hex.EncodeToString(s.previous) {
@@ -513,6 +572,10 @@ func (w *Walker) check(s span) Report {
 			w.frozen, w.changed = true, true
 		case model.KindDispatchUnfrozen:
 			w.frozen, w.changed = false, true
+		case model.KindLedgerTrimmed:
+			through, _ := p.SafeSummary[model.SummaryRemovedSeq].(string)
+			had, _ := p.SafeSummary[model.SummaryRemovedTag].(string)
+			w.explained = w.explained || w.start != nil && through == w.start.Seq && had == w.start.Tag
 		case model.KindLedgerRecovered:
 			// Without a saved position the event names none.
 			at, _ := p.SafeSummary[model.SummaryConfirmedSeq].(string)
@@ -545,8 +608,14 @@ func (w *Walker) check(s span) Report {
 	}
 	w.at = position(s.tenant, seq, prev, currentKey)
 	switch {
+	case !w.Whole() && seq == s.first-1:
+		return w.Unexplained()
+	case !w.Whole():
+		return Report{Status: Incomplete, Detail: "no event so far says that the events before the start were removed", Last: w.at}
 	case w.head == nil:
 		return Report{Status: Incomplete, Detail: "the chain is internally valid, but no saved head was supplied", Unanchored: seq, Last: w.at}
+	case !w.anchored && w.start != nil && before(headSeq, w.start):
+		return Report{Status: Incomplete, Detail: "the owner removed the events through " + w.start.Seq + ", and the saved head " + w.head.Seq + " is one of them: use the newest copy of it"}
 	case !w.anchored && seq == s.first-1:
 		return missing(w.head, w.at)
 	case !w.anchored:

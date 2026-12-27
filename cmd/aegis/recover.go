@@ -163,10 +163,14 @@ func (c *Config) intact(ctx context.Context, saved *evidence.SavedHead) (end *ev
 	exported := make(chan struct{})
 	go func() {
 		defer close(exported)
-		failed = export(ctx, *c, 0, out)
+		failed = export(ctx, *c, 0, 0, out)
 		_ = out.CloseWithError(failed)
 	}()
-	report := evidence.WalkRestored(keys.Trusted, saved).Under(keys).Next(in)
+	walk := evidence.WalkRestored(keys.Trusted, saved).Under(keys)
+	report := walk.Next(in)
+	if report.Status != evidence.Mismatch && report.Last != nil && !walk.Whole() {
+		report = walk.Unexplained()
+	}
 	_ = in.Close() // Ends the export after a mismatch.
 	<-exported
 	switch {

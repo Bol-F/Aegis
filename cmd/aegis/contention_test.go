@@ -297,7 +297,7 @@ func TestSlowExport(t *testing.T) {
 		want(t, c.call(getBody), 200, "completed")
 	}
 	var out slow
-	if err := export(t.Context(), c.config, 0, &out); err != nil || out.written == 0 {
+	if err := export(t.Context(), c.config, 0, 0, &out); err != nil || out.written == 0 {
 		t.Errorf("%v after %d bytes", err, out.written)
 	}
 }

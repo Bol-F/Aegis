@@ -145,7 +145,7 @@ func TestSavedHead(t *testing.T) {
 	run := func() error {
 		t.Helper()
 		var out bytes.Buffer
-		if err := export(t.Context(), l.config, 0, &out); err != nil {
+		if err := export(t.Context(), l.config, 0, 0, &out); err != nil {
 			t.Fatal(err)
 		}
 		write(t, file, strings.TrimSpace(out.String()))

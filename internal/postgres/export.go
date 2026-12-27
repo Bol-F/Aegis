@@ -12,9 +12,10 @@ import (
 // ExportStore uses the aegis_export role.
 type ExportStore struct{ *DB }
 
-// Range streams events after a sequence in ledger order from one snapshot. It
-// returns the head at that snapshot and the tag that precedes the range.
-func (s ExportStore) Range(ctx context.Context, after int64, emit func(ports.LedgerRecord) error, begin func(head model.Head, previous []byte) error) error {
+// Range streams the events after one sequence and through another in ledger
+// order from one snapshot. Zero means the start and the end. begin gets the
+// head at that snapshot, the position before the range and its tag.
+func (s ExportStore) Range(ctx context.Context, after, through int64, emit func(ports.LedgerRecord) error, begin func(head model.Head, after int64, previous []byte) error) error {
 	conn, err := s.pool.Acquire(ctx)
 	if err != nil {
 		return unavailable(err)
@@ -28,16 +29,25 @@ func (s ExportStore) Range(ctx context.Context, after int64, emit func(ports.Led
 		if err := tx.QueryRow(ctx, `SELECT seq, tag, key_id, clock_timestamp() FROM aegis.audit_heads`).Scan(&head.Seq, &head.Tag, &head.KeyID, &head.Now); err != nil {
 			return classify(err)
 		}
-		var previous []byte // nil at the start of the ledger
-		if after > 0 {
+		start, previous, err := startOf(ctx, tx) // nil at the start of the ledger
+		if err != nil {
+			return classify(err)
+		}
+		if after != 0 && after < start {
+			return ports.ErrRemoved
+		}
+		if after = max(after, start); after > start {
 			if err := tx.QueryRow(ctx, `SELECT tag FROM aegis.events WHERE seq = $1`, after).Scan(&previous); err != nil {
 				return classify(err)
 			}
 		}
-		if err := begin(head, previous); err != nil {
+		if err := begin(head, after, previous); err != nil {
 			return err
 		}
-		rows, err := tx.Query(ctx, `SELECT payload::text, tag FROM aegis.events WHERE seq > $1 ORDER BY seq`, after)
+		if through == 0 {
+			through = head.Seq
+		}
+		rows, err := tx.Query(ctx, `SELECT payload::text, tag FROM aegis.events WHERE seq > $1 AND seq <= $2 ORDER BY seq`, after, through)
 		if err != nil {
 			return classify(err)
 		}
