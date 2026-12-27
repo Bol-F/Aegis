@@ -179,7 +179,7 @@ func ReservedReasons() map[Reason]bool {
 		ReasonInterrupted, ReasonApprovalRequired, ReasonApprovalRejected,
 		ReasonApprovalExpired, ReasonApprovalInvalidated, ReasonApprovalMismatch, ReasonReviewPending,
 		ReasonTooManyPending, ReasonWriteUnresolved, ReasonEffectConfirmed, ReasonNoEffect, ReasonReviewUnsupported, ReasonConditionUnclear,
-		ReasonResourceNotListed, ReasonInternal,
+		ReasonResourceNotListed, ReasonNotRenewable, ReasonInternal,
 	} {
 		out[r] = true
 	}

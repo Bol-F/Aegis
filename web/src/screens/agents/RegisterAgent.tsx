@@ -11,7 +11,15 @@ import { visible } from '../../components/visible.ts';
 import { useResource } from '../../resource.ts';
 import { useApi } from '../../session.tsx';
 import { TokenDialog } from './TokenDialog.tsx';
-import { hoursError, NAME, parseHours } from './validation.ts';
+import {
+  daysError,
+  daysHint,
+  daysLabel,
+  hoursError,
+  NAME,
+  parseDays,
+  parseHours,
+} from './validation.ts';
 
 interface RegisterAgentProps {
   returnFocus: RefObject<HTMLElement | null>;
@@ -25,18 +33,20 @@ export function RegisterAgent({ returnFocus, onChanged, onClose }: RegisterAgent
   const [name, setName] = useState('');
   const [owner, setOwner] = useState('');
   const [hours, setHours] = useState('24');
+  const [days, setDays] = useState('0');
   const [tried, setTried] = useState(false);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<unknown>(null);
   const [issued, setIssued] = useState<IssuedCredential | null>(null);
 
   const ttl = parseHours(hours);
+  const renewable = parseDays(days);
   const nameTaken = reasonOf(failure) === 'name_taken';
 
   async function submit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = event.currentTarget;
-    if (!NAME.test(name) || owner === '' || ttl === null) {
+    if (!NAME.test(name) || owner === '' || ttl === null || renewable === null) {
       flushSync(() => {
         setTried(true);
       });
@@ -46,7 +56,7 @@ export function RegisterAgent({ returnFocus, onChanged, onClose }: RegisterAgent
     setBusy(true);
     setFailure(null);
     try {
-      setIssued(await api.createAgent(name, owner, ttl));
+      setIssued(await api.createAgent(name, owner, ttl, renewable));
       onChanged();
     } catch (error) {
       if (isUncertain(error)) onChanged();
@@ -120,6 +130,18 @@ export function RegisterAgent({ returnFocus, onChanged, onClose }: RegisterAgent
             error={tried && ttl === null ? hoursError : null}
             onChange={(event) => {
               setHours(event.target.value);
+            }}
+          />
+          <InputField
+            label={daysLabel}
+            hint={daysHint}
+            inputMode="numeric"
+            maxLength={2}
+            disabled={busy}
+            value={days}
+            error={tried && renewable === null ? daysError : null}
+            onChange={(event) => {
+              setDays(event.target.value);
             }}
           />
           {failure && !nameTaken ? (

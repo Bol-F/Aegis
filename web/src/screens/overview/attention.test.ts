@@ -58,6 +58,7 @@ function agent(name: string, minutes: number | null, change: Partial<Agent> = {}
               kind: 'rest_token',
               hint: 'h',
               expires_at: at(minutes),
+              renewable_until: null,
               state: minutes > 0 ? 'active' : 'expired',
             },
           ],
@@ -283,8 +284,16 @@ describe('findNeeds', () => {
       kind: 'mcp_client' as const,
       hint: 'x',
       expires_at: null,
+      renewable_until: null,
       state: 'active' as const,
     };
+    const renewing = (minutes: number) => {
+      const one = agent('renewing', 30);
+      const [token] = one.credentials;
+      return { ...one, credentials: token ? [{ ...token, renewable_until: at(minutes) }] : [] };
+    };
+    expect(find({ agents: [renewing(5000)] }).needs).toEqual([]);
+    expect(find({ agents: [renewing(200)] }).needs[0]?.title).toBe('Replace the token of renewing');
     const agents = [
       agent('later', 241),
       agent('soon', 239),

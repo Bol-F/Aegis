@@ -38,8 +38,15 @@ test('registers an agent and shows its token once', async ({ page, expected }) =
   await expect(dialog.getByLabel('Owner').locator('option:checked')).toHaveText('ticket-team');
 
   await dialog.getByLabel('Name').fill('intake-bot');
+  await dialog.getByLabel('Days the agent may renew it').fill('91');
+  await dialog.getByRole('button', { name: 'Register agent' }).click();
+  await expect(dialog.getByText('Enter a whole number from 0 to 90.')).toBeVisible();
+  await dialog.getByLabel('Days the agent may renew it').fill('7');
   await dialog.getByRole('button', { name: 'Register agent' }).click();
   await expect(dialog.getByRole('heading', { name: 'Copy this token now' })).toBeVisible();
+  await expect(
+    dialog.getByText('The agent can renew it itself, but no token works after'),
+  ).toBeVisible();
   const token = await page.getByTestId('agent-token').innerText();
   expect(token).toMatch(/^aegis_agt_/);
   // The next question is where to send a request. The example never holds the token.

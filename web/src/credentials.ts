@@ -12,6 +12,14 @@ export function works(
   return state === 'active' && (at === null || toMillis(at) > now);
 }
 
+/** When an operator has to act. An agent replaces a renewable token itself until then. */
+export function operatorEnd({
+  expires_at: at,
+  renewable_until: until,
+}: Agent['credentials'][number]): string | null {
+  return until ?? at;
+}
+
 export function endsSoon(expiresAt: string, now: number): boolean {
   return toMillis(expiresAt) - now < EXPIRES_SOON_MS;
 }

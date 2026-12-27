@@ -8,7 +8,7 @@ import type {
   Me,
 } from '../../api/types.ts';
 import { CHECK_MS } from '../../check.ts';
-import { endsSoon, works } from '../../credentials.ts';
+import { endsSoon, operatorEnd, works } from '../../credentials.ts';
 import type { IconName } from '../../components/icons.ts';
 import { visible } from '../../components/visible.ts';
 import { dispatchText, reasonText, toolSetText, toolWords } from '../../labels.ts';
@@ -411,7 +411,7 @@ function tokensOf(agents: Agent[], now: number): Token[] {
     const working = agent.credentials.filter((credential) => works(credential, now));
     if (working.length === 0) return [{ agent, expiresAt: null }];
     const last = working
-      .flatMap(({ expires_at: at }) => (at === null ? [] : [at]))
+      .flatMap((credential) => operatorEnd(credential) ?? [])
       .sort()
       .at(-1);
     return last === undefined ? [] : [{ agent, expiresAt: last }];

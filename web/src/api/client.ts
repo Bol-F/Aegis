@@ -149,10 +149,15 @@ export class ManagementClient {
     return this.#read(`/api/v1/agents/${encodeURIComponent(agentId)}`, read);
   }
 
-  createAgent(name: string, ownerId: string, ttlHours: number): Promise<IssuedCredential> {
+  createAgent(
+    name: string,
+    ownerId: string,
+    ttlHours: number,
+    renewableDays: number,
+  ): Promise<IssuedCredential> {
     return this.#json('/api/v1/agents', {
       method: 'POST',
-      body: { name, owner_id: ownerId, ttl_hours: ttlHours },
+      body: { name, owner_id: ownerId, ttl_hours: ttlHours, renewable_days: renewableDays },
     });
   }
 
@@ -168,10 +173,15 @@ export class ManagementClient {
     });
   }
 
-  rotateAgent(agentId: string, etag: string, ttlHours: number): Promise<IssuedCredential> {
+  rotateAgent(
+    agentId: string,
+    etag: string,
+    ttlHours: number,
+    renewableDays: number,
+  ): Promise<IssuedCredential> {
     return this.#json(`/api/v1/agents/${encodeURIComponent(agentId)}/rotate`, {
       method: 'POST',
-      body: { ttl_hours: ttlHours },
+      body: { ttl_hours: ttlHours, renewable_days: renewableDays },
       ifMatch: etag,
     });
   }

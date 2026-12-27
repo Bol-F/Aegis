@@ -282,6 +282,8 @@ const faults = new Map([
   ['sweep_failed', 'Cleanup of old calls failed'],
   ['token_unverifiable', 'Provider token could not be checked'],
   ['unexpected_permit', 'Permit stopped by a safety check'],
+  ['notification_failed', 'Message about a review not delivered yet'],
+  ['notification_missed', 'Review ended and nobody was told'],
 ]);
 
 function Counters({ counters }: { counters: Health['counters'] }) {

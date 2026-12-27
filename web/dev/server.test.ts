@@ -252,6 +252,7 @@ describe('refusal codes', () => {
 
   it.each([
     'agent_inactive',
+    'not_renewable',
     'idempotency_mismatch',
     'retry_window_elapsed',
     'approval_mismatch',

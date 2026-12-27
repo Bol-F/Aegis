@@ -11,7 +11,7 @@ import { Text } from '../../components/Text.tsx';
 import { RowTime } from '../../components/Time.tsx';
 import { UnknownOf } from '../../components/UnknownOf.tsx';
 import { useServerNow } from '../../connection.ts';
-import { endsSoon, works } from '../../credentials.ts';
+import { endsSoon, operatorEnd, works } from '../../credentials.ts';
 import { useResource } from '../../resource.ts';
 import { Link } from '../../router.tsx';
 import { canOpen, paths, seesAllAgents } from '../../routes.ts';
@@ -248,7 +248,10 @@ function AccessCounts({ agent }: { agent: Agent }) {
 function CredentialSummary({ agent }: { agent: Agent }) {
   const now = useServerNow();
   const active = agent.credentials.filter((credential) => works(credential, now));
-  const token = active.find((credential) => credential.kind === 'rest_token');
+  // After a renewal the old token works for a few more minutes. The new one counts.
+  const token = active
+    .filter((credential) => credential.kind === 'rest_token')
+    .sort((a, b) => toMillis(b.expires_at ?? '9999') - toMillis(a.expires_at ?? '9999'))[0];
   const mcp = active.some((credential) => credential.kind === 'mcp_client');
   if (!token && !mcp) {
     return agent.status === 'active' ? <strong>None that works</strong> : <>None that works</>;
@@ -261,8 +264,8 @@ function CredentialSummary({ agent }: { agent: Agent }) {
       : null,
     mcp ? 'MCP client' : null,
   ].filter(Boolean);
-  const expiresAt = token?.expires_at ?? null;
-  const soon = expiresAt !== null && !mcp && endsSoon(expiresAt, now);
+  const end = token ? operatorEnd(token) : null;
+  const soon = end !== null && !mcp && endsSoon(end, now);
   return (
     <>
       {parts.join(' and ')}

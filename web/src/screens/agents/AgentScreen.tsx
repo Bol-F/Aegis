@@ -14,7 +14,7 @@ import { Code, Text } from '../../components/Text.tsx';
 import { DateTime } from '../../components/Time.tsx';
 import { UnknownOf } from '../../components/UnknownOf.tsx';
 import { useServerNow } from '../../connection.ts';
-import { endsSoon, works } from '../../credentials.ts';
+import { endsSoon, operatorEnd, works } from '../../credentials.ts';
 import { reasonText, toolWords } from '../../labels.ts';
 import { useResource } from '../../resource.ts';
 import { BackLink, Link } from '../../router.tsx';
@@ -343,7 +343,7 @@ function CredentialList({ agent }: { agent: Agent }) {
                   {works(credential, now) ? (
                     <>
                       , {age(toMillis(credential.expires_at) - now)} left
-                      {endsSoon(credential.expires_at, now) ? (
+                      {endsSoon(operatorEnd(credential) ?? credential.expires_at, now) ? (
                         <span className="badge" data-tone="warn">
                           Ends soon
                         </span>
@@ -353,6 +353,11 @@ function CredentialList({ agent }: { agent: Agent }) {
                 </>
               )}
             </p>
+            {credential.renewable_until !== null && works(credential, now) ? (
+              <p className="cell-note">
+                The agent may renew it until <DateTime value={credential.renewable_until} />
+              </p>
+            ) : null}
           </li>
         );
       })}

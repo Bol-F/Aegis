@@ -104,7 +104,7 @@ describe('ManagementClient', () => {
       reply(200, {}),
     );
     await client.updateAgent('a', 'v1', { status: 'disabled' });
-    await client.rotateAgent('a', 'v2', 24);
+    await client.rotateAgent('a', 'v2', 24, 0);
     await client.publishPolicy(document, 'p4-x');
     await client.vote('r', 'v3', 'approve', 'matches_ticket');
     await client.previewPolicy(document);

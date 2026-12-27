@@ -173,6 +173,8 @@ export interface Credential {
   kind: 'rest_token' | 'mcp_client';
   hint: string;
   expires_at: string | null;
+  /** The end of every token that the agent gets for this one. `null` if only an operator can replace it. */
+  renewable_until: string | null;
   state: 'active' | 'expired' | 'revoked';
 }
 

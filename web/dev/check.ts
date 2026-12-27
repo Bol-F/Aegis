@@ -45,6 +45,7 @@ export const RESERVED = [
   'no_effect',
   'no_grant',
   'not_found',
+  'not_renewable',
   'outcome_unknown',
   'overloaded',
   'policy_unavailable',

@@ -679,6 +679,7 @@ export class World {
           kind: 'rest_token',
           hint: idOf(`key:${name}`).replaceAll('-', '').slice(0, 16),
           expires_at: iso(now + (retired ? -40 : 15) * HOUR),
+          renewable_until: null,
           state: retired ? 'expired' : 'active',
         },
         ...(name === 'triage-bot'
@@ -688,6 +689,7 @@ export class World {
                 kind: 'rest_token' as const,
                 hint: idOf('key:old').replaceAll('-', '').slice(0, 16),
                 expires_at: iso(now - 20 * HOUR),
+                renewable_until: null,
                 state: 'revoked' as const,
               },
               {
@@ -695,6 +697,7 @@ export class World {
                 kind: 'mcp_client' as const,
                 hint: 'triage-bot-client',
                 expires_at: null,
+                renewable_until: null,
                 state: 'active' as const,
               },
             ]
@@ -1411,6 +1414,8 @@ export class World {
         completion_unwritten: 0,
         sweep_failed: 0,
         token_unverifiable: 0,
+        notification_failed: 0,
+        notification_missed: 0,
       },
     };
   }

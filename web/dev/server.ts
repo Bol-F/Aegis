@@ -182,8 +182,8 @@ async function serve(
       return [200, { items: world.agents.filter((agent) => everyone || world.owns(agent.name)) }];
     case 'POST agents': {
       need('operator');
-      const body = await readBody(req, ['name', 'owner_id', 'ttl_hours']);
-      const { name, owner_id: ownerId, ttl_hours: ttl = 24 } = body;
+      const body = await readBody(req, ['name', 'owner_id', 'ttl_hours', 'renewable_days']);
+      const { name, owner_id: ownerId, ttl_hours: ttl = 24, renewable_days: days = 0 } = body;
       const owner = world.people.find((person) => person.id === ownerId);
       if (typeof name !== 'string' || !NAME.test(name) || !UUID.test(String(ownerId))) {
         throw new Refusal(400, 'invalid_request');
@@ -206,7 +206,7 @@ async function serve(
       };
       world.agents.push(agent);
       world.recordAdmin('agent.created', { agent: name });
-      return [201, issue(world, agent.id, ttlHours(ttl))];
+      return [201, issue(world, agent.id, ttlHours(ttl), renewableDays(days))];
     }
     case 'GET agents/:id':
       need('analyst', 'operator', 'developer');
@@ -236,9 +236,12 @@ async function serve(
       need('operator');
       const agent = findAgent(world, id, true);
       requireMatch(req, agent.etag);
-      const { ttl_hours: ttl = 24 } = await readBody(req, ['ttl_hours']);
+      const { ttl_hours: ttl = 24, renewable_days: days = 0 } = await readBody(req, [
+        'ttl_hours',
+        'renewable_days',
+      ]);
       world.recordAdmin('agent.rotated', { agent: agent.name });
-      return [200, issue(world, agent.id, ttlHours(ttl))];
+      return [200, issue(world, agent.id, ttlHours(ttl), renewableDays(days))];
     }
     case 'GET people':
       need('operator');
@@ -578,7 +581,7 @@ function listEvents(world: World, query: URLSearchParams, everyone: boolean) {
   return { ...page, next_before_seq: null, has_more: false };
 }
 
-function issue(world: World, agentId: string, hours: number) {
+function issue(world: World, agentId: string, hours: number, days: number) {
   const agent = findAgent(world, agentId, true);
   for (const credential of agent.credentials) {
     if (credential.kind === 'rest_token') credential.state = 'revoked';
@@ -590,6 +593,7 @@ function issue(world: World, agentId: string, hours: number) {
     kind: 'rest_token',
     hint: '00000000deadbeef',
     expires_at: expires,
+    renewable_until: days === 0 ? null : iso(Date.now() + days * 86_400_000),
     state: 'active',
   });
   world.touch(agent);
@@ -601,6 +605,13 @@ function issue(world: World, agentId: string, hours: number) {
 
 function ttlHours(value: unknown): number {
   if (typeof value !== 'number' || !Number.isInteger(value) || value < 1 || value > 24) {
+    throw new Refusal(400, 'invalid_request');
+  }
+  return value;
+}
+
+function renewableDays(value: unknown): number {
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < 0 || value > 90) {
     throw new Refusal(400, 'invalid_request');
   }
   return value;

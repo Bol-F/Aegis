@@ -12,7 +12,7 @@ import { Text } from '../../components/Text.tsx';
 import { visible } from '../../components/visible.ts';
 import { useResource } from '../../resource.ts';
 import { useApi } from '../../session.tsx';
-import { hoursError, parseHours } from './validation.ts';
+import { daysError, daysHint, daysLabel, hoursError, parseDays, parseHours } from './validation.ts';
 
 export interface ActionProps {
   agent: Agent;
@@ -115,13 +115,15 @@ export function RotateCredential({
 }: ActionProps & { onIssued: (issued: IssuedCredential) => void }) {
   const api = useApi();
   const [hours, setHours] = useState('24');
+  const [days, setDays] = useState('0');
   const [tried, setTried] = useState(false);
   const { asked, busy, failure, run } = useAgentChange({ agent, reread });
   const ttl = parseHours(hours);
+  const renewable = parseDays(days);
 
   function submit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (ttl === null) {
+    if (ttl === null || renewable === null) {
       flushSync(() => {
         setTried(true);
       });
@@ -129,7 +131,7 @@ export function RotateCredential({
       return;
     }
     void run(async ({ id, etag }) => {
-      onIssued(await api.rotateAgent(id, etag, ttl));
+      onIssued(await api.rotateAgent(id, etag, ttl, renewable));
     });
   }
 
@@ -155,6 +157,18 @@ export function RotateCredential({
           error={tried && ttl === null ? hoursError : null}
           onChange={(event) => {
             setHours(event.target.value);
+          }}
+        />
+        <InputField
+          label={daysLabel}
+          hint={daysHint}
+          inputMode="numeric"
+          maxLength={2}
+          disabled={busy}
+          value={days}
+          error={tried && renewable === null ? daysError : null}
+          onChange={(event) => {
+            setDays(event.target.value);
           }}
         />
         <ChangeFailure
@@ -196,6 +210,9 @@ export function ChangeStatus({ agent, returnFocus, onRecord, reread, onClose }: 
         ) : (
           <>
             <Text>{asked.name}</Text> may ask again. The active policy decides what it gets.
+            {asked.credentials.some((credential) => credential.renewable_until !== null)
+              ? ' It can no longer renew its token. Rotate the credential to allow that again.'
+              : null}
           </>
         )}
       </p>

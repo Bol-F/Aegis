@@ -211,6 +211,7 @@ const shortReasons: Record<string, string> = {
   close_forbidden: 'A rule forbids it',
   no_grant: 'No rule allows it',
   agent_inactive: 'The agent is disabled',
+  not_renewable: 'It may not renew its token',
   below_minimum_decision: 'The rule checks too little',
   condition_unclear: 'A condition could not be checked',
   resource_not_listed: 'Not on the list of the operator',
@@ -340,6 +341,7 @@ const reasons: Record<string, string> = {
   close_forbidden: 'A rule forbids this agent to close incidents.',
   no_grant: 'No rule allows this, so Aegis denies it.',
   agent_inactive: 'The agent is disabled.',
+  not_renewable: 'The agent asked for a new token, and only an operator can issue it one.',
   below_minimum_decision: 'The policy allowed less checking than this tool requires.',
   condition_unclear:
     'A stricter rule depends on an argument that the request did not give in a usable form.',
@@ -412,6 +414,7 @@ const events: Record<string, string> = {
   'agent.disabled': 'Agent disabled',
   'agent.enabled': 'Agent enabled',
   'agent.rotated': 'Agent credential rotated',
+  'agent.renewed': 'Agent renewed its token',
   'agent.owner_changed': 'Agent owner changed',
   'membership.changed': 'Role assignment changed',
   'integration.changed': 'Integration changed',

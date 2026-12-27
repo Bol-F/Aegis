@@ -14,6 +14,7 @@ interface TokenDialogProps {
 }
 
 export function TokenDialog({ issued, returnFocus, onClose }: TokenDialogProps) {
+  const until = issued.agent.credentials.find(({ state }) => state === 'active')?.renewable_until;
   return (
     <Dialog
       title="Copy this token now"
@@ -29,8 +30,14 @@ export function TokenDialog({ issued, returnFocus, onClose }: TokenDialogProps) 
         {issued.token}
       </p>
       <p className="muted">
-        It works until <DateTime value={issued.expires_at} />. Store it where only the agent can
-        read it.
+        It works until <DateTime value={issued.expires_at} />.
+        {until ? (
+          <>
+            {' '}
+            The agent can renew it itself, but no token works after <DateTime value={until} />.
+          </>
+        ) : null}{' '}
+        Store it where only the agent can read it.
       </p>
       <details className="disclosure">
         <summary>How the agent sends a request</summary>
