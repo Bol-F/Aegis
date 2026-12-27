@@ -362,6 +362,9 @@ func (s *Service) sweepDoubtful(ctx context.Context) error {
 	s.mu.Unlock()
 	for i, call := range open {
 		stored, err := s.store.CallForAgent(ctx, call.AgentID, call.ID)
+		if errors.Is(err, ports.ErrNotFound) {
+			continue // The database was replaced by a copy without this call.
+		}
 		if err != nil {
 			s.doubt(open[i:]...)
 			return err

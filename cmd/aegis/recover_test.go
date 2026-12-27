@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -313,5 +314,45 @@ func TestRecoveryLostCommit(t *testing.T) {
 	}
 	if n := w.kinds("ledger.recovered"); n != 2 {
 		t.Errorf("%d recoveries", n)
+	}
+}
+
+// M2.7: a report in the copy can carry a time that has not come yet, because
+// the clock of the lost server was ahead.
+func TestRecoveryWithReportFromTheFuture(t *testing.T) {
+	w := newWatched(t)
+	w.verified(true)
+	w.rewrite(`UPDATE aegis.checkpoints SET reported_at = clock_timestamp() + interval '1 hour'`)
+	code := w.recovered(w.head)
+	if err := unfreeze(t.Context(), w.config); err == nil {
+		t.Error("the report of the copy opened dispatch")
+	}
+	if report, err := w.verifier(false).accept(t.Context(), code); err != nil || report.Status != evidence.Verified {
+		t.Fatalf("accept: %+v %v", report, err)
+	}
+	if err := unfreeze(t.Context(), w.config); err != nil {
+		t.Error(err)
+	}
+	w.start()
+	w.listen()
+	w.verified(false)
+	if n := w.count(`SELECT count(*) FROM aegis.checkpoints WHERE reported_at > clock_timestamp()`); n != 0 {
+		t.Errorf("%d reports are from the future", n)
+	}
+}
+
+// Two histories can lose a position with the same number.
+func TestLostPositionsAreKept(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "head.json.lost-7")
+	for _, text := range []string{"a", "b", "b", "c", "a"} {
+		if err := keepLost(path, []byte(text)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := content(t, path) + content(t, path+"-2") + content(t, path+"-3"); got != "abc" {
+		t.Errorf("kept %q", got)
+	}
+	if _, err := os.Stat(path + "-4"); err == nil {
+		t.Error("the same position is kept twice")
 	}
 }

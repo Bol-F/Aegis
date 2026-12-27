@@ -1,12 +1,14 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/hex"
 	"errors"
 	"flag"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/Bol-F/Aegis/internal/evidence"
@@ -45,13 +47,17 @@ func runRotate(ctx context.Context, args []string) error {
 // rotateSigningKey hands the ledger over to a new key. The configured key signs
 // that, so this must run before the files are exchanged. It changes no file.
 func rotateSigningKey(ctx context.Context, c Config, path string) ([]string, error) {
-	seed, err := readKey(path)
+	seed, err := readKey(path, fileSigningKey)
 	if err != nil {
 		return nil, err
 	}
 	next, err := evidence.NewSigner(seed)
 	if err != nil {
 		return nil, err
+	}
+	// Any 32 bytes are a key, also a published one. The pair proves the right file.
+	if public, err := readKey(filepath.Join(filepath.Dir(path), fileVerifyKey), fileVerifyKey); err != nil || !bytes.Equal(public, next.Public()) {
+		return nil, fmt.Errorf("the new signing key needs its own %s beside it", fileVerifyKey)
 	}
 	old, err := c.signer()
 	if err != nil {
@@ -78,7 +84,7 @@ func rotateSigningKey(ctx context.Context, c Config, path string) ([]string, err
 }
 
 func rotateBindingKey(ctx context.Context, c Config, path string) ([]string, error) {
-	next, err := readKey(path)
+	next, err := readKey(path, fileBindingKey)
 	if err != nil {
 		return nil, err
 	}
@@ -118,8 +124,12 @@ func (c *Config) rotate(ctx context.Context, name, next string, after *[]string,
 	return append([]string{first}, *after...), nil
 }
 
-// readKey reads a new 32-byte key from a file outside the secrets directory.
-func readKey(path string) ([]byte, error) {
+// readKey reads a new 32-byte key from a file outside the secrets directory. The
+// name must fit, because a password and every other key look the same.
+func readKey(path, name string) ([]byte, error) {
+	if filepath.Base(path) != name {
+		return nil, fmt.Errorf("the new key must be in a file named %s", name)
+	}
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, errors.New("the new key file is not readable")

@@ -63,6 +63,7 @@ type wavering struct {
 	call   model.Call
 	script []string
 	key    string
+	gone   bool
 }
 
 type waveringTx struct {
@@ -92,6 +93,9 @@ func (w *wavering) InTx(ctx context.Context, fn func(context.Context, ports.Enfo
 }
 
 func (w *wavering) CallForAgent(context.Context, uuid.UUID, uuid.UUID) (model.Call, error) {
+	if w.gone {
+		return model.Call{}, ports.ErrNotFound
+	}
 	return w.call, nil
 }
 
@@ -165,5 +169,17 @@ func TestUnknownWriteLog(t *testing.T) {
 				}
 			})
 		})
+	}
+}
+
+// A call that is in doubt is forgotten once the database is a copy without it.
+// Otherwise every recovery pass would fail until the next start.
+func TestDoubtEndsWithTheDatabase(t *testing.T) {
+	var logs bytes.Buffer
+	store := &wavering{gone: true}
+	s := &Service{store: store, metrics: telemetry.New(), log: slog.New(slog.NewTextHandler(&logs, nil))}
+	s.doubt(model.Call{ID: uuid.New(), State: model.StateDispatching}, model.Call{ID: uuid.New(), State: model.StateDispatching})
+	if err := s.sweepDoubtful(t.Context()); err != nil || len(s.doubtful) != 0 || logs.Len() != 0 {
+		t.Errorf("%v, %d calls left, logged %q", err, len(s.doubtful), logs.String())
 	}
 }

@@ -29,6 +29,15 @@ type Rotation struct {
 // whether to believe it.
 func (s OwnerStore) RotateAuditKey(ctx context.Context, in Rotation, record Append, genuine func(ports.LedgerRecord, int64) bool) (changed bool, through int64, err error) {
 	changed, err = s.rotate(ctx, in, `SELECT key_id FROM aegis.audit_heads`, func(ctx context.Context, l ledger) error {
+		// Each key has one period. Every key but the first came with a rotation.
+		var used bool
+		if err := l.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM (SELECT payload FROM aegis.events ORDER BY seq LIMIT 1) e WHERE payload ->> 'key_id' = $1)
+			OR EXISTS (SELECT 1 FROM aegis.events WHERE kind = $2 AND payload -> 'safe_summary' ->> 'new_key_id' = $1)`, in.New, model.KindAuditKeyRotated).Scan(&used); err != nil {
+			return err
+		}
+		if used {
+			return errors.New("the new key signed events before and was replaced, and a replaced key never comes back: use a new one")
+		}
 		// append_event moves the head to the new key.
 		if err := record(ctx, l, offline(model.KindAuditKeyRotated, map[string]any{"new_key_id": in.New})); err != nil {
 			return err

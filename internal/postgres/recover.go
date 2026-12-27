@@ -104,10 +104,12 @@ func recoverAll(ctx context.Context, l ledger, in Recovery, out Recovered, recor
 	}
 	out.Tag = hex.EncodeToString(head.Tag)
 
-	// A restored report can carry a time ahead of the clock. The freeze must
-	// still be newer.
-	if _, err := l.Exec(ctx, `UPDATE aegis.tenants SET frozen_reason = $1,
-		frozen_at = greatest(clock_timestamp(), (SELECT max(reported_at) FROM aegis.checkpoints))`, frozenByRecovery); err != nil {
+	// A restored report can carry a time ahead of the clock. It would stay the
+	// newest one until then, so no confirmation could open dispatch.
+	if _, err := l.Exec(ctx, `UPDATE aegis.checkpoints SET reported_at = clock_timestamp() WHERE reported_at > clock_timestamp()`); err != nil {
+		return out, err
+	}
+	if _, err := l.Exec(ctx, `UPDATE aegis.tenants SET frozen_reason = $1, frozen_at = clock_timestamp()`, frozenByRecovery); err != nil {
 		return out, err
 	}
 	if err := a.record(model.Event{Kind: model.KindDispatchFrozen, SafeSummary: map[string]any{"cause": frozenByRecovery}}); err != nil {

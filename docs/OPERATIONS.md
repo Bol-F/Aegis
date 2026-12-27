@@ -117,13 +117,15 @@ A restored database remembers agents, approvals and tokens that were withdrawn a
 
 **Run `admin recover` after every restore.** If the backup is newer than the last confirmed position, nothing else can notice that you forgot it.
 
-**1. Stop every gateway and the verifier.** Keep the damaged data. If the server still runs, this keeps it as the database `aegis_damaged` and makes an empty `aegis`:
+**1. Stop every gateway and the verifier.** Keep the damaged data. If the server still runs, this keeps it as another database, prints its name and makes an empty `aegis`:
 
 ```sh set-aside
 docker compose -f deploy/compose.pilot.yaml exec -T db psql -U postgres --no-psqlrc -v ON_ERROR_STOP=1 -f /pilot/set-aside.sql
 ```
 
 If the server or its volume is lost, start an empty one with step 4 of the installation instead. Do not run `migrate` or `seed`.
+
+If a backup turns out to be unusable in step 2 or 3, repeat steps 1 and 2 with another one. Each copy that you set aside needs its space on the disk. Delete none before the investigation is over.
 
 **2. Load the dump.** Use the release that made it. Upgrade later.
 
@@ -138,7 +140,7 @@ docker compose -f deploy/compose.pilot.yaml exec -T db psql -U postgres --no-psq
 aegis admin recover --config /etc/aegis/aegis.json --head /var/backups/aegis/head.json
 ```
 
-It refuses a broken chain. Then use another backup. If the saved position is lost as well, use `--without-head`. Nobody can then tell how many events are missing.
+It refuses a broken chain. Then go back to step 1 with another backup. If the saved position is lost as well, use `--without-head`. Nobody can then tell how many events are missing.
 
 **4. End all authority in the copy.** Replace `EVENT` with the number that the last command printed:
 
@@ -162,21 +164,21 @@ aegis checkpoint --url https://aegis.example.com:8445 --ca /etc/aegis-verifier/c
 
 After `--without-head`, use the command with `--first` from the installation instead. Then start the verifier again as before.
 
-**7. Open dispatch.**
+**7. Find what the copy does not know, before anything can be sent again.** Compare the target with the newest export. A write that was made after the backup is in the export and at the target, but not in the restored ledger. The key of a repeated request is forgotten too: the same request would ask for a new review and could then be sent a second time. So tell the owners of the agents not to repeat old requests, and tell the reviewers which changes were already made.
+
+**8. Open dispatch.**
 
 ```sh unfreeze
 aegis admin unfreeze --config /etc/aegis/aegis.json
 ```
 
-**8. Give access back in the console.** Publish the policy again. For each agent that should still exist: enable it **and** rotate its token, because the copy can hold a token that was withdrawn. Agents that you do not touch stay disabled.
-
-**9. Find what the copy does not know.** Compare the target with the newest export. A write that was made after the backup is in the export and at the target, but not in the restored ledger. The key of a repeated request is forgotten too, so tell the owners of the agents not to repeat old requests.
+**9. Give access back in the console.** Publish the policy again. For each agent that should still exist: enable it **and** rotate its token, because the copy can hold a token that was withdrawn. Agents that you do not touch stay disabled.
 
 If you changed the audit key or the binding key after the backup: put the old key files back, take the line of that key out of `audit_retired.pub`, and repeat each change to the **same** new key with `admin rotate`. Put the new files in place, add the newly printed line, and then go on with step 3.
 
 ## Upgrade
 
-**1.** Read the release notes and back up. **2.** Stop every gateway. **3.** Install the new binary. **4.** Run:
+**1.** Read the release notes and back up. **2.** Stop every gateway. **3.** Install the new binary, on the machine of the verifier too, and restart the verifier. **4.** Run:
 
 ```sh upgrade
 aegis migrate --config /etc/aegis/aegis.json
@@ -212,11 +214,21 @@ Aegis reads each file once, at its start. After every change below restart what 
 
 Aegis does not watch the end date of a certificate.
 
-New random values for the first three files come from a new set. Take only the files you need and delete the rest:
+New random values for the first three rows come from a new set:
 
 ```sh new-secrets
-aegis init --pilot --out /etc/aegis/new
+mkdir /etc/aegis/new && aegis init --pilot --out /etc/aegis/new
 ```
+
+If the directory exists, an earlier change left it there. Find out whether its keys are in use before you delete it. One set is enough for all three. Delete `/etc/aegis/new` when the last change is done.
+
+A new key does not replace the old one for older backups. So first keep the present keys. Replace `DATE`:
+
+```sh keep-keys
+mkdir /etc/aegis/old-DATE && cp /etc/aegis/secrets/audit_signing.key /etc/aegis/secrets/audit_verify.pub /etc/aegis/secrets/action_binding.key /etc/aegis/old-DATE
+```
+
+Move that directory to the place where you keep the copy of `/etc/aegis`, apart from the backups. Keep it as long as you keep a backup from before the change.
 
 ### Database passwords
 
@@ -233,15 +245,15 @@ Start the gateway.
 ### Audit signing key
 
 1. Copy `/etc/aegis/new/audit_verify.pub` to the verifier as `/etc/aegis-verifier/audit_verify_2.pub`, add a second `--key` with it to the command there and restart it. A verifier without the new key can confirm nothing after the change, and one without the old key freezes dispatch.
-2. Back up. Stop every gateway.
+2. Back up. Keep the old keys as described above. Stop every gateway.
 3. Hand the ledger over. The old key signs that:
 
 ```sh rotate-signing
 aegis admin rotate --config /etc/aegis/aegis.json --signing-key /etc/aegis/new/audit_signing.key
 ```
 
-4. Add the line that it prints to `/etc/aegis/secrets/audit_retired.pub`. It stays there forever. If you lost the output, run the same command again before the next step.
-5. Put the new files in place and start the gateway:
+4. Add the line that it prints to `/etc/aegis/secrets/audit_retired.pub`. It stays there forever. If you lost the output, run the same command again before the next step. Later you can still write the line yourself: it holds the old public key and the number of the event `audit.key_rotated`.
+5. Only if step 3 said "the audit key is now", or "is … already", put the new files in place and start the gateway:
 
 ```sh replace-signing
 cp /etc/aegis/new/audit_signing.key /etc/aegis/new/audit_verify.pub /etc/aegis/secrets
@@ -249,14 +261,19 @@ cp /etc/aegis/new/audit_signing.key /etc/aegis/new/audit_verify.pub /etc/aegis/s
 
 6. Wait until the verifier confirms an event after the change. The number is at the end of the line from step 3, and `seq` of `last` in the output of the verifier must be greater.
 
-Keep the old signing key, offline, as long as you keep a backup from before the change. Keep every old public key forever.
+Keep every old public key forever. A signing key that was replaced never comes back: to undo a change, change to a third key.
 
 ### Action binding key
 
-It protects the link between an approval and the exact action. Stop every gateway. Open reviews end:
+It protects the link between an approval and the exact action. Keep the old keys as described above and stop every gateway. Open reviews end:
 
 ```sh rotate-binding
 aegis admin rotate --config /etc/aegis/aegis.json --binding-key /etc/aegis/new/action_binding.key
+```
+
+Only if it said "the action binding key is now", or "is … already", put the new file in place:
+
+```sh replace-binding
 cp /etc/aegis/new/action_binding.key /etc/aegis/secrets
 ```
 
@@ -272,7 +289,7 @@ If only this one event is damaged and an earlier export holds it, replace `EVENT
 aegis admin repair --config /etc/aegis/aegis.json --seq EVENT --from /var/backups/aegis/events.jsonl --keep /var/backups/aegis/damaged-event.json
 ```
 
-It puts back only an event with a valid signature that fits between its neighbors, keeps the damaged one in the new file and records the repair. Wait until the verifier has confirmed the whole ledger, then run `admin unfreeze` from step 7 of the restore.
+It puts back only an event with a valid signature that fits between its neighbors, keeps the damaged one in the new file and records the repair. Wait until the verifier has confirmed the whole ledger, then run `admin unfreeze` from step 8 of the restore.
 
 ## Alerts
 

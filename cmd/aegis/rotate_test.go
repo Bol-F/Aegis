@@ -79,6 +79,19 @@ func TestRotateSigningKey(t *testing.T) {
 	lines, err := rotateSigningKey(t.Context(), w.config, next)
 	w.refused("with a gateway", "stop every gateway", lines, err)
 	w.app.close()
+	// Any other file with 32 bytes would pass for a key, even the public one.
+	lines, err = rotateSigningKey(t.Context(), w.config, newKey)
+	w.refused("the public key", "must be in a file named audit_signing.key", lines, err)
+	mixed := t.TempDir()
+	write(t, filepath.Join(mixed, fileSigningKey), content(t, newKey))
+	lines, err = rotateSigningKey(t.Context(), w.config, filepath.Join(mixed, fileSigningKey))
+	w.refused("a key without its public key", "needs its own audit_verify.pub", lines, err)
+	write(t, filepath.Join(mixed, fileVerifyKey), content(t, newKey))
+	lines, err = rotateSigningKey(t.Context(), w.config, filepath.Join(mixed, fileSigningKey))
+	w.refused("the public key under the name of the other", "needs its own audit_verify.pub", lines, err)
+	if n := w.kinds("audit.key_rotated"); n != 0 {
+		t.Fatalf("%d rotations", n)
+	}
 	if lines, err = rotateSigningKey(t.Context(), w.config, next); err != nil || !strings.HasPrefix(lines[0], "the audit key is now ") {
 		t.Fatalf("%q %v", lines, err)
 	}
@@ -214,6 +227,45 @@ func TestRotateSigningKey(t *testing.T) {
 	}
 }
 
+// M2.7: each audit key has one period, so no key comes back. Otherwise no list
+// of retired keys would fit the ledger any more.
+func TestReplacedKeyStaysRetired(t *testing.T) {
+	w := newWatched(t)
+	w.verified(true)
+	w.app.close()
+	first := t.TempDir()
+	for _, name := range []string{fileSigningKey, fileVerifyKey} {
+		write(t, filepath.Join(first, name), w.secret(name))
+	}
+	second, third := newKeys(t), newKeys(t)
+	retired := ""
+	for _, set := range []string{second, third} {
+		lines, err := rotateSigningKey(t.Context(), w.config, filepath.Join(set, fileSigningKey))
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, line, _ := strings.Cut(lines[1], "forever: ")
+		retired += line + "\n"
+		write(t, filepath.Join(w.config.SecretsDir, fileRetiredKeys), strings.TrimSpace(retired))
+		w.put(set, fileSigningKey, fileVerifyKey)
+		for _, back := range []string{first, second}[:strings.Count(retired, "\n")] {
+			if back == set {
+				continue
+			}
+			lines, err = rotateSigningKey(t.Context(), w.config, filepath.Join(back, fileSigningKey))
+			w.refused("an earlier key", "never comes back", lines, err)
+		}
+	}
+	if n := w.kinds("audit.key_rotated"); n != 2 {
+		t.Errorf("%d rotations", n)
+	}
+	w.start()
+	w.listen()
+	if report, err := w.with(filepath.Join(first, fileVerifyKey), filepath.Join(second, fileVerifyKey), filepath.Join(third, fileVerifyKey)); err != nil || report.Status != evidence.Verified {
+		t.Errorf("%+v %v", report, err)
+	}
+}
+
 // M2.7: a new action binding key ends open reviews and keeps every answer to a
 // repeated request from turning into a second write.
 func TestRotateBindingKey(t *testing.T) {
@@ -228,6 +280,8 @@ func TestRotateBindingKey(t *testing.T) {
 	lines, err := rotateBindingKey(t.Context(), c.config, next)
 	c.refused("with a gateway", "stop every gateway", lines, err)
 	c.app.close()
+	lines, err = rotateBindingKey(t.Context(), c.config, filepath.Join(set, fileOwnerPassword))
+	c.refused("a password", "must be in a file named action_binding.key", lines, err)
 	if lines, err = rotateBindingKey(t.Context(), c.config, next); err != nil || !strings.HasPrefix(lines[1], "1 open reviews ended") {
 		t.Fatalf("%q %v", lines, err)
 	}

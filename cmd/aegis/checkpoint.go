@@ -469,7 +469,7 @@ func (v *verifier) accept(ctx context.Context, code string) (evidence.Report, er
 		// The lost position stays as evidence of what was confirmed.
 		data, err := os.ReadFile(v.headPath)
 		if err == nil {
-			err = replaceFile(v.headPath+".lost-"+old.Seq, data)
+			err = keepLost(v.headPath+".lost-"+old.Seq, data)
 		}
 		if err != nil {
 			return report, errors.New("the lost position could not be kept, so nothing was changed")
@@ -554,4 +554,16 @@ func (v *verifier) report(ctx context.Context, status string, head evidence.Save
 		return fmt.Errorf("the report was answered with %d %s", res.StatusCode, answer)
 	}
 	return nil
+}
+
+// keepLost writes a lost position to a new file. An earlier one with the same
+// number belongs to another history and is evidence too.
+func keepLost(path string, data []byte) error {
+	for name, n := path, 2; ; name, n = fmt.Sprintf("%s-%d", path, n), n+1 {
+		if there, err := os.ReadFile(name); errors.Is(err, os.ErrNotExist) {
+			return replaceFile(name, data)
+		} else if err != nil || bytes.Equal(there, data) {
+			return err
+		}
+	}
 }

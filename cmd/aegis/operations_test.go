@@ -61,6 +61,12 @@ func newHost(t *testing.T) *host {
 		}
 		h.blocks[b[1]] = b[2]
 	}
+	for name, block := range h.blocks {
+		// A shell goes on after a failed line, so nothing may be overwritten there.
+		if _, later, _ := strings.Cut(block, "\n"); strings.Contains("\n"+later, "\ncp ") {
+			t.Errorf("block %s overwrites files after a command that may have failed", name)
+		}
+	}
 	if n := strings.Count(text, "```sh"); n != len(h.blocks) {
 		t.Fatalf("%d of %d blocks have a name", len(h.blocks), n)
 	}
@@ -125,6 +131,8 @@ func newHost(t *testing.T) *host {
 		"/etc/aegis-verifier", h.dir+"/verifier", "/var/lib/aegis-verifier", h.dir+"/state", "/var/backups/aegis", h.dir+"/backup", "/etc/aegis", h.dir+"/etc",
 		"aegis.example.com:8443", "127.0.0.1:"+agent, "aegis.example.com:8444", "127.0.0.1:"+page, "aegis.example.com:8445", "127.0.0.1:"+proof,
 		"0.0.0.0:8443", "127.0.0.1:"+agent, "0.0.0.0:8444", "127.0.0.1:"+page, "0.0.0.0:8445", "127.0.0.1:"+proof, "127.0.0.1:8444", "127.0.0.1:"+page,
+		// Many databases share the disk of this machine, so a commit can take longer.
+		`"mode": "pilot"`, `"mode": "pilot", "limits": {"admission_deadline_ms": 2000}`,
 		`"port": 5432`, `"port": `+db, "https://tickets.example.com", target, "https://login.example.com", login, "192.0.2.0/24", "127.0.0.0/8",
 		"00000000-0000-0000-0000-000000000000", uuid.New().String(),
 		"subject-of-the-operator", "lab-operator", "subject-of-the-reviewer", "lab-reviewer", "subject-of-the-agent-owner", "lab-owner",
@@ -204,6 +212,13 @@ func (h *host) try(name string, values ...string) (string, error) {
 	h.t.Helper()
 	var all strings.Builder
 	for _, line := range h.block(name, values...) {
+		if first, second, both := strings.Cut(line, " && "); both {
+			// The only command that comes first makes a directory that must be new.
+			if err := os.Mkdir(strings.TrimPrefix(first, "mkdir "), 0o700); err != nil {
+				return all.String(), fmt.Errorf("%s: %w", line, err)
+			}
+			line = second
+		}
 		if words := strings.Fields(line); words[0] == "cp" {
 			for _, from := range words[1 : len(words)-1] {
 				write(h.t, filepath.Join(words[len(words)-1], filepath.Base(from)), content(h.t, from))
@@ -493,6 +508,8 @@ func TestOperations(t *testing.T) {
 	// The data is lost, and the server still runs.
 	h.gateway.stop()
 	h.step("set-aside")
+	h.step("restore")
+	h.step("set-aside") // As if that backup were unusable.
 	restore()
 	if n := h.tickets.Stats().Requests - closed; n != 1 {
 		t.Errorf("%d requests to the target, want the one read", n)
@@ -510,6 +527,9 @@ func TestOperations(t *testing.T) {
 
 	// Change the secrets.
 	h.step("new-secrets")
+	if out, err := h.try("new-secrets"); err == nil {
+		t.Errorf("a set that an earlier change left is taken for a new one: %s", out)
+	}
 	h.step("passwords")
 	h.serve()
 	h.step("verifier-first")
@@ -518,6 +538,15 @@ func TestOperations(t *testing.T) {
 
 	h.copy("etc/new/audit_verify.pub", "verifier/audit_verify_2.pub")
 	second := []string{"/audit_verify.pub", "/audit_verify.pub --key " + h.dir + "/verifier/audit_verify_2.pub"}
+	h.step("keep-keys", "DATE", "1")
+	if out, err := h.try("keep-keys", "DATE", "1"); err == nil {
+		t.Errorf("old keys can be overwritten: %s", out)
+	}
+	keys := []string{fileSigningKey, fileVerifyKey, fileBindingKey}
+	old := map[string]string{}
+	for _, name := range keys {
+		old[name] = content(t, filepath.Join(h.dir, "etc/secrets", name))
+	}
 	_, line, _ := strings.Cut(h.step("rotate-signing"), "forever: ")
 	line, _, _ = strings.Cut(line, "\n")
 	write(t, filepath.Join(h.dir, "etc/secrets/audit_retired.pub"), line)
@@ -533,6 +562,12 @@ func TestOperations(t *testing.T) {
 	watching.stop()
 	if out := h.step("rotate-binding"); !strings.Contains(out, "1 open reviews ended") {
 		t.Errorf("the binding key: %s", out)
+	}
+	h.step("replace-binding")
+	for _, name := range keys {
+		if kept := content(t, filepath.Join(h.dir, "etc/old-1", name)); kept != old[name] || kept == content(t, filepath.Join(h.dir, "etc/secrets", name)) {
+			t.Errorf("the old %s is not kept", name)
+		}
 	}
 	h.serve()
 	h.step("verifier-first", second...)
