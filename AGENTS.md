@@ -1,6 +1,6 @@
 # Working on Aegis
 
-Phases P1 to P4, the milestones M1, M1.5, M2 and M2.5, the behavior of U1 and the design of U2 are implemented. P5 and P6 are proposals. Wait for explicit approval before starting them.
+Phases P1 to P4, the milestones M1, M1.5, M2, M2.5 and M2.7, the behavior of U1 and the design of U2 are implemented. P5 and P6 are proposals. Wait for explicit approval before starting them.
 
 ## Start here
 
@@ -8,6 +8,7 @@ Phases P1 to P4, the milestones M1, M1.5, M2 and M2.5, the behavior of U1 and th
 - [Roadmap](docs/ROADMAP.md) defines the acceptance gates and records what was tested.
 - [Threat model](docs/THREAT_MODEL.md) links risks to controls and uncovered behavior.
 - [Stack](docs/STACK.md) records sources, license checks and switching triggers.
+- [Operations](docs/OPERATIONS.md) has the steps for a pilot. A test runs its named commands, so change both together.
 - [UI](docs/UI.md) defines role-specific questions, states and wireframes.
 - [Decisions](docs/ARCHITECTURE.md#decision-records) explain changes needing another ADR.
 
