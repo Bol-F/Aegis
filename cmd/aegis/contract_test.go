@@ -25,6 +25,7 @@ import (
 
 	"github.com/Bol-F/Aegis/internal/connectors"
 	"github.com/Bol-F/Aegis/internal/connectors/tickets"
+	"github.com/Bol-F/Aegis/tests/fixtures/github"
 	fixture "github.com/Bol-F/Aegis/tests/fixtures/tickets"
 )
 
@@ -527,10 +528,17 @@ var unreached = map[string]string{
 // declared answer. The helpers compare each one with its document. Then the test
 // renames each field of these answers, and the comparison has to notice.
 func TestContracts(t *testing.T) {
-	p := newProtocol(t)
+	var hub *github.Service
+	p := newProtocol(t, withGitHub(t, &hub, `{"repositories":["acme/app"],"text":true}`), func(c *Config) { c.MCP.Integration = "lab-tickets" })
+	hub.Set("/repos/acme/app/issues/7", github.Answer{Status: 200, Body: github.Issue("Acme/App", 7, map[string]any{"state": "closed", "state_reason": "completed"})})
+	p.apply(`{"people":[],"integrations":` + issuesIntegration + `}`)
+	if r := p.grant(p.otto, denyClose, allowRead, allowIssue); r.status != 201 {
+		t.Fatalf("publish: %d %s", r.status, r.body)
+	}
 	var answers []answered
 	p.answers = &answers
 	c := &reviewed{connected: p.connected, otto: p.otto, rita: p.as("lab-reviewer")}
+	want(t, c.call(issueBody("acme/app#7")), 200, "completed")
 	walkAgent(t, c)
 	walkManagement(t, c)
 

@@ -1,6 +1,7 @@
 package connectors
 
 import (
+	"github.com/Bol-F/Aegis/internal/connectors/github"
 	"github.com/Bol-F/Aegis/internal/connectors/spec"
 	"github.com/Bol-F/Aegis/internal/connectors/tickets"
 )
@@ -9,6 +10,7 @@ import (
 func BuiltIn() []spec.Connector {
 	return []spec.Connector{
 		tickets.Connector,
+		github.Connector,
 	}
 }
 

@@ -72,7 +72,7 @@ var network = []string{"internal/connectors/outbound", "internal/identity", "int
 // of which only the names in server are allowed. A new one needs a line here.
 var standard = []string{"bufio", "bytes", "cmp", "context", "crypto/aes", "crypto/cipher", "crypto/ed25519", "crypto/hmac", "crypto/rand", "crypto/sha256", "crypto/subtle", "crypto/x509",
 	"embed", "encoding/base64", "encoding/binary", "encoding/hex", "encoding/json/jsontext", "encoding/json/v2", "errors", "fmt", "io", "io/fs", "log/slog", "maps", "mime", "net/http", "net/netip", "net/url",
-	"path", "reflect", "regexp", "slices", "strconv", "strings", "sync", "sync/atomic", "time", "unicode/utf8", "uuid"}
+	"path", "reflect", "regexp", "slices", "strconv", "strings", "sync", "sync/atomic", "time", "unicode", "unicode/utf8", "uuid"}
 
 // server lists the names of net/http that answer requests. The constants for
 // methods and statuses are allowed too.
@@ -94,7 +94,7 @@ var lists = []string{"internal/connectors", "tests/connectors"}
 
 var (
 	connectorProject  = append([]string{"internal/connectors/spec"}, shared...)
-	connectorStandard = []string{"encoding/json/jsontext", "encoding/json/v2", "errors", "net/url", "regexp", "slices", "strconv", "strings", "time", "unicode/utf8", "uuid"}
+	connectorStandard = []string{"encoding/json/jsontext", "encoding/json/v2", "errors", "net/url", "regexp", "slices", "strconv", "strings", "time", "unicode", "unicode/utf8", "uuid"}
 )
 
 func isConnector(pkg string) bool {

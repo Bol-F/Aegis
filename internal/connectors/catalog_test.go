@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Bol-F/Aegis/internal/connectors/github"
 	"github.com/Bol-F/Aegis/internal/connectors/spec"
 	"github.com/Bol-F/Aegis/internal/connectors/tickets"
 	"github.com/Bol-F/Aegis/internal/model"
@@ -25,6 +26,7 @@ func TestReleasedToolSets(t *testing.T) {
 	}
 	released := map[string][]string{
 		tickets.Connector.Kind: {"0a1cf42d9e3a49fa81d7382dae4a9f1b22a5248c6871562c14444e01e1c0e417"},
+		github.Connector.Kind:  {"1aca308885b99ac0ba441db8523892878651f0389d742a737660d6da87ab9470"},
 		DisabledKind:           {"4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"},
 	}
 	for kind, digests := range released {

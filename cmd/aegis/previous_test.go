@@ -21,13 +21,14 @@ import (
 	"github.com/Bol-F/Aegis/tests/connectors/notes"
 )
 
-// The last commits before M1, before M2 and before M2.5. Their real binaries create the
+// The last commits before M1, before M2, before M2.5 and before M3. Their real binaries create the
 // installations that are upgraded here, and serve them again afterwards.
 const (
 	beforeM1 = "dafdd881d2fcb8d151f83e7c3144e5b54aaf3815"
 	beforeM2 = "73776697fa342290d966138dd86794f4b95c2687"
 
 	beforePolicies = "9707e4a9f1e7dae0de8420c54d56d11682d5cd67"
+	beforeGitHub   = "76e8fe54cf1b5c206204d25931b121451d0d7729"
 )
 
 // buildPrevious compiles a previous release from Git history. A missing commit
