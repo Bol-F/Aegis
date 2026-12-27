@@ -1,8 +1,8 @@
 # Delivery gates
 
-Each phase ends in a runnable demonstration. Phases P1 to P4, the milestones M1, M1.5, M2, M2.5, M2.7 and M3, the behavior of U1 and the design of U2 are implemented. P5 and P6 need approval before they start. [Architecture](ARCHITECTURE.md) owns contracts and [threat IDs](THREAT_MODEL.md) identify the risks to verify.
+Each phase ends in a runnable demonstration. Phases P1 to P4, the milestones M1, M1.5, M2, M2.5, M2.7, M3 and M4, the behavior of U1 and the design of U2 are implemented. P5 and P6 need approval before they start. [Architecture](ARCHITECTURE.md) owns contracts and [threat IDs](THREAT_MODEL.md) identify the risks to verify.
 
-**How to read the registers.** Results up to M1.5 are from 23 December 2026, those of U1 from 24 December and those of U2 and M2 from 25 December, and those of M2.5, M2.7 and M3 from 27 December, on one Windows machine with Docker Desktop. **Passed** names the automated test or command that shows it. **Open** says what is missing. All tests use synthetic services, so none of them replaces a test in a customer's network. The CI workflow runs the same tests on a pull request, except the browser tests in Firefox and WebKit.
+**How to read the registers.** Results up to M1.5 are from 23 December 2026, those of U1 from 24 December and those of U2 and M2 from 25 December, and those of M2.5, M2.7, M3 and M4 from 27 December, on one Windows machine with Docker Desktop. **Passed** names the automated test or command that shows it. **Open** says what is missing. All tests use synthetic services, so none of them replaces a test in a customer's network. The CI workflow runs the same tests on a pull request, except the browser tests in Firefox and WebKit.
 
 ## P1 — One live denial
 
@@ -136,7 +136,7 @@ All P1 to P3 tests ran again with P4 in place. Covers C3–C5, G3–G4. **MVP st
 | M1-CAT-01 | Only a change to an integration's own tools affects it, and the console names it. Stored digests stay valid. | Passed: TestNewConnector, TestNewTool, TestChangedTool, TestDiscoveryAfterChange, TestReleasedToolSets |
 | M1-RES-01 | Each tool names its resource. A plain denial raises no alarm and real tampering still does. | Passed: the tests in `cmd/aegis/resource_test.go` |
 | M1-SCH-01 | A compatible older binary keeps serving after a migration. An incompatible one refuses every decision and change and says why. | Passed: TestAdditiveMigration, TestIncompatibleSchema, TestMigrationUnderLoad, TestMigrateDuringBackup |
-| M1-UPG-01 | The real binary of `dafdd88` creates an installation, this release upgrades it, and the old binary serves it again. | Passed: TestPreviousRelease. In a separate lab an installation with 8,588 events was upgraded, rolled back to `dafdd88` and verified after each step. |
+| M1-UPG-01 | The real binary of `dafdd88` creates an installation, this release upgrades it, and the old binary serves it again. | Passed: TestPreviousRelease. In a separate lab an installation with 8,588 events was upgraded, rolled back to `dafdd88` and verified after each step. Since M4 the upgrade still works, and the way back is refused. |
 | M1-CHK-01 | With a saved position the first report reads only newer events. The whole ledger is still checked and a mismatch still freezes dispatch. | Passed: TestFirstReport, TestOldTampering, TestLostMismatch, TestUnreadableRange, TestInterruptedCheck, TestCertificate |
 | M1-BAK-01 | A backup restored under a running gateway is caught before anything is dispatched. | Passed: TestRestoreUnderGateway, TestGateHistory |
 
@@ -261,6 +261,20 @@ All P1 to P3 tests ran again with P4 in place. Covers C3–C5, G3–G4. **MVP st
 | M3-ANS-01 | A missing issue, a pull request, a moved issue, a rate limit and a refusal get their fixed reason codes. The largest possible answer is read. | Passed: TestAnswers, TestThrottled, TestReplyLimit |
 | M3-WRN-01 | The preview warns about a rule that names a tool of another connector, and the console shows it. | Passed: TestIssueOverBothProtocols, `configuration.spec.ts` |
 | M3-UPG-01 | The last commit before M3 serves the other integrations again. | Passed: TestRollbackBeforeGitHub |
+
+## M4 — Reviews and agents that work in daily use
+
+**Built.** A review is announced in a Telegram chat, has a configurable time, and leaves the agent its own time to use an approval. An agent renews its own token until an end that an operator set. [ADR 0016](adr/0016-review-time.md), [ADR 0017](adr/0017-notifications.md) and [ADR 0018](adr/0018-token-renewal.md) hold the decisions, and the [report](reports/M4.md) says what was tested.
+
+| Check | Pass condition | Result |
+|---|---|---|
+| M4-NTF-01 | A review is announced, decided and used without anyone watching the console. The message has the agent, tool, resource, deadline and link, and no button. | Passed with a synthetic service: TestReviewIsAnnounced, TestMessage, TestHostileResource |
+| M4-NTF-02 | The message is written with `approval.requested` in one transaction. A crash, two senders and a failed delivery lose none, and change no decision. | Passed: TestNoticeSharesTheTransaction, TestNoticeAfterCrash, TestSendersShareTheOutbox, TestFailedNoticeChangesNothing, TestNoticesKeepTenantsApart |
+| M4-REAL-01 | A message arrives in a real chat. | Open: it needs a bot token and a chat of the owner. `aegis notify` sends it |
+| M4-TIM-01 | Both times are configurable within hard bounds, which the database checks too. Open reviews keep their times. | Passed: TestReviewTimes, TestReviewTimesAreBounded, TestSweepSeesEveryReview |
+| M4-REN-01 | An agent runs for three simulated days without an operator. | Passed: TestThreeDaysWithoutAnOperator |
+| M4-REN-02 | A renewal never goes past the end that an operator set, keeps open reviews, survives a lost answer and equal requests at the same time. Disabling the agent ends everything at once. | Passed: TestRenewalNeedsAnOperator, TestRenewalKeepsReviews, TestStolenTokenDoesNotLiveOn, TestEndOfEveryRenewedToken, TestConcurrentRenewals, TestRenewalWithoutAConfirmation, TestDatabaseGuardsRenewal |
+| M4-UPG-01 | The release before M4 serves the upgraded database, also with open reviews and renewed tokens. | Passed: TestRollbackBeforeReviewTimes, TestRollbackBeforeRenewal |
 
 ## P5 — Optional integrations and signals
 

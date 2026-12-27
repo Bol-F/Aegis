@@ -1,6 +1,6 @@
 # Working on Aegis
 
-Phases P1 to P4, the milestones M1, M1.5, M2, M2.5, M2.7 and M3, the behavior of U1 and the design of U2 are implemented. P5 and P6 are proposals. Wait for explicit approval before starting them.
+Phases P1 to P4, the milestones M1, M1.5, M2, M2.5, M2.7, M3 and M4, the behavior of U1 and the design of U2 are implemented. P5 and P6 are proposals. Wait for explicit approval before starting them.
 
 ## Start here
 
