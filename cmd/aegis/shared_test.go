@@ -13,6 +13,8 @@ import (
 	"uuid"
 
 	"github.com/Bol-F/Aegis/internal/connectors"
+	"github.com/Bol-F/Aegis/internal/connectors/spec"
+	"github.com/Bol-F/Aegis/internal/connectors/tickets"
 	"github.com/Bol-F/Aegis/internal/manage"
 	"github.com/Bol-F/Aegis/internal/model"
 	"github.com/Bol-F/Aegis/internal/policy"
@@ -38,7 +40,8 @@ func shared(t *testing.T, name string, into any) sharedPolicies {
 	if err := json.Unmarshal([]byte(text), into); err != nil {
 		t.Fatal(err)
 	}
-	catalog, err := connectors.NewCatalog(connectors.BuiltIn())
+	// The mock of the console knows the tools of the ticket service only.
+	catalog, err := connectors.NewCatalog([]spec.Connector{tickets.Connector})
 	if err != nil {
 		t.Fatal(err)
 	}

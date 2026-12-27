@@ -87,6 +87,11 @@ const (
 	TooLarge             = "too_large"
 )
 
+// OtherConnector warns that a rule has no effect, because the integration does
+// not offer the tool. Such a document stays valid: an old policy must still
+// compile after an integration moved to another connector.
+const OtherConnector = "other_connector"
+
 // References are the records and tools that a document may name.
 type References struct {
 	Agents       map[uuid.UUID]bool

@@ -1371,6 +1371,21 @@ test('writes the first conditions in the console and publishes them', async ({ p
   await expect(page.locator('.rules')).toContainText('Only if the resource is INC-1042');
 });
 
+test('says which rules have no effect and still lets a person publish', async ({ page }) => {
+  await open(page, 'demo-operator', '/policies/p4?mode=edit');
+  await page.getByRole('button', { name: 'Add conditions or limits as text' }).click();
+  await page.route('**/api/v1/policies/preview', async (route) => {
+    const response = await route.fetch();
+    const answer = (await response.json()) as PolicyPreview;
+    const warnings = [{ path: 'rules[1].tool', code: 'other_connector' }];
+    await route.fulfill({ response, json: { ...answer, warnings } });
+  });
+  await previewButton(page).click();
+  const warning = page.locator('.editor-summary .notice', { hasText: 'Some rules have no effect' });
+  await expect(warning).toContainText(/Rule 2 \(.+\), tool: This integration does not offer/i);
+  await expect(publishButton(page)).toBeEnabled();
+});
+
 test('sends a document as it stands there and publishes only what was previewed', async ({
   page,
 }) => {

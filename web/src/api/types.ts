@@ -342,6 +342,8 @@ export interface RequestExample {
 interface CheckedDraft {
   valid: boolean;
   problems: Problem[];
+  /** Rules of a valid draft that no request can meet. They stop nothing. */
+  warnings: Problem[];
   /** Identifies the content, whatever its spelling. `null` if it is not valid. */
   digest: string | null;
   /** The active policy that the comparison used. Publish with this etag. */

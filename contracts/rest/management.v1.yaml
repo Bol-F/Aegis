@@ -819,6 +819,13 @@ components:
       properties:
         valid: { type: boolean }
         problems: { type: array, items: { $ref: "#/components/schemas/Problem" } }
+        warnings:
+          type: array
+          description: >
+            Rules of a valid document that no request can meet. other_connector
+            means that the integration does not offer the tool. A warning does not
+            stop a publication.
+          items: { $ref: "#/components/schemas/Problem" }
         digest: { type: [string, "null"], description: SHA-256 of a valid document in canonical form. A published revision with this digest has the same content. }
         compared_with:
           type: object

@@ -69,6 +69,9 @@ func (t Tool) Resource(summary map[string]any) string {
 type Catalog interface {
 	Tool(name string) (Tool, bool)
 	Tools() []Tool
+	// Offers lists the names of the tools of a connector. It is empty for one
+	// that sends nothing or that this release does not have.
+	Offers(connector string) []string
 }
 
 // LedgerTx is the evidence part of a transaction.

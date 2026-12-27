@@ -158,6 +158,8 @@ func set(ids []uuid.UUID) map[uuid.UUID]bool {
 type candidateBody struct {
 	Valid    bool             `json:"valid"`
 	Problems []policy.Problem `json:"problems"`
+	// Warnings name rules of a valid document that no request can meet.
+	Warnings []policy.Problem `json:"warnings"`
 	// Digest identifies a valid document, whatever its spelling.
 	Digest *string `json:"digest"`
 	// The baseline is part of the answer. Publishing with its tag then fails if
@@ -208,7 +210,7 @@ func (s *Server) compare(w http.ResponseWriter, r *http.Request) (out candidate,
 		where = append(where, i.ID)
 	}
 	label := model.RevisionLabel(active.revision)
-	out.body = candidateBody{Problems: policy.Check(doc, s.registry, refs), ComparedWith: baselineBody{label, label}}
+	out.body = candidateBody{Problems: policy.Check(doc, s.registry, refs), Warnings: []policy.Problem{}, ComparedWith: baselineBody{label, label}}
 	if len(out.body.Problems) > 0 {
 		return out, true
 	}
@@ -221,8 +223,20 @@ func (s *Server) compare(w http.ResponseWriter, r *http.Request) (out candidate,
 		return out, false
 	}
 	out.body.Valid, out.body.Problems, out.body.Digest = true, []policy.Problem{}, &digest
+	for i, rule := range doc.Rules {
+		if s.foreign(out.integrations[rule.IntegrationID].Connector, rule.Tool) {
+			out.body.Warnings = append(out.body.Warnings, policy.Problem{Path: fmt.Sprintf("rules[%d].tool", i), Code: policy.OtherConnector})
+		}
+	}
 	out.changes = policy.Compare(out.active, out.next, who, where, s.tools)
 	return out, true
+}
+
+// foreign reports whether a tool belongs to another connector. Nobody can tell
+// for a connector that offers nothing.
+func (s *Server) foreign(connector, tool string) bool {
+	offers := s.catalog.Offers(connector)
+	return len(offers) > 0 && !slices.Contains(offers, tool)
 }
 
 type changeBody struct {

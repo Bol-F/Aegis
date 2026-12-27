@@ -132,6 +132,17 @@ func TestIssueOverBothProtocols(t *testing.T) {
 	}
 	p.checkLedger()
 
+	// A rule about a tool of another connector is valid and has no effect.
+	odd := p.document(allowRead, "triage-bot incident.get allow lab-issues")
+	preview := p.otto.do("POST", "/api/v1/policies/preview", odd)
+	warnings, _ := preview.json["warnings"].([]any)
+	if preview.json["valid"] != true || len(warnings) != 1 || !strings.Contains(preview.body, `"warnings":[{"path":"rules[1].tool","code":"other_connector"}]`) {
+		t.Errorf("preview: %d %s", preview.status, preview.body)
+	}
+	if agents := p.otto.do("GET", "/api/v1/agents", ""); strings.Count(agents.body, `"tool":"issue.get"`) != strings.Count(agents.body, `"tool":"incident.get"`) || strings.Contains(agents.body, `"integration":"lab-issues","tool":"incident`) {
+		t.Errorf("an agent has tools of another connector: %s", agents.body)
+	}
+
 	// A dry run knows the list too. The rule changes four calls of the listed
 	// repository, and those of the other one stay refused.
 	draft := strings.Replace(p.document(allowRead, allowIssue), `"test_rule_1"}`, `"test_rule_1"},{"id":"night","kind":"exact","agent_id":"`+p.agentID("triage-bot")+`","integration_id":"`+p.integrationID("lab-issues")+`","tool":"issue.get","effect":"require_approval","reason":"night"}`, 1)

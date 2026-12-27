@@ -98,6 +98,9 @@ func (s *Server) describeAgent(a ports.AgentRecord, inv inventory) agentBody {
 	}
 	for _, i := range inv.integrations {
 		for _, t := range s.catalog.Tools() {
+			if s.foreign(i.Connector, t.Name) {
+				continue
+			}
 			o := policy.Outlook{Verdict: policy.Verdict{Decision: model.Deny, Reason: model.ReasonAgentInactive}}
 			if a.Active {
 				o = inv.policy.Outlook(a.ID, i.ID, t.Name, t.MinimumDecision)

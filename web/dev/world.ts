@@ -1267,6 +1267,7 @@ export class World {
     return {
       valid: problems.length === 0,
       problems,
+      warnings: [],
       digest: problems.length === 0 ? digestOf(document) : null,
       compared_with: { revision, etag },
     };

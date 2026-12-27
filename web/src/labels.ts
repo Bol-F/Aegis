@@ -785,6 +785,7 @@ const problems: Record<string, string> = {
   impossible_value: 'This tool never accepts such a value, so the condition can never hold.',
   too_many_for_one_tool: 'More than 100 rules are about the same agent and tool.',
   too_large: 'The document is larger than 64 KiB.',
+  other_connector: 'This integration does not offer this tool, so the rule has no effect.',
 };
 
 export function problemText(code: string): string {

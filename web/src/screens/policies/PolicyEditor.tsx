@@ -319,7 +319,14 @@ function EditorForm({ base, intent, agents, integrations }: EditorFormProps) {
             <p>{malformed}</p>
           </Notice>
         )}
-        {problems ? <ProblemSummary problems={placed} ids={ids} /> : null}
+        {problems ? (
+          <ProblemSummary
+            tone="bad"
+            title="This policy cannot be published yet"
+            problems={placed}
+            ids={ids}
+          />
+        ) : null}
         {failure ? <ActionError error={failure} /> : null}
         {overtaken ? (
           <Notice tone="warn" title="Another policy was published first" role="alert">
@@ -341,6 +348,14 @@ function EditorForm({ base, intent, agents, integrations }: EditorFormProps) {
         ) : null}
         {ready ? (
           <>
+            {preview.result.warnings.length > 0 ? (
+              <ProblemSummary
+                tone="warn"
+                title="Some rules have no effect"
+                problems={preview.result.warnings.map(placeProblem)}
+                ids={ids}
+              />
+            ) : null}
             <PolicyChanges
               preview={preview.result}
               revision={preview.result.compared_with.revision}
@@ -587,9 +602,16 @@ const documentParts: Record<string, string> = {
   document: 'Document',
 };
 
-function ProblemSummary({ problems, ids }: { problems: PlacedProblem[]; ids: string[] }) {
+interface ProblemSummaryProps {
+  tone: 'bad' | 'warn';
+  title: string;
+  problems: PlacedProblem[];
+  ids: string[];
+}
+
+function ProblemSummary({ tone, title, problems, ids }: ProblemSummaryProps) {
   return (
-    <Notice tone="bad" title="This policy cannot be published yet" role="alert">
+    <Notice tone={tone} title={title} role="alert">
       <ul className="problem-list">
         {problems.map((problem) => {
           const id = problem.rule === null ? undefined : ids[problem.rule];
