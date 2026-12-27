@@ -1,8 +1,8 @@
 # Delivery gates
 
-Each phase ends in a runnable demonstration. Phases P1 to P4, the milestones M1, M1.5, M2, M2.5, M2.7, M3 and M4, the behavior of U1 and the design of U2 are implemented. P5 and P6 need approval before they start. [Architecture](ARCHITECTURE.md) owns contracts and [threat IDs](THREAT_MODEL.md) identify the risks to verify.
+Each phase ends in a runnable demonstration. Phases P1 to P4, the milestones M1, M1.5, M2, M2.5, M2.7 and M3 to M5, the behavior of U1 and the design of U2 are implemented. P5 and P6 need approval before they start. [Architecture](ARCHITECTURE.md) owns contracts and [threat IDs](THREAT_MODEL.md) identify the risks to verify.
 
-**How to read the registers.** Results up to M1.5 are from 23 December 2026, those of U1 from 24 December and those of U2 and M2 from 25 December, and those of M2.5, M2.7, M3 and M4 from 27 December, on one Windows machine with Docker Desktop. **Passed** names the automated test or command that shows it. **Open** says what is missing. All tests use synthetic services, so none of them replaces a test in a customer's network. The CI workflow runs the same tests on a pull request, except the browser tests in Firefox and WebKit.
+**How to read the registers.** Results up to M1.5 are from 23 December 2026, those of U1 from 24 December and those of U2 and M2 from 25 December, and those of M2.5, M2.7 and M3 to M5 from 27 December, on one Windows machine with Docker Desktop. **Passed** names the automated test or command that shows it. **Open** says what is missing. All tests use synthetic services, so none of them replaces a test in a customer's network. The CI workflow runs the same tests on a pull request, except the browser tests in Firefox and WebKit.
 
 ## P1 — One live denial
 
@@ -275,6 +275,22 @@ All P1 to P3 tests ran again with P4 in place. Covers C3–C5, G3–G4. **MVP st
 | M4-REN-01 | An agent runs for three simulated days without an operator. | Passed: TestThreeDaysWithoutAnOperator |
 | M4-REN-02 | A renewal never goes past the end that an operator set, keeps open reviews, survives a lost answer and equal requests at the same time. Disabling the agent ends everything at once. | Passed: TestRenewalNeedsAnOperator, TestRenewalKeepsReviews, TestStolenTokenDoesNotLiveOn, TestEndOfEveryRenewedToken, TestConcurrentRenewals, TestRenewalWithoutAConfirmation, TestDatabaseGuardsRenewal |
 | M4-UPG-01 | The release before M4 serves the upgraded database, also with open reviews and renewed tokens. | Passed: TestRollbackBeforeReviewTimes, TestRollbackBeforeRenewal |
+
+## M5 — Running for months
+
+**Built.** The owner archives the oldest events, removes them, and the rest still verifies. The gateway warns before its space is used up. A practice restore runs beside the real database. The audit key can change since M2.7. [ADR 0019](adr/0019-retention.md) holds the decisions and the [report](reports/M5.md) says what was tested.
+
+| Check | Pass condition | Result |
+|---|---|---|
+| M5-KEY-01 | A command changes the audit signing key, and old events verify with the old key, also after the event of the change was removed. | Passed: TestRotateSigningKey, TestRemovedKeyStaysRetired |
+| M5-RET-01 | A sealed range is exported, checked and removed. The rest verifies alone and together with the archives, online and offline. | Passed: TestTrim, TestOperations |
+| M5-RET-02 | Nothing is removed that is young, open, unconfirmed, in dispute or different from the archive. A command that only looks signs nothing. | Passed: TestTrimIsRefused, TestTrimAfterWrongClock, TestLookSignsNothing |
+| M5-RET-03 | Deleted events without the signed event of the owner stay a mismatch, also with a false row in the database or a retired key. | Passed: TestDeletedStartIsNoRemoval, TestRetiredKeyAfterRemoval |
+| M5-RET-04 | A removal during a full check, during decisions, with a lost answer and before a restore of an older backup loses no evidence and sends no old request again. | Passed: TestTrimDuringWholeCheck, TestTrimWhileAgentsWork, TestTrimLostCommit, TestRestoreFromBeforeRemoval, TestPositionBeforeRemoval |
+| M5-UPG-01 | The release before M5 serves until the first removal and refuses to start after it. | Passed: TestRollbackBeforeRetention |
+| M5-DSK-01 | The log and the console say when the database takes 80, 90, 95 and 100 percent of its space, and when it has enough again. | Passed: TestSpaceWarning, `attention.test.ts` |
+| M5-DRL-01 | A backup is restored into a second database beside the running gateway and checked to the last signature. | Passed: TestOperations |
+| M5-LOD-01 | A load test at 100 calls/s shows the first bottleneck. | Measured with TestLoad, which runs only with `AEGIS_LOAD`. All calls succeed up to 125 calls/s, and one in five is refused at 150. The first bottleneck is the row of `aegis.audit_heads`. See [the table](ARCHITECTURE.md#measured-above-the-design-load) |
 
 ## P5 — Optional integrations and signals
 
