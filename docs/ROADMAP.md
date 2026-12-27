@@ -1,8 +1,8 @@
 # Delivery gates
 
-Each phase ends in a runnable demonstration. Phases P1 to P4, the milestones M1, M1.5, M2, M2.5 and M2.7, the behavior of U1 and the design of U2 are implemented. P5 and P6 need approval before they start. [Architecture](ARCHITECTURE.md) owns contracts and [threat IDs](THREAT_MODEL.md) identify the risks to verify.
+Each phase ends in a runnable demonstration. Phases P1 to P4, the milestones M1, M1.5, M2, M2.5, M2.7 and M3, the behavior of U1 and the design of U2 are implemented. P5 and P6 need approval before they start. [Architecture](ARCHITECTURE.md) owns contracts and [threat IDs](THREAT_MODEL.md) identify the risks to verify.
 
-**How to read the registers.** Results up to M1.5 are from 23 December 2026, those of U1 from 24 December and those of U2 and M2 from 25 December, and those of M2.5 and M2.7 from 27 December, on one Windows machine with Docker Desktop. **Passed** names the automated test or command that shows it. **Open** says what is missing. All tests use synthetic services, so none of them replaces a test in a customer's network. The CI workflow runs the same tests on a pull request, except the browser tests in Firefox and WebKit.
+**How to read the registers.** Results up to M1.5 are from 23 December 2026, those of U1 from 24 December and those of U2 and M2 from 25 December, and those of M2.5, M2.7 and M3 from 27 December, on one Windows machine with Docker Desktop. **Passed** names the automated test or command that shows it. **Open** says what is missing. All tests use synthetic services, so none of them replaces a test in a customer's network. The CI workflow runs the same tests on a pull request, except the browser tests in Firefox and WebKit.
 
 ## P1 — One live denial
 
@@ -210,8 +210,6 @@ All P1 to P3 tests ran again with P4 in place. Covers C3–C5, G3–G4. **MVP st
 | M2-ORD-01 | A lost answer, a crash, equal requests at the same time and a connector that changes during a review send a write at most once. | Passed: TestSecondConnectorLostAnswer, TestSecondConnectorSendsOnce, TestConnectorChangedDuringReview |
 | M2-UPG-01 | The last commits before M1 and before M2 can be upgraded and serve the installation again, also after a second connector was used. A release without a connector keeps serving the others with the same configuration file. | Passed: TestPreviousRelease, TestReleaseBeforeConnectors, TestRollbackWithSecondConnector, TestOlderReleaseRefusesConnectorKey, TestTargetOfUnknownConnector, TestConnectorChangedDuringReview |
 
-Left for M3, before the first connector with a list of allowed objects ships: refuse an object outside the list before the permit, warn when a policy names a tool of another connector, and take the ticket service out of the texts of the MCP endpoint.
-
 ## M2.5 — Policies that express real rules
 
 **Built.** A policy can name objects and argument values, groups of agents and limits. "This agent may read only these incidents, at most 20 an hour, and closing always needs review" works from the publication to the target. [ADR 0013](adr/0013-conditions-groups-limits.md) holds the decisions and the [report](reports/M2.5.md) says what was tested.
@@ -248,6 +246,21 @@ Left for M3, before the first connector with a list of allowed objects ships: re
 | M27-REP-01 | A damaged event is put back only from a genuine copy that fits, and the repair is an event. | Passed: TestRepair |
 | M27-LOG-01 | A write that becomes unknown and every opening and closing of dispatch leave one line. The guide names the messages to alert on, and they exist. | Passed: TestUnknownWriteLog, TestDispatchLog, TestAlertMessages |
 | M27-DBP-01 | The gateway does not start on a database that a restore left without its owners, privileges or row security. | Passed: TestStartRefusesExposedDatabase |
+
+## M3 — First real integration, read only
+
+**Built.** An agent reads one GitHub issue of a repository that the operator listed. Every other repository is refused before a permit. [ADR 0015](adr/0015-github-issues.md) holds the decisions and the [report](reports/M3.md) says what was tested.
+
+| Check | Pass condition | Result |
+|---|---|---|
+| M3-E2E-01 | One issue is read over REST and MCP with the same result, another repository is refused before any request leaves, and the ledger explains both. | Passed with a synthetic service: TestIssueOverBothProtocols |
+| M3-REAL-01 | The same with the real service. | Open: TestRealIssue needs an issue and a read-only token of the owner |
+| M3-SCP-01 | The operator lists repositories by name, without a wildcard. The list counts inside the decision, also for an approval that was given before. | Passed: TestListedRepositories, TestNames, TestApprovedIssueLeavesTheList |
+| M3-NET-01 | A public target reaches only addresses on the internet and trusts only the name in the certificate. The rule for private targets is unchanged. | Passed: TestPublicTarget, TestPublicDestination, TestDestination |
+| M3-TXT-01 | Text of an issue is off by default, bounded, marked as untrusted and never stored or logged. | Passed: TestText, TestIssueOverBothProtocols |
+| M3-ANS-01 | A missing issue, a pull request, a moved issue, a rate limit and a refusal get their fixed reason codes. The largest possible answer is read. | Passed: TestAnswers, TestThrottled, TestReplyLimit |
+| M3-WRN-01 | The preview warns about a rule that names a tool of another connector, and the console shows it. | Passed: TestIssueOverBothProtocols, `configuration.spec.ts` |
+| M3-UPG-01 | The last commit before M3 serves the other integrations again. | Passed: TestRollbackBeforeGitHub |
 
 ## P5 — Optional integrations and signals
 
