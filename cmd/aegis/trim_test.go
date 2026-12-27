@@ -112,18 +112,18 @@ func TestTrim(t *testing.T) {
 		id  any
 		set string
 	}{
-		"a young call with an old time": {young, `reason = 'no_grant', created_at = (SELECT min(created_at) FROM aegis.calls)`},
+		"a young call with an old time": {young, `request_id = gen_random_uuid(), created_at = (SELECT min(created_at) FROM aegis.calls)`},
 		"an open call without events":   {p.call, `state = 'unknown', reason = 'outcome_unknown'`},
 	} {
 		w.rewrite(`CREATE TABLE public.kept AS SELECT * FROM aegis.calls`)
 		w.rewrite(`UPDATE aegis.calls SET `+c.set+` WHERE id::text = $1`, c.id)
-		if n := w.count(`SELECT count(*) FROM aegis.calls c JOIN public.kept k USING (id) WHERE c.reason <> k.reason`); n != 1 {
+		if n := w.count(`SELECT count(*) FROM aegis.calls c JOIN public.kept k USING (id) WHERE to_jsonb(c) <> to_jsonb(k)`); n != 1 {
 			t.Fatalf("%s: %d calls were changed", name, n)
 		}
 		if status, body := w.verification(c.id.(string)); status != "mismatch" {
 			t.Errorf("%s: %s %.300s", name, status, body)
 		}
-		w.rewrite(`UPDATE aegis.calls c SET state = k.state, reason = k.reason, created_at = k.created_at FROM public.kept k WHERE k.id = c.id`)
+		w.rewrite(`UPDATE aegis.calls c SET state = k.state, reason = k.reason, request_id = k.request_id, created_at = k.created_at FROM public.kept k WHERE k.id = c.id`)
 		w.rewrite(`DROP TABLE public.kept`)
 	}
 	if r := w.otto.do("GET", "/api/v1/events?limit=100", ""); r.status != 200 || !strings.Contains(r.body, "ledger.trimmed") {
