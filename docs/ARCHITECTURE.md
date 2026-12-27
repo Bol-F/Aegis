@@ -556,7 +556,25 @@ The first two rows come from the health page. They cover the latest 2,048 calls 
 
 A first visit to the console transfers 666 KB since U2, and about 450 KB before U1. The largest content is visible after 0.2 s here, and after 3.7 s with a simulated 1.6 Mbit/s connection, 150 ms of delay and a four times slower processor (medians of five loads). Before U1 these times were 0.4 s and about 3 s. The server sends the files uncompressed, and the browser keeps them.
 
-**10×, 100 calls/s.** Retest with quotas explicitly adjusted. Profile the head row, pool occupancy and feed queries first. If p95 crosses budget or head wait exceeds 5 ms, tune transactions and separate management reads from dispatch resources. Add tenant/time indexes and bounded history. Split listener deployments only for demonstrated contention or a trust requirement. Share database reservations and revocation checks. Make limits cluster-wide before adding replicas. Replicate reads only for stale-tolerant history.
+### Measured above the design load
+
+On 27 December 2026 TestLoad sent calls at fixed rates for 15 seconds each: four permitted reads and one denial out of five, from twelve agents with a raised limit for each agent. Gateway, database and target ran on the same computer as before, with the database on a disk and not in memory. The times are end to end, with the target. Every 20 ms the test looked what the connections of enforcement did.
+
+| Calls/s | Reads, ms p50 / p95 / p99 | Denials, ms p50 / p95 / p99 | Refused as `overloaded` | Connections in use, of 8 | Of these waiting for the ledger head |
+|---:|---:|---:|---:|---:|---:|
+| 10 | 19 / 24 / 25 | 12 / 14 / 14 | 0 | 0.2 | 0% |
+| 50 | 18 / 22 / 25 | 10 / 12 / 12 | 0 | 1.0 | 0% |
+| 100 | 20 / 27 / 34 | 12 / 15 / 18 | 0 | 1.6 | 0% |
+| 125 | 22 / 27 / 37 | 11 / 16 / 21 | 0 | 2.2 | 11% |
+| 150 | 29 / 72 / 114 | 16 / 45 / 77 | 0 | 3.9 | 48% |
+| 175 | 282 / 389 / 451 | 183 / 278 / 348 | 443 of 2,625 | 7.7 | 70% |
+| 200 | 268 / 343 / 402 | 174 / 231 / 285 | 642 of 3,000 | 7.7 | 69% |
+
+**The first bottleneck is the row of `aegis.audit_heads`.** It gives each event its place in the chain, and a transaction holds it until its commit is on the disk. So only one decision of a tenant commits at a time. A permitted read needs two such commits and a denial one. At about 270 events a second, which 150 calls make here, the row is almost always taken. Above that the eight connections fill with waiters, and the gateway refuses the rest. A larger pool would only move the queue. Nothing was sent without its events, and the ledger verified after the test. Nothing was optimized.
+
+100 calls/s work on this computer, with little room above. A disk with slower commits lowers the limit. The numbers hold for a short test with an almost empty database, and say nothing about hours at this load, about the feeds of the console at the same time or about another computer.
+
+**10×, 100 calls/s.** Measured above, with quotas adjusted. Feed queries at that load are not measured yet. If p95 crosses budget or head wait exceeds 5 ms, tune transactions and separate management reads from dispatch resources. Add tenant/time indexes and bounded history. Split listener deployments only for demonstrated contention or a trust requirement. Share database reservations and revocation checks. Make limits cluster-wide before adding replicas. Replicate reads only for stale-tolerant history.
 
 **100×, 1,000 calls/s.** A single hot tenant can saturate a serialized chain even with more gateways. Migrate at a sealed checkpoint to fixed per-tenant lanes keyed by call ID, with one head per lane and a signed manifest of all heads. Keep one call on one lane. Replace scalar cursors with versioned vector cursors before enabling lanes. Partition by customer first, isolate gateway credentials and isolate analytics. Add a durable event stream only for independently lagging consumers. Partitioning, checkpoints and recovery must pass fault tests before raising quotas. No automatic transition to asynchronous authorization.
 

@@ -425,7 +425,7 @@ aegis admin trim --config /etc/aegis/aegis.json --keep-days 90 --archive /var/ba
 aegis admin trim --config /etc/aegis/aegis.json --keep-days 90 --archive /var/backups/aegis/archive-END.jsonl --confirm END
 ```
 
-If the answer is lost, run the same command again. It says whether the events are gone. One removal takes at most 500,000 events, so repeat the steps if there are more.
+If the answer is lost, run the same command again. It says whether the events are gone. One removal takes at most 500,000 events, which took about a minute on the test computer, for the check and again for the removal. Repeat the steps if there are more.
 
 **6. Check that nothing is missing.** All archives in their order and an export of the rest are one ledger. Copy the newest `head.json` first.
 

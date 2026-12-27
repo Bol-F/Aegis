@@ -24,6 +24,10 @@ import (
 // test changes it, because nothing can sign an event of the past.
 var minKeepDays = 30
 
+// trimTimeout is far above the minute that the largest removal took here, half
+// of it for the signatures of the archive. Agents do not wait for it.
+const trimTimeout = 15 * time.Minute
+
 // retentionVersion is the first schema version that knows a ledger without its
 // oldest events.
 const retentionVersion = 9
@@ -79,7 +83,7 @@ func trimLedger(ctx context.Context, c Config, in trim) ([]string, error) {
 		return nil, err
 	}
 	defer closeDB()
-	ctx, cancel := context.WithTimeout(ctx, maintenanceTimeout)
+	ctx, cancel := context.WithTimeout(ctx, trimTimeout)
 	defer cancel()
 	may, err := store.Removable(ctx, in.age, c.CheckpointsRequired)
 	if err != nil {

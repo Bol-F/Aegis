@@ -84,8 +84,12 @@ func start() (*Server, error) {
 	}
 	s := &Server{passwords: map[string]string{}, dir: dir}
 	args := []string{"run", "--detach", "--rm", "--label", "aegis.test=1", "--publish", "127.0.0.1::5432",
-		"--tmpfs", "/var/lib/postgresql", "--env", "POSTGRES_PASSWORD_FILE=/run/secrets/postgres_admin_password",
+		"--env", "POSTGRES_PASSWORD_FILE=/run/secrets/postgres_admin_password",
 		"--volume", filepath.Join(root(), "deploy", "postgres") + ":/docker-entrypoint-initdb.d:ro"}
+	if os.Getenv(OnDisk) == "" {
+		// A commit in memory waits for nothing, which a measurement must not hide.
+		args = append(args, "--tmpfs", "/var/lib/postgresql")
+	}
 	for _, name := range secrets {
 		b := make([]byte, 16)
 		_, _ = rand.Read(b)
@@ -149,6 +153,10 @@ func (s *Server) connect(ctx context.Context, database, user, secret string) (*p
 	c.Password = s.passwords[secret]
 	return pgx.ConnectConfig(ctx, c)
 }
+
+// OnDisk is the variable that moves the data from memory to a volume. The
+// volume ends with the container.
+const OnDisk = "AEGIS_LOAD"
 
 // Database is an empty database owned by aegis_owner.
 type Database struct {
