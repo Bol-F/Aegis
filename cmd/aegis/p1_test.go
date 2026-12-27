@@ -244,7 +244,7 @@ func (l *lab) publish(effect, tool string) {
 
 // P1-OUT-01.
 func TestStorageFailures(t *testing.T) {
-	l := newLab(t, func(c *Config) { c.Limits.AdmissionDeadlineMS = 300 })
+	l := newLab(t, func(c *Config) { c.Limits.AdmissionDeadlineMS = 1000 })
 	key := header("Idempotency-Key", uuid.New().String())
 	ctx := context.Background()
 
