@@ -190,7 +190,7 @@ aegis migrate --config /etc/aegis/aegis.json
 
 Start the old binary. It works as long as each newer migration says that this version can still use the tables. If not, the binary does not start and names the version. Then only a restore from before the upgrade helps, with all its steps.
 
-An older release does not know newer rules. If the active policy holds one, it denies every call and says "no usable active policy". Before you go back, publish a policy that the old release knows. `aegis admin publish` shows and activates an earlier revision without the console.
+An older release does not know newer rules, and does not start while the active policy holds one. Before you go back, publish a policy that the old release knows. `aegis admin publish` shows and activates an earlier revision without the console.
 
 A release from before 2.7 does not know the file `audit_retired.pub`. It then shows events from before a key change as not verified in the console. The ledger itself is not touched.
 

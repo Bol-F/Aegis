@@ -38,6 +38,10 @@ The secrets are created in `~/.aegis-lab`, outside the checkout.
 go run ./cmd/demoagent --model <model> --token-file "$HOME/.aegis-lab/agent.token"
 ```
 
+## Run a pilot
+
+The [operations guide](docs/OPERATIONS.md) covers the installation with TLS, backup and restore, upgrades, changing each secret, and what to alert on.
+
 ## Work on it
 
 [AGENTS.md](AGENTS.md) has the commands and rules. Start with the [architecture](docs/ARCHITECTURE.md), the [threat model](docs/THREAT_MODEL.md) and the [API contracts](contracts/rest).
