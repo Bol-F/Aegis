@@ -7,7 +7,7 @@ Aegis has no numbered releases yet. It was built in milestones, newest first. Th
 - The documentation is reorganized. The architecture is split into [architecture](docs/ARCHITECTURE.md), [reference](docs/REFERENCE.md) and [development](docs/DEVELOPMENT.md), and the results of the checks are in [testing](docs/TESTING.md). This changelog replaces the milestone reports.
 - A test checks every link between the documents.
 
-## M5 — Running for months · 2026-12-27 · `8c00ca5`
+## M5 — Running for months · 2026-12-27 · `ac8d194`
 
 **Added**
 - `aegis export --through` archives a range of events. `aegis admin trim` checks the archive and removes these events, and the rest still verifies ([ADR 0019](docs/adr/0019-retention.md)). Nothing is removed without the command.
@@ -20,6 +20,7 @@ Aegis has no numbered releases yet. It was built in milestones, newest first. Th
 
 **Upgrade**
 - Migration 9. After the first removal no older release starts. Upgrade the verifier first, because an older one reports a mismatch after a removal and stops all sending.
+- Before a rollback, remove `space_gb` from the configuration.
 
 ## M4 — Daily use · 2026-12-27 · `84b6053`
 
@@ -48,6 +49,7 @@ Aegis has no numbered releases yet. It was built in milestones, newest first. Th
 - A 403 of a target with `Retry-After`, or without requests left, is `target_unavailable`.
 
 **Upgrade**
+- `resource_not_listed` is a reserved reason code now. A stored policy that uses it as its own reason no longer compiles.
 - Before a rollback, remove targets with `public` from the configuration.
 
 ## M2.7 — Installation and recovery · 2026-12-27 · `bc25c8d`
@@ -68,7 +70,7 @@ Aegis has no numbered releases yet. It was built in milestones, newest first. Th
 ## M2.5 — Policies with conditions · 2026-12-27 · `76e8fe5`
 
 **Added**
-- `policy/v2` with conditions on objects and arguments, groups of agents and limits per hour ([ADR 0013](docs/adr/0013-conditions-groups-limits.md)). `policy/v1` keeps its meaning.
+- `policy/v2` with conditions on objects and arguments, groups of agents and limits per minute or hour ([ADR 0013](docs/adr/0013-conditions-groups-limits.md)). `policy/v1` keeps its meaning.
 - A dry run over recent calls, and a preview that finds every request that is decided differently.
 - `aegis admin publish` publishes a stored revision again.
 
@@ -77,6 +79,7 @@ Aegis has no numbered releases yet. It was built in milestones, newest first. Th
 - With a limit, the admissions of one agent wait for each other.
 
 **Upgrade**
+- `condition_unclear` is a reserved reason code now. A stored policy that uses it as its own reason no longer compiles.
 - Stop every older gateway before the first `policy/v2` publication. Publish a `policy/v1` document before a rollback.
 
 ## M2 — Connectors · 2026-12-25 · `7a2a541`

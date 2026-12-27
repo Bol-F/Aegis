@@ -19,12 +19,6 @@ You need Go 1.27.5, Node 24 with pnpm 12, and Docker with Compose. The database 
 
 To see the console with synthetic data and without Docker, run `pnpm exec vite build` and then `node dev/serve-build.ts` in `web/`, and open <http://localhost:4173>. The reader token chooses the person, for example `demo-operator` or `demo-reviewer`.
 
-`cmd/demoagent` lets a model at OpenAI choose the arguments of one close, which Aegis denies. It costs money there and needs `OPENAI_API_KEY` in the environment. Send only synthetic input:
-
-```powershell
-go run ./cmd/demoagent --model <model> --token-file "$HOME/.aegis-lab/agent.token"
-```
-
 ## Rules for a change
 
 - [Development](docs/DEVELOPMENT.md) shows the folders, the allowed imports and how to add a connector or a rule.

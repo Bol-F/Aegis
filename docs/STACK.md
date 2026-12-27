@@ -1,6 +1,6 @@
 # Stack and evidence
 
-**Decision snapshot, 22 December 2026, checked against the implementation on 23 December.** The row on type and icons is from 24 December 2026, the one on policy from 25 December. [Architecture](ARCHITECTURE.md) defines behavior. [Roadmap](TESTING.md) defines when each dependency earns a place. The license column applies to the chosen upstream component. A managed service remains subject to its provider terms. An unselected alternative is not a runtime dependency.
+**Decision snapshot, 22 December 2026, checked against the implementation on 23 December.** The row on type and icons is from 24 December 2026, the one on policy from 25 December. [Architecture](ARCHITECTURE.md) defines behavior. Codes such as P1 or M3 name the [step](TESTING.md) that brought a choice in. P5 and P6 are proposals in the [roadmap](ROADMAP.md). The license column applies to the chosen upstream component. A managed service remains subject to its provider terms. An unselected alternative is not a runtime dependency.
 
 ## Choices
 

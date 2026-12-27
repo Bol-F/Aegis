@@ -29,7 +29,7 @@ Aegis authorizes tool calls from registered agents. An agent asks for a named op
 
 ## System context
 
-Each subgraph encloses a trust boundary. Arrows name the only intended paths. The core installation has no identity provider, verifier or reachable target. The model link belongs to the agent.
+Each subgraph encloses a trust boundary. Arrows name the only intended paths. The core installation (`deploy/compose.yaml`) has no identity provider, verifier or reachable target. The model link belongs to the agent.
 
 ```mermaid
 flowchart TB
@@ -167,7 +167,7 @@ flowchart TB
 Names below describe logical relations. Use PostgreSQL UTC timestamps, UUID primary identifiers and immutable tenant-local slugs. Omit redundant indexes already implied by uniqueness. Sensitive bodies remain in memory only for the active request.
 
 - **Configuration.** `tenants` has ID, slug, generation, active policy pointer and binding key ID. `schema_migrations` has version, checksum, time and the oldest version a binary must know, and is not tenant-owned. `agents` has ID, owner subject, slug, status and credential epoch. `credentials` holds principal type and ID, key ID, digest, expiry and revocation time. `integrations` identifies an immutable slug and active revision. `integration_revisions` holds connector kind, allowed origin reference, credential references and the digest of the applied tool set. `policies` stores immutable revision, schema, canonical content, digest, publisher and publication time. Lock the tenant row to allocate revisions and switch pointers.
-- **Creation order.** Create the tenant with a temporarily empty active pointer, then people, agents, credentials, integration and revision, policy, audit head and the first events in one bootstrap transaction. Use deferred foreign keys for circular references. Set active pointers before committing. Serving requires complete pointers. The first migration includes calls, events and the session relations. Add approval, verifier, external binding and export relations in their named phases only.
+- **Creation order.** Create the tenant with a temporarily empty active pointer, then people, agents, credentials, integration and revision, policy, audit head and the first events in one bootstrap transaction. Use deferred foreign keys for circular references. Set active pointers before committing. Serving requires complete pointers. The first migration includes calls, events and the session relations. Later migrations added the approval, verifier and external binding relations. Export relations are only planned.
 - **People.** `memberships` stores principal, role and status. `sessions` stores session digest, principal, second-factor flag and timestamps. The CSRF token is derived from the session cookie and is not stored. A person has a unique issuer and subject. `workload_bindings` uniquely maps an issuer and client ID to an agent.
 - **Calls.** `calls` holds ID, agent, credential, retry-key digest, request fingerprint, binding key ID, safe action summary, integration ID, integration and policy revisions, generation, credential epoch, state, decision, reason, attempt time and completion time. Unique tenant, agent and retry digest. Index tenant with state and attempt time for recovery. The current row is a projection. The ledger retains every transition.
 - **Standing.** `agents` and `people` hold the time of their last change of status or identity. A review or vote older than that no longer counts, so undoing a revocation revives nothing.

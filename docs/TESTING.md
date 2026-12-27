@@ -10,7 +10,7 @@ What Aegis must do, and the test or command that shows it. [CONTRIBUTING.md](../
 
 **Built in this order.** A step ended when its checks passed.
 
-1. **Runtime, migration and bootstrap.** Start the two-service local deployment. Add the init, migrate, seed, serve and healthcheck modes. Create only the [P1 relations](ARCHITECTURE.md#storage-and-verifiable-evidence), the [database roles](REFERENCE.md#database-roles), one synthetic tenant, one agent, a local reader, two disabled catalog entries, one immutable deny rule and the bootstrap events. Serve only the probes. Start CI with the tests and the import check.
+1. **Runtime, migration and bootstrap.** Start the two-service local deployment. Add the init, migrate, seed, serve and healthcheck modes. Create only the [relations](ARCHITECTURE.md#storage-and-verifiable-evidence) for configuration, calls, events and sessions, the [database roles](REFERENCE.md#database-roles), one synthetic tenant, one agent, a local reader, two disabled catalog entries, one immutable deny rule and the bootstrap events. Serve only the probes. Start CI with the tests and the import check.
 2. **Denial path, offline.** Implement the [example request and response](REFERENCE.md#a-denied-call-step-by-step), credential check, exact rule, unique retry claim and transactional append. Cover the whole [outcome table](REFERENCE.md#outcomes-on-the-agent-listener). Count connector invocations with a test double.
 3. **Export and verifier.** Add the [export and saved head](REFERENCE.md#export-and-saved-head) formats and the export and verify modes.
 4. **Read API and UI.** Add the read-only sign-in form, session, feed and detail endpoints. Embed the tiny web build. Poll for new events and expose one evidence timeline.
@@ -32,7 +32,7 @@ P1 passes when every check passes. Threat IDs refer to the [threat model](THREAT
 | P1-BOOT-02 | A partial secret set or a conflicting value exits nonzero, names the item without its value and changes nothing. | G5 | Passed: TestBootstrap |
 | P1-ROLE-01 | Each serving role can perform every allowed operation in the role table and none of the refused ones, including migration. | G1, G5 | Passed: TestDatabaseRoles, TestReviewBypassInDatabase, and for other permitted writes the P1 to P4 tests that run with these roles |
 | P1-TEN-01 | An absent or empty tenant setting returns no rows. A second synthetic tenant's rows stay hidden, including on a reused connection. | G1 | Passed: TestTenantIsolation |
-| P1-IMP-01 | CI passes, and fails on a deliberately forbidden import and on SQL outside storage. | G7, G8 | Passed locally: TestImportMatrix, TestCheckDetectsViolations. Open: a run in CI |
+| P1-IMP-01 | CI passes, and fails on a deliberately forbidden import and on SQL outside storage. | G7, G8 | Passed, also in CI: TestImportMatrix, TestCheckDetectsViolations |
 | **Step 2** | | | |
 | P1-CALL-01 | Closing INC-1042 returns 403 `close_forbidden` from `p1/block-close`, with one call, one `call.denied` and zero dispatches. | C1, C2 | Passed: TestDenial |
 | P1-CALL-02 | `incident.get` returns `no_grant`. A disabled agent returns `agent_inactive`. | C1, C2 | Passed: TestDenial |
@@ -188,7 +188,7 @@ All P1 to P3 tests ran again with P4 in place. Covers C3–C5, G3–G4.
 | U2-DAT-01 | The demo shows believable agents. The hostile names have personas of their own, and all their tests run. | Passed: `quality.spec.ts`, `approvals.spec.ts` |
 | U2-BRW-01 | The browser tests pass in Chromium, Firefox and WebKit. | Passed: 640 in Chromium, 640 in Firefox and 638 in WebKit, where the two about forced colors are skipped |
 | U2-REA-01 | The operator and the reviewer finish their work against the real server. | Passed in all three browsers for four changes: done, unknown and settled as happened, unknown and settled as not happened, and rejected. The script is not in the repository |
-| U2-USE-01 | A person who has never seen Aegis finds what needs them, and explains one call, in five minutes. | **Open.** The script is in the report, and no such person has tried it |
+| U2-USE-01 | A person who has never seen Aegis finds what needs them, and explains one call, in five minutes. | **Open.** The [script](UI.md#a-first-visit) is ready, and no such person has tried it |
 
 ## M2 — Connectors as real extension points
 

@@ -12,7 +12,7 @@ An AI agent never gets the password of your systems. It asks Aegis, and Aegis de
 
 - **Denies by default.** An agent can do only what a policy allows, down to single objects, values and calls per hour.
 - **Asks a person.** A reviewer sees the exact change and approves it once. The owner of the agent, the author of the policy and operators cannot approve it.
-- **Says what really happened.** If the answer of a target is lost, the call is marked as unknown and never sent again by itself.
+- **Says what really happened.** If the answer to a change is lost, the call is marked as unknown and never sent again by itself.
 - **Keeps evidence.** Events are signed and chained. A changed or missing event is found, and Aegis then stops sending.
 - **Speaks REST and MCP.** Agents call a small HTTP API, or read through the Model Context Protocol.
 - **Runs small.** One Go program and one PostgreSQL database, on your own server.
@@ -55,6 +55,14 @@ The demo makes four calls: a denied close, an allowed read, a read over MCP, and
 | `deploy/lab.ps1 reset` | Deletes the lab with its data and secrets |
 
 The secrets are created in `~/.aegis-lab`, outside the checkout.
+
+### A call by a real model
+
+`cmd/demoagent` lets a model at OpenAI choose the arguments of one close, which Aegis denies. It costs money there and needs `OPENAI_API_KEY` in the environment. Send only synthetic input:
+
+```powershell
+go run ./cmd/demoagent --model <model> --token-file "$HOME/.aegis-lab/agent.token"
+```
 
 ## Who does what
 

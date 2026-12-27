@@ -7,6 +7,8 @@ Everything in the [changelog](../CHANGELOG.md) is built. This page lists what is
 - A live model behind Aegis (P1-LIVE-01), and an MCP client other than the official Go SDK
 - A message through the real Telegram, and an issue from the real GitHub
 - An installation with TLS in a real network, with a real identity provider and a second factor
+- The load in a customer's network
+- Signed provenance of the image, which is not built yet
 - A first visit by a person who has never seen Aegis, and a real screen reader
 
 ## Known limits
@@ -18,6 +20,7 @@ Everything in the [changelog](../CHANGELOG.md) is built. This page lists what is
 - Aegis marks text from a target as untrusted. It cannot make a model obey the mark.
 - Aegis cannot see what a credential for a target may do. Give it the least rights yourself.
 - Whoever holds the owner role of the database and the signing key can rewrite evidence. Only the saved position of the verifier limits that.
+- The owner role of the database can change the target of a stored integration revision in place. An approval then goes to the other target if it uses the same connector, and the ledger does not show it.
 - After a restore somebody has to run `aegis admin recover`. If the backup is newer than the verifier's position, nothing notices that it was forgotten.
 - The API lists at most 100 open reviews and 50 ended ones.
 
