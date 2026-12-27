@@ -28,7 +28,7 @@ const (
 	beforeM2 = "73776697fa342290d966138dd86794f4b95c2687"
 
 	beforePolicies = "9707e4a9f1e7dae0de8420c54d56d11682d5cd67"
-	beforeGitHub   = "76e8fe54cf1b5c206204d25931b121451d0d7729"
+	beforeGitHub   = "bc25c8d4211a6fd6ee7cf8af599136503e46acee"
 )
 
 // buildPrevious compiles a previous release from Git history. A missing commit
