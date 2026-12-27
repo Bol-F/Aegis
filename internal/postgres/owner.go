@@ -257,16 +257,24 @@ type ServingState struct {
 	// FreeLocks counts the advisory lock functions that the management or the
 	// export role may call. deploy/postgres/10-roles.sh leaves none.
 	FreeLocks int
+	// Exposed counts the tables and functions that aegis_owner does not own, that
+	// anyone may call or that do not keep tenants apart. A restore without owners
+	// or privileges leaves them so.
+	Exposed int
 }
 
 // ServingState reads the configuration that serve must match.
 func (s ManageStore) ServingState(ctx context.Context) (ServingState, error) {
 	var out ServingState
 	var content string
-	err := s.query(ctx, one(&out.TenantSlug, &out.BindingKeyID, &out.Policy.Revision, &out.Policy.Digest, &content, &out.FreeLocks), `
+	err := s.query(ctx, one(&out.TenantSlug, &out.BindingKeyID, &out.Policy.Revision, &out.Policy.Digest, &content, &out.FreeLocks, &out.Exposed), `
 		SELECT t.slug, t.binding_key_id, p.revision, p.digest, p.content,
 			(SELECT count(*) FROM pg_proc f, pg_roles r WHERE f.pronamespace = 'pg_catalog'::regnamespace AND f.proname ~ '^pg_(try_)?advisory_'
-				AND r.rolname IN ('aegis_manage', 'aegis_export') AND has_function_privilege(r.oid, f.oid, 'EXECUTE'))
+				AND r.rolname IN ('aegis_manage', 'aegis_export') AND has_function_privilege(r.oid, f.oid, 'EXECUTE')),
+			(SELECT count(*) FROM pg_proc f WHERE f.pronamespace = 'aegis'::regnamespace AND (pg_get_userbyid(f.proowner) <> 'aegis_owner'
+				OR EXISTS (SELECT FROM aclexplode(coalesce(f.proacl, acldefault('f', f.proowner))) a WHERE a.grantee = 0 AND a.privilege_type = 'EXECUTE')))
+			+ (SELECT count(*) FROM pg_class r WHERE r.relnamespace = 'aegis'::regnamespace AND r.relkind IN ('r', 'p') AND (pg_get_userbyid(r.relowner) <> 'aegis_owner'
+				OR (NOT (r.relrowsecurity AND r.relforcerowsecurity) AND EXISTS (SELECT FROM pg_attribute WHERE attrelid = r.oid AND attname = 'tenant_id' AND NOT attisdropped))))
 		FROM aegis.tenants t JOIN aegis.policies p ON p.tenant_id = t.id AND p.revision = t.active_policy_revision`)
 	out.Policy.Content = []byte(content)
 	return out, err

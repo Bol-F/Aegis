@@ -15,8 +15,10 @@ import { SignInFrame } from './SignInFrame.tsx';
 
 const providerErrors: Record<string, string> = {
   access_denied: 'The identity provider refused the sign-in.',
-  unknown_subject: 'Your account is not set up in Aegis. Ask an operator to add you.',
-  no_membership: 'Your account is not set up in Aegis. Ask an operator to add you.',
+  unknown_subject:
+    'Your account is not set up in Aegis. Only the people who run its server can add you.',
+  no_membership:
+    'Your account is not set up in Aegis. Only the people who run its server can add you.',
   invalid_state: 'The sign-in took too long or was started in another tab. Try again.',
   mfa_required: 'Your role needs a second sign-in factor. Set one up with your organization first.',
   provider_unavailable: 'Aegis could not reach the identity provider. Try again shortly.',

@@ -248,6 +248,8 @@ func checkState(ctx context.Context, c Config, store postgres.ManageStore, enfor
 		return errors.New("the configured tenant does not match the database")
 	case state.BindingKeyID != bindingID:
 		return errors.New("the action binding key does not match the database")
+	case state.Exposed != 0:
+		return errors.New("tables or functions of the database have another owner or lost their protection: restore the backup with its owners and privileges, as docs/OPERATIONS.md describes")
 	case state.FreeLocks != 0:
 		return errors.New("aegis_manage or aegis_export may take advisory locks and could stop every decision: run the last statements of deploy/postgres/10-roles.sh in this database as the superuser")
 	}

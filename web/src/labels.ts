@@ -392,7 +392,8 @@ const events: Record<string, string> = {
   'approval.granted': 'A reviewer approved this exact request. Nothing was sent yet.',
   'approval.rejected': 'A reviewer rejected the request.',
   'approval.expired': 'The review expired. Nothing was sent.',
-  'approval.invalidated': 'The review stopped being valid. Nothing was sent.',
+  // After a restore nobody knows what happened between the backup and the loss.
+  'approval.invalidated': 'The review stopped being valid. Aegis sends nothing for it any more.',
   'approval.consumed': 'The agent used its approval.',
   'call.permitted':
     'Aegis permitted the call and reserved a dispatch. This does not prove it happened.',
@@ -419,6 +420,9 @@ const events: Record<string, string> = {
   'dispatch.frozen': 'Dispatch frozen',
   'dispatch.unfrozen': 'Dispatch freeze cleared',
   'audit.key_rotated': 'Evidence signing key changed',
+  'binding.key_rotated': 'Approval key changed',
+  'ledger.recovered': 'Database restored from a backup, all access withdrawn',
+  'ledger.repaired': 'A damaged event was put back',
 };
 
 export function eventText(kind: string): string | null {
@@ -585,7 +589,7 @@ export function answer(call: Pick<CallDetail, 'state' | 'reason'>): {
     case 'invalidated':
       return {
         short: 'It did not happen.',
-        detail: 'The review stopped being valid. Nothing was sent.',
+        detail: 'The review stopped being valid. Aegis sends nothing for it any more.',
       };
     case 'dispatching':
       return {
@@ -702,7 +706,7 @@ export function reviewEndText(approval: Approval): string {
         ? 'This review expired. Nothing was sent.'
         : `${reviewer} approved this request, but the agent did not use it in time. Nothing was sent.`;
     case 'invalidated':
-      return 'This review stopped being valid. Nothing was sent.';
+      return 'This review stopped being valid. Aegis sends nothing for it any more.';
     default:
       return `This review changed. Its state is ${String(approval.state)}.`;
   }

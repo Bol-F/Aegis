@@ -103,6 +103,9 @@ func (f changesFile) check(c Config, catalog *connectors.Catalog) (postgres.Chan
 		if !slugFormat.MatchString(p.Slug) || p.DisplayName == "" || len(p.DisplayName) > 80 || (p.Status != "active" && p.Status != "disabled") || (p.Issuer == "") != (p.Subject == "") {
 			return out, fmt.Errorf("person %q needs a slug, a display name, a status and both or neither of issuer and subject", p.Slug)
 		}
+		if c.OIDC != nil && p.Status == "active" && p.Issuer != "" && p.Issuer != c.OIDC.Issuer {
+			return out, fmt.Errorf("person %s cannot sign in, because the issuer is not the one in the configuration", p.Slug)
+		}
 		for i, r := range p.Roles {
 			if !slices.Contains(roleNames, r) || slices.Contains(p.Roles[:i], r) {
 				return out, fmt.Errorf("person %s has an unknown or repeated role", p.Slug)

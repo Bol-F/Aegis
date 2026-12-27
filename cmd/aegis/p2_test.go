@@ -646,6 +646,7 @@ func TestAdminApply(t *testing.T) {
 		"operator and reviewer": `{"people":[{"slug":"both","display_name":"Both","issuer":"","subject":"","status":"active","roles":["operator","reviewer"]}],"integrations":[]}`,
 		"unknown role":          `{"people":[{"slug":"root","display_name":"Root","issuer":"","subject":"","status":"active","roles":["admin"]}],"integrations":[]}`,
 		"half an identity":      `{"people":[{"slug":"half","display_name":"Half","issuer":"https://a.example","subject":"","status":"active","roles":[]}],"integrations":[]}`,
+		"another issuer":        `{"people":[{"slug":"lost","display_name":"Lost","issuer":"https://a.example","subject":"lost","status":"active","roles":[]}],"integrations":[]}`,
 		"one credential":        `{"people":[],"integrations":` + strings.Replace(ticketsIntegration, `"closer"`, `"reader"`, 1) + `}`,
 		"unknown connector":     `{"people":[],"integrations":` + strings.Replace(ticketsIntegration, `tickets@1`, `shell@1`, 1) + `}`,
 		"no such connector":     `{"people":[],"integrations":` + strings.NewReplacer(`tickets@1`, `ticket@1`, `"target_ref":"lab"`, `"target_ref":"elsewhere"`).Replace(ticketsIntegration) + `}`,
