@@ -25,6 +25,7 @@ const usage = `usage: aegis <mode> [flags]
   export       write the evidence ledger as JSON Lines (export role)
   verify       check an export offline
   checkpoint   verify a running installation and report the result
+  notify       send a test message to the chat for new reviews
   healthcheck  query the local readiness probe
 `
 
@@ -86,6 +87,8 @@ func run(ctx context.Context, args []string) error {
 		return runVerify(args)
 	case "checkpoint":
 		return runCheckpoint(ctx, args)
+	case "notify":
+		return runNotify(ctx, args)
 	case "healthcheck":
 		return runHealthcheck(ctx, args)
 	default:

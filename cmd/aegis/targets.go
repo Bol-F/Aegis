@@ -213,6 +213,16 @@ func pool(path string) (*x509.CertPool, error) {
 	return roots, nil
 }
 
+// issuers are the trusted roots of a target. One on the internet can have a
+// certificate of any public authority.
+func issuers(t TargetConfig) (*x509.CertPool, error) {
+	roots, err := pool(t.RootCA)
+	if err == nil && roots == nil && t.Public {
+		return x509.SystemCertPool()
+	}
+	return roots, err
+}
+
 // plainName keeps configured file names inside the secrets directory.
 func plainName(name string) bool {
 	return name != "" && !strings.ContainsAny(name, `/\:`) && !strings.HasPrefix(name, ".")
@@ -225,10 +235,7 @@ func (c *Config) registry(catalog *connectors.Catalog, log *slog.Logger) (*conne
 		if err != nil {
 			return nil, err
 		}
-		roots, err := pool(t.RootCA)
-		if err == nil && roots == nil && t.Public {
-			roots, err = x509.SystemCertPool()
-		}
+		roots, err := issuers(t)
 		if err != nil {
 			return nil, err
 		}

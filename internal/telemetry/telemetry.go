@@ -27,11 +27,13 @@ const (
 	CompletionUnwritten = "completion_unwritten"
 	SweepFailed         = "sweep_failed"
 	TokenUnverifiable   = "token_unverifiable"
+	NotificationFailed  = "notification_failed"
+	NotificationMissed  = "notification_missed"
 )
 
 var names = []string{Unauthenticated, InvalidHost, BodyRefused, RateLimited, Overloaded, StorageUnavailable,
 	CommitUncertain, PolicyUnavailable, UnexpectedPermit, RejectionNotLogged, SignInFailed, DispatchRefused,
-	OutcomeUnknown, CompletionUnwritten, SweepFailed, TokenUnverifiable}
+	OutcomeUnknown, CompletionUnwritten, SweepFailed, TokenUnverifiable, NotificationFailed, NotificationMissed}
 
 // window is how many recent samples each latency series keeps.
 const window = 2048

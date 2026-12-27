@@ -111,7 +111,7 @@ func newPrevious(t *testing.T, binary string, c Config) *previous {
 	// The accepted host names stay, so only the addresses differ.
 	c.Agent.Address, c.Management.Address = p.agent, p.page
 	// An earlier release refuses the keys that it does not know.
-	c.Reviews = ReviewsConfig{}
+	c.Reviews, c.Notifications = ReviewsConfig{}, nil
 	data, err := json.Marshal(c, json.OmitZeroStructFields(true))
 	if err != nil {
 		t.Fatal(err)

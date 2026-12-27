@@ -37,6 +37,8 @@ type Config struct {
 	Management ListenerConfig `json:"management_listener"`
 	Limits     LimitsConfig   `json:"limits"`
 	Reviews    ReviewsConfig  `json:"reviews"`
+	// Notifications tell people about new reviews. Without them nobody is told.
+	Notifications *NotificationsConfig `json:"notifications"`
 	// Targets are the approved destinations by name.
 	Targets map[string]TargetConfig `json:"targets"`
 	OIDC    *OIDCConfig             `json:"oidc"`
@@ -188,6 +190,9 @@ func (c *Config) validate() error {
 		return err
 	}
 	if err := c.validateMCP(); err != nil {
+		return err
+	}
+	if err := c.validateNotifications(); err != nil {
 		return err
 	}
 	return c.validateOIDC()

@@ -200,6 +200,8 @@ type EnforceTx interface {
 	// InsertReview opens a review. An approval can be used for the second time,
 	// which starts with the vote.
 	InsertReview(ctx context.Context, id, call, owner uuid.UUID, binding []byte, decide, use time.Duration) (expiresAt time.Time, err error)
+	// InsertNotice puts a new review into the outbox of notifications.
+	InsertNotice(ctx context.Context, approval uuid.UUID) error
 	// LockReview locks a call and its review and then reads both.
 	LockReview(ctx context.Context, call uuid.UUID) (model.Call, Review, error)
 	// EndReview consumes, expires or invalidates a review. It must run before

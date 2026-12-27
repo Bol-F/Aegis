@@ -39,6 +39,8 @@ type Config struct {
 	Gate *evidence.Gate
 	// Review holds the deadlines of a new review.
 	Review review.Times
+	// Notify puts every new review into the outbox of notifications.
+	Notify bool
 }
 
 // Service is the enforcement core.

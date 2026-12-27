@@ -21,6 +21,7 @@ import (
 	"github.com/Bol-F/Aegis/internal/gateway/mcp"
 	"github.com/Bol-F/Aegis/internal/identity"
 	"github.com/Bol-F/Aegis/internal/manage"
+	"github.com/Bol-F/Aegis/internal/notify"
 	"github.com/Bol-F/Aegis/internal/policy"
 	"github.com/Bol-F/Aegis/internal/policy/rules"
 	"github.com/Bol-F/Aegis/internal/ports"
@@ -58,6 +59,9 @@ func runServe(ctx context.Context, args []string) error {
 	}
 	defer app.close()
 	go app.core.Run(ctx)
+	if app.sender != nil {
+		go app.sender.Run(ctx)
+	}
 	return app.serve(ctx)
 }
 
@@ -69,6 +73,7 @@ type app struct {
 	management http.Handler
 	evidence   http.Handler // nil without a verifier listener
 	core       *enforce.Service
+	sender     *notify.Sender // nil without a channel
 	closers    []func()
 }
 
@@ -167,11 +172,16 @@ func build(ctx context.Context, c Config, log *slog.Logger) (*app, error) {
 	metrics := telemetry.New()
 	writer := evidence.NewWriter(c.TenantID, signer)
 	enforceStore := postgres.EnforceStore{DB: enforceDB}
-	core, err := enforce.New(enforce.Config{Tenant: c.TenantID, BindingKey: binding, Deadline: c.deadline(), Dispatches: dispatches, Gate: gate, Review: c.Reviews.times()}, enforceStore, targets, registry, writer, metrics, log)
+	core, err := enforce.New(enforce.Config{Tenant: c.TenantID, BindingKey: binding, Deadline: c.deadline(), Dispatches: dispatches, Gate: gate, Review: c.Reviews.times(), Notify: c.Notifications != nil}, enforceStore, targets, registry, writer, metrics, log)
 	if err != nil {
 		return nil, err
 	}
 	a.core = core
+	if bot, err := c.bot(); err != nil {
+		return nil, err
+	} else if bot != nil {
+		a.sender = notify.New(enforceStore, bot, c.Notifications.ConsoleURL, metrics, log)
+	}
 	gw := gateway.New(identity.NewAgents(enforceStore, time.Now), core, catalog, gateway.Limits{Concurrent: c.Limits.Concurrent,
 		PerSecond: c.Limits.AgentPerSecond, Burst: c.Limits.AgentBurst, AuthDeadline: c.deadline()}, metrics)
 	agentMux := http.NewServeMux()

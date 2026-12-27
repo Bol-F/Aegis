@@ -61,6 +61,9 @@ func (s *Service) request(ctx context.Context, tx ports.EnforceTx, call model.Ca
 	}
 	id := uuid.New()
 	expires, err := tx.InsertReview(ctx, id, call.ID, agent.OwnerID, seal, s.cfg.Review.Decide, s.cfg.Review.Use)
+	if err == nil && s.cfg.Notify {
+		err = tx.InsertNotice(ctx, id)
+	}
 	call.ApprovalID, call.ApprovalExpiresAt = &id, &expires
 	return call, err
 }

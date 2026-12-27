@@ -1,4 +1,5 @@
-// Package outbound is the only way from Aegis to a target. It pins the address
+// Package outbound is the only way from Aegis to a target or a channel for
+// notifications. It pins the address
 // and the issuer, ignores proxies and redirects, limits size and time, and
 // sends each request at most once.
 package outbound
@@ -252,6 +253,50 @@ func (c *Client) exchange(ctx context.Context, credential string, r spec.Request
 		reply.Body = data
 	}
 	return reply, nil
+}
+
+// Fixed words for what kept an answer from Post. An error of the standard library
+// holds the address, and the path can be a secret.
+var (
+	errTime        = errors.New("no answer in time")
+	errCertificate = errors.New("the certificate is not trusted")
+	errConnection  = errors.New("no connection, or it broke")
+)
+
+// Post sends one JSON document that belongs to no call, such as a notification,
+// and returns the status and the body of the answer. It adds no credential.
+func (c *Client) Post(ctx context.Context, path string, body []byte) (int, []byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, Timeout)
+	defer cancel()
+	status, data, err := c.post(ctx, path, body)
+	if err == nil {
+		return status, data, nil
+	}
+	if ctx.Err() != nil {
+		return 0, nil, errTime
+	}
+	if errors.Is(err, errDestination) {
+		return 0, nil, errDestination
+	}
+	if _, ok := errors.AsType[*tls.CertificateVerificationError](err); ok {
+		return 0, nil, errCertificate
+	}
+	return 0, nil, errConnection
+}
+
+func (c *Client) post(ctx context.Context, path string, body []byte) (int, []byte, error) {
+	u := *c.origin
+	u.Path = path
+	req := (&http.Request{Method: http.MethodPost, URL: &u, Host: u.Host, Proto: "HTTP/1.1", ProtoMajor: 1, ProtoMinor: 1,
+		Header: http.Header{"Content-Type": {"application/json"}, "Accept": {"application/json"}, "User-Agent": {"aegis"}},
+		Body:   io.NopCloser(bytes.NewReader(body)), ContentLength: int64(len(body))}).WithContext(ctx)
+	res, err := c.http.Do(req)
+	if err != nil {
+		return 0, nil, err
+	}
+	defer func() { _ = res.Body.Close() }()
+	data, err := io.ReadAll(io.LimitReader(res.Body, int64(c.limit)))
+	return res.StatusCode, data, err
 }
 
 // throttled reports whether the target takes no more requests now. Some say so

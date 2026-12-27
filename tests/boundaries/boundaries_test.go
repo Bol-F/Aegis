@@ -43,6 +43,8 @@ var allowed = map[string][]string{
 	"internal/gateway":             append([]string{"internal/identity", "internal/enforce", "internal/telemetry", "internal/wire"}, shared...),
 	"internal/gateway/mcp":         append([]string{"internal/identity", "internal/enforce", "internal/gateway", "internal/telemetry", "internal/wire"}, shared...),
 	"internal/manage":              append([]string{"internal/identity", "internal/policy", "internal/policy/rules", "internal/review", "internal/evidence", "internal/telemetry", "internal/wire"}, shared...),
+	"internal/notify":              append([]string{"internal/telemetry"}, shared...),
+	"internal/notify/telegram":     append([]string{"internal/notify", "internal/connectors/outbound"}, shared...),
 	"cmd/demoagent":                {},
 	"migrations":                   {},
 	"tests/connectors":             {"internal/connectors/spec"},
@@ -196,7 +198,7 @@ func check(sources []source) []string {
 				if !root && known && !slices.Contains(list, inside) && !registers {
 					out = append(out, s.file+": may not import "+inside)
 				}
-				if (isConnector(inside) && !registers) || (inside == "internal/connectors/outbound" && s.pkg != "internal/connectors") {
+				if (isConnector(inside) && !registers) || (inside == "internal/connectors/outbound" && s.pkg != "internal/connectors" && s.pkg != "internal/notify/telegram") {
 					out = append(out, s.file+": only the registry may import "+inside)
 				}
 				if strings.HasPrefix(inside, "tests/") && !strings.HasPrefix(s.pkg, "tests/") {
