@@ -339,7 +339,8 @@ func bare(schema any) any {
 	case object:
 		out := object{}
 		for name, v := range x {
-			if _, text := v.(string); !text || (name != "$schema" && name != "description") {
+			_, list := v.([]any)
+			if _, text := v.(string); (!text || name != "$schema" && name != "description") && (!list || name != "examples") {
 				out[name] = bare(v)
 			}
 		}
