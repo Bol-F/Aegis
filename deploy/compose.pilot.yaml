@@ -1,0 +1,69 @@
+# PostgreSQL for a pilot: TLS only, published on loopback. The gateway runs on
+# the same host. docs/OPERATIONS.md uses this file, and a test runs those steps.
+name: aegis-pilot
+
+services:
+  db:
+    image: postgres:18-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5
+    # PostgreSQL refuses a key that others can read or that another user owns.
+    entrypoint:
+      - sh
+      - -euc
+      - |
+        install -o postgres -g postgres -m 0600 /run/secrets/database.key /run/postgresql/database.key
+        install -o postgres -g postgres -m 0644 /run/secrets/database.crt /run/postgresql/database.crt
+        exec docker-entrypoint.sh "$$@"
+      - db
+    command:
+      - postgres
+      - -c
+      - ssl=on
+      - -c
+      - ssl_key_file=/run/postgresql/database.key
+      - -c
+      - ssl_cert_file=/run/postgresql/database.crt
+      - -c
+      - hba_file=/pilot/pg_hba.conf
+    environment:
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_admin_password
+    ports:
+      - "127.0.0.1:${AEGIS_DB_PORT:-5432}:5432"
+    volumes:
+      - ledger:/var/lib/postgresql
+      - ./postgres:/docker-entrypoint-initdb.d:ro
+      - ./pilot:/pilot:ro
+    secrets:
+      - postgres_admin_password
+      - db_owner_password
+      - db_enforce_password
+      - db_manage_password
+      - db_export_password
+      - database.crt
+      - database.key
+    read_only: true
+    tmpfs: [/tmp, /run/postgresql]
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_READ_SEARCH, FOWNER, SETGID, SETUID]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 1g
+    pids_limit: 200
+    # Docker kills a server that needs longer to stop.
+    stop_grace_period: 1m
+    healthcheck:
+      test: ["CMD", "pg_isready", "--host", "127.0.0.1", "--username", "aegis_owner", "--dbname", "aegis"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    restart: unless-stopped
+
+volumes:
+  ledger: {}
+
+secrets:
+  postgres_admin_password: { file: "${AEGIS_DIR:-/etc/aegis}/secrets/postgres_admin_password" }
+  db_owner_password: { file: "${AEGIS_DIR:-/etc/aegis}/secrets/db_owner_password" }
+  db_enforce_password: { file: "${AEGIS_DIR:-/etc/aegis}/secrets/db_enforce_password" }
+  db_manage_password: { file: "${AEGIS_DIR:-/etc/aegis}/secrets/db_manage_password" }
+  db_export_password: { file: "${AEGIS_DIR:-/etc/aegis}/secrets/db_export_password" }
+  database.crt: { file: "${AEGIS_DIR:-/etc/aegis}/tls/database.crt" }
+  database.key: { file: "${AEGIS_DIR:-/etc/aegis}/tls/database.key" }

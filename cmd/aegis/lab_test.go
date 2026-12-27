@@ -19,7 +19,17 @@ import (
 	"github.com/Bol-F/Aegis/tests/integration/pgtest"
 )
 
-func TestMain(m *testing.M) { pgtest.Main(m) }
+func TestMain(m *testing.M) {
+	if os.Getenv(asCommand) != "" {
+		localTargets = true
+		main()
+		return
+	}
+	pgtest.Main(m)
+}
+
+// asCommand makes the test binary behave as the command itself.
+const asCommand = "AEGIS_TEST_COMMAND"
 
 const (
 	agentHost      = "127.0.0.1:8080"

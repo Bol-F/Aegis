@@ -1,0 +1,38 @@
+{
+  "people": [
+    {
+      "slug": "operator",
+      "display_name": "First operator",
+      "issuer": "https://login.example.com",
+      "subject": "subject-of-the-operator",
+      "status": "active",
+      "roles": ["operator"]
+    },
+    {
+      "slug": "reviewer",
+      "display_name": "First reviewer",
+      "issuer": "https://login.example.com",
+      "subject": "subject-of-the-reviewer",
+      "status": "active",
+      "roles": ["reviewer", "analyst"]
+    },
+    {
+      "slug": "agent-owner",
+      "display_name": "First agent owner",
+      "issuer": "https://login.example.com",
+      "subject": "subject-of-the-agent-owner",
+      "status": "active",
+      "roles": ["developer"]
+    }
+  ],
+  "integrations": [
+    {
+      "slug": "tickets",
+      "connector": "tickets@1",
+      "target_ref": "tickets",
+      "target_label": "Ticket service",
+      "read_credential": "reader",
+      "write_credential": "closer"
+    }
+  ]
+}

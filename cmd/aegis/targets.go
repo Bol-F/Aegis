@@ -172,6 +172,10 @@ func (c *Config) workloads(store identity.WorkloadDirectory) (*identity.Workload
 		HTTP: identity.HTTPConfig{RootCAs: roots, ConnectTo: c.MCP.ConnectTo}}, store, time.Now)
 }
 
+// localTargets lets a pilot reach a target on this machine. Only a test sets it,
+// because everything it starts runs on one machine.
+var localTargets bool
+
 func (c *Config) networks(name string, t TargetConfig) ([]netip.Prefix, error) {
 	var out []netip.Prefix
 	for _, text := range t.Networks {
@@ -179,7 +183,8 @@ func (c *Config) networks(name string, t TargetConfig) ([]netip.Prefix, error) {
 		if err != nil || p != p.Masked() {
 			return nil, fmt.Errorf("target %s has an invalid network", name)
 		}
-		if p.Bits() == 0 || (c.Mode == modePilot && p.Overlaps(netip.MustParsePrefix("127.0.0.0/8"))) || (c.Mode == modePilot && p.Contains(netip.IPv6Loopback())) {
+		local := p.Overlaps(netip.MustParsePrefix("127.0.0.0/8")) || p.Contains(netip.IPv6Loopback())
+		if p.Bits() == 0 || c.Mode == modePilot && local && !localTargets {
 			return nil, fmt.Errorf("target %s may not allow every address or loopback", name)
 		}
 		out = append(out, p)

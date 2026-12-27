@@ -1,0 +1,52 @@
+{
+  "tenant_id": "00000000-0000-0000-0000-000000000000",
+  "tenant_slug": "example",
+  "mode": "pilot",
+  "secrets_dir": "/etc/aegis/secrets",
+  "database": {
+    "host": "localhost",
+    "port": 5432,
+    "name": "aegis",
+    "sslmode": "verify-full",
+    "root_cert": "/etc/aegis/tls/ca.crt"
+  },
+  "agent_listener": {
+    "address": "0.0.0.0:8443",
+    "hosts": ["aegis.example.com:8443"],
+    "tls_cert": "/etc/aegis/tls/gateway.crt",
+    "tls_key": "/etc/aegis/tls/gateway.key"
+  },
+  "management_listener": {
+    "address": "0.0.0.0:8444",
+    "hosts": ["aegis.example.com:8444"],
+    "origins": ["https://aegis.example.com:8444"],
+    "tls_cert": "/etc/aegis/tls/gateway.crt",
+    "tls_key": "/etc/aegis/tls/gateway.key"
+  },
+  "verifier_listener": {
+    "address": "0.0.0.0:8445",
+    "hosts": ["aegis.example.com:8445"],
+    "tls_cert": "/etc/aegis/tls/gateway.crt",
+    "tls_key": "/etc/aegis/tls/gateway.key",
+    "client_ca": "/etc/aegis/tls/ca.crt",
+    "client_name": "aegis-verifier"
+  },
+  "checkpoints_required": true,
+  "targets": {
+    "tickets": {
+      "connector": "tickets@1",
+      "origin": "https://tickets.example.com",
+      "root_ca": "/etc/aegis/tls/ca.crt",
+      "networks": ["192.0.2.0/24"],
+      "credentials": { "reader": "tickets_read.token", "closer": "tickets_write.token" }
+    }
+  },
+  "oidc": {
+    "issuer": "https://login.example.com",
+    "client_id": "aegis-console",
+    "client_secret_file": "oidc_client.secret",
+    "redirect_url": "https://aegis.example.com:8444/auth/callback",
+    "algorithms": ["ES256"],
+    "root_ca": "/etc/aegis/tls/ca.crt"
+  }
+}
