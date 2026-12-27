@@ -34,7 +34,7 @@ jobs:
       # The rollback tests build the last commits before M1, M2, M2.5 and M3. They
       # fail if one is missing.
       - name: Fetch the previous releases
-        run: git fetch --depth 1 origin dafdd881d2fcb8d151f83e7c3144e5b54aaf3815 73776697fa342290d966138dd86794f4b95c2687 9707e4a9f1e7dae0de8420c54d56d11682d5cd67 bc25c8d4211a6fd6ee7cf8af599136503e46acee
+        run: git fetch --depth 1 origin dafdd881d2fcb8d151f83e7c3144e5b54aaf3815 73776697fa342290d966138dd86794f4b95c2687 9707e4a9f1e7dae0de8420c54d56d11682d5cd67 bc25c8d4211a6fd6ee7cf8af599136503e46acee 30c13e5d33bdeb6ce5e90c95df9f95c8e43ed7af
       # Includes the import boundaries and the database tests, which start
       # disposable PostgreSQL containers.
       - name: Tests with the race detector

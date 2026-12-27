@@ -16,6 +16,7 @@ import (
 	"github.com/Bol-F/Aegis/internal/connectors"
 	"github.com/Bol-F/Aegis/internal/connectors/spec"
 	"github.com/Bol-F/Aegis/internal/postgres"
+	"github.com/Bol-F/Aegis/internal/review"
 	"github.com/Bol-F/Aegis/internal/strict"
 	"github.com/Bol-F/Aegis/migrations"
 )
@@ -35,6 +36,7 @@ type Config struct {
 	Agent      ListenerConfig `json:"agent_listener"`
 	Management ListenerConfig `json:"management_listener"`
 	Limits     LimitsConfig   `json:"limits"`
+	Reviews    ReviewsConfig  `json:"reviews"`
 	// Targets are the approved destinations by name.
 	Targets map[string]TargetConfig `json:"targets"`
 	OIDC    *OIDCConfig             `json:"oidc"`
@@ -90,6 +92,27 @@ type LimitsConfig struct {
 	AgentBurst          int     `json:"agent_burst"`
 }
 
+// ReviewsConfig sets how long a review and its result last. Zero keeps the
+// default.
+type ReviewsConfig struct {
+	// Minutes is the time that reviewers have.
+	Minutes int `json:"minutes"`
+	// UseMinutes is the time that the agent has to use an approval.
+	UseMinutes int `json:"use_minutes"`
+}
+
+func (r ReviewsConfig) check() error {
+	const decide, use = int(review.MaxDecide / time.Minute), int(review.MaxUse / time.Minute)
+	if r.Minutes < 1 || r.Minutes > decide || r.UseMinutes < 1 || r.UseMinutes > use {
+		return fmt.Errorf("reviews need minutes from 1 to %d and use_minutes from 1 to %d", decide, use)
+	}
+	return nil
+}
+
+func (r ReviewsConfig) times() review.Times {
+	return review.Times{Decide: time.Duration(r.Minutes) * time.Minute, Use: time.Duration(r.UseMinutes) * time.Minute}
+}
+
 const (
 	modeDemo  = "demo"
 	modePilot = "pilot"
@@ -117,6 +140,8 @@ func (c *Config) defaults() {
 	set(&c.Limits.AdmissionDeadlineMS, 100)
 	set(&c.Limits.Concurrent, 32)
 	set(&c.Limits.AgentBurst, 20)
+	set(&c.Reviews.Minutes, 5)
+	set(&c.Reviews.UseMinutes, 5)
 	if c.Limits.AgentPerSecond == 0 {
 		c.Limits.AgentPerSecond = 10
 	}
@@ -142,6 +167,9 @@ func (c *Config) validate() error {
 		return errors.New("admission_deadline_ms must be between 10 and 5000")
 	case c.Limits.Concurrent < 1 || c.Limits.Concurrent > 1024 || c.Limits.AgentPerSecond <= 0 || c.Limits.AgentBurst < 1:
 		return errors.New("limits must be positive and bounded")
+	}
+	if err := c.Reviews.check(); err != nil {
+		return err
 	}
 	for name, l := range map[string]ListenerConfig{"agent_listener": c.Agent, "management_listener": c.Management} {
 		if err := c.validateListener(name, l); err != nil {

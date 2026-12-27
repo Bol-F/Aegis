@@ -167,7 +167,7 @@ func build(ctx context.Context, c Config, log *slog.Logger) (*app, error) {
 	metrics := telemetry.New()
 	writer := evidence.NewWriter(c.TenantID, signer)
 	enforceStore := postgres.EnforceStore{DB: enforceDB}
-	core, err := enforce.New(enforce.Config{Tenant: c.TenantID, BindingKey: binding, Deadline: c.deadline(), Dispatches: dispatches, Gate: gate}, enforceStore, targets, registry, writer, metrics, log)
+	core, err := enforce.New(enforce.Config{Tenant: c.TenantID, BindingKey: binding, Deadline: c.deadline(), Dispatches: dispatches, Gate: gate, Review: c.Reviews.times()}, enforceStore, targets, registry, writer, metrics, log)
 	if err != nil {
 		return nil, err
 	}

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"io/fs"
 	"strings"
 	"sync"
@@ -16,6 +17,18 @@ import (
 	"github.com/Bol-F/Aegis/internal/postgres"
 	"github.com/Bol-F/Aegis/migrations"
 )
+
+// known is the newest migration of this release.
+func known() int {
+	entries, err := fs.ReadDir(migrations.Files, ".")
+	if err != nil {
+		panic(err)
+	}
+	return len(entries)
+}
+
+// future names the nth migration after this release.
+func future(n int, name string) string { return fmt.Sprintf("%04d_%s.sql", known()+n, name) }
 
 // later migrates as a later release with more files would.
 func (l *lab) later(more map[string]string) error {
@@ -69,7 +82,7 @@ func TestAdditiveMigration(t *testing.T) {
 	c := newReviewed(t)
 	p := c.ask(closeBody)
 	c.approve(p)
-	if err := c.later(map[string]string{"0006_later.sql": additive}); err != nil {
+	if err := c.later(map[string]string{future(1, "later"): additive}); err != nil {
 		t.Fatal(err)
 	}
 	want(t, c.call(getBody), 200, "completed")
@@ -86,11 +99,14 @@ func TestAdditiveMigration(t *testing.T) {
 
 // M1: a binary that does not fit decides nothing, changes nothing and says why.
 func TestIncompatibleSchema(t *testing.T) {
+	insert := func(n int, name, compatible string) string {
+		return fmt.Sprintf(`INSERT INTO aegis.schema_migrations (version, name, checksum, compatible_from) VALUES (%d, '%s', 'x', %s);`, known()+n, future(n, name), compatible)
+	}
 	for name, change := range map[string]string{
-		"newer": `INSERT INTO aegis.schema_migrations (version, name, checksum, compatible_from) VALUES (6, '0006_breaking.sql', 'x', 6), (7, '0007_additive.sql', 'x', 1)`,
+		"newer": insert(1, "breaking", fmt.Sprint(known()+1)) + insert(2, "additive", "1"),
 		// An earlier release or a hand may leave a row without a statement.
-		"silent": `INSERT INTO aegis.schema_migrations (version, name, checksum) VALUES (6, '0006_silent.sql', 'x')`,
-		"older":  `DELETE FROM aegis.schema_migrations WHERE version = 5`,
+		"silent": insert(1, "silent", "NULL"),
+		"older":  fmt.Sprintf(`DELETE FROM aegis.schema_migrations WHERE version = %d`, known()),
 	} {
 		t.Run(name, func(t *testing.T) {
 			c := newReviewed(t)
@@ -139,13 +155,13 @@ func TestIncompatibleSchema(t *testing.T) {
 }
 
 // M1: no permit follows the commit of a migration that excludes this binary,
-// even if calls already wait for the configuration lock. Release 7 needs only
-// 6, so its own number is not the requirement.
+// even if calls already wait for the configuration lock. The second one after it
+// needs only the first, so its own number is not the requirement.
 func TestMigrationUnderLoad(t *testing.T) {
-	for name, statement := range map[string]string{"states 6": "-- aegis:compatible-from 6\n", "states nothing": ""} {
+	for name, statement := range map[string]string{"states the one before": fmt.Sprintf("-- aegis:compatible-from %d\n", known()+1), "states nothing": ""} {
 		t.Run(name, func(t *testing.T) {
 			c := newReviewed(t)
-			six := map[string]string{"0006_later.sql": additive}
+			six := map[string]string{future(1, "later"): additive}
 			if err := c.later(six); err != nil {
 				t.Fatal(err)
 			}
@@ -162,7 +178,7 @@ func TestMigrationUnderLoad(t *testing.T) {
 				})
 			}
 			time.Sleep(300 * time.Millisecond)
-			six["0007_breaking.sql"] = statement + "ALTER TABLE aegis.calls ADD COLUMN later text;\nSELECT pg_sleep(0.3);"
+			six[future(2, "breaking")] = statement + "ALTER TABLE aegis.calls ADD COLUMN later text;\nSELECT pg_sleep(0.3);"
 			err := c.later(six)
 			requests := c.tickets.Stats().Requests
 			time.Sleep(300 * time.Millisecond)

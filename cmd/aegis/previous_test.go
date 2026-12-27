@@ -21,7 +21,7 @@ import (
 	"github.com/Bol-F/Aegis/tests/connectors/notes"
 )
 
-// The last commits before M1, before M2, before M2.5 and before M3. Their real binaries create the
+// The last commits before M1, before M2, before M2.5, before M3 and before M4. Their real binaries create the
 // installations that are upgraded here, and serve them again afterwards.
 const (
 	beforeM1 = "dafdd881d2fcb8d151f83e7c3144e5b54aaf3815"
@@ -29,6 +29,7 @@ const (
 
 	beforePolicies = "9707e4a9f1e7dae0de8420c54d56d11682d5cd67"
 	beforeGitHub   = "bc25c8d4211a6fd6ee7cf8af599136503e46acee"
+	beforeDailyUse = "30c13e5d33bdeb6ce5e90c95df9f95c8e43ed7af"
 )
 
 // buildPrevious compiles a previous release from Git history. A missing commit
@@ -109,6 +110,8 @@ func newPrevious(t *testing.T, binary string, c Config) *previous {
 	p := &previous{t: t, binary: binary, config: filepath.Join(t.TempDir(), "aegis.json"), agent: freeAddress(t), page: freeAddress(t), token: token}
 	// The accepted host names stay, so only the addresses differ.
 	c.Agent.Address, c.Management.Address = p.agent, p.page
+	// An earlier release refuses the keys that it does not know.
+	c.Reviews = ReviewsConfig{}
 	data, err := json.Marshal(c, json.OmitZeroStructFields(true))
 	if err != nil {
 		t.Fatal(err)

@@ -18,6 +18,7 @@ import (
 	"github.com/Bol-F/Aegis/internal/policy"
 	"github.com/Bol-F/Aegis/internal/policy/rules"
 	"github.com/Bol-F/Aegis/internal/ports"
+	"github.com/Bol-F/Aegis/internal/review"
 	"github.com/Bol-F/Aegis/internal/strict"
 	"github.com/Bol-F/Aegis/internal/telemetry"
 )
@@ -36,6 +37,8 @@ type Config struct {
 	Dispatches int
 	// Gate is nil if independent checkpoints are not required.
 	Gate *evidence.Gate
+	// Review holds the deadlines of a new review.
+	Review review.Times
 }
 
 // Service is the enforcement core.
@@ -62,8 +65,8 @@ type Service struct {
 
 // New returns a Service.
 func New(cfg Config, store ports.EnforceStore, connectors ports.Connectors, registry *rules.Registry, ledger *evidence.Writer, metrics *telemetry.Metrics, log *slog.Logger) (*Service, error) {
-	if len(cfg.BindingKey) != 32 || cfg.Deadline <= 0 || cfg.Dispatches < 1 || cfg.Tenant == uuid.Nil() {
-		return nil, errors.New("enforcement needs a tenant, a 32-byte binding key, a deadline and a dispatch limit")
+	if len(cfg.BindingKey) != 32 || cfg.Deadline <= 0 || cfg.Dispatches < 1 || cfg.Tenant == uuid.Nil() || !cfg.Review.Valid() {
+		return nil, errors.New("enforcement needs a tenant, a 32-byte binding key, a deadline, a dispatch limit and the times of a review")
 	}
 	return &Service{cfg: cfg, store: store, connectors: connectors, registry: registry, ledger: ledger, metrics: metrics, log: log,
 		bindID: evidence.KeyID(cfg.BindingKey), slots: newSlots(cfg.Dispatches)}, nil

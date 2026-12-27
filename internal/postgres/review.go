@@ -175,7 +175,7 @@ func standing(ctx context.Context, tx pgx.Tx, person, session uuid.UUID) (active
 }
 
 // Vote records the decision on the review first, because the call transition
-// requires it.
+// requires it. The database starts the time to use an approval.
 func (t *reviewTx) Vote(ctx context.Context, r ports.Review, reviewer uuid.UUID, to model.ApprovalState, reason string, callState model.CallState, callReason model.Reason) (bool, error) {
 	tag, err := t.Exec(ctx, `UPDATE aegis.approvals SET state = $3, version = version + 1, reviewer_id = $4, vote_reason = $5, voted_at = clock_timestamp(),
 			closed_at = CASE WHEN $3 = 'rejected' THEN clock_timestamp() END

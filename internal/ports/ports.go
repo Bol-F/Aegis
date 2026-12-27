@@ -197,7 +197,9 @@ type EnforceTx interface {
 	InsertCall(ctx context.Context, call model.Call) (inserted bool, dispatched *time.Time, err error)
 	// OpenWork reports what already occupies a resource and an agent.
 	OpenWork(ctx context.Context, integration uuid.UUID, resource string, agent uuid.UUID) (OpenWork, error)
-	InsertReview(ctx context.Context, id, call, owner uuid.UUID, binding []byte, lifetime time.Duration) (expiresAt time.Time, err error)
+	// InsertReview opens a review. An approval can be used for the second time,
+	// which starts with the vote.
+	InsertReview(ctx context.Context, id, call, owner uuid.UUID, binding []byte, decide, use time.Duration) (expiresAt time.Time, err error)
 	// LockReview locks a call and its review and then reads both.
 	LockReview(ctx context.Context, call uuid.UUID) (model.Call, Review, error)
 	// EndReview consumes, expires or invalidates a review. It must run before

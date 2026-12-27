@@ -14,12 +14,29 @@ import (
 	"github.com/Bol-F/Aegis/internal/strict"
 )
 
+// MaxPerAgent bounds how many reviews one agent can keep open.
+const MaxPerAgent = 5
+
+// Times are the deadlines of a review. The database has the same bounds.
+type Times struct {
+	// Decide is how long people have to decide.
+	Decide time.Duration
+	// Use is how long the agent can use an approval, from the vote on.
+	Use time.Duration
+}
+
+// Bounds of the times. An approval that stays open for long is a standing
+// permission, so its bound is lower.
 const (
-	// Lifetime covers the review and the use of its result.
-	Lifetime = 5 * time.Minute
-	// MaxPerAgent bounds how many reviews one agent can keep open.
-	MaxPerAgent = 5
+	MinTime   = time.Minute
+	MaxDecide = 8 * time.Hour
+	MaxUse    = time.Hour
 )
+
+// Valid reports whether both times are within their bounds.
+func (t Times) Valid() bool {
+	return t.Decide >= MinTime && t.Decide <= MaxDecide && t.Use >= MinTime && t.Use <= MaxUse
+}
 
 // Cause says why an open review can no longer be used.
 type Cause string

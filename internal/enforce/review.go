@@ -60,7 +60,7 @@ func (s *Service) request(ctx context.Context, tx ports.EnforceTx, call model.Ca
 		return call, err
 	}
 	id := uuid.New()
-	expires, err := tx.InsertReview(ctx, id, call.ID, agent.OwnerID, seal, review.Lifetime)
+	expires, err := tx.InsertReview(ctx, id, call.ID, agent.OwnerID, seal, s.cfg.Review.Decide, s.cfg.Review.Use)
 	call.ApprovalID, call.ApprovalExpiresAt = &id, &expires
 	return call, err
 }
@@ -212,7 +212,7 @@ func (s *Service) settleReview(ctx context.Context, tx ports.EnforceTx, id uuid.
 func (s *Service) SweepReviews(ctx context.Context) error {
 	listCtx, cancel := context.WithTimeout(ctx, completionTimeout)
 	defer cancel()
-	open, err := s.store.OpenReviews(listCtx, sweepBatch)
+	open, err := s.store.OpenReviews(listCtx, reviewBatch)
 	if err != nil {
 		return err
 	}

@@ -14,7 +14,8 @@ type Review struct {
 	State      model.ApprovalState
 	Version    int
 	// Binding is the keyed digest of everything the grant covers.
-	Binding              []byte
+	Binding []byte
+	// ExpiresAt is the deadline that runs now. An approval starts a new one.
 	CreatedAt, ExpiresAt time.Time
 	// Overdue was computed by the database when the row was read.
 	Overdue    bool

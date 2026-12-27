@@ -239,11 +239,11 @@ func (t *enforceTx) Used(ctx context.Context, agent, integration uuid.UUID, tool
 	return out, nil
 }
 
-func (t *enforceTx) InsertReview(ctx context.Context, id, call, owner uuid.UUID, binding []byte, lifetime time.Duration) (time.Time, error) {
+func (t *enforceTx) InsertReview(ctx context.Context, id, call, owner uuid.UUID, binding []byte, decide, use time.Duration) (time.Time, error) {
 	var expires time.Time
-	err := t.QueryRow(ctx, `INSERT INTO aegis.approvals (tenant_id, id, call_id, owner_id, binding, created_at, expires_at)
-		SELECT aegis.current_tenant(), $1, $2, $3, $4, n.now, n.now + $5::interval FROM (SELECT clock_timestamp() AS now) n
-		RETURNING expires_at`, id, call, owner, binding, lifetime).Scan(&expires)
+	err := t.QueryRow(ctx, `INSERT INTO aegis.approvals (tenant_id, id, call_id, owner_id, binding, created_at, expires_at, use_for)
+		SELECT aegis.current_tenant(), $1, $2, $3, $4, n.now, n.now + $5::interval, $6::interval FROM (SELECT clock_timestamp() AS now) n
+		RETURNING expires_at`, id, call, owner, binding, decide, use).Scan(&expires)
 	return expires, classify(err)
 }
 

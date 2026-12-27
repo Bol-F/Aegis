@@ -10,6 +10,7 @@ import (
 
 	"github.com/Bol-F/Aegis/internal/model"
 	"github.com/Bol-F/Aegis/internal/ports"
+	"github.com/Bol-F/Aegis/internal/review"
 	"github.com/Bol-F/Aegis/internal/telemetry"
 )
 
@@ -23,6 +24,9 @@ const (
 	// SweepInterval is the pause between recovery passes.
 	SweepInterval = 5 * time.Second
 	sweepBatch    = 100
+	// reviewBatch covers every open review of 200 agents. One that lost its basis
+	// can have the latest deadline of all.
+	reviewBatch = review.MaxPerAgent * 200
 
 	completionAttempts = 3
 	completionPause    = 150 * time.Millisecond
