@@ -603,6 +603,46 @@ func TestOperations(t *testing.T) {
 	want(t, h.call(token, getBody), 200, "completed")
 	h.step("verifier-first", second...)
 
+	// Practice a restore beside the running gateway.
+	if err := os.Remove(filepath.Join(h.dir, "backup/events.jsonl")); err != nil {
+		t.Fatal(err)
+	}
+	h.step("backup")
+	want(t, h.call(token, getBody), 200, "completed")
+	h.step("verifier-first", second...)
+	h.copy("state/head.json", "backup/head.json")
+	drill := content(t, filepath.Join(h.dir, "etc/aegis.json"))
+	write(t, filepath.Join(h.dir, "etc/drill.json"), strings.Replace(drill, `"name": "aegis"`, `"name": "aegis_drill"`, 1))
+	if out := h.step("drill"); !strings.Contains(out, "is lost") || !strings.Contains(out, "nothing was changed") {
+		t.Errorf("the drill: %s", out)
+	}
+	want(t, h.call(token, getBody), 200, "completed")
+	h.step("verifier-first", second...)
+
+	// Remove old events. No event here is old, so only the days are different.
+	recent := []string{"--keep-days 90", "--keep-days 0"}
+	shown := h.step("trim-show", recent...)
+	var start, end int64
+	if _, err := fmt.Sscanf(shown, "events %d through %d may be removed", &start, &end); err != nil || start != 1 {
+		t.Fatalf("what may go: %v %s", err, shown)
+	}
+	recent = append(recent, "START", fmt.Sprint(start-1), "END", fmt.Sprint(end))
+	for _, name := range []string{"trim-archive", "trim-check", "trim"} {
+		shown = h.step(name, recent...)
+	}
+	if !strings.Contains(shown, fmt.Sprintf("%d events through %d were removed", end, end)) {
+		t.Errorf("the removal: %s", shown)
+	}
+	if again := h.step("trim", recent...); !strings.Contains(again, "removed already") {
+		t.Errorf("a repeat: %s", again)
+	}
+	want(t, h.call(token, getBody), 200, "completed")
+	h.step("verifier-first", second...)
+	h.copy("state/head.json", "backup/head.json")
+	if out := h.step("trim-verify", append(recent, "/secrets/audit_verify.pub", "/secrets/audit_verify.pub --key "+h.dir+"/verifier/audit_verify.pub")...); !strings.Contains(out, `"verified"`) {
+		t.Errorf("the archive and the rest: %s", out)
+	}
+
 	for name := range h.blocks {
 		if !h.used[name] {
 			t.Errorf("nothing runs the block %s", name)

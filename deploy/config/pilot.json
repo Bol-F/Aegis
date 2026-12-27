@@ -7,6 +7,7 @@
     "host": "localhost",
     "port": 5432,
     "name": "aegis",
+    "space_gb": 50,
     "sslmode": "verify-full",
     "root_cert": "/etc/aegis/tls/ca.crt"
   },

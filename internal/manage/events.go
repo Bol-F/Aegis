@@ -334,6 +334,22 @@ func (s *Server) matches(c ports.CallRecord, events []ports.StoredEvent, removed
 		(removed || permitted == (c.DispatchedAt != nil)) && receipt == text(c.ReceiptRef)
 }
 
+// complete reports whether a call must still have all its events. Its first one
+// is there, or it is open and the owner cannot have removed any.
+func (s *Server) complete(c ports.CallRecord, events []ports.StoredEvent) bool {
+	switch model.CallState(c.State) {
+	case model.StatePending, model.StateApproved, model.StateDispatching, model.StateUnknown:
+		return true
+	}
+	if len(events) == 0 {
+		return false
+	}
+	_, first, err := s.project(events[0])
+	// After a review the permit is not the first event.
+	return err != nil || first.Kind == model.KindCallDenied || first.Kind == model.KindApprovalRequested ||
+		first.Kind == model.KindCallPermitted && first.ApprovalID == nil
+}
+
 func number(v *int) int {
 	if v == nil {
 		return 0
@@ -374,7 +390,7 @@ func (s *Server) callDetail(r *http.Request, p identity.Principal, id uuid.UUID)
 		}
 		// Its first event is as old as the call. Nothing proves that time, so such
 		// a call never counts as verified.
-		if through != nil && !c.CreatedAt.After(*through) {
+		if through != nil && !c.CreatedAt.After(*through) && !s.complete(c, page.Items) {
 			removed = s.matches(c, page.Items, true)
 		}
 	}

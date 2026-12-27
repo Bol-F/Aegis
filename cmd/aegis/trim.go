@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"crypto/sha256"
@@ -8,7 +9,9 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"hash"
 	"io"
+	"iter"
 	"os"
 	"time"
 
@@ -17,13 +20,13 @@ import (
 	"github.com/Bol-F/Aegis/internal/postgres"
 )
 
-const (
-	// minKeepDays leaves a month in which a mistake is still easy to explain.
-	minKeepDays = 30
-	// retentionVersion is the first schema version that knows a ledger without
-	// its oldest events.
-	retentionVersion = 9
-)
+// minKeepDays leaves a month in which a mistake is still easy to explain. Only a
+// test changes it, because nothing can sign an event of the past.
+var minKeepDays = 30
+
+// retentionVersion is the first schema version that knows a ledger without its
+// oldest events.
+const retentionVersion = 9
 
 // trim is one step of the way that removes old events.
 type trim struct {
@@ -96,13 +99,13 @@ func trimLedger(ctx context.Context, c Config, in trim) ([]string, error) {
 		return nil, errors.New("the archive is not readable")
 	}
 	defer func() { _ = f.Close() }()
-	digest := sha256.New()
+	digest, events := sha256.New(), &body{Hash: sha256.New()}
 	start, startTag := may.Start, may.StartTag
 	if in.confirm != 0 && in.confirm == may.Start {
 		// Perhaps the answer of the first attempt was lost.
 		start, startTag = may.Before, may.BeforeTag
 	}
-	last, used, err := evidence.Sealed(io.TeeReader(f, digest), keys, c.TenantID, start, startTag)
+	last, used, err := evidence.Sealed(io.TeeReader(f, io.MultiWriter(digest, events)), keys, c.TenantID, start, startTag)
 	if err != nil {
 		return nil, err
 	}
@@ -113,8 +116,17 @@ func trimLedger(ctx context.Context, c Config, in trim) ([]string, error) {
 	if in.confirm != 0 && in.confirm != through {
 		return nil, fmt.Errorf("the archive ends with event %d and not with %d, so nothing was changed", through, in.confirm)
 	}
+	same := func(stored iter.Seq[ports.LedgerRecord]) bool {
+		found := sha256.New()
+		for r := range stored {
+			if evidence.WriteLine(found, r) != nil {
+				return false
+			}
+		}
+		return bytes.Equal(found.Sum(nil), events.Sum(nil))
+	}
 	sum := hex.EncodeToString(digest.Sum(nil))
-	removed, err := store.Trim(ctx, postgres.Trim{Through: through, Tag: tag, KeyIDs: used, Digest: sum, Age: in.age, Confirmed: c.CheckpointsRequired,
+	removed, err := store.Trim(ctx, postgres.Trim{Through: through, Tag: tag, Same: same, KeyIDs: used, Digest: sum, Age: in.age, Confirmed: c.CheckpointsRequired,
 		Version: retentionVersion, Commit: in.confirm == through}, writer.Append)
 	switch {
 	case errors.Is(err, ports.ErrCommitUncertain):
@@ -133,6 +145,21 @@ func trimLedger(ctx context.Context, c Config, in trim) ([]string, error) {
 		fmt.Sprintf("%d events through %d were removed, the ledger now starts with event %d", removed, through, through+1),
 		"keep the archive and the public keys: only they can still prove these events",
 	}, nil
+}
+
+// body digests an archive without its first line, which describes the range.
+type body struct {
+	hash.Hash
+	begun bool
+}
+
+func (b *body) Write(p []byte) (int, error) {
+	rest := p
+	if !b.begun {
+		_, rest, b.begun = bytes.Cut(p, []byte("\n"))
+	}
+	_, _ = b.Hash.Write(rest)
+	return len(p), nil
 }
 
 // exported stores an export so that it survives a crash of this computer.

@@ -282,6 +282,33 @@ func TestVerifyKeyRotation(t *testing.T) {
 	}
 }
 
+// M5: a ledger that starts right after the saved head goes on with the key of
+// that head. Whoever holds a retired key could otherwise replace the rest.
+func TestRetiredKeyAfterRemoval(t *testing.T) {
+	old, next := signer(t, testSeed), signer(t, otherSeed)
+	m := chain(t, 1)
+	add := func(s *Signer, m *memory, e model.Event) {
+		t.Helper()
+		m.head.KeyID = s.KeyID()
+		if err := NewWriter(tenant, s).Append(context.Background(), m, e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	add(old, m, model.Event{ActorType: model.ActorOffline, Kind: model.KindAuditKeyRotated, SafeSummary: map[string]any{"new_key_id": next.KeyID()}})
+	head := headAt(m, 2, next.KeyID())
+	for name, c := range map[string]struct {
+		by   *Signer
+		want Status
+	}{"the present key": {next, Verified}, "the retired key": {old, Mismatch}} {
+		rest := &memory{head: m.head}
+		add(c.by, rest, model.Event{ActorType: model.ActorOffline, Kind: model.KindLedgerTrimmed, SafeSummary: map[string]any{model.SummaryRemovedSeq: head.Seq, model.SummaryRemovedTag: head.Tag}})
+		add(c.by, rest, sampleEvent(4))
+		if got := Walk(trust(t, old, next), head).Next(strings.NewReader(export(t, rest.rows, 3, m.head.Tag))); got.Status != c.want {
+			t.Errorf("%s: %+v", name, got)
+		}
+	}
+}
+
 func keyring(t *testing.T, s *Signer, retired ...Retired) Keyring {
 	t.Helper()
 	out, err := NewKeyring(s.Public(), retired...)

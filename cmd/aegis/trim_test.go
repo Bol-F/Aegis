@@ -104,6 +104,28 @@ func TestTrim(t *testing.T) {
 			t.Errorf("the page of the call: %s %s", status, body)
 		}
 	}
+	// Only a call whose first event is really gone may lack one. Its time carries
+	// no signature, and a call that is still open keeps all its events.
+	young := w.call(getBody).json["call_id"]
+	w.verified(false)
+	for name, c := range map[string]struct {
+		id  any
+		set string
+	}{
+		"a young call with an old time": {young, `reason = 'no_grant', created_at = (SELECT min(created_at) FROM aegis.calls)`},
+		"an open call without events":   {p.call, `state = 'unknown', reason = 'outcome_unknown'`},
+	} {
+		w.rewrite(`CREATE TABLE public.kept AS SELECT * FROM aegis.calls`)
+		w.rewrite(`UPDATE aegis.calls SET `+c.set+` WHERE id::text = $1`, c.id)
+		if n := w.count(`SELECT count(*) FROM aegis.calls c JOIN public.kept k USING (id) WHERE c.reason <> k.reason`); n != 1 {
+			t.Fatalf("%s: %d calls were changed", name, n)
+		}
+		if status, body := w.verification(c.id.(string)); status != "mismatch" {
+			t.Errorf("%s: %s %.300s", name, status, body)
+		}
+		w.rewrite(`UPDATE aegis.calls c SET state = k.state, reason = k.reason, created_at = k.created_at FROM public.kept k WHERE k.id = c.id`)
+		w.rewrite(`DROP TABLE public.kept`)
+	}
 	if r := w.otto.do("GET", "/api/v1/events?limit=100", ""); r.status != 200 || !strings.Contains(r.body, "ledger.trimmed") {
 		t.Errorf("events: %d %.300s", r.status, r.body)
 	}
@@ -211,8 +233,10 @@ func TestTrimIsRefused(t *testing.T) {
 	w.approve(p)
 	want(t, w.resume(p, closeBody), 200, "completed")
 	w.verified(false)
-	// The ledger holds something else than the archive.
+	// The ledger holds something else than the archive, and nobody noticed yet.
+	// The removal would destroy the proof of it.
 	repair := w.damage(3)
+	refused("a changed event in the ledger", "does not hold the same events", trim{archive: good, confirm: through})
 	if report, _ := w.check(false); report.Status != evidence.Mismatch {
 		t.Fatalf("%+v", report)
 	}

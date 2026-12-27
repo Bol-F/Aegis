@@ -2,16 +2,19 @@ package postgres
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"iter"
 	"strconv"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 
 	"github.com/Bol-F/Aegis/internal/model"
+	"github.com/Bol-F/Aegis/internal/ports"
 )
 
 // ledgerStart is the last event that was removed, or zero without a tag.
@@ -121,6 +124,9 @@ func removable(ctx context.Context, tx pgx.Tx, age time.Duration, confirmed bool
 type Trim struct {
 	Through int64
 	Tag     []byte
+	// Same reports whether the stored events are the ones of the archive. Events
+	// that were changed after the archive was made are evidence.
+	Same func(stored iter.Seq[ports.LedgerRecord]) bool
 	// KeyIDs are the audit keys that signed the removed events.
 	KeyIDs []string
 	// Digest names the archive in the ledger.
@@ -158,19 +164,24 @@ func (s OwnerStore) Trim(ctx context.Context, in Trim, record Append) (removed i
 		case in.Through > may.Through:
 			return fmt.Errorf("only events through %d may be removed now, because %s", may.Through, may.Why)
 		}
-		var tag []byte
-		var at string
-		if err := tx.QueryRow(ctx, `SELECT tag, at FROM aegis.events WHERE seq = $1`, in.Through).Scan(&tag, &at); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		same, err := compare(ctx, tx, in)
+		if err != nil {
 			return err
 		}
-		if !bytes.Equal(tag, in.Tag) {
-			return fmt.Errorf("the archive and the ledger have different events %d", in.Through)
+		if !same {
+			return fmt.Errorf("the ledger does not hold the same events through %d as the archive, so find out why before anything is removed", in.Through)
+		}
+		var at string // the database takes it from the event
+		if err := tx.QueryRow(ctx, `SELECT at FROM aegis.events WHERE seq = $1`, in.Through).Scan(&at); err != nil {
+			return err
 		}
 		events, err := tx.Exec(ctx, `DELETE FROM aegis.events WHERE seq <= $1`, in.Through)
 		if err != nil {
 			return err
 		}
-		removed = events.RowsAffected()
+		if removed = events.RowsAffected(); removed != in.Through-start {
+			return errors.New("the ledger changed meanwhile, so nothing was removed")
+		}
 
 		// A closed call never opens again, but the verifier can report meanwhile.
 		// From here on it waits, and so does every decision.
@@ -200,6 +211,26 @@ func (s OwnerStore) Trim(ctx context.Context, in Trim, record Append) (removed i
 		err = nil
 	}
 	return removed, err
+}
+
+// compare reads the events that would go in their order.
+func compare(ctx context.Context, tx pgx.Tx, in Trim) (same bool, err error) {
+	rows, err := tx.Query(ctx, `SELECT payload::text, tag FROM aegis.events WHERE seq <= $1 ORDER BY seq`, in.Through)
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+	same = in.Same(func(yield func(ports.LedgerRecord) bool) {
+		for rows.Next() {
+			var payload string
+			var tag []byte
+			if err = rows.Scan(&payload, &tag); err != nil || !yield(ports.LedgerRecord{Payload: []byte(payload), Tag: tag}) {
+				return
+			}
+		}
+	})
+	rows.Close()
+	return same, cmp.Or(err, rows.Err())
 }
 
 // Removed returns the time of the newest event that the owner removed, or nil.

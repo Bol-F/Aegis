@@ -516,6 +516,11 @@ func (w *Walker) check(s span) Report {
 			if w.anchored = bytes.Equal(s.previous, headTag); !w.anchored && !w.restored {
 				return Report{Status: Mismatch, BadSeq: headSeq, Detail: "the ledger does not start after the saved head"}
 			}
+			if w.anchored {
+				// The saved head knows which key comes next. Another trusted key may
+				// be a retired one.
+				currentKey = w.head.KeyID
+			}
 		}
 	default:
 		if w.at.Seq != strconv.FormatInt(s.first-1, 10) || w.at.Tag != hex.EncodeToString(s.previous) {

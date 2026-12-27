@@ -21,7 +21,7 @@ import (
 
 func TestMain(m *testing.M) {
 	if os.Getenv(asCommand) != "" {
-		localTargets = true
+		localTargets, minKeepDays = true, 0
 		main()
 		return
 	}

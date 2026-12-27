@@ -50,6 +50,8 @@ The names must be in the subject alternative names. Aegis ignores the common nam
 - `tenant_slug`, the short name of your organization
 - every `example.com` name, and `networks`, the only addresses that Aegis may dial for the target
 
+- `space_gb`, what the database may take on its disk. Leave room for the write-ahead log and a second copy during a restore. The gateway warns at 80 percent.
+
 Copy [`deploy/config/pilot-records.json`](../deploy/config/pilot-records.json) to `/etc/aegis/records.json` and enter the first people and the integration. `subject` is the `sub` value that your identity provider sends for the person. Nobody can be operator and reviewer at the same time.
 
 **4. Start the database.** It accepts only TLS connections and only from this machine. `AEGIS_DIR` names another directory than `/etc/aegis`.
@@ -192,7 +194,18 @@ aegis export --config /etc/aegis/aegis.json --out /var/backups/aegis/events.json
 - Keep a copy of `/etc/aegis` apart from the dumps. A dump without the signing key and the binding key of its time cannot be used.
 - Never use `--no-owner`, `--no-privileges`, `--data-only` or `--schema`. Aegis refuses to serve a database without its owners and privileges.
 
-Practice the restore on another machine. A dump that was never restored is only a hope.
+### Practice the restore
+
+A dump that was never restored is only a hope. Do this every month, while Aegis runs. It needs the space of a second database. Copy `/etc/aegis/aegis.json` to `/etc/aegis/drill.json` once and change the `name` of the database to `aegis_drill`. Copy the newest `head.json` from the verifier to `/var/backups/aegis/head.json`. Then load the dump beside the real database, check the copy and remove it:
+
+```sh drill
+docker compose -f deploy/compose.pilot.yaml exec -T db createdb -U postgres --template template0 --owner aegis_owner aegis_drill
+docker compose -f deploy/compose.pilot.yaml exec -T db pg_restore -U postgres --dbname aegis_drill --single-transaction --exit-on-error < /var/backups/aegis/aegis.dump
+aegis admin recover --config /etc/aegis/drill.json --head /var/backups/aegis/head.json
+docker compose -f deploy/compose.pilot.yaml exec -T db dropdb -U postgres aegis_drill
+```
+
+The third command checks every signature of the copy, says how many events it lacks and what a restore would withdraw, and changes nothing. Never give it `--confirm` here. If it fails, find out why before you remove the copy. Once a year, do the whole restore on another machine, with the copy of `/etc/aegis`.
 
 ## Restore
 
@@ -280,6 +293,8 @@ An older release does not know newer rules, and does not start while the active 
 A release from before 2.7 does not know the file `audit_retired.pub`. It then shows events from before a key change as not verified in the console. The ledger itself is not touched. A release from before M3 does not start with a target that has `public`. Take such a target out of the configuration first. The other integrations keep working.
 
 The first release, from before M1, accepts only schema version 5. After the upgrade to M4 or later there is no way back to it.
+
+A release from before M5 does not start with `space_gb`. After the first removal of old events it does not start at all, and there is no way back.
 
 A release from before M4 does not start with `reviews` or `notifications` in the configuration. Remove both first. Open reviews keep the times that they have. Its own reviews last five minutes and are never announced, not even after the next upgrade. Tokens that an agent renewed keep working until they end, and nobody can renew them there.
 
@@ -380,6 +395,49 @@ aegis admin repair --config /etc/aegis/aegis.json --seq EVENT --from /var/backup
 
 It puts back only an event with a valid signature that fits between its neighbors, keeps the damaged one in the new file and records the repair. Wait until the verifier has confirmed the whole ledger, then run `admin unfreeze` from step 8 of the restore.
 
+## Remove old events
+
+An event takes about 2 KB, and only a person can remove one. The records of the calls stay, because they prove that a retry key was used. Before the first time, upgrade **every gateway and the verifier** to this release. An older verifier would freeze dispatch, and an older gateway no longer starts.
+
+**1. Ask what may go.** This changes nothing. Events of the last 90 days stay, and so does everything after the first event of a call that is still open. If a call without a known outcome is in the way, an operator settles it in the console.
+
+```sh trim-show
+aegis admin trim --config /etc/aegis/aegis.json --keep-days 90
+```
+
+**2. Archive exactly these events.** Replace `START` and `END` with the numbers that the command printed.
+
+```sh trim-archive
+aegis export --config /etc/aegis/aegis.json --after START --through END --out /var/backups/aegis/archive-END.jsonl
+```
+
+**3. Check the archive.** This still changes nothing. It checks every signature and compares every event with the ledger.
+
+```sh trim-check
+aegis admin trim --config /etc/aegis/aegis.json --keep-days 90 --archive /var/backups/aegis/archive-END.jsonl
+```
+
+**4. Store a second copy of the archive on another machine**, with the public keys and the printed SHA-256. From the next step on it is the only proof of these events.
+
+**5. Remove them.** The gateway and the verifier can keep running.
+
+```sh trim
+aegis admin trim --config /etc/aegis/aegis.json --keep-days 90 --archive /var/backups/aegis/archive-END.jsonl --confirm END
+```
+
+If the answer is lost, run the same command again. It says whether the events are gone. One removal takes at most 500,000 events, so repeat the steps if there are more.
+
+**6. Check that nothing is missing.** All archives in their order and an export of the rest are one ledger. Copy the newest `head.json` first.
+
+```sh trim-verify
+aegis export --config /etc/aegis/aegis.json --out /var/backups/aegis/rest-END.jsonl
+aegis verify --in /var/backups/aegis/archive-END.jsonl --in /var/backups/aegis/rest-END.jsonl --head /var/backups/aegis/head.json --key /etc/aegis/secrets/audit_verify.pub
+```
+
+Name each public key that signed one of these events with its own `--key`.
+
+PostgreSQL uses the freed space again but does not give it back to the disk. So the size that the console shows stays the same, and only grows more slowly. A copy of `head.json` from before the removal no longer works. Keep the newest.
+
 ## Alerts
 
 The gateway writes one JSON line for each message to its error output.
@@ -396,18 +454,19 @@ The gateway writes one JSON line for each message to its error output.
 | `this binary does not fit the database schema` | A migration is missing or too new | Run `migrate` or start the other release |
 | `storage unavailable`, repeated | The database does not answer in time | Check the database |
 | `commit outcome uncertain` | The connection broke during a commit | Nothing if it is rare. Aegis does not repeat a write |
+| `the database needs more space soon` | It takes 80 percent of `space_gb` | Remove old events, or enlarge the disk and the setting. A full disk stops every decision |
 | `connector panic`, `handler panic`, `unexpected enforcement failure`, `policy permitted a call that cannot be dispatched` | A defect in Aegis | Report it with the request ID |
 
 | `a notification did not arrive` with its `reason` | Reviewers were not told yet. Aegis tries again until the review ends | If the reason names the token, the bot or the chat, correct it and restart the gateway. Otherwise wait |
 | `a review ran out and nobody was told` | The review expired without a message | Check the row above. The agent has to ask again |
 | `the outbox of notifications is not available` | The database does not answer the sender | Check the database |
 
-`notifications arrive again` and `the outbox of notifications is available again` end the messages above. `dispatch is open` is the message that the first two rows are over.
+`the database has enough space again`, `notifications arrive again` and `the outbox of notifications is available again` end the messages above. `dispatch is open` is the message that the first two rows are over.
 
 Alert also on these, because the gateway cannot report them:
 
 - **A line of the verifier with another `status` than `verified`, or no line for three intervals.** If the verifier stops, a running gateway stays open and only the console says that the check is old.
 - a gateway that is not ready, and a line that starts with `aegis: refusing to start`
-- `checksum_failures` above zero in `pg_stat_database`, and a disk that is almost full
+- `checksum_failures` above zero in `pg_stat_database`, and a disk that is almost full. The gateway knows only the size of the database, and not the write-ahead log or other files
 - a dump or an export that is missing, empty or old
 - certificates that end within 30 days
