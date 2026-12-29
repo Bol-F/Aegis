@@ -931,7 +931,8 @@ test('tells a reviewer of an unknown effect where the band is out of view', asyn
   await page.setViewportSize({ width: 390, height: 844 });
   await open(page, 'demo-reviewer', '/approvals');
   const line = page.locator('.page-note').getByRole('link', {
-    name: '1 approved change has an unknown effect',
+    name: '1 approved change has an unknown effect. Do not retry.',
+    exact: true,
   });
   await expect(line).toBeInViewport({ ratio: 1 });
   await line.click();
@@ -1112,6 +1113,10 @@ test('leads to each unknown effect also when the open reviews cannot be read', a
   const band = page.locator('.pin');
   await expect(band).toContainText('2 approved changes have an unknown effect.');
   await expect(band).not.toContainText('marked below');
+  await resize(page, 360, 800);
+  const warning = page.locator('.unknown-below');
+  await expect(warning).toContainText('2 approved changes have an unknown effect. Do not retry them.');
+  await expect(warning).toBeInViewport({ ratio: 1 });
   await expect(band.getByRole('link', { name: 'Close INC-2012' })).toBeVisible();
   await band.getByRole('link', { name: 'Close INC-1987' }).click();
   await expect(page).toHaveURL(call('unknown'));

@@ -157,11 +157,13 @@ Keep the recorded verdict separate from any later preview. A `call.permitted` ev
 
 ## 4. Reviews
 
+On narrow screens, the summary above the queue tells reviewers how many approved changes have an unknown effect and warns them not to retry.
+
 ![One request that waits for a reviewer](images/review.webp)
 
 ```text
 Reviews                                                              4 open
-Requests that wait for a person. The one that expires first is on top.
+Requests expiring soonest appear first.
 
 01:35  Close INC-2051  resolver-bot   ticket-team   12:02:15   [Review]---|| ||  Lab ticket service
 04:20  Close INC-2048  resolver-bot   ticket-team   12:05:00   [Review]---|| ||  Lab ticket service

@@ -102,8 +102,8 @@ export function ApprovalsScreen() {
         <>
           <p>
             {reviewer
-              ? 'Requests that wait for a person. The one that expires first is on top.'
-              : 'Requests that wait for a reviewer. You can read them but not decide them.'}
+              ? 'Requests expiring soonest appear first.'
+              : 'Only reviewers can approve or reject requests.'}
           </p>
           {lost.length > 0 ? <UnknownBelow approvals={lost} /> : null}
         </>
@@ -164,9 +164,9 @@ function UnknownBelow({ approvals }: { approvals: Approval[] }) {
     <p className="unknown-of unknown-below" ref={region} {...place}>
       <OutcomeGlyph form="unknown" />
       {approvals.length === 1 ? (
-        <Link to={placeOf(first, me)}>1 approved change has an unknown effect</Link>
+        <Link to={placeOf(first, me)}>1 approved change has an unknown effect. Do not retry.</Link>
       ) : (
-        `${String(approvals.length)} approved changes have an unknown effect`
+        `${String(approvals.length)} approved changes have an unknown effect. Do not retry them.`
       )}
     </p>
   );
