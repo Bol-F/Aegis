@@ -3,6 +3,7 @@ package github
 
 import (
 	"regexp"
+	"strings"
 
 	"github.com/Bol-F/Aegis/internal/model"
 	"github.com/Bol-F/Aegis/internal/ports"
@@ -28,6 +29,18 @@ var (
 // Get asks for one issue, for example acme/app#12.
 type Get struct{ Issue string }
 
+// The descriptor limits the entire string. Also enforce the repository
+// component's own limit even when the owner and number are short.
+func validRepository(name string) bool {
+	_, repo, ok := strings.Cut(name, "/")
+	return ok && len(repo) <= 100 && repository.MatchString(name)
+}
+
+func validIssue(s string) bool {
+	name, _, _ := strings.Cut(s, "#")
+	return len(s) <= maxIssue && issue.MatchString(s) && validRepository(name)
+}
+
 // Fields returns the normalized arguments.
 func (g Get) Fields() map[string]any { return map[string]any{"issue": g.Issue} }
 
@@ -41,7 +54,7 @@ func decode(raw []byte) (model.Arguments, error) {
 	if err := strict.Decode(raw, &in); err != nil {
 		return nil, err
 	}
-	if in.Issue == nil || len(*in.Issue) > maxIssue || !issue.MatchString(*in.Issue) {
+	if in.Issue == nil || !validIssue(*in.Issue) {
 		return nil, strict.Fail(strict.InvalidValue)
 	}
 	return Get{*in.Issue}, nil

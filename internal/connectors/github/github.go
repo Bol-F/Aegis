@@ -4,6 +4,7 @@ import (
 	"encoding/json/jsontext"
 	json "encoding/json/v2"
 	"errors"
+	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -55,7 +56,7 @@ func build(settings []byte) (spec.Exchange, error) {
 	e := exchange{text: in.Text}
 	for _, name := range in.Repositories {
 		name = strings.ToLower(name)
-		if !repository.MatchString(name) {
+		if !validRepository(name) {
 			return nil, errors.New("github@1 takes repositories only as owner/name")
 		}
 		e.repositories = append(e.repositories, name)
@@ -73,7 +74,7 @@ func (e exchange) Lists(tool string, args model.Arguments) bool {
 // Request implements spec.Exchange. The path is built from a validated issue.
 func (e exchange) Request(in ports.Invocation) (spec.Request, error) {
 	get, ok := in.Action.Args.(Get)
-	if !ok || !issue.MatchString(get.Issue) || !e.Lists(in.Action.Tool, get) {
+	if !ok || !validIssue(get.Issue) || !e.Lists(in.Action.Tool, get) {
 		return spec.Request{}, errors.New("the target does not list this repository")
 	}
 	name, number, _ := strings.Cut(get.Issue, "#")
@@ -101,10 +102,24 @@ func (e exchange) Outcome(in ports.Invocation, reply spec.Reply) ports.Outcome {
 	}
 }
 
+// Match the repository path itself, never a suffix in a query or fragment.
+// A compatible service can use its own host. Both URLs must agree, and
+// neither is used as a destination.
+func matchesURLs(repo, issue, name, number string) bool {
+	u, err := url.Parse(repo)
+	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil ||
+		strings.ContainsAny(repo, "?#%") || strings.IndexFunc(repo, func(r rune) bool { return r >= utf8.RuneSelf }) >= 0 {
+		return false
+	}
+	path := strings.ToLower(u.Path)
+	return (path == "/repos/"+name || path == "/api/v3/repos/"+name) && issue == repo+"/issues/"+number
+}
+
 // read accepts only a valid answer about the requested issue.
 func (e exchange) read(want Get, data []byte) ports.Outcome {
 	invalid := spec.Failed(model.ReasonTargetInvalid)
 	var in struct {
+		URL         string          `json:"url"`
 		Number      *jsontext.Value `json:"number"`
 		Repository  *string         `json:"repository_url"`
 		State       *string         `json:"state"`
@@ -120,7 +135,7 @@ func (e exchange) read(want Get, data []byte) ports.Outcome {
 	}
 	name, number, _ := strings.Cut(want.Issue, "#")
 	updated, err := time.Parse(time.RFC3339, *in.UpdatedAt)
-	if err != nil || in.Number.String() != number || !strings.HasSuffix(strings.ToLower(*in.Repository), "/repos/"+name) || (*in.State != "open" && *in.State != "closed") {
+	if err != nil || in.Number.String() != number || !matchesURLs(*in.Repository, in.URL, name, number) || (*in.State != "open" && *in.State != "closed") {
 		return invalid
 	}
 	if in.PullRequest != nil && in.PullRequest.Kind() != 'n' {

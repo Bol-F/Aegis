@@ -113,6 +113,11 @@ func TestAnswers(t *testing.T) {
 		"no JSON":                          {fake.Answer{Status: 200, Body: "<html>"}, model.ReasonTargetInvalid},
 		"another content type":             {fake.Answer{Status: 200, Header: map[string]string{"Content-Type": "text/html"}, Body: fake.Issue("Acme/App", 7, nil)}, model.ReasonTargetInvalid},
 		"an issue of another repository":   {fake.Answer{Status: 200, Body: fake.Issue("Acme/Secrets", 7, nil)}, model.ReasonTargetInvalid},
+		"repository only in query":         {issue(map[string]any{"repository_url": "https://api.github.com/repos/other/app?to=/repos/acme/app"}), model.ReasonTargetInvalid},
+		"repository only in fragment":      {issue(map[string]any{"repository_url": "https://api.github.com/repos/other/app#/repos/acme/app"}), model.ReasonTargetInvalid},
+		"conflicting origins":              {issue(map[string]any{"repository_url": "https://other.example/repos/acme/app"}), model.ReasonTargetInvalid},
+		"inconsistent issue URL":           {issue(map[string]any{"url": "https://api.github.com/repos/acme/app/issues/8"}), model.ReasonTargetInvalid},
+		"a relative repository":            {issue(map[string]any{"repository_url": "/repos/acme/app"}), model.ReasonTargetInvalid},
 		"a repository with a longer name":  {fake.Answer{Status: 200, Body: fake.Issue("evil/repos/acme/app/x", 7, nil)}, model.ReasonTargetInvalid},
 		"another issue":                    {fake.Answer{Status: 200, Body: fake.Issue("Acme/App", 8, nil)}, model.ReasonTargetInvalid},
 		"a number as text":                 {issue(map[string]any{"number": "7"}), model.ReasonTargetInvalid},
@@ -131,6 +136,24 @@ func TestAnswers(t *testing.T) {
 	for _, r := range l.service.Requests() {
 		if r != "GET /repos/acme/app/issues/7" {
 			t.Errorf("sent %s", r)
+		}
+	}
+}
+
+func TestIssueURLs(t *testing.T) {
+	l := newLab(t, `{"repositories":["acme/app"]}`)
+	for repo, want := range map[string]model.Reason{
+		"https://hub.example/api/v3/repos/Acme/App": model.ReasonCompleted,
+		"https://hub.example/extra/repos/Acme/App":  model.ReasonTargetInvalid,
+		"https://hub.example/?to=/repos/acme/app":   model.ReasonTargetInvalid,
+		"http://hub.example/repos/Acme/App":         model.ReasonTargetInvalid,
+		"https://user@hub.example/repos/Acme/App":   model.ReasonTargetInvalid,
+		"/repos/acme/app":                           model.ReasonTargetInvalid,
+	} {
+		body := fake.Issue("Acme/App", 7, map[string]any{"url": repo + "/issues/7", "repository_url": repo})
+		l.service.Set("/repos/acme/app/issues/7", fake.Answer{Status: 200, Body: body})
+		if o := l.read("acme/app#7"); o.Reason != want {
+			t.Errorf("repository %q got %v, want %v", repo, o.Reason, want)
 		}
 	}
 }
@@ -175,6 +198,13 @@ func TestText(t *testing.T) {
 // An issue has one spelling. So a rule about it cannot be passed with another.
 func TestNames(t *testing.T) {
 	l := newLab(t, `{"repositories":["acme/app"]}`)
+	tooLong := "a/" + strings.Repeat("b", 101)
+	if _, err := l.tool.Decode([]byte(`{"issue":"` + tooLong + `#1"}`)); err == nil {
+		t.Error("short owner accepted a repository longer than 100 bytes")
+	}
+	if _, err := github.Connector.Build([]byte(`{"repositories":["` + tooLong + `"]}`)); err == nil {
+		t.Error("settings accepted a repository longer than 100 bytes")
+	}
 	for _, good := range []string{"acme/app#1", "a/b#4294967296", "bot_acme/my.app-2_x#12", "acme/.github#3", strings.Repeat("a", 39) + "/" + strings.Repeat("b", 100) + "#1234567890"} {
 		l.args(good)
 	}

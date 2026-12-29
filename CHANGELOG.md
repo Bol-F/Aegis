@@ -4,6 +4,7 @@ Aegis has no numbered releases yet. It was built in milestones, newest first. Th
 
 ## Unreleased
 
+- The GitHub connector checks both issue and repository URLs and enforces the 100-character repository limit even for short owners.
 - The [AI evaluation suite](tests/ai/README.md) runs local Qwen conversations against isolated gateways and checks approvals, target effects, signed evidence and the accuracy of the agent's answers.
 - The compact review queue warns against retrying approved changes with an unknown outcome.
 - Reviews now bind the connector, target and credential references. [Drain reviews before upgrading or rolling back](docs/OPERATIONS.md#upgrade). Existing seals cannot be used across this version boundary.
