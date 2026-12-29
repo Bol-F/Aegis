@@ -30,6 +30,7 @@ Folders marked *planned* do not exist yet. The [roadmap](ROADMAP.md) describes t
     connectors/                    Catalog, registry and the list of connectors
       spec/                        Contract that every connector fulfills
       outbound/                    The only sender of requests to a target
+      github/                      Read-only access to GitHub issues
       tickets/                     Tools, requests and answers of the ticket service
       mcpclient/                   Planned: outbound MCP adapter
     notify/                        Sender of the messages about new reviews
@@ -57,8 +58,11 @@ Folders marked *planned* do not exist yet. The [roadmap](ROADMAP.md) describes t
     connectors/                    List of the connectors that only tests use
       notes/                       A second connector with its synthetic service
     fixtures/                      Synthetic services, for tests and the lab only
+      github/                      Synthetic GitHub issues API
       issuer/                      Identity provider with a console and machine clients
       lab/                         Lab command: services, agents, MCP client, probe, load
+      policies/                    Policy cases shared by the server and console tests
+      telegram/                    Synthetic Telegram API
       tickets/                     Ticket service with the required write contract
       call-events.json             What each event says about its call, for both test suites
     integration/pgtest/            Disposable PostgreSQL. The tests are in cmd/aegis.

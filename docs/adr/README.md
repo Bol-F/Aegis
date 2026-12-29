@@ -23,3 +23,4 @@ Each record explains one decision that is hard to reverse: the problem, the choi
 | 0017 | [Tell reviewers from an outbox, over Telegram first](0017-notifications.md) | 2026-12-27 |
 | 0018 | [An agent renews its own token until an end that an operator set](0018-token-renewal.md) | 2026-12-27 |
 | 0019 | [Remove old events after they were archived, and keep the calls](0019-retention.md) | 2026-12-27 |
+| 0020 | [Bind a review to its routing references](0020-review-route.md) | 2026-12-29 |

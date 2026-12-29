@@ -2,6 +2,8 @@
 
 **Updated 23 December 2026, after an independent review of the implementation.** Controls marked P1 to P4 are implemented. A phase is not evidence that a control works in a customer's network. The [check registers](TESTING.md#p1-check-register) name the test behind each control and what is still open. See the [trust boundaries and flow](ARCHITECTURE.md#system-context) and [demo gates](TESTING.md). Use synthetic records for verification.
 
+**29 December 2026 update.** On resume, enforcement checks the original connector, destination and credential references even if the stored revision number did not change. A mismatch ends the review before dispatch. This check cannot authenticate a label shown by a compromised database or detect changes behind the same host reference. See [ADR 0020](adr/0020-review-route.md).
+
 ## What must remain true
 
 An untrusted agent must not turn text into authority. Only a registered, active identity can request a catalog action. The exact operation sent to the target must be the operation authorized and, if required, reviewed. An investigator must be able to distinguish a denied request, a committed permit, a reported target outcome and uncertainty. No customer should see another customer's evidence.

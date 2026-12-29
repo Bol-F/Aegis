@@ -279,6 +279,8 @@ If you changed the audit key or the binding key after the backup: put the old ke
 
 ## Upgrade
 
+**Crossing the approval v2 boundary in either direction.** Pause new requests and let pending and approved reviews finish or expire. Stop all gateways before switching versions. The other version cannot use outstanding grants. On resume a mismatched seal returns `409 approval_invalidated` and records `binding_changed`. Check the call status before requesting a fresh review with a new key. Never resubmit a write whose effect is unknown. No database migration or key rotation is required for [this change](adr/0020-review-route.md).
+
 **1.** Read the release notes and back up. **2.** Stop every gateway. **3.** Install the new binary, on the machine of the verifier too, and restart the verifier. **4.** Run:
 
 ```sh upgrade

@@ -4,6 +4,8 @@ Aegis has no numbered releases yet. It was built in milestones, newest first. Th
 
 ## Unreleased
 
+- Reviews now bind the connector, target and credential references. [Drain reviews before upgrading or rolling back](docs/OPERATIONS.md#upgrade). Existing seals cannot be used across this version boundary.
+
 - The documentation is reorganized. The architecture is split into [architecture](docs/ARCHITECTURE.md), [reference](docs/REFERENCE.md) and [development](docs/DEVELOPMENT.md), and the results of the checks are in [testing](docs/TESTING.md). This changelog replaces the milestone reports.
 - A test checks every link between the documents.
 

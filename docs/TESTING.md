@@ -2,7 +2,7 @@
 
 What Aegis must do, and the test or command that shows it. [CONTRIBUTING.md](../CONTRIBUTING.md) has the commands. Aegis was built in steps, and the checks keep the names of these steps: P1 to P4 are the first working version, M1 to M5 the milestones after it, U1 and U2 the console. The [changelog](../CHANGELOG.md) says what each step brought. IDs such as C1 or G3 name a risk in the [threat model](THREAT_MODEL.md).
 
-**How to read the tables.** **Passed** names the automated test or command that shows it. **Open** says what is missing. The results are from 23 to 27 December 2026, on one Windows computer with Docker Desktop. All tests use synthetic services, so none of them replaces a test in a customer's network. The CI workflow runs the Go tests with the race detector, the console tests in Chromium, the lab and a secret scan. It does not run the browser tests in Firefox and WebKit.
+**How to read the tables.** **Passed** names the automated test or command that shows it. **Open** says what is missing. The original results are from 23 to 27 December 2026, on one Windows computer with Docker Desktop. All tests use synthetic services, so none of them replaces a test in a customer's network. The CI workflow runs the Go tests with the race detector, the console tests in Chromium, the lab and a secret scan. It does not run the browser tests in Firefox and WebKit.
 
 ## P1 — One live denial
 
@@ -99,6 +99,7 @@ Covers G1–G3, G6–G9, C3–C7 and C9. Keep pilot traffic synthetic until the 
 | P3-REV-01 | One reviewed close reaches the target once and leaves a receipt and a complete ledger. | Passed: TestReviewedWrite, and in the lab through the console, both for an approved and for a rejected close |
 | P3-REV-02 | One of several simultaneous resumes reaches the target, with no automatic resend. | Passed: TestConcurrentResume |
 | P3-REV-03 | Owner, publisher, operator and stale votes are refused. A reviewer sees only calls that have a review. | Passed: TestVotes, TestReviewerEvidence |
+| P3-REV-05 | A changed route under the same revision invalidates the grant once. Replays send nothing. Legacy approvals and changes to either credential reference fail the binding check. | Passed 29 December 2026 with disposable PostgreSQL and synthetic targets. `TestReviewRouteBinding`, `TestBindingCoversEverything`, `TestReviewedWrite` and `TestConcurrentResume` |
 | P3-REV-04 | Expiry, revocation, policy change and reviewer removal end a grant. Altered arguments are refused and leave the grant unchanged. | Passed: TestGrantLapses, TestReviewSweep, TestBindingCoversEverything |
 | P3-REV-05 | Reviews cannot be flooded or duplicated. | Passed: TestReviewLimits, TestParallelRequests |
 | P3-REV-06 | A target that changed since the review is not touched. | Passed: TestChangedTarget |

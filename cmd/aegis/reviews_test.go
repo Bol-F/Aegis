@@ -353,6 +353,25 @@ func TestVotes(t *testing.T) {
 	}
 }
 
+func TestReviewRouteBinding(t *testing.T) {
+	c := newReviewed(t, func(cfg *Config) {
+		// Two valid names for the same synthetic server let us count every send.
+		cfg.Targets["alternate"] = cfg.Targets["lab"]
+	})
+	p := c.ask(closeBody)
+	c.approve(p)
+	c.rewrite(`UPDATE aegis.integration_revisions SET target_ref = 'alternate' WHERE target_ref = 'lab'`)
+	for range 2 {
+		want(t, c.resume(p, closeBody), 409, "approval_invalidated")
+	}
+	if n := c.tickets.Stats().Requests; n != 0 {
+		t.Fatalf("the target saw %d requests", n)
+	}
+	if n := c.count(`SELECT count(*) FROM aegis.events WHERE kind = 'approval.invalidated' AND payload -> 'safe_summary' ->> 'cause' = 'binding_changed'`); n != 1 {
+		t.Fatalf("got %d binding invalidations", n)
+	}
+}
+
 // A grant dies with anything it relied on.
 func TestGrantLapses(t *testing.T) {
 	agentChange := func(body string) func(*reviewed, pending) {

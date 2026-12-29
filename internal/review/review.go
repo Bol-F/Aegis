@@ -156,14 +156,16 @@ func Vote(vote, reason string) (model.ApprovalState, bool) {
 // Binding is everything that a grant covers. A grant for one binding is
 // worthless for any other.
 type Binding struct {
-	TenantID, CallID, AgentID, OwnerID uuid.UUID
-	CredentialEpoch                    int
-	IntegrationID                      uuid.UUID
-	IntegrationRevision                int
-	CatalogDigest                      string
-	Tool                               string
-	PolicyRevision                     int
-	Arguments                          map[string]any
+	TenantID, CallID, AgentID, OwnerID    uuid.UUID
+	CredentialEpoch                       int
+	IntegrationID                         uuid.UUID
+	IntegrationRevision                   int
+	Connector, TargetRef                  string
+	ReadCredentialRef, WriteCredentialRef string
+	CatalogDigest                         string
+	Tool                                  string
+	PolicyRevision                        int
+	Arguments                             map[string]any
 }
 
 // Seal returns the keyed digest of a binding.
@@ -171,13 +173,15 @@ func (b Binding) Seal(key []byte) ([]byte, error) {
 	canonical, err := strict.Canonical(map[string]any{
 		"tenant_id": b.TenantID, "call_id": b.CallID, "agent_id": b.AgentID, "owner_id": b.OwnerID, "credential_epoch": b.CredentialEpoch,
 		"integration_id": b.IntegrationID, "integration_revision": b.IntegrationRevision, "catalog_digest": b.CatalogDigest,
+		"connector": b.Connector, "target_ref": b.TargetRef,
+		"read_credential_ref": b.ReadCredentialRef, "write_credential_ref": b.WriteCredentialRef,
 		"tool": b.Tool, "policy_revision": b.PolicyRevision, "arguments": b.Arguments,
 	})
 	if err != nil {
 		return nil, err
 	}
 	h := hmac.New(sha256.New, key)
-	h.Write([]byte("aegis.approval.v1\x00"))
+	h.Write([]byte("aegis.approval.v2\x00"))
 	h.Write(canonical)
 	return h.Sum(nil), nil
 }

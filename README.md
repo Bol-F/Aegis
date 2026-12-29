@@ -58,7 +58,7 @@ The secrets are created in `~/.aegis-lab`, outside the checkout.
 
 ### A call by a real model
 
-`cmd/demoagent` lets a model at OpenAI choose the arguments of one close, which Aegis denies. It costs money there and needs `OPENAI_API_KEY` in the environment. Send only synthetic input:
+`cmd/demoagent` asks an OpenAI model for the arguments to close synthetic incident INC-1042. The lab policy should deny the call. The [live model test](docs/TESTING.md#p1--one-live-denial) remains open. This command requires `OPENAI_API_KEY` in the environment and can incur charges. Send only synthetic input.
 
 ```powershell
 go run ./cmd/demoagent --model <model> --token-file "$HOME/.aegis-lab/agent.token"

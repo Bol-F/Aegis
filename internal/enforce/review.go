@@ -49,6 +49,8 @@ func (s *Service) binding(call model.Call, agent ports.Agent, integration ports.
 	return review.Binding{
 		TenantID: s.cfg.Tenant, CallID: call.ID, AgentID: agent.ID, OwnerID: agent.OwnerID, CredentialEpoch: agent.Epoch,
 		IntegrationID: integration.ID, IntegrationRevision: integration.Revision, CatalogDigest: integration.CatalogDigest,
+		Connector: integration.Connector, TargetRef: integration.TargetRef,
+		ReadCredentialRef: integration.ReadCredential, WriteCredentialRef: integration.WriteCredential,
 		Tool: call.Tool, PolicyRevision: policyRevision, Arguments: args.Fields(),
 	}
 }

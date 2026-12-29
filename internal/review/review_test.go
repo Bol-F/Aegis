@@ -1,6 +1,7 @@
 package review
 
 import (
+	"encoding/hex"
 	"testing"
 	"uuid"
 
@@ -100,8 +101,20 @@ func TestBindingCoversEverything(t *testing.T) {
 	if ok, err := base().Matches(key, seal); !ok || err != nil {
 		t.Fatal("the same binding does not match")
 	}
+	// Captured from v1 with the same synthetic key and base fields.
+	legacy, err := hex.DecodeString("da0deda53e18200423354b37f35a72712983bdd85dc52ed66f204f2dcefbbd1d")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := base().Matches(key, legacy); ok || err != nil {
+		t.Fatal("a legacy grant must lapse on resume")
+	}
 	for name, change := range map[string]func(*Binding){
-		"tenant": func(b *Binding) { b.TenantID = uuid.New() }, "call": func(b *Binding) { b.CallID = uuid.New() }, "agent": func(b *Binding) { b.AgentID = uuid.New() },
+		"connector":       func(b *Binding) { b.Connector = "tickets@1" },
+		"destination":     func(b *Binding) { b.TargetRef = "alternate" },
+		"read reference":  func(b *Binding) { b.ReadCredentialRef = "reader" },
+		"write reference": func(b *Binding) { b.WriteCredentialRef = "closer" },
+		"tenant":          func(b *Binding) { b.TenantID = uuid.New() }, "call": func(b *Binding) { b.CallID = uuid.New() }, "agent": func(b *Binding) { b.AgentID = uuid.New() },
 		"owner": func(b *Binding) { b.OwnerID = uuid.New() }, "epoch": func(b *Binding) { b.CredentialEpoch++ }, "integration": func(b *Binding) { b.IntegrationID = uuid.New() },
 		"integration revision": func(b *Binding) { b.IntegrationRevision++ }, "catalog": func(b *Binding) { b.CatalogDigest = "sha256:b" }, "tool": func(b *Binding) { b.Tool = "incident.get" },
 		"policy": func(b *Binding) { b.PolicyRevision++ }, "resource": func(b *Binding) { b.Arguments["incident_id"] = "INC-2" },

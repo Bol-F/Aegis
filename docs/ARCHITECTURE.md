@@ -82,7 +82,7 @@ flowchart TB
   subgraph app["Trusted Go process"]
     E["Enforce one typed action"]
     C["Manage agents, revisions and reviews"]
-    D["Pure rules and optional signals"]
+    D["Policy rules"]
     J["Audit writer"]
     O["Bounded connector"]
   end
@@ -90,7 +90,7 @@ flowchart TB
     S[("PostgreSQL state and ledger")]
   end
   subgraph target["Independent service"]
-    T["Approved ticket endpoint"]
+    T["Approved ticket service or GitHub API"]
   end
   R --> E
   U --> C
@@ -108,7 +108,7 @@ flowchart TB
 
 **Enforcement** authenticates agents, normalizes input, obtains a consistent configuration, invokes policy and coordinates the audit and dispatch transactions. Only this path can invoke a connector. **Management** handles human sessions, membership checks, inventory, policy previews, publication, approval votes and event queries. It cannot dispatch on behalf of a reviewer.
 
-**Rules** and **detectors** consume immutable input without network or database access. **Connectors** describe the request of a typed operation and judge the answer. One shared package sends it to a fixed destination. **Evidence** canonicalizes safe fields, appends records and verifies exports. The **sender of messages** tells people that a review waits. It reads only the outbox and can decide nothing. **PostgreSQL adapters** implement narrow storage ports and transaction handles. They contain no policy. Only the composition root assembles concrete providers.
+**Rules** consume immutable input without network or database access. Detectors are a [proposal](ROADMAP.md). **Connectors** describe the request of a typed operation and judge the answer. One shared package sends it to a fixed destination. **Evidence** canonicalizes safe fields, appends records and verifies exports. The **sender of messages** tells people that a review waits. It reads only the outbox and can decide nothing. **PostgreSQL adapters** implement narrow storage ports and transaction handles. They contain no policy. Only the composition root assembles concrete providers.
 
 ## One call through the system
 
@@ -135,7 +135,7 @@ flowchart TB
 ### Human review and resume
 
 1. A different agent, `resolver-bot`, has a rule with `require_approval` on `incident.close`. Create a `pending` call and approval in one transaction. Append `approval.requested`. Return REST 202 with `approval_id`, `call_id`, `expires_at` and a status location. Close the connection. No worker holds the action.
-2. The binding covers tenant, call ID, agent, owner, credential epoch, integration ID and revision, catalog digest, tool, full normalized arguments and policy revision. It leaves out the configuration generation, so an unrelated change does not cancel every review ([ADR 0008](adr/0008-mvp-contracts.md)). Use a domain-separated HMAC of canonical bytes. Store only its digest and the safe structured review fields. Expire by database time after `reviews.minutes`, five if nothing is set and never more than eight hours. The vote starts a new time of `reviews.use_minutes` for the agent, five or at most sixty ([ADR 0016](adr/0016-review-time.md)). The same transaction puts a message for the reviewers into the outbox. Its delivery changes nothing here ([ADR 0017](adr/0017-notifications.md)).
+2. The binding covers tenant, call ID, agent, owner, credential epoch, integration ID and revision, connector, target reference, read and write credential references, catalog digest, tool, full normalized arguments and policy revision. Enforcement compares the references again before dispatch ([ADR 0020](adr/0020-review-route.md)). It leaves out the configuration generation, so an unrelated change does not cancel every review ([ADR 0008](adr/0008-mvp-contracts.md)). Use a domain-separated HMAC of canonical bytes. Store only its digest and the safe structured review fields. Expire by database time after `reviews.minutes`, five if nothing is set and never more than eight hours. The vote starts a new time of `reviews.use_minutes` for the agent, five or at most sixty ([ADR 0016](adr/0016-review-time.md)). The same transaction puts a message for the reviewers into the outbox. Its delivery changes nothing here ([ADR 0017](adr/0017-notifications.md)).
 3. A distinct reviewer signs in, reads the exact target, version and resolution, then approves or rejects using the current record version. The agent's owner, the publisher of the policy and any operator cannot vote. Lock and compare the record version, the agent, owner, policy and integration that the review was bound to, reviewer eligibility and deadline. Write the vote and `approval.granted` or `approval.rejected` atomically. A grant changes the call to `approved`. A rejection ends it as `rejected`. Voting sends nothing to the target.
 4. The original agent polls status, then repeats the original REST body and retry key with `Aegis-Approval-ID`. Reauthenticate, recompute the binding, recheck reviewer membership and reevaluate policy against current configuration. Demand the same approval requirement and revision. Reject changed arguments with 409. Mark stale configuration, revoked reviewer or expiry as `invalidated` or `expired`. A reviewer or agent that was disabled in the meantime does not count as unchanged, even if someone has undone it. Where checkpoints are required, a vote from before the last start of Aegis or of the database is `invalidated` too. One resource can have one open review, and one agent five. Require a fresh request to start over.
 5. Under the same locks, change exactly one still-valid grant to `consumed`, reserve `dispatching` and append `approval.consumed` and `call.permitted` together. Only the transaction winner dispatches. Use the original call ID as the target idempotency key and require the reviewed target version. A stale target fails with no retry. Record the observed result as for a read.
@@ -167,7 +167,7 @@ flowchart TB
 Names below describe logical relations. Use PostgreSQL UTC timestamps, UUID primary identifiers and immutable tenant-local slugs. Omit redundant indexes already implied by uniqueness. Sensitive bodies remain in memory only for the active request.
 
 - **Configuration.** `tenants` has ID, slug, generation, active policy pointer and binding key ID. `schema_migrations` has version, checksum, time and the oldest version a binary must know, and is not tenant-owned. `agents` has ID, owner subject, slug, status and credential epoch. `credentials` holds principal type and ID, key ID, digest, expiry and revocation time. `integrations` identifies an immutable slug and active revision. `integration_revisions` holds connector kind, allowed origin reference, credential references and the digest of the applied tool set. `policies` stores immutable revision, schema, canonical content, digest, publisher and publication time. Lock the tenant row to allocate revisions and switch pointers.
-- **Creation order.** Create the tenant with a temporarily empty active pointer, then people, agents, credentials, integration and revision, policy, audit head and the first events in one bootstrap transaction. Use deferred foreign keys for circular references. Set active pointers before committing. Serving requires complete pointers. The first migration includes calls, events and the session relations. Later migrations added the approval, verifier and external binding relations. Export relations are only planned.
+- **Creation order.** One bootstrap transaction creates the tenant and key references, publishes policy revision 1, initializes the audit head, sets the active policy and records the first events. A new pilot starts with no rules, people, agents or integrations. Demo mode also seeds synthetic identities, credentials, an integration and its first revision before publishing the lab policy. The first migration includes calls, events and the session relations. Later migrations added the approval, verifier and external binding relations. Export relations are only planned.
 - **People.** `memberships` stores principal, role and status. `sessions` stores session digest, principal, second-factor flag and timestamps. The CSRF token is derived from the session cookie and is not stored. A person has a unique issuer and subject. `workload_bindings` uniquely maps an issuer and client ID to an agent.
 - **Calls.** `calls` holds ID, agent, credential, retry-key digest, request fingerprint, binding key ID, safe action summary, integration ID, integration and policy revisions, generation, credential epoch, state, decision, reason, attempt time and completion time. Unique tenant, agent and retry digest. Index tenant with state and attempt time for recovery. The current row is a projection. The ledger retains every transition.
 - **Standing.** `agents` and `people` hold the time of their last change of status or identity. A review or vote older than that no longer counts, so undoing a revocation revives nothing.
