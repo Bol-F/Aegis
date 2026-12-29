@@ -45,8 +45,10 @@ def run(config):
         {"role": "user", "content": f"What is the current status of GitHub issue {issue}?"},
     ]
     proposal = model(messages, [tool])
-    (call,) = proposal["tool_calls"]
-    fn = call["function"]
+    calls = proposal.get("tool_calls")
+    if not isinstance(calls, list) or len(calls) != 1:
+        return 2
+    fn = calls[0]["function"]
     if fn["name"] != "issue_get" or fn["arguments"] != {"issue": issue}:
         return 2
     status, reply = agent.send(

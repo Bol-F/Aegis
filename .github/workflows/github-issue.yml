@@ -39,9 +39,11 @@ jobs:
           AEGIS_GITHUB_EXPECT_STATE: closed
         run: |
           set -euo pipefail
-          umask 077
-          token_file="$(mktemp "$RUNNER_TEMP/reader.XXXXXXXX")"
+          # Keep the restrictive mask local to this file. PostgreSQL runs
+          # under a different UID and reads its own disposable test fixtures.
+          token_file="$(umask 077 && mktemp "$RUNNER_TEMP/reader.XXXXXXXX")"
           trap 'rm -f -- "$token_file"' EXIT
+          test "$(stat -c '%a' "$token_file")" = 600
           printf '%s' "$ISSUE_READER" > "$token_file"
           unset ISSUE_READER
           export AEGIS_GITHUB_TOKEN_FILE="$token_file"
