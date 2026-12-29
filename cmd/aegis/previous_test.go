@@ -196,9 +196,25 @@ func TestPreviousRelease(t *testing.T) {
 }
 
 // From the last commit before the connectors to this release, back to it,
-// and forward again. A review that is open meanwhile survives each step.
+// and forward again. Only the version that issued a seal can use it.
 func TestReleaseBeforeConnectors(t *testing.T) {
 	upgradeAndBack(t, beforeM2, serveAgain)
+}
+
+// A rollback must still allow a fresh, independently reviewed write.
+func (p *previous) freshWrite(c *reviewed, body string) {
+	t := c.t
+	t.Helper()
+	key := header("Idempotency-Key", uuid.New().String())
+	r := p.call(body, key)
+	want(t, r, 202, "approval_required")
+	id := r.json["approval_id"].(string)
+	vote := p.send("POST", p.page, "/api/v1/approvals/"+id+"/vote", managementHost, `{"vote":"approve","reason":"matches_ticket"}`, header("Content-Type", "application/json"),
+		header("If-Match", `"1"`), header("Origin", origin), header("X-CSRF-Token", c.rita.csrf), func(r *http.Request) { r.AddCookie(c.rita.cookie) })
+	if vote.status != 200 {
+		t.Fatalf("fresh vote: %d %s", vote.status, vote.body)
+	}
+	want(t, p.call(body, key, header("Aegis-Approval-ID", id)), 200, "completed")
 }
 
 func serveAgain(c *reviewed, old *previous) {
@@ -210,7 +226,8 @@ func serveAgain(c *reviewed, old *previous) {
 	old.run("migrate")
 	stop := old.serve()
 	want(t, old.call(getBody), 200, "completed")
-	want(t, old.call(closing("INC-1044", 12), p.key, header("Aegis-Approval-ID", p.approval)), 200, "completed")
+	want(t, old.call(closing("INC-1044", 12), p.key, header("Aegis-Approval-ID", p.approval)), 409, "approval_invalidated")
+	old.freshWrite(c, closing("INC-1044", 12))
 	stop()
 }
 
@@ -266,7 +283,9 @@ func TestRollbackWithSecondConnector(t *testing.T) {
 	s.app.close()
 	stop := old.serve()
 	want(t, old.call(getBody), 200, "completed")
-	want(t, old.call(closeBody, q.key, header("Aegis-Approval-ID", q.approval)), 200, "completed")
+	want(t, old.call(closeBody, q.key, header("Aegis-Approval-ID", q.approval)), 409, "approval_invalidated")
+	s.sent(1, "GET /shelves/blue/notes/7 read")
+	old.freshWrite(s.reviewed, closeBody)
 	want(t, old.call(noteBody(notes.ReadTool, "blue/7")), 400, "invalid_request")
 	want(t, old.call(body, p.key, header("Aegis-Approval-ID", p.approval)), 400, "invalid_request")
 	stop()
@@ -324,7 +343,7 @@ func TestRollbackWithConditions(t *testing.T) {
 	sent := c.tickets.Stats().Requests
 	want(t, old.call(getBody), 503, "policy_unavailable")
 	want(t, old.call(body), 503, "policy_unavailable")
-	want(t, old.call(body, p.key, header("Aegis-Approval-ID", p.approval)), 503, "policy_unavailable")
+	want(t, old.call(body, p.key, header("Aegis-Approval-ID", p.approval)), 409, "approval_invalidated")
 	if n := c.tickets.Stats().Requests; n != sent {
 		t.Errorf("the old release sent %d calls", n-sent)
 	}

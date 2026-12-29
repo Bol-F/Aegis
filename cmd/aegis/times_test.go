@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"uuid"
 )
 
 // lasting gives reviews 60 minutes and their approvals 20.
@@ -125,8 +126,8 @@ func TestSweepSeesEveryReview(t *testing.T) {
 	}
 }
 
-// The release before M4 keeps and uses the longer times, although it knows
-// only five minutes, and its own reviews keep their old meaning.
+// The release before M4 preserves the longer times, although it knows
+// only five minutes. Neither version may dispatch with the other seal.
 func TestRollbackBeforeReviewTimes(t *testing.T) {
 	binary := buildPrevious(t, beforeDailyUse)
 	var old *previous
@@ -139,7 +140,7 @@ func TestRollbackBeforeReviewTimes(t *testing.T) {
 
 	old.run("migrate")
 	stop := old.serve()
-	want(t, old.call(closeBody, p.key, header("Aegis-Approval-ID", p.approval)), 200, "completed")
+	want(t, old.call(closeBody, p.key, header("Aegis-Approval-ID", p.approval)), 409, "approval_invalidated")
 	vote := func(id string) reply {
 		return old.send("POST", old.page, "/api/v1/approvals/"+id+"/vote", managementHost, `{"vote":"approve","reason":"matches_ticket"}`, header("Content-Type", "application/json"),
 			header("If-Match", `"1"`), header("Origin", origin), header("X-CSRF-Token", c.rita.csrf), func(r *http.Request) { r.AddCookie(c.rita.cookie) })
@@ -148,10 +149,11 @@ func TestRollbackBeforeReviewTimes(t *testing.T) {
 		t.Fatalf("the old release cannot approve: %d %s", r.status, r.body)
 	}
 	c.left(q, 20)
-	want(t, old.call(closing("INC-1043", 3), q.key, header("Aegis-Approval-ID", q.approval)), 200, "completed")
-	r := old.call(closing("INC-1044", 1))
+	want(t, old.call(closing("INC-1043", 3), q.key, header("Aegis-Approval-ID", q.approval)), 409, "approval_invalidated")
+	key := header("Idempotency-Key", uuid.New().String())
+	r := old.call(closing("INC-1044", 1), key)
 	want(t, r, 202, "approval_required")
-	short := pending{call: r.json["call_id"].(string), approval: r.json["approval_id"].(string)}
+	short := pending{key: key, call: r.json["call_id"].(string), approval: r.json["approval_id"].(string)}
 	c.left(short, 5)
 	c.passed(short, 2)
 	if r := vote(short.approval); r.status != 200 {
@@ -161,5 +163,9 @@ func TestRollbackBeforeReviewTimes(t *testing.T) {
 	stop()
 	c.start()
 	c.left(short, 3)
+	want(t, c.resume(short, closing("INC-1044", 1)), 409, "approval_invalidated")
+	if n := c.tickets.Stats().Requests; n != 0 {
+		t.Fatalf("incompatible grants sent %d requests", n)
+	}
 	c.checkLedger()
 }

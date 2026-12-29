@@ -275,8 +275,11 @@ func TestConnectorTargetMismatch(t *testing.T) {
 		read_credential = CASE r.connector WHEN 'notes@1' THEN 'reader' ELSE 'r' END, write_credential = CASE r.connector WHEN 'notes@1' THEN 'closer' ELSE 'w' END
 		WHERE r.connector IN ('notes@1', 'tickets@1') AND $1`, true)
 	s.start()
-	for _, r := range []reply{s.call(noteBody(notes.ReadTool, "blue/7")), s.call(getBody), s.resume(p, body), s.resume(q, closeBody)} {
+	for _, r := range []reply{s.call(noteBody(notes.ReadTool, "blue/7")), s.call(getBody)} {
 		want(t, r, 503, "dispatch_disabled")
+	}
+	for _, r := range []reply{s.resume(p, body), s.resume(q, closeBody)} {
+		want(t, r, 409, "approval_invalidated")
 	}
 	s.sent(0)
 }

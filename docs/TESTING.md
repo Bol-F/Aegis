@@ -4,6 +4,12 @@ What Aegis must do, and the test or command that shows it. [CONTRIBUTING.md](../
 
 **How to read the tables.** **Passed** names the automated test or command that shows it. **Open** says what is missing. The original results are from 23 to 27 December 2026, on one Windows computer with Docker Desktop. All tests use synthetic services, so none of them replaces a test in a customer's network. The CI workflow runs the Go tests with the race detector, the console tests in Chromium, the lab and a secret scan. It does not run the browser tests in Firefox and WebKit.
 
+## Review routing and compact warnings (29 December 2026)
+
+- The same synthetic request returned 200 before the routing fix and 409 after it. The replacement test checks two resumes, one invalidation and no sends. See P3-REV-08.
+- The rollback tests build earlier binaries. A review can retain its deadline while its seal is incompatible. `TestRollbackBeforeReviewTimes` checks both directions. `TestRollbackWithSecondConnector` checks a fresh reviewed write after rollback.
+- In a clean checkout of `fefb2db`, `pnpm run check` passed 471 tests, the production build succeeded and nine focused Chromium checks passed. The compact warning and header checks also passed in Firefox and WebKit (three each). The main checkout passed 355 Chromium checks in the approvals, layout and quality suites. These runs use the mock management API.
+
 ## P1 — One live denial
 
 **Question.** Can one actual model-requested tool invocation be refused before dispatch and explained in the UI?
@@ -99,11 +105,11 @@ Covers G1–G3, G6–G9, C3–C7 and C9. Keep pilot traffic synthetic until the 
 | P3-REV-01 | One reviewed close reaches the target once and leaves a receipt and a complete ledger. | Passed: TestReviewedWrite, and in the lab through the console, both for an approved and for a rejected close |
 | P3-REV-02 | One of several simultaneous resumes reaches the target, with no automatic resend. | Passed: TestConcurrentResume |
 | P3-REV-03 | Owner, publisher, operator and stale votes are refused. A reviewer sees only calls that have a review. | Passed: TestVotes, TestReviewerEvidence |
-| P3-REV-05 | A changed route under the same revision invalidates the grant once. Replays send nothing. Legacy approvals and changes to either credential reference fail the binding check. | Passed 29 December 2026 with disposable PostgreSQL and synthetic targets. `TestReviewRouteBinding`, `TestBindingCoversEverything`, `TestReviewedWrite` and `TestConcurrentResume` |
 | P3-REV-04 | Expiry, revocation, policy change and reviewer removal end a grant. Altered arguments are refused and leave the grant unchanged. | Passed: TestGrantLapses, TestReviewSweep, TestBindingCoversEverything |
 | P3-REV-05 | Reviews cannot be flooded or duplicated. | Passed: TestReviewLimits, TestParallelRequests |
 | P3-REV-06 | A target that changed since the review is not touched. | Passed: TestChangedTarget |
 | P3-REV-07 | Neither serving database role can bypass a review. | Passed: TestReviewBypassInDatabase |
+| P3-REV-08 | A changed route under the same revision invalidates the grant once. Replays send nothing. Legacy approvals and changes to either credential reference fail the binding check. | Passed 29 December 2026 with disposable PostgreSQL and synthetic targets. `TestReviewRouteBinding`, `TestBindingCoversEverything`, `TestReviewedWrite` and `TestConcurrentResume` |
 | P3-UNK-01 | A lost response becomes `unknown`, blocks the next write and is settled only by an operator with a receipt. | Passed: TestLostWrite, TestOutcomeUnderContention |
 | P3-CHK-01 | Only the verifier can report. A changed, forged or cut ledger freezes dispatch, also for events confirmed earlier. | Passed: TestCheckpoints, TestVerifierListener, TestConfirmedHistory, TestLongLedger |
 | P3-CHK-02 | A restored older backup is detected and cannot revive a used grant. | Passed: TestRestoredBackup. In the lab an older dump was reported as a mismatch and every dispatch was refused with `dispatch_frozen`. |

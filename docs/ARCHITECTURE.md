@@ -97,7 +97,7 @@ flowchart TB
   E --> D
   E --> J
   C --> J
-  E -->|"Read and reserve"| S
+  E -->|"Read, recheck any approval and reserve"| S
   C -->|"Read and publish"| S
   J -->|"Same transaction"| S
   E -->|"After durable permit"| O
