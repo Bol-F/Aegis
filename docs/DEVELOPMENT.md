@@ -15,6 +15,7 @@ Folders marked *planned* do not exist yet. The [roadmap](ROADMAP.md) describes t
     aegis/                         Composition root and command modes
       assets/                      Generated UI bundle embedded at build time
     demoagent/                     Host-only real model client for the vertical slice
+    localagent/                    Optional Python client for local Qwen and lab tickets
   internal/                        Private Go implementation
     model/                         Typed action, event, result and policy value types
     ports/                         Storage, clock, identity, catalog and connector interfaces
@@ -54,6 +55,7 @@ Folders marked *planned* do not exist yet. The [roadmap](ROADMAP.md) describes t
     dev/                           Mock server, its contract test and the check of the styles
     e2e/                           Browser tests
   tests/                           Cross-module checks and synthetic fixtures
+    ai/                            Local model runner, conversation observer and client checks
     boundaries/                    Allowed imports and dependency graph checks
     connectors/                    List of the connectors that only tests use
       notes/                       A second connector with its synthetic service

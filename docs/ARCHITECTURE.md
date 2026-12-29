@@ -16,7 +16,7 @@ Aegis authorizes tool calls from registered agents. An agent asks for a named op
 - The first customer controls network routes, target credentials and an existing identity provider. Agents cannot reach the protected target directly. Test this from the agent network. Without that restriction Aegis is an optional proxy.
 - Start with synthetic incidents, then one customer-controlled ticket API matching the contract below. The only write closes one incident with a known version. No generic URL, free-form SQL, shell command or arbitrary HTTP body.
 - Initial planning load is 10 calls/s sustained, a burst of 20, one small team, bodies up to 16 KiB and a local database. Timings and capacities are targets unless [a measurement](#measured-in-the-lab) is named.
-- A real model may cost money. The developer supplies a compatible account and sends only synthetic input. Tests run offline. A model never participates in the gateway decision.
+- The standard tests need no model. The [optional evaluation](../tests/ai/README.md) calls an existing local Ollama server. The separate hosted demo can incur charges. Use only synthetic input. A model never participates in the gateway decision.
 - The customer accepts unavailable tools during outages and a manual resolution step when a remote effect is uncertain. These assumptions need pilot validation.
 
 ### Release boundary

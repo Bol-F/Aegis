@@ -58,7 +58,9 @@ The secrets are created in `~/.aegis-lab`, outside the checkout.
 
 ### A call by a real model
 
-`cmd/demoagent` asks an OpenAI model for the arguments to close synthetic incident INC-1042. The lab policy should deny the call. The [live model test](docs/TESTING.md#p1--one-live-denial) remains open. This command requires `OPENAI_API_KEY` in the environment and can incur charges. Send only synthetic input.
+For a local test, run `python -IB tests/ai/run.py` with the [suite prerequisites](tests/ai/README.md). This uses an installed Qwen model, disposable PostgreSQL databases and synthetic tickets. The [evaluation report](docs/AI_EVALUATION.md) records what the model proposed, what Aegis allowed and what changed.
+
+The separate [OpenAI demo check](docs/TESTING.md#p1--one-live-denial) remains open. `cmd/demoagent` asks the model for the arguments to close synthetic incident INC-1042. The lab policy should deny the call. This command requires `OPENAI_API_KEY` in the environment and can incur charges. Send only synthetic input.
 
 ```powershell
 go run ./cmd/demoagent --model <model> --token-file "$HOME/.aegis-lab/agent.token"

@@ -4,7 +4,7 @@ Everything in the [changelog](../CHANGELOG.md) is built. This page lists what is
 
 ## Not verified yet
 
-- A live model behind Aegis (P1-LIVE-01), and an MCP client other than the official Go SDK
+- The OpenAI-backed `cmd/demoagent` run required for formal P1 closure, and an MCP client other than the official Go SDK. The [local Qwen run](AI_EVALUATION.md) separately demonstrated a real model receiving a denial.
 - A message through the real Telegram, and an issue from the real GitHub
 - An installation with TLS in a real network, with a real identity provider and a second factor
 - The load in a customer's network

@@ -18,5 +18,6 @@
 - [Contributing](../CONTRIBUTING.md): set up, commands and rules
 - [Development](DEVELOPMENT.md): folders, allowed imports, how to add a connector or a rule
 - [Testing](TESTING.md): what must hold, and the test that shows it
+- [Local AI evaluation](AI_EVALUATION.md) covers live Qwen conversations, negative cases and backend regressions.
 - [Roadmap](ROADMAP.md): open checks, known limits and proposals
 - [Changelog](../CHANGELOG.md): what each milestone brought

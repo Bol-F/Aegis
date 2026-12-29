@@ -4,6 +4,8 @@
 
 ## Choices
 
+The optional [local evaluation](../tests/ai/README.md) uses Python 3.11 or newer with standard library modules and an existing Ollama installation running Qwen. The suite neither installs nor distributes model weights. The gateway has no Python or model dependency.
+
 | Area | Choice and timing | Main alternative | Reason | License or terms | Reconsider when |
 |---|---|---|---|---|---|
 | Enforcement | [Go 1.27](https://go.dev/doc/devel/release), P1 | Envoy with external authorization | One typed action model and one deployable binary. Start with the Go HTTP stack. | [BSD-3-Clause](https://github.com/golang/go) | Existing mesh ownership or measured protocol load makes a proxy cheaper to maintain. |
