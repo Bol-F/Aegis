@@ -1,0 +1,49 @@
+# Opt-in live service verification. No pull request, comment or issue trigger.
+name: Verify GitHub issue reads
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [verify/github-issue]
+    paths:
+      - .github/workflows/github-issue.yml
+      - cmd/aegis/github_live_test.go
+      - internal/connectors/**
+
+permissions: {}
+
+jobs:
+  issue:
+    if: github.repository == 'Bol-F/Aegis'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    permissions:
+      contents: read
+      issues: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Build before providing the job token
+        run: go test -c -o "$RUNNER_TEMP/verify-issue" ./cmd/aegis
+      - name: Compare live REST and MCP reads and verify signed evidence
+        working-directory: cmd/aegis
+        shell: bash
+        env:
+          ISSUE_READER: ${{ github.token }}
+          AEGIS_GITHUB_ISSUE: bol-f/aegis#6
+          AEGIS_GITHUB_EXPECT_STATE: closed
+        run: |
+          set -euo pipefail
+          umask 077
+          token_file="$(mktemp "$RUNNER_TEMP/reader.XXXXXXXX")"
+          trap 'rm -f -- "$token_file"' EXIT
+          printf '%s' "$ISSUE_READER" > "$token_file"
+          unset ISSUE_READER
+          export AEGIS_GITHUB_TOKEN_FILE="$token_file"
+          "$RUNNER_TEMP/verify-issue" -test.v -test.timeout=5m -test.run '^TestRealIssue$' | tee "$RUNNER_TEMP/result"
+          grep -q '^--- PASS: TestRealIssue ' "$RUNNER_TEMP/result"

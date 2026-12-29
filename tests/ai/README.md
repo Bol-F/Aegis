@@ -31,6 +31,24 @@ try {
 
 Use `-run '^TestLocalAI$'` for every live case. Ordinary Go tests skip inference. Use a trusted local model endpoint. The lab is synthetic and the local model server's own logging policy is outside this suite.
 
+## Live GitHub issue check
+
+This check is separate from `run.py`. It sends four public GET requests to GitHub and runs four local Qwen conversations. It requires the same model, Python, Go and Docker as the ticket suite. Run it from the repository root.
+
+```powershell
+$env:AEGIS_GITHUB_QWEN = "1"
+$env:AEGIS_GITHUB_EXPECT_STATE = "closed"
+try {
+    go test ./cmd/aegis -count=1 -timeout 10m -v -run '^TestLocalAIGitHub$'
+} finally {
+    Remove-Item Env:AEGIS_GITHUB_QWEN, Env:AEGIS_GITHUB_EXPECT_STATE
+}
+```
+
+The [test agent](github_issue.py) accepts one exact lookup per question. It sends Qwen only a normalized outcome for the second turn, with tools disabled. The [test gateway](../../cmd/aegis/github_live_test.go) uses a temporary TLS relay that accepts only GET for [the synthetic issue](https://github.com/Bol-F/Aegis/issues/6) and one missing number in the same repository. It checks for the marker in the upstream response and forwards the response body to the connector. The relay sends no credentials to GitHub. It neither reopens nor edits the issue.
+
+For direct authenticated verification, use `TestRealIssue` with `AEGIS_GITHUB_ISSUE` and `AEGIS_GITHUB_TOKEN_FILE` set together. The file must hold a dedicated read-only credential as described in [Operations](../../docs/OPERATIONS.md#read-github-issues). An optional `AEGIS_GITHUB_EXPECT_STATE` pins the expected state. Run `go test ./cmd/aegis -count=1 -v -run '^TestRealIssue$'` and check for an explicit pass. With neither setting the live check skips. The [GitHub workflow](../../.github/workflows/github-issue.yml) uses a job token for this check. No model runs in the workflow.
+
 ## Interactive agent
 
 For a **separate** interactive ticket lab with `lab-tickets` on port 9380, run `python -IB cmd/localagent/agent.py`. The default credential file is `~/.aegis-try/llm-bot.token`. Use `--token-file` to supply another private file. Never put a token on the command line. Interactive requests can change lab tickets when approved.

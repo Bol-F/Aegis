@@ -3,11 +3,9 @@ package main
 import (
 	json "encoding/json/v2"
 	"encoding/pem"
-	"fmt"
 	"io"
 	"log"
 	"maps"
-	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
@@ -302,40 +300,4 @@ func TestRollbackBeforeGitHub(t *testing.T) {
 	if err == nil || !strings.Contains(string(out), "unknown_field") {
 		t.Errorf("the old release takes the key public: %v %s", err, out)
 	}
-}
-
-// TestRealIssue reads one real issue. It runs only if AEGIS_GITHUB_ISSUE names
-// one, such as acme/app#12, and AEGIS_GITHUB_TOKEN_FILE a file with a token that
-// may only read the issues of that repository.
-func TestRealIssue(t *testing.T) {
-	issue, file := os.Getenv("AEGIS_GITHUB_ISSUE"), os.Getenv("AEGIS_GITHUB_TOKEN_FILE")
-	if issue == "" || file == "" {
-		t.Skip("AEGIS_GITHUB_ISSUE and AEGIS_GITHUB_TOKEN_FILE are not set, so GitHub is not asked")
-	}
-	token, err := os.ReadFile(file)
-	if err != nil {
-		t.Fatal("the token file is not readable")
-	}
-	repository, _, _ := strings.Cut(issue, "#")
-	p := newProtocol(t, func(c *Config) {
-		write(t, filepath.Join(c.SecretsDir, "github_read"), strings.TrimSpace(string(token)))
-		c.Targets = maps.Clone(c.Targets)
-		c.Targets["hub"] = TargetConfig{Connector: "github@1", Settings: fmt.Appendf(nil, `{"repositories":[%q]}`, repository), Origin: "https://api.github.com", Public: true,
-			Credentials: map[string]string{"reader": "github_read"}}
-		c.MCP.Integration = "lab-issues"
-	})
-	p.apply(`{"people":[],"integrations":` + issuesIntegration + `}`)
-	if r := p.grant(p.otto, allowIssue); r.status != 201 {
-		t.Fatalf("publish: %d %s", r.status, r.body)
-	}
-	r := p.call(issueBody(issue))
-	want(t, r, http.StatusOK, "completed")
-	if at(r, "result", "issue") != issue {
-		t.Errorf("%v", r.json["result"])
-	}
-	if r := p.issue(issue); r.status != 200 || at(r, "result", "isError") != false {
-		t.Errorf("over MCP: %d %v", r.status, at(r, "result", "content"))
-	}
-	want(t, p.call(issueBody("octocat/hello-world#1")), http.StatusForbidden, "resource_not_listed")
-	p.checkLedger()
 }
